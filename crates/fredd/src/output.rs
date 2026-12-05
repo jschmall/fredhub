@@ -50,6 +50,11 @@ impl Output {
         })
     }
 
+    /// UDP/TCP outputs also carry periodic stats messages; stdout gets frames only.
+    pub fn is_network(&self) -> bool {
+        !matches!(self, Output::Stdout)
+    }
+
     pub fn send(&self, line: &str) {
         match self {
             Output::Stdout => {

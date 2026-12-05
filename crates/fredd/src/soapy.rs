@@ -1,0 +1,248 @@
+//! SoapySDR input (local devices, or SoapyRemote with `driver=remote,...`).
+//!
+//! `libSoapySDR` is loaded at run time, so fredd has no link-time dependency on it:
+//! a binary without SoapySDR installed still runs every other input.
+
+use crate::input::{Block, Kind, Source, Tuning};
+use anyhow::{bail, Context, Result};
+use fredhub_core::iq::C32;
+use libloading::Library;
+use std::ffi::{c_char, c_double, c_int, c_long, c_longlong, c_void, CStr, CString};
+use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+const SOAPY_SDR_RX: c_int = 1;
+const SOAPY_SDR_TIMEOUT: c_int = -1;
+const SOAPY_SDR_OVERFLOW: c_int = -4;
+
+type Dev = c_void;
+type Stream = c_void;
+
+type MakeStrArgs = unsafe extern "C" fn(*const c_char) -> *mut Dev;
+type LastError = unsafe extern "C" fn() -> *const c_char;
+type Unmake = unsafe extern "C" fn(*mut Dev) -> c_int;
+type SetDouble = unsafe extern "C" fn(*mut Dev, c_int, usize, c_double) -> c_int;
+type SetFrequency = unsafe extern "C" fn(*mut Dev, c_int, usize, c_double, *const c_void) -> c_int;
+type SetGainElement =
+    unsafe extern "C" fn(*mut Dev, c_int, usize, *const c_char, c_double) -> c_int;
+type SetGainMode = unsafe extern "C" fn(*mut Dev, c_int, usize, bool) -> c_int;
+type SetupStream = unsafe extern "C" fn(
+    *mut Dev,
+    c_int,
+    *const c_char,
+    *const usize,
+    usize,
+    *const c_void,
+) -> *mut Stream;
+type ActivateStream =
+    unsafe extern "C" fn(*mut Dev, *mut Stream, c_int, c_longlong, usize) -> c_int;
+type ReadStream = unsafe extern "C" fn(
+    *mut Dev,
+    *mut Stream,
+    *const *mut c_void,
+    usize,
+    *mut c_int,
+    *mut c_longlong,
+    c_long,
+) -> c_int;
+type DeactivateStream = unsafe extern "C" fn(*mut Dev, *mut Stream, c_int, c_longlong) -> c_int;
+type CloseStream = unsafe extern "C" fn(*mut Dev, *mut Stream) -> c_int;
+
+struct Api {
+    _lib: Library,
+    last_error: LastError,
+    unmake: Unmake,
+    read_stream: ReadStream,
+    deactivate_stream: DeactivateStream,
+    close_stream: CloseStream,
+}
+
+pub struct SoapySource {
+    api: Api,
+    dev: *mut Dev,
+    stream: *mut Stream,
+    rate: f64,
+    args: String,
+    buf: Vec<C32>,
+    timeouts: u32,
+    overflows: Arc<AtomicU64>,
+}
+
+// The device and stream handles are only used from the thread that owns the source.
+unsafe impl Send for SoapySource {}
+
+fn load() -> Result<Library> {
+    let mut last = None;
+    for name in ["libSoapySDR.so.0.8", "libSoapySDR.so"] {
+        // SAFETY: loading the system SoapySDR library runs its initialisers, nothing else.
+        match unsafe { Library::new(name) } {
+            Ok(l) => return Ok(l),
+            Err(e) => last = Some(e),
+        }
+    }
+    bail!(
+        "SoapySDR library not found (install libsoapysdr0.8): {}",
+        last.unwrap()
+    );
+}
+
+macro_rules! sym {
+    ($lib:expr, $name:literal, $ty:ty) => {
+        // SAFETY: the symbol type matches the SoapySDR 0.8 C API declaration.
+        *unsafe { $lib.get::<$ty>(concat!($name, "\0").as_bytes()) }
+            .with_context(|| format!("SoapySDR symbol {}", $name))?
+    };
+}
+
+impl SoapySource {
+    pub fn open(args: &str, t: &Tuning, overflows: Arc<AtomicU64>) -> Result<Self> {
+        let lib = load()?;
+        let make: MakeStrArgs = sym!(lib, "SoapySDRDevice_makeStrArgs", MakeStrArgs);
+        let last_error: LastError = sym!(lib, "SoapySDRDevice_lastError", LastError);
+        let unmake: Unmake = sym!(lib, "SoapySDRDevice_unmake", Unmake);
+        let set_rate: SetDouble = sym!(lib, "SoapySDRDevice_setSampleRate", SetDouble);
+        let set_freq: SetFrequency = sym!(lib, "SoapySDRDevice_setFrequency", SetFrequency);
+        let set_corr: SetDouble = sym!(lib, "SoapySDRDevice_setFrequencyCorrection", SetDouble);
+        let set_gain_mode: SetGainMode = sym!(lib, "SoapySDRDevice_setGainMode", SetGainMode);
+        let set_gain: SetDouble = sym!(lib, "SoapySDRDevice_setGain", SetDouble);
+        let set_gain_element: SetGainElement =
+            sym!(lib, "SoapySDRDevice_setGainElement", SetGainElement);
+        let setup_stream: SetupStream = sym!(lib, "SoapySDRDevice_setupStream", SetupStream);
+        let activate: ActivateStream = sym!(lib, "SoapySDRDevice_activateStream", ActivateStream);
+        let api = Api {
+            last_error,
+            unmake,
+            read_stream: sym!(lib, "SoapySDRDevice_readStream", ReadStream),
+            deactivate_stream: sym!(lib, "SoapySDRDevice_deactivateStream", DeactivateStream),
+            close_stream: sym!(lib, "SoapySDRDevice_closeStream", CloseStream),
+            _lib: lib,
+        };
+        let last_error = api.last_error;
+        let err = move |what: &str| -> anyhow::Error {
+            // SAFETY: lastError returns a pointer to a thread-local, NUL-terminated string.
+            let msg = unsafe { CStr::from_ptr(last_error()) }
+                .to_string_lossy()
+                .into_owned();
+            anyhow::anyhow!("SoapySDR {what}: {msg}")
+        };
+
+        let cargs = CString::new(args).context("device args contain NUL")?;
+        // SAFETY: plain C calls with valid pointers; every handle is checked before use.
+        unsafe {
+            let dev = make(cargs.as_ptr());
+            if dev.is_null() {
+                return Err(err("open device"));
+            }
+            let mut src = SoapySource {
+                api,
+                dev,
+                stream: ptr::null_mut(),
+                rate: t.sample_rate as f64,
+                args: args.to_string(),
+                buf: vec![C32::default(); 1 << 16],
+                timeouts: 0,
+                overflows,
+            };
+            if set_rate(dev, SOAPY_SDR_RX, 0, t.sample_rate as f64) != 0 {
+                return Err(err("set sample rate"));
+            }
+            if set_freq(dev, SOAPY_SDR_RX, 0, t.center_hz as f64, ptr::null()) != 0 {
+                return Err(err("set frequency"));
+            }
+            if t.ppm != 0 && set_corr(dev, SOAPY_SDR_RX, 0, t.ppm as f64) != 0 {
+                eprintln!("fredd: device does not take a ppm correction; ignoring --ppm");
+            }
+            match t.gain_db {
+                None => {
+                    set_gain_mode(dev, SOAPY_SDR_RX, 0, true);
+                }
+                Some(g) => {
+                    set_gain_mode(dev, SOAPY_SDR_RX, 0, false);
+                    if set_gain(dev, SOAPY_SDR_RX, 0, g as f64) != 0 {
+                        return Err(err("set gain"));
+                    }
+                }
+            }
+            for (name, value) in &t.gain_elements {
+                let cname = CString::new(name.as_str()).context("gain element name")?;
+                if set_gain_element(dev, SOAPY_SDR_RX, 0, cname.as_ptr(), *value) != 0 {
+                    return Err(err(&format!("set gain element {name}")));
+                }
+            }
+            let fmt = c"CF32";
+            let chan: usize = 0;
+            src.stream = setup_stream(dev, SOAPY_SDR_RX, fmt.as_ptr(), &chan, 1, ptr::null());
+            if src.stream.is_null() {
+                return Err(err("setup stream"));
+            }
+            if activate(dev, src.stream, 0, 0, 0) != 0 {
+                return Err(err("activate stream"));
+            }
+            Ok(src)
+        }
+    }
+}
+
+impl Source for SoapySource {
+    fn kind(&self) -> Kind {
+        Kind::Iq { rate: self.rate }
+    }
+
+    fn next_block(&mut self) -> Result<Option<Block>> {
+        let mut flags: c_int = 0;
+        let mut time_ns: c_longlong = 0;
+        let ptrs = [self.buf.as_mut_ptr() as *mut c_void];
+        // SAFETY: buf holds buf.len() CF32 elements (C32 is two f32 in order).
+        let n = unsafe {
+            (self.api.read_stream)(
+                self.dev,
+                self.stream,
+                ptrs.as_ptr(),
+                self.buf.len(),
+                &mut flags,
+                &mut time_ns,
+                1_000_000,
+            )
+        };
+        match n {
+            n if n > 0 => {
+                self.timeouts = 0;
+                Ok(Some(Block::Iq(self.buf[..n as usize].to_vec())))
+            }
+            SOAPY_SDR_OVERFLOW => {
+                self.overflows.fetch_add(1, Ordering::Relaxed);
+                Ok(Some(Block::Iq(Vec::new())))
+            }
+            SOAPY_SDR_TIMEOUT | 0 => {
+                self.timeouts += 1;
+                if self.timeouts >= 10 {
+                    bail!("SoapySDR stream stalled (no samples for 10 s)");
+                }
+                Ok(Some(Block::Iq(Vec::new())))
+            }
+            e => bail!("SoapySDR readStream error {e}"),
+        }
+    }
+
+    fn describe(&self) -> String {
+        format!("soapy {} ({} S/s)", self.args, self.rate)
+    }
+
+    fn is_live(&self) -> bool {
+        true
+    }
+}
+
+impl Drop for SoapySource {
+    fn drop(&mut self) {
+        // SAFETY: handles were created by this source and are released once.
+        unsafe {
+            if !self.stream.is_null() {
+                (self.api.deactivate_stream)(self.dev, self.stream, 0, 0);
+                (self.api.close_stream)(self.dev, self.stream);
+            }
+            (self.api.unmake)(self.dev);
+        }
+    }
+}

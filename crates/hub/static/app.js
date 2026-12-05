@@ -2,6 +2,7 @@
 const $view = document.getElementById("view");
 const $conn = document.getElementById("conn");
 let liveRows = [];
+const decoders = new Map();
 let route = "";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -39,8 +40,36 @@ function passTable(passes, showUnit = true) {
     <td>${p.min_pressure}–${p.max_pressure} psi</td><td>${p.moving_frames}/${p.frames}</td><td class="muted">${esc(p.station || "")}</td></tr>`).join("")}</table>`;
 }
 
+function decoderTable() {
+  if (!decoders.size) return `<div class="empty">No decoder has reported yet (fredd sends stats to its UDP/TCP outputs every FREDD_STATS_INTERVAL seconds).</div>`;
+  const rows = [...decoders.values()].map((d) => {
+    const s = d.stats;
+    const stale = Date.now() - d.received_ms > 3 * 1000 * Math.max(5, s.interval_s || 60);
+    const rt = s.realtime;
+    const rtClass = rt == null ? "" : rt > 0.98 && rt < 1.02 ? "ok" : rt > 0.9 ? "warn" : "bad";
+    const keyed = s.power_peak_dbfs != null && s.power_mean_dbfs != null && s.power_peak_dbfs - s.power_mean_dbfs > 10;
+    return `<tr>
+      <td>${esc(d.key)}</td>
+      <td class="${stale ? "bad" : "ok"}">${stale ? "stale" : "ok"} · ${ago(d.received_ms)}</td>
+      <td class="muted" title="${esc(s.input)}">${esc(String(s.input || "").slice(0, 48))}</td>
+      <td class="${rtClass}">${rt == null ? "" : rt.toFixed(3)}</td>
+      <td>${s.power_mean_dbfs ?? "—"} / <span class="${keyed ? "warn" : ""}" title="${keyed ? "a carrier keyed up in this interval" : ""}">${s.power_peak_dbfs ?? "—"}</span></td>
+      <td>${s.syncs}</td><td>${s.frames}</td><td>${s.bch_failed}</td>
+      <td class="${s.overflows ? "warn" : ""}">${s.overflows}</td>
+      <td class="muted">${dur(s.uptime_s * 1000)}</td>
+    </tr>`;
+  });
+  return `<table><tr><th>Decoder</th><th>Status</th><th>Input</th><th title="seconds of signal per second">Realtime</th><th title="channel power over the last interval, dBFS">Power mean / peak</th><th>Syncs</th><th>Frames</th><th>BCH failed</th><th>Overflows</th><th>Uptime</th></tr>${rows.join("")}</table>`;
+}
+
+function renderDecoders() {
+  const el = document.getElementById("decoders");
+  if (el) el.innerHTML = decoderTable();
+}
+
 async function viewLive() {
-  const [stats, frames] = await Promise.all([api("api/stats"), api("api/frames?limit=100")]);
+  const [stats, frames, decs] = await Promise.all([api("api/stats"), api("api/frames?limit=100"), api("api/decoders")]);
+  decs.forEach((d) => decoders.set(d.key, d));
   liveRows = frames;
   const t = stats.totals;
   $view.innerHTML = `
@@ -50,6 +79,7 @@ async function viewLive() {
       <div class="tile"><small>EOT units</small><b>${t.units}</b></div>
       <div class="tile"><small>Last frame</small><b id="t-last" style="font-size:16px">${t.last_frame_ms ? ago(t.last_frame_ms) : "never"}</b></div>
     </div>
+    <section><h2>Decoders</h2><div id="decoders">${decoderTable()}</div></section>
     <section><h2>Live frames</h2>
       ${frames.length ? `<table id="live">${frameHead}${frames.map((f) => frameRow(f)).join("")}</table>` : `<div class="empty" id="live-empty">Waiting for frames from fredd…</div><table id="live" hidden>${frameHead}</table>`}
     </section>`;
@@ -139,9 +169,16 @@ function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${location.pathname.replace(/[^/]*$/, "")}api/live`);
   ws.onopen = () => { $conn.className = "up"; $conn.textContent = "live"; };
   ws.onclose = () => { $conn.className = "down"; $conn.textContent = "offline"; setTimeout(connect, 3000); };
-  ws.onmessage = (ev) => { try { onLiveFrame(JSON.parse(ev.data)); } catch (_) {} };
+  ws.onmessage = (ev) => {
+    try {
+      const m = JSON.parse(ev.data);
+      if (m.kind === "decoder") { decoders.set(m.key, m); if (route === "live") renderDecoders(); }
+      else onLiveFrame(m);
+    } catch (_) {}
+  };
 }
 
 window.addEventListener("hashchange", render);
+setInterval(() => { if (route === "live") renderDecoders(); }, 10000);
 render();
 connect();

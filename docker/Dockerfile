@@ -34,6 +34,11 @@ ENV FREDD_INPUT="rtlsdr:0" \
     FREDD_OUTPUT="json:stdout" \
     FREDD_STATS_INTERVAL=60 \
     FREDD_STATUS_FILE=/run/fredd/status.json
+# SoapySDR for soapy: inputs (fredd loads libSoapySDR at run time), incl. SoapyRemote clients.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libsoapysdr0.8 soapysdr-tools \
+       soapysdr0.8-module-remote soapysdr0.8-module-airspy soapysdr0.8-module-rtlsdr \
+    && rm -rf /var/lib/apt/lists/*
 COPY docker/rootfs-fredd/ /
 COPY --from=build /out/fredd /usr/local/bin/fredd
 HEALTHCHECK --start-period=120s --interval=60s --timeout=10s CMD ["/usr/local/bin/healthcheck.sh"]

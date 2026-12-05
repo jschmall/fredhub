@@ -54,8 +54,11 @@ the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 
 
 - **Inputs:** `wav:`, `stdin:` raw audio, `udp:` float32 audio as rtlsdr-airband's `udp_stream` sends it
   (mono, 16 kHz, so an existing airband channel can feed fredd), `rtltcp:` and `rtlsdr:` IQ (the latter runs
-  `rtl_sdr` as a child process), `iqfile:` for tests.
-- **IQ path:** frequency shift -> decimating FIR -> FM discriminator. Built as a per-channel
+  `rtl_sdr` as a child process), `soapy:` (SoapySDR loaded at run time, so SoapyRemote and Airspy work),
+  `iqfile:` for tests.
+- **IQ path:** frequency shift -> order-3 CIC decimation to ~200 kHz (multi-MS/s inputs such as an Airspy
+  at 3 or 6 MS/s) -> FIR low-pass/decimate to ~48 kHz -> FM discriminator. The channel also measures
+  its power (mean and 10 ms peak per stats interval), which fredd reports with its stats. Built as a per-channel
   `Channel` so one capture can feed several channels later (EOT 457.9375 and DPU 457.925 fit one RTL-SDR
   window; HOT needs a second dongle, or one wideband SDR such as an Airspy Mini at 6 MS/s).
 - **Demodulator:** band-pass prefilter, sliding mark/space correlators, normalised difference,

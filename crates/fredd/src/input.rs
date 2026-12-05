@@ -37,10 +37,17 @@ pub struct Tuning {
     /// Tuner gain in dB; `None` = automatic.
     pub gain_db: Option<f32>,
     pub ppm: i32,
+    /// Per-stage gains for SoapySDR devices, e.g. Airspy LNA/MIX/VGA (applied after `gain_db`).
+    pub gain_elements: Vec<(String, f64)>,
 }
 
 /// Parse an `--input` spec.
-pub fn open(spec: &str, tuning: &Tuning, udp_rate: f64) -> Result<Box<dyn Source>> {
+pub fn open(
+    spec: &str,
+    tuning: &Tuning,
+    udp_rate: f64,
+    overflows: std::sync::Arc<std::sync::atomic::AtomicU64>,
+) -> Result<Box<dyn Source>> {
     let (kind, arg) = spec.split_once(':').unwrap_or((spec, ""));
     Ok(match kind {
         "wav" => Box::new(WavSource::open(arg)?),
@@ -59,7 +66,8 @@ pub fn open(spec: &str, tuning: &Tuning, udp_rate: f64) -> Result<Box<dyn Source
         }
         "rtltcp" => Box::new(rtltcp(if arg.is_empty() { "127.0.0.1:1234" } else { arg }, tuning)?),
         "rtlsdr" => Box::new(rtl_sdr(arg, tuning)?),
-        _ => bail!("unknown input '{spec}' (wav:PATH, stdin:RATE[:s16|f32], udp:ADDR, rtltcp:HOST:PORT, rtlsdr[:DEVICE], iqfile:PATH)"),
+        "soapy" => Box::new(crate::soapy::SoapySource::open(arg, tuning, overflows)?),
+        _ => bail!("unknown input '{spec}' (wav:PATH, stdin:RATE[:s16|f32], udp:ADDR, rtltcp:HOST:PORT, rtlsdr[:DEVICE], soapy:ARGS, iqfile:PATH)"),
     })
 }
 

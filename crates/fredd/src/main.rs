@@ -2,6 +2,7 @@
 
 mod input;
 mod output;
+mod soapy;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -10,6 +11,8 @@ use fredhub_core::{Config, Decoded, Decoder, EotFrame};
 use input::{Block, Kind, Tuning};
 use output::Output;
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// JSON schema version of emitted messages.
@@ -22,7 +25,7 @@ const SCHEMA: u32 = 1;
     about = "Decode railroad end-of-train (EOT) telemetry to JSON"
 )]
 struct Args {
-    /// wav:PATH | stdin:RATE[:s16|f32] | udp:ADDR | rtltcp:HOST:PORT | rtlsdr[:DEVICE] | iqfile:PATH (cu8)
+    /// wav:PATH | stdin:RATE[:s16|f32] | udp:ADDR | rtltcp:HOST:PORT | rtlsdr[:DEVICE] | soapy:ARGS | iqfile:PATH (cu8)
     #[arg(short, long, env = "FREDD_INPUT", default_value = "rtlsdr:0")]
     input: String,
 
@@ -52,6 +55,10 @@ struct Args {
     #[arg(long, env = "FREDD_GAIN", default_value = "auto")]
     gain: String,
 
+    /// SoapySDR per-stage gains, e.g. "LNA=10,MIX=8,VGA=9" for an Airspy (set after --gain).
+    #[arg(long, env = "FREDD_GAIN_ELEMENTS", default_value = "")]
+    gain_elements: String,
+
     /// Frequency correction, ppm.
     #[arg(
         long,
@@ -77,7 +84,8 @@ struct Args {
     #[arg(long, env = "FREDD_MAX_BCH_ERRORS", default_value_t = 1, value_parser = clap::value_parser!(u8).range(0..=2))]
     max_bch_errors: u8,
 
-    /// Print decoder statistics to stderr (and the status file) every N seconds; 0 = off.
+    /// Every N seconds: print decoder statistics to stderr, write the status file and send a
+    /// `"type":"stats"` message to the UDP/TCP outputs (shown in fredhub); 0 = off.
     #[arg(long, env = "FREDD_STATS_INTERVAL", default_value_t = 60)]
     stats_interval: u64,
 
@@ -123,13 +131,15 @@ fn main() -> Result<()> {
             ),
         },
         ppm: args.ppm,
+        gain_elements: parse_gain_elements(&args.gain_elements)?,
     };
     let cfg = Config {
         max_sync_errors: args.max_sync_errors,
         max_bch_errors: args.max_bch_errors,
     };
 
-    let mut src = input::open(&args.input, &tuning, args.udp_rate)?;
+    let overflows = Arc::new(AtomicU64::new(0));
+    let mut src = input::open(&args.input, &tuning, args.udp_rate, overflows.clone())?;
     eprintln!(
         "fredd {}: input {}",
         env!("CARGO_PKG_VERSION"),
@@ -158,6 +168,18 @@ fn main() -> Result<()> {
     let mut audio = Vec::new();
     let mut found: Vec<Decoded> = Vec::new();
     let started = Instant::now();
+    let mut reporter = Reporter {
+        station: args.station.clone(),
+        input: src.describe(),
+        freq_hz,
+        center_hz: freq_hz.map(|_| tuning.center_hz),
+        audio_rate,
+        started,
+        last: Instant::now(),
+        last_samples: 0,
+        overflows,
+        status_file: args.status_file.clone(),
+    };
     let mut next_stats = Instant::now() + Duration::from_secs(args.stats_interval.max(1));
 
     while let Some(block) = src.next_block()? {
@@ -197,31 +219,94 @@ fn main() -> Result<()> {
         }
         if args.stats_interval > 0 && Instant::now() >= next_stats {
             next_stats += Duration::from_secs(args.stats_interval);
-            report(&decoder, audio_rate, started, args.status_file.as_deref());
+            let power = channel.as_mut().and_then(|c| c.take_power());
+            let line = reporter.report(&decoder, power, true);
+            for o in outputs.iter().filter(|o| o.is_network()) {
+                o.send(&line);
+            }
         }
     }
-    report(&decoder, audio_rate, started, None);
+    reporter.report(&decoder, None, false);
     anyhow::ensure!(!src.is_live(), "input {} ended", src.describe());
     Ok(())
 }
 
-fn report(dec: &Decoder, rate: f64, started: Instant, status_file: Option<&str>) {
-    let s = dec.stats();
-    let line = serde_json::json!({
-        "uptime_s": started.elapsed().as_secs(),
-        "audio_s": (s.samples as f64 / rate).round(),
-        "bits": s.bits, "syncs": s.syncs, "frames": s.frames,
-        "bch_corrected": s.bch_corrected, "bch_failed": s.bch_failed,
-        "updated": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-    });
-    eprintln!("fredd stats: {line}");
-    if let Some(path) = status_file {
-        let tmp = format!("{path}.tmp");
-        if std::fs::write(&tmp, line.to_string())
-            .and_then(|_| std::fs::rename(&tmp, path))
-            .is_err()
-        {
-            eprintln!("fredd: cannot write status file {path}");
+fn parse_gain_elements(spec: &str) -> Result<Vec<(String, f64)>> {
+    spec.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|kv| {
+            let (k, v) = kv
+                .split_once('=')
+                .with_context(|| format!("gain element '{kv}' must be NAME=dB"))?;
+            Ok((
+                k.trim().to_string(),
+                v.trim()
+                    .parse()
+                    .with_context(|| format!("gain element '{kv}'"))?,
+            ))
+        })
+        .collect()
+}
+
+struct Reporter {
+    station: Option<String>,
+    input: String,
+    freq_hz: Option<u32>,
+    center_hz: Option<u32>,
+    audio_rate: f64,
+    started: Instant,
+    last: Instant,
+    last_samples: u64,
+    overflows: Arc<AtomicU64>,
+    status_file: Option<String>,
+}
+
+impl Reporter {
+    /// Log stats to stderr, optionally refresh the status file; returns the JSON stats message.
+    fn report(
+        &mut self,
+        dec: &Decoder,
+        power: Option<fredhub_core::iq::PowerStats>,
+        write_status: bool,
+    ) -> String {
+        let s = dec.stats();
+        let now = Instant::now();
+        let interval = now.duration_since(self.last).as_secs_f64().max(1e-3);
+        // Seconds of signal per wall-clock second in this interval: ~1.0 for a healthy live SDR.
+        let realtime = (s.samples - self.last_samples) as f64 / self.audio_rate / interval;
+        self.last = now;
+        self.last_samples = s.samples;
+        let r1 = |v: f32| (v * 10.0).round() / 10.0;
+        let msg = serde_json::json!({
+            "schema": SCHEMA,
+            "type": "stats",
+            "time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "station": self.station,
+            "input": self.input,
+            "freq_hz": self.freq_hz,
+            "center_hz": self.center_hz,
+            "uptime_s": self.started.elapsed().as_secs(),
+            "interval_s": (interval * 10.0).round() / 10.0,
+            "audio_s": (s.samples as f64 / self.audio_rate).round(),
+            "realtime": (realtime * 1000.0).round() / 1000.0,
+            "bits": s.bits, "syncs": s.syncs, "frames": s.frames,
+            "bch_corrected": s.bch_corrected, "bch_failed": s.bch_failed,
+            "overflows": self.overflows.load(Ordering::Relaxed),
+            "power_mean_dbfs": power.map(|p| r1(p.mean_dbfs)),
+            "power_peak_dbfs": power.map(|p| r1(p.peak_dbfs)),
+        });
+        let line = msg.to_string();
+        eprintln!("fredd stats: {line}");
+        if let (true, Some(path)) = (write_status, &self.status_file) {
+            let tmp = format!("{path}.tmp");
+            if std::fs::write(&tmp, &line)
+                .and_then(|_| std::fs::rename(&tmp, path))
+                .is_err()
+            {
+                eprintln!("fredd: cannot write status file {path}");
+            }
         }
+        line
     }
 }

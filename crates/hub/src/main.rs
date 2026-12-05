@@ -13,6 +13,7 @@ use clap::Parser;
 use db::Db;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::net::UdpSocket;
@@ -62,6 +63,8 @@ struct AppState {
     live: broadcast::Sender<String>,
     received: AtomicU64,
     rejected: AtomicU64,
+    /// Latest stats message per decoder (keyed by station, else input), with receive time.
+    decoders: Mutex<BTreeMap<String, (i64, Value)>>,
 }
 
 type St = Arc<AppState>;
@@ -80,6 +83,7 @@ async fn main() -> Result<()> {
         live,
         received: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
+        decoders: Mutex::new(BTreeMap::new()),
     });
 
     let sock = UdpSocket::bind(&args.udp)
@@ -110,6 +114,7 @@ async fn main() -> Result<()> {
         .route("/api/units", get(api_units))
         .route("/api/units/{addr}", get(api_unit))
         .route("/api/stats", get(api_stats))
+        .route("/api/decoders", get(api_decoders))
         .route("/api/live", get(api_live))
         .route("/metrics", get(metrics))
         .route("/healthz", get(|| async { "ok" }))
@@ -148,9 +153,9 @@ async fn ingest(sock: UdpSocket, st: St) {
             .lines()
             .filter(|l| !l.trim().is_empty())
         {
+            let now = chrono::Utc::now().timestamp_millis();
             match parse(line) {
-                Some(msg) => {
-                    let now = chrono::Utc::now().timestamp_millis();
+                Some(Incoming::Eot(msg)) => {
                     let res = st.db.lock().unwrap().insert(now, msg);
                     match res {
                         Ok(frame) => {
@@ -162,6 +167,12 @@ async fn ingest(sock: UdpSocket, st: St) {
                         Err(e) => eprintln!("fredhub: db insert failed: {e}"),
                     }
                 }
+                Some(Incoming::Stats(msg)) => {
+                    let key = decoder_key(&msg);
+                    let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
+                    st.decoders.lock().unwrap().insert(key, (now, msg));
+                    let _ = st.live.send(out.to_string());
+                }
                 None => {
                     st.rejected.fetch_add(1, Ordering::Relaxed);
                 }
@@ -170,10 +181,30 @@ async fn ingest(sock: UdpSocket, st: St) {
     }
 }
 
-/// Accept fredd schema 1 EOT messages only.
-fn parse(line: &str) -> Option<Value> {
+enum Incoming {
+    Eot(Value),
+    Stats(Value),
+}
+
+fn decoder_key(msg: &Value) -> String {
+    msg["station"]
+        .as_str()
+        .or(msg["input"].as_str())
+        .unwrap_or("fredd")
+        .to_string()
+}
+
+/// Accept fredd schema 1 EOT and stats messages only.
+fn parse(line: &str) -> Option<Incoming> {
     let v: Value = serde_json::from_str(line).ok()?;
-    (v["schema"] == 1 && v["type"] == "eot" && v["eot"]["unit_addr"].is_u64()).then_some(v)
+    if v["schema"] != 1 {
+        return None;
+    }
+    match v["type"].as_str()? {
+        "eot" if v["eot"]["unit_addr"].is_u64() => Some(Incoming::Eot(v)),
+        "stats" if v["uptime_s"].is_u64() => Some(Incoming::Stats(v)),
+        _ => None,
+    }
 }
 
 async fn prune_loop(st: St, days: i64) {
@@ -254,6 +285,15 @@ async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
     })))
 }
 
+async fn api_decoders(State(st): State<St>) -> Json<Value> {
+    let d = st.decoders.lock().unwrap();
+    Json(Value::Array(
+        d.iter()
+            .map(|(k, (ms, v))| serde_json::json!({"key": k, "received_ms": ms, "stats": v}))
+            .collect(),
+    ))
+}
+
 async fn api_live(State(st): State<St>, ws: WebSocketUpgrade) -> Response {
     let rx = st.live.subscribe();
     ws.on_upgrade(move |socket| live(socket, rx))
@@ -303,7 +343,79 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
         t.units,
         t.last_frame_ms.map(|m| m as f64 / 1000.0).unwrap_or(0.0),
     );
+    let body = body + &decoder_metrics(&st.decoders.lock().unwrap());
     Ok(([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response())
+}
+
+/// Per-decoder gauges from the latest stats message of each fredd.
+fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
+    const FIELDS: [(&str, &str, &str); 8] = [
+        (
+            "realtime",
+            "fredhub_decoder_realtime_ratio",
+            "Seconds of signal per second in the last interval (1.0 = no gaps).",
+        ),
+        (
+            "power_mean_dbfs",
+            "fredhub_decoder_power_mean_dbfs",
+            "Mean channel power in the last interval.",
+        ),
+        (
+            "power_peak_dbfs",
+            "fredhub_decoder_power_peak_dbfs",
+            "Peak 10 ms channel power in the last interval.",
+        ),
+        (
+            "frames",
+            "fredhub_decoder_frames",
+            "Frames decoded since the decoder started.",
+        ),
+        (
+            "syncs",
+            "fredhub_decoder_syncs",
+            "Sync words seen since the decoder started.",
+        ),
+        (
+            "bch_failed",
+            "fredhub_decoder_bch_failed",
+            "Frames that failed the BCH check since the decoder started.",
+        ),
+        (
+            "overflows",
+            "fredhub_decoder_overflows",
+            "SDR overflows (lost samples) since the decoder started.",
+        ),
+        (
+            "uptime_s",
+            "fredhub_decoder_uptime_seconds",
+            "Decoder uptime.",
+        ),
+    ];
+    let label = |k: &str| {
+        k.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', " ")
+    };
+    let mut out = String::new();
+    out +=
+        "# HELP fredhub_decoder_last_report_timestamp_seconds When the decoder last sent stats.\n";
+    out += "# TYPE fredhub_decoder_last_report_timestamp_seconds gauge\n";
+    for (k, (ms, _)) in decoders {
+        out += &format!(
+            "fredhub_decoder_last_report_timestamp_seconds{{decoder=\"{}\"}} {}\n",
+            label(k),
+            *ms as f64 / 1000.0
+        );
+    }
+    for (field, name, help) in FIELDS {
+        out += &format!("# HELP {name} {help}\n# TYPE {name} gauge\n");
+        for (k, (_, v)) in decoders {
+            if let Some(x) = v[field].as_f64() {
+                out += &format!("{name}{{decoder=\"{}\"}} {x}\n", label(k));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -312,7 +424,14 @@ mod tests {
 
     #[test]
     fn accepts_only_fredd_eot() {
-        assert!(parse(r#"{"schema":1,"type":"eot","eot":{"unit_addr":5}}"#).is_some());
+        assert!(matches!(
+            parse(r#"{"schema":1,"type":"eot","eot":{"unit_addr":5}}"#),
+            Some(super::Incoming::Eot(_))
+        ));
+        assert!(matches!(
+            parse(r#"{"schema":1,"type":"stats","uptime_s":5}"#),
+            Some(super::Incoming::Stats(_))
+        ));
         assert!(parse(r#"{"schema":2,"type":"eot","eot":{"unit_addr":5}}"#).is_none());
         assert!(parse(r#"{"schema":1,"type":"hot","eot":{"unit_addr":5}}"#).is_none());
         assert!(parse("garbage").is_none());

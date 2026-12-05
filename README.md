@@ -6,7 +6,7 @@ The EOT device on the last car of a train (the "FRED") reports brake-pipe pressu
 light and battery state to the locomotive on 457.9375 MHz. fredhub turns that into JSON and shows it in a
 web hub.
 
-- **fredd**: decoder. Inputs: RTL-SDR, rtl_tcp, UDP audio from rtlsdr-airband, WAV/raw audio.
+- **fredd**: decoder. Inputs: RTL-SDR, SoapySDR (incl. SoapyRemote, Airspy), rtl_tcp, UDP audio from rtlsdr-airband, WAV/raw audio.
   Outputs: JSON lines to stdout / UDP / TCP.
 - **fredhub**: web hub. Live feed, per-unit history, train passes, Prometheus metrics.
 
@@ -19,7 +19,14 @@ fredd -i rtlsdr:0                                  # RTL-SDR, JSON to stdout
 fredd -i rtltcp:192.0.2.10:1234 -o json:udp:hub:5550
 fredd -i udp:0.0.0.0:5555                          # fed by an rtlsdr-airband udp_stream output
 fredd -i wav:recording.wav
+fredd -i "soapy:driver=airspy" --sample-rate 3000000 --gain-elements LNA=10,MIX=8,VGA=8
+fredd -i "soapy:driver=remote,remote=tcp://192.0.2.20:55132,remote:driver=airspy,remote:prot=tcp" --sample-rate 3000000
 ```
+
+`soapy:` loads `libSoapySDR` at run time (the fredd image includes it with the remote, Airspy and RTL-SDR modules).
+Every `--stats-interval` seconds fredd also sends a `"type":"stats"` message to its UDP/TCP outputs
+(channel power mean/peak, realtime ratio, syncs, frames, BCH failures, SDR overflows); fredhub shows them in
+the Decoders panel and as `fredhub_decoder_*` metrics.
 
 Example message:
 
@@ -53,6 +60,7 @@ fredd's container turns unhealthy when its input stops (e.g. no SDR plugged in).
 | `FREDD_FREQ` / `FREDD_CENTER` | 457937500 / freq - 200 kHz | channel and SDR centre frequency, Hz |
 | `FREDD_SAMPLE_RATE` | 960000 | SDR sample rate |
 | `FREDD_GAIN` / `FREDD_PPM` | auto / 0 | tuner gain (dB) and frequency correction |
+| `FREDD_GAIN_ELEMENTS` | | SoapySDR per-stage gains, e.g. `LNA=10,MIX=8,VGA=8` |
 | `FREDD_STATION` | | station name added to messages |
 | `FREDD_MAX_BCH_ERRORS` | 1 | bit errors corrected per frame (0-2) |
 | `FREDHUB_PASS_GAP` | 120 | seconds of silence that end a train pass |
