@@ -1,0 +1,258 @@
+//! SQLite storage and train-pass detection.
+
+use anyhow::Result;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use serde_json::Value;
+
+const SCHEMA: &str = "
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+CREATE TABLE IF NOT EXISTS passes (
+    id INTEGER PRIMARY KEY,
+    unit_addr INTEGER NOT NULL,
+    station TEXT,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    frames INTEGER NOT NULL,
+    min_pressure INTEGER,
+    max_pressure INTEGER,
+    last_pressure INTEGER,
+    moving_frames INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS passes_unit ON passes(unit_addr, end_ms);
+CREATE INDEX IF NOT EXISTS passes_end ON passes(end_ms);
+CREATE TABLE IF NOT EXISTS frames (
+    id INTEGER PRIMARY KEY,
+    ts_ms INTEGER NOT NULL,
+    unit_addr INTEGER NOT NULL,
+    pass_id INTEGER NOT NULL REFERENCES passes(id),
+    station TEXT,
+    pressure INTEGER,
+    motion INTEGER,
+    level_dbfs REAL,
+    msg TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS frames_ts ON frames(ts_ms);
+CREATE INDEX IF NOT EXISTS frames_pass ON frames(pass_id);
+CREATE INDEX IF NOT EXISTS frames_unit ON frames(unit_addr, ts_ms);
+";
+
+pub struct Db {
+    conn: Connection,
+    /// Frames from one unit closer together than this belong to one pass.
+    pub pass_gap_ms: i64,
+}
+
+/// A frame as stored and broadcast.
+#[derive(Debug, Clone, Serialize)]
+pub struct Frame {
+    pub id: i64,
+    pub ts_ms: i64,
+    pub unit_addr: i64,
+    pub pass_id: i64,
+    pub new_pass: bool,
+    pub msg: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Pass {
+    pub id: i64,
+    pub unit_addr: i64,
+    pub station: Option<String>,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub frames: i64,
+    pub min_pressure: Option<i64>,
+    pub max_pressure: Option<i64>,
+    pub last_pressure: Option<i64>,
+    pub moving_frames: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Unit {
+    pub unit_addr: i64,
+    pub first_ms: i64,
+    pub last_ms: i64,
+    pub passes: i64,
+    pub frames: i64,
+    pub last_pressure: Option<i64>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Totals {
+    pub frames: i64,
+    pub passes: i64,
+    pub units: i64,
+    pub last_frame_ms: Option<i64>,
+}
+
+fn pass_row(r: &rusqlite::Row) -> rusqlite::Result<Pass> {
+    Ok(Pass {
+        id: r.get(0)?,
+        unit_addr: r.get(1)?,
+        station: r.get(2)?,
+        start_ms: r.get(3)?,
+        end_ms: r.get(4)?,
+        frames: r.get(5)?,
+        min_pressure: r.get(6)?,
+        max_pressure: r.get(7)?,
+        last_pressure: r.get(8)?,
+        moving_frames: r.get(9)?,
+    })
+}
+
+const PASS_COLS: &str = "id, unit_addr, station, start_ms, end_ms, frames, min_pressure, max_pressure, last_pressure, moving_frames";
+
+impl Db {
+    pub fn open(path: &str, pass_gap_ms: i64) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Db { conn, pass_gap_ms })
+    }
+
+    /// Store one decoded EOT message (already validated), received at `ts_ms`.
+    pub fn insert(&mut self, ts_ms: i64, msg: Value) -> Result<Frame> {
+        let eot = &msg["eot"];
+        let unit = eot["unit_addr"].as_i64().unwrap_or(-1);
+        let pressure = eot["pressure_psig"].as_i64();
+        let motion = eot["motion"].as_bool().unwrap_or(false);
+        let station = msg["station"].as_str().map(str::to_owned);
+        let level = msg["level_dbfs"].as_f64();
+
+        let tx = self.conn.transaction()?;
+        let open: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM passes WHERE unit_addr = ?1 AND end_ms >= ?2 ORDER BY end_ms DESC LIMIT 1",
+                params![unit, ts_ms - self.pass_gap_ms],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let (pass_id, new_pass) = match open {
+            Some(id) => {
+                tx.execute(
+                    "UPDATE passes SET end_ms = MAX(end_ms, ?2), frames = frames + 1,
+                       min_pressure = MIN(COALESCE(min_pressure, ?3), ?3), max_pressure = MAX(COALESCE(max_pressure, ?3), ?3),
+                       last_pressure = ?3, moving_frames = moving_frames + ?4 WHERE id = ?1",
+                    params![id, ts_ms, pressure, motion as i64],
+                )?;
+                (id, false)
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO passes (unit_addr, station, start_ms, end_ms, frames, min_pressure, max_pressure, last_pressure, moving_frames)
+                     VALUES (?1, ?2, ?3, ?3, 1, ?4, ?4, ?4, ?5)",
+                    params![unit, station, ts_ms, pressure, motion as i64],
+                )?;
+                (tx.last_insert_rowid(), true)
+            }
+        };
+        tx.execute(
+            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![ts_ms, unit, pass_id, station, pressure, motion as i64, level, msg.to_string()],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(Frame { id, ts_ms, unit_addr: unit, pass_id, new_pass, msg })
+    }
+
+    fn frames_where(&self, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Frame>> {
+        let mut st = self.conn.prepare(&format!("SELECT id, ts_ms, unit_addr, pass_id, msg FROM frames {clause}"))?;
+        let rows = st.query_map(p, |r| {
+            let msg: String = r.get(4)?;
+            Ok(Frame {
+                id: r.get(0)?,
+                ts_ms: r.get(1)?,
+                unit_addr: r.get(2)?,
+                pass_id: r.get(3)?,
+                new_pass: false,
+                msg: serde_json::from_str(&msg).unwrap_or(Value::Null),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn recent_frames(&self, limit: i64) -> Result<Vec<Frame>> {
+        self.frames_where("ORDER BY id DESC LIMIT ?1", params![limit])
+    }
+
+    pub fn pass_frames(&self, pass_id: i64) -> Result<Vec<Frame>> {
+        self.frames_where("WHERE pass_id = ?1 ORDER BY ts_ms", params![pass_id])
+    }
+
+    pub fn recent_passes(&self, limit: i64) -> Result<Vec<Pass>> {
+        let mut st = self.conn.prepare(&format!("SELECT {PASS_COLS} FROM passes ORDER BY end_ms DESC LIMIT ?1"))?;
+        let rows = st.query_map(params![limit], pass_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn pass(&self, id: i64) -> Result<Option<Pass>> {
+        Ok(self.conn.query_row(&format!("SELECT {PASS_COLS} FROM passes WHERE id = ?1"), params![id], pass_row).optional()?)
+    }
+
+    pub fn unit_passes(&self, unit: i64, limit: i64) -> Result<Vec<Pass>> {
+        let mut st = self.conn.prepare(&format!("SELECT {PASS_COLS} FROM passes WHERE unit_addr = ?1 ORDER BY end_ms DESC LIMIT ?2"))?;
+        let rows = st.query_map(params![unit, limit], pass_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn units(&self, limit: i64) -> Result<Vec<Unit>> {
+        let mut st = self.conn.prepare(
+            "SELECT unit_addr, MIN(start_ms), MAX(end_ms), COUNT(*), SUM(frames),
+                    (SELECT last_pressure FROM passes p2 WHERE p2.unit_addr = p.unit_addr ORDER BY end_ms DESC LIMIT 1)
+             FROM passes p GROUP BY unit_addr ORDER BY MAX(end_ms) DESC LIMIT ?1",
+        )?;
+        let rows = st.query_map(params![limit], |r| {
+            Ok(Unit { unit_addr: r.get(0)?, first_ms: r.get(1)?, last_ms: r.get(2)?, passes: r.get(3)?, frames: r.get(4)?, last_pressure: r.get(5)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn totals(&self) -> Result<Totals> {
+        Ok(self.conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM frames), (SELECT COUNT(*) FROM passes),
+                    (SELECT COUNT(DISTINCT unit_addr) FROM passes), (SELECT MAX(ts_ms) FROM frames)",
+            [],
+            |r| Ok(Totals { frames: r.get(0)?, passes: r.get(1)?, units: r.get(2)?, last_frame_ms: r.get(3)? }),
+        )?)
+    }
+
+    /// Delete frames and passes that ended before `cutoff_ms`.
+    pub fn prune(&mut self, cutoff_ms: i64) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM frames WHERE pass_id IN (SELECT id FROM passes WHERE end_ms < ?1)", params![cutoff_ms])?;
+        let n = tx.execute("DELETE FROM passes WHERE end_ms < ?1", params![cutoff_ms])?;
+        tx.commit()?;
+        Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn msg(unit: i64, p: i64, motion: bool) -> Value {
+        json!({"schema":1,"type":"eot","station":"test","eot":{"unit_addr":unit,"pressure_psig":p,"motion":motion}})
+    }
+
+    #[test]
+    fn passes_split_on_gap() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let a1 = db.insert(1_000, msg(7, 80, true)).unwrap();
+        let a2 = db.insert(60_000, msg(7, 70, true)).unwrap();
+        let b1 = db.insert(61_000, msg(9, 90, false)).unwrap();
+        let a3 = db.insert(60_000 + 121_000, msg(7, 85, false)).unwrap();
+        assert!(a1.new_pass && !a2.new_pass && b1.new_pass && a3.new_pass);
+        assert_eq!(a1.pass_id, a2.pass_id);
+        assert_ne!(a2.pass_id, a3.pass_id);
+        let p = db.pass(a1.pass_id).unwrap().unwrap();
+        assert_eq!((p.frames, p.min_pressure, p.max_pressure, p.last_pressure, p.moving_frames), (2, Some(70), Some(80), Some(70), 2));
+        assert_eq!(db.units(10).unwrap().iter().map(|u| u.unit_addr).collect::<Vec<_>>(), vec![7, 9]);
+        let t = db.totals().unwrap();
+        assert_eq!((t.frames, t.passes, t.units), (4, 3, 2));
+        assert_eq!(db.pass_frames(a1.pass_id).unwrap().len(), 2);
+        assert_eq!(db.prune(100_000).unwrap(), 2);
+        assert_eq!(db.totals().unwrap().frames, 1);
+    }
+}

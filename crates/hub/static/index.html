@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1b1f24; --muted: #5f6b7a; --line: #dde2e8;
+  --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --chart: #2563eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --panel: #1a1f25; --text: #e6e9ed; --muted: #95a1ae; --line: #2a313a;
+    --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --chart: #60a5fa;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 20px; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { margin: 0; font-size: 18px; letter-spacing: .02em; }
+header h1 span { color: var(--accent); }
+nav a { color: var(--muted); text-decoration: none; margin-right: 14px; font-weight: 500; }
+nav a.active, nav a:hover { color: var(--text); }
+#conn { margin-left: auto; font-size: 12px; color: var(--muted); }
+#conn.up::before { content: "● "; color: var(--ok); }
+#conn.down::before { content: "● "; color: var(--bad); }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+.tile b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.tile small { color: var(--muted); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 16px; overflow-x: auto; }
+section h2 { margin: 0; padding: 10px 14px; font-size: 14px; border-bottom: 1px solid var(--line); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+tr:last-child td { border-bottom: none; }
+tr.new td { animation: flash 2s ease-out; }
+@keyframes flash { from { background: color-mix(in srgb, var(--accent) 25%, transparent); } to { background: transparent; } }
+a { color: var(--accent); }
+.muted { color: var(--muted); }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.empty { padding: 20px 14px; color: var(--muted); }
+svg text { fill: var(--muted); font-size: 11px; }
+.chart { padding: 10px 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>fred<span>hub</span></h1>
+  <nav>
+    <a href="#/" data-view="live">Live</a>
+    <a href="#/passes" data-view="passes">Passes</a>
+    <a href="#/units" data-view="units">Units</a>
+  </nav>
+  <div id="conn" class="down">offline</div>
+</header>
+<main id="view"></main>
+<script src="app.js"></script>
+</body>
+</html>
