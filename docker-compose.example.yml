@@ -1,0 +1,51 @@
+# fredhub example stack: an RTL-SDR decoder feeding the web hub.
+# Copy to docker-compose.yml, adjust, then: docker compose up -d   (web UI on http://<host>:8080)
+#
+# Images are built locally until published:
+#   docker buildx build -f docker/Dockerfile --target fredd   -t fredd:latest   --load .
+#   docker buildx build -f docker/Dockerfile --target fredhub -t fredhub:latest --load .
+
+services:
+  fredd:
+    image: fredd:latest
+    container_name: fredd
+    restart: unless-stopped
+    device_cgroup_rules:
+      - "c 189:* rwm"            # USB devices, so the dongle can be replugged
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+    environment:
+      FREDD_INPUT: "rtlsdr:0"    # device index or serial number
+      FREDD_OUTPUT: "json:udp:fredhub:5550,json:stdout"
+      FREDD_GAIN: "auto"         # or a tuner gain in dB, e.g. 40.2
+      FREDD_PPM: "0"
+      FREDD_STATION: "my-station"
+      # FREDD_FREQ: "457937500"
+      # FREDD_CENTER: "457737500"  # default: 200 kHz below FREDD_FREQ
+      # FREDD_SAMPLE_RATE: "960000"
+
+  # Alternative input: an existing rtlsdr-airband channel on 457.9375 MHz with
+  #   outputs: ({ type = "udp_stream"; dest_address = "<fredd host>"; dest_port = 5555; continuous = false; });
+  # fredd-airband:
+  #   image: fredd:latest
+  #   restart: unless-stopped
+  #   ports: ["5555:5555/udp"]
+  #   environment:
+  #     FREDD_INPUT: "udp:0.0.0.0:5555"
+  #     FREDD_OUTPUT: "json:udp:fredhub:5550"
+
+  fredhub:
+    image: fredhub:latest
+    container_name: fredhub
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      # - "5550:5550/udp"        # only needed for decoders outside this compose project
+    volumes:
+      - fredhub-data:/data
+    environment:
+      FREDHUB_PASS_GAP: "120"
+      FREDHUB_RETENTION_DAYS: "365"
+
+volumes:
+  fredhub-data:

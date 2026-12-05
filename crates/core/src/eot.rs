@@ -123,14 +123,14 @@ impl EotFrame {
 
 /// Bits that follow the sync word on air -> codeword (check bits un-keyed).
 pub fn payload_to_codeword(bits: &[u8; PAYLOAD_BITS]) -> u64 {
-    let mut data = 0u64;
-    for k in 0..45 {
-        data |= (bits[k] as u64 & 1) << k;
-    }
-    let mut check = 0u32;
-    for i in 0..18 {
-        check |= (bits[45 + i] as u32 & 1) << (17 - i);
-    }
+    let data = bits[..45]
+        .iter()
+        .enumerate()
+        .fold(0u64, |d, (k, &b)| d | (b as u64 & 1) << k);
+    // check bits are sent MSB first
+    let check = bits[45..]
+        .iter()
+        .fold(0u32, |c, &b| (c << 1) | (b as u32 & 1));
     bch::codeword(data, check ^ bch::CHECK_KEY)
 }
 
@@ -139,11 +139,11 @@ pub fn codeword_to_payload(cw: u64) -> [u8; PAYLOAD_BITS] {
     let data = bch::data_of(cw);
     let check = (cw as u32 & ((1 << 18) - 1)) ^ bch::CHECK_KEY;
     let mut bits = [0u8; PAYLOAD_BITS];
-    for k in 0..45 {
-        bits[k] = ((data >> k) & 1) as u8;
+    for (k, b) in bits[..45].iter_mut().enumerate() {
+        *b = ((data >> k) & 1) as u8;
     }
-    for i in 0..18 {
-        bits[45 + i] = ((check >> (17 - i)) & 1) as u8;
+    for (i, b) in bits[45..].iter_mut().enumerate() {
+        *b = ((check >> (17 - i)) & 1) as u8;
     }
     bits
 }
@@ -152,7 +152,9 @@ pub fn codeword_to_payload(cw: u64) -> [u8; PAYLOAD_BITS] {
 /// (ending in `...1010`), then the 11-bit frame sync, data and check bits.
 pub fn air_bits(frame: &EotFrame, preamble_bits: usize) -> Vec<u8> {
     let preamble_bits = preamble_bits.max(6);
-    let mut out: Vec<u8> = (0..preamble_bits).map(|i| ((preamble_bits - i) % 2 == 0) as u8).collect();
+    let mut out: Vec<u8> = (0..preamble_bits)
+        .map(|i| ((preamble_bits - i) % 2 == 0) as u8)
+        .collect();
     out.extend((0..11).rev().map(|i| ((FRAME_SYNC >> i) & 1) as u8));
     let data = frame.to_data();
     let cw = bch::codeword(data, bch::check_bits(data));
@@ -213,8 +215,14 @@ mod tests {
     fn arm_status() {
         let mut f = sample();
         f.message_type = 7;
-        assert_eq!(EotFrame::from_data(f.to_data()).arm_status, ArmStatus::Arming);
+        assert_eq!(
+            EotFrame::from_data(f.to_data()).arm_status,
+            ArmStatus::Arming
+        );
         f.confirmation = true;
-        assert_eq!(EotFrame::from_data(f.to_data()).arm_status, ArmStatus::Armed);
+        assert_eq!(
+            EotFrame::from_data(f.to_data()).arm_status,
+            ArmStatus::Armed
+        );
     }
 }

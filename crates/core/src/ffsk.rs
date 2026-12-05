@@ -37,7 +37,14 @@ struct Tone {
 impl Tone {
     fn new(freq: f64, sample_rate: f64, len: usize) -> Self {
         let w = TAU * freq / sample_rate;
-        Tone { step: (w.cos(), -w.sin()), osc: (1.0, 0.0), ring: vec![(0.0, 0.0); len], sum: (0.0, 0.0), pos: 0, renorm: 0 }
+        Tone {
+            step: (w.cos(), -w.sin()),
+            osc: (1.0, 0.0),
+            ring: vec![(0.0, 0.0); len],
+            sum: (0.0, 0.0),
+            pos: 0,
+            renorm: 0,
+        }
     }
 
     /// Push a sample, return |correlation|^2 over the window.
@@ -49,14 +56,20 @@ impl Tone {
         self.sum.0 += v.0 - old.0;
         self.sum.1 += v.1 - old.1;
         let (a, b) = self.osc;
-        self.osc = (a * self.step.0 - b * self.step.1, a * self.step.1 + b * self.step.0);
+        self.osc = (
+            a * self.step.0 - b * self.step.1,
+            a * self.step.1 + b * self.step.0,
+        );
         self.renorm += 1;
         if self.renorm >= 4096 {
             // keep the oscillator on the unit circle and the running sum exact
             self.renorm = 0;
             let m = (self.osc.0 * self.osc.0 + self.osc.1 * self.osc.1).sqrt();
             self.osc = (self.osc.0 / m, self.osc.1 / m);
-            self.sum = self.ring.iter().fold((0.0, 0.0), |s, v| (s.0 + v.0, s.1 + v.1));
+            self.sum = self
+                .ring
+                .iter()
+                .fold((0.0, 0.0), |s, v| (s.0 + v.0, s.1 + v.1));
         }
         self.sum.0 * self.sum.0 + self.sum.1 * self.sum.1
     }
@@ -112,7 +125,10 @@ impl Demodulator {
                 hist[*pos] = x;
                 *pos = (*pos + 1) % n;
                 let (older, newer) = hist.split_at(*pos);
-                taps.iter().zip(newer.iter().chain(older.iter())).map(|(t, v)| t * v).sum()
+                taps.iter()
+                    .zip(newer.iter().chain(older.iter()))
+                    .map(|(t, v)| t * v)
+                    .sum()
             }
         };
         let x = x as f64;
@@ -124,7 +140,11 @@ impl Demodulator {
 
         // A sign change of d marks a bit boundary; ideally it happens at phase 0.
         if (d >= 0.0) != (self.last >= 0.0) {
-            let err = if self.phase < 0.5 { self.phase } else { self.phase - 1.0 };
+            let err = if self.phase < 0.5 {
+                self.phase
+            } else {
+                self.phase - 1.0
+            };
             self.phase -= self.gain * err;
         }
         self.last = d;
@@ -157,7 +177,8 @@ pub fn bandpass(lo: f64, hi: f64, sample_rate: f64, taps: usize) -> Vec<f32> {
             } else {
                 ((TAU * b * x).sin() - (TAU * a * x).sin()) / (std::f64::consts::PI * x)
             };
-            let w = 0.42 - 0.5 * (TAU * i as f64 / (n - 1) as f64).cos() + 0.08 * (2.0 * TAU * i as f64 / (n - 1) as f64).cos();
+            let w = 0.42 - 0.5 * (TAU * i as f64 / (n - 1) as f64).cos()
+                + 0.08 * (2.0 * TAU * i as f64 / (n - 1) as f64).cos();
             (h * w) as f32
         })
         .collect()

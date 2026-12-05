@@ -153,11 +153,20 @@ impl Db {
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
-        Ok(Frame { id, ts_ms, unit_addr: unit, pass_id, new_pass, msg })
+        Ok(Frame {
+            id,
+            ts_ms,
+            unit_addr: unit,
+            pass_id,
+            new_pass,
+            msg,
+        })
     }
 
     fn frames_where(&self, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Frame>> {
-        let mut st = self.conn.prepare(&format!("SELECT id, ts_ms, unit_addr, pass_id, msg FROM frames {clause}"))?;
+        let mut st = self.conn.prepare(&format!(
+            "SELECT id, ts_ms, unit_addr, pass_id, msg FROM frames {clause}"
+        ))?;
         let rows = st.query_map(p, |r| {
             let msg: String = r.get(4)?;
             Ok(Frame {
@@ -181,17 +190,28 @@ impl Db {
     }
 
     pub fn recent_passes(&self, limit: i64) -> Result<Vec<Pass>> {
-        let mut st = self.conn.prepare(&format!("SELECT {PASS_COLS} FROM passes ORDER BY end_ms DESC LIMIT ?1"))?;
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {PASS_COLS} FROM passes ORDER BY end_ms DESC LIMIT ?1"
+        ))?;
         let rows = st.query_map(params![limit], pass_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn pass(&self, id: i64) -> Result<Option<Pass>> {
-        Ok(self.conn.query_row(&format!("SELECT {PASS_COLS} FROM passes WHERE id = ?1"), params![id], pass_row).optional()?)
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {PASS_COLS} FROM passes WHERE id = ?1"),
+                params![id],
+                pass_row,
+            )
+            .optional()?)
     }
 
     pub fn unit_passes(&self, unit: i64, limit: i64) -> Result<Vec<Pass>> {
-        let mut st = self.conn.prepare(&format!("SELECT {PASS_COLS} FROM passes WHERE unit_addr = ?1 ORDER BY end_ms DESC LIMIT ?2"))?;
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {PASS_COLS} FROM passes WHERE unit_addr = ?1 ORDER BY end_ms DESC LIMIT ?2"
+        ))?;
         let rows = st.query_map(params![unit, limit], pass_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -203,7 +223,14 @@ impl Db {
              FROM passes p GROUP BY unit_addr ORDER BY MAX(end_ms) DESC LIMIT ?1",
         )?;
         let rows = st.query_map(params![limit], |r| {
-            Ok(Unit { unit_addr: r.get(0)?, first_ms: r.get(1)?, last_ms: r.get(2)?, passes: r.get(3)?, frames: r.get(4)?, last_pressure: r.get(5)? })
+            Ok(Unit {
+                unit_addr: r.get(0)?,
+                first_ms: r.get(1)?,
+                last_ms: r.get(2)?,
+                passes: r.get(3)?,
+                frames: r.get(4)?,
+                last_pressure: r.get(5)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -220,7 +247,10 @@ impl Db {
     /// Delete frames and passes that ended before `cutoff_ms`.
     pub fn prune(&mut self, cutoff_ms: i64) -> Result<usize> {
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM frames WHERE pass_id IN (SELECT id FROM passes WHERE end_ms < ?1)", params![cutoff_ms])?;
+        tx.execute(
+            "DELETE FROM frames WHERE pass_id IN (SELECT id FROM passes WHERE end_ms < ?1)",
+            params![cutoff_ms],
+        )?;
         let n = tx.execute("DELETE FROM passes WHERE end_ms < ?1", params![cutoff_ms])?;
         tx.commit()?;
         Ok(n)
@@ -247,8 +277,24 @@ mod tests {
         assert_eq!(a1.pass_id, a2.pass_id);
         assert_ne!(a2.pass_id, a3.pass_id);
         let p = db.pass(a1.pass_id).unwrap().unwrap();
-        assert_eq!((p.frames, p.min_pressure, p.max_pressure, p.last_pressure, p.moving_frames), (2, Some(70), Some(80), Some(70), 2));
-        assert_eq!(db.units(10).unwrap().iter().map(|u| u.unit_addr).collect::<Vec<_>>(), vec![7, 9]);
+        assert_eq!(
+            (
+                p.frames,
+                p.min_pressure,
+                p.max_pressure,
+                p.last_pressure,
+                p.moving_frames
+            ),
+            (2, Some(70), Some(80), Some(70), 2)
+        );
+        assert_eq!(
+            db.units(10)
+                .unwrap()
+                .iter()
+                .map(|u| u.unit_addr)
+                .collect::<Vec<_>>(),
+            vec![7, 9]
+        );
         let t = db.totals().unwrap();
         assert_eq!((t.frames, t.passes, t.units), (4, 3, 2));
         assert_eq!(db.pass_frames(a1.pass_id).unwrap().len(), 2);

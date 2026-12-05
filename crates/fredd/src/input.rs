@@ -23,6 +23,10 @@ pub trait Source: Send {
     /// Next block, or `None` at end of input.
     fn next_block(&mut self) -> Result<Option<Block>>;
     fn describe(&self) -> String;
+    /// Live sources should never end; if they do, the device or connection is gone.
+    fn is_live(&self) -> bool {
+        false
+    }
 }
 
 /// Tuning used by IQ sources.
@@ -51,7 +55,7 @@ pub fn open(spec: &str, tuning: &Tuning, udp_rate: f64) -> Result<Box<dyn Source
         "iqfile" => {
             // iqfile:PATH  (cu8, rate from --sample-rate)
             let f = std::fs::File::open(arg).with_context(|| format!("open {arg}"))?;
-            Box::new(Cu8Reader { reader: Box::new(BufReader::new(f)), rate: tuning.sample_rate as f64, name: format!("iqfile {arg}"), _child: None })
+            Box::new(Cu8Reader { reader: Box::new(BufReader::new(f)), rate: tuning.sample_rate as f64, name: format!("iqfile {arg}"), live: false, _child: None })
         }
         "rtltcp" => Box::new(rtltcp(if arg.is_empty() { "127.0.0.1:1234" } else { arg }, tuning)?),
         "rtlsdr" => Box::new(rtl_sdr(arg, tuning)?),
@@ -74,11 +78,17 @@ impl WavSource {
             hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>()?,
             hound::SampleFormat::Int => {
                 let scale = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
-                r.samples::<i32>().map(|s| s.map(|v| v as f32 * scale)).collect::<Result<_, _>>()?
+                r.samples::<i32>()
+                    .map(|s| s.map(|v| v as f32 * scale))
+                    .collect::<Result<_, _>>()?
             }
         };
         let samples = all.into_iter().step_by(ch).collect();
-        Ok(WavSource { samples: Some(samples), rate: spec.sample_rate as f64, name: format!("wav {path}") })
+        Ok(WavSource {
+            samples: Some(samples),
+            rate: spec.sample_rate as f64,
+            name: format!("wav {path}"),
+        })
     }
 }
 
@@ -116,8 +126,16 @@ impl SampleFormat {
     }
     fn decode(self, bytes: &[u8], out: &mut Vec<f32>) {
         match self {
-            Self::S16 => out.extend(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)),
-            Self::F32 => out.extend(bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))),
+            Self::S16 => out.extend(
+                bytes
+                    .chunks_exact(2)
+                    .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0),
+            ),
+            Self::F32 => out.extend(
+                bytes
+                    .chunks_exact(4)
+                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+            ),
         }
     }
 }
@@ -173,7 +191,13 @@ struct UdpAudio {
 impl UdpAudio {
     fn bind(addr: &str, rate: f64) -> Result<Self> {
         let sock = UdpSocket::bind(addr).with_context(|| format!("bind udp {addr}"))?;
-        Ok(UdpAudio { sock, rate, addr: addr.into() })
+        // Wake up regularly during radio silence so stats and the status file stay current.
+        sock.set_read_timeout(Some(Duration::from_secs(1)))?;
+        Ok(UdpAudio {
+            sock,
+            rate,
+            addr: addr.into(),
+        })
     }
 }
 
@@ -183,13 +207,27 @@ impl Source for UdpAudio {
     }
     fn next_block(&mut self) -> Result<Option<Block>> {
         let mut buf = vec![0u8; 65536];
-        let n = self.sock.recv(&mut buf)?;
+        let n = match self.sock.recv(&mut buf) {
+            Ok(n) => n,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                0
+            }
+            Err(e) => return Err(e.into()),
+        };
         let mut out = Vec::with_capacity(n / 4);
         SampleFormat::F32.decode(&buf[..n], &mut out);
         Ok(Some(Block::Audio(out)))
     }
     fn describe(&self) -> String {
         format!("udp f32 audio on {} ({} Hz)", self.addr, self.rate)
+    }
+    fn is_live(&self) -> bool {
+        true
     }
 }
 
@@ -198,6 +236,7 @@ struct Cu8Reader {
     reader: Box<dyn Read + Send>,
     rate: f64,
     name: String,
+    live: bool,
     _child: Option<ChildGuard>,
 }
 
@@ -217,6 +256,9 @@ impl Source for Cu8Reader {
     }
     fn describe(&self) -> String {
         format!("{} ({} S/s)", self.name, self.rate)
+    }
+    fn is_live(&self) -> bool {
+        self.live
     }
 }
 
@@ -243,7 +285,13 @@ fn rtltcp(addr: &str, t: &Tuning) -> Result<Cu8Reader> {
             cmd(0x04, (g * 10.0).round() as u32)?;
         }
     }
-    Ok(Cu8Reader { reader: Box::new(BufReader::with_capacity(1 << 18, s)), rate: t.sample_rate as f64, name: format!("rtl_tcp {addr}"), _child: None })
+    Ok(Cu8Reader {
+        reader: Box::new(BufReader::with_capacity(1 << 18, s)),
+        rate: t.sample_rate as f64,
+        name: format!("rtl_tcp {addr}"),
+        live: true,
+        _child: None,
+    })
 }
 
 /// Kills the child process when the source is dropped.
@@ -258,7 +306,14 @@ impl Drop for ChildGuard {
 fn rtl_sdr(device: &str, t: &Tuning) -> Result<Cu8Reader> {
     let mut cmd = Command::new("rtl_sdr");
     cmd.args(["-d", if device.is_empty() { "0" } else { device }])
-        .args(["-f", &t.center_hz.to_string(), "-s", &t.sample_rate.to_string(), "-p", &t.ppm.to_string()]);
+        .args([
+            "-f",
+            &t.center_hz.to_string(),
+            "-s",
+            &t.sample_rate.to_string(),
+            "-p",
+            &t.ppm.to_string(),
+        ]);
     if let Some(g) = t.gain_db {
         cmd.args(["-g", &g.to_string()]);
     }
@@ -268,7 +323,11 @@ fn rtl_sdr(device: &str, t: &Tuning) -> Result<Cu8Reader> {
     Ok(Cu8Reader {
         reader: Box::new(BufReader::with_capacity(1 << 18, out)),
         rate: t.sample_rate as f64,
-        name: format!("rtl_sdr device {}", if device.is_empty() { "0" } else { device }),
+        name: format!(
+            "rtl_sdr device {}",
+            if device.is_empty() { "0" } else { device }
+        ),
+        live: true,
         _child: Some(ChildGuard(child)),
     })
 }

@@ -11,7 +11,10 @@ pub struct C32 {
 
 /// Convert RTL-SDR style unsigned 8-bit interleaved IQ.
 pub fn cu8_to_c32(bytes: &[u8], out: &mut Vec<C32>) {
-    out.extend(bytes.chunks_exact(2).map(|p| C32 { re: (p[0] as f32 - 127.5) / 127.5, im: (p[1] as f32 - 127.5) / 127.5 }));
+    out.extend(bytes.chunks_exact(2).map(|p| C32 {
+        re: (p[0] as f32 - 127.5) / 127.5,
+        im: (p[1] as f32 - 127.5) / 127.5,
+    }));
 }
 
 /// Windowed-sinc low-pass taps (Blackman), normalised to unity DC gain.
@@ -22,8 +25,13 @@ pub fn lowpass(cutoff_hz: f64, sample_rate: f64, taps: usize) -> Vec<f32> {
     let mut h: Vec<f64> = (0..n)
         .map(|i| {
             let x = i as f64 - mid;
-            let sinc = if x == 0.0 { 2.0 * fc } else { (TAU * fc * x).sin() / (PI * x) };
-            let w = 0.42 - 0.5 * (TAU * i as f64 / (n - 1) as f64).cos() + 0.08 * (2.0 * TAU * i as f64 / (n - 1) as f64).cos();
+            let sinc = if x == 0.0 {
+                2.0 * fc
+            } else {
+                (TAU * fc * x).sin() / (PI * x)
+            };
+            let w = 0.42 - 0.5 * (TAU * i as f64 / (n - 1) as f64).cos()
+                + 0.08 * (2.0 * TAU * i as f64 / (n - 1) as f64).cos();
             sinc * w
         })
         .collect();
@@ -58,7 +66,11 @@ impl Channel {
         let cutoff = 7_000f64.min(audio_rate * 0.45);
         let transition = (audio_rate / 2.0 - cutoff).max(2_000.0);
         let ntaps = ((4.0 * input_rate / transition) as usize).clamp(15, 1023);
-        let taps = if decim == 1 { vec![1.0] } else { lowpass((cutoff + audio_rate / 2.0) / 2.0, input_rate, ntaps) };
+        let taps = if decim == 1 {
+            vec![1.0]
+        } else {
+            lowpass((cutoff + audio_rate / 2.0) / 2.0, input_rate, ntaps)
+        };
         let w = -TAU * offset_hz / input_rate;
         Channel {
             offset_hz,
@@ -81,8 +93,14 @@ impl Channel {
         let n = self.taps.len();
         for &s in iq {
             let (c, d) = self.osc;
-            let mixed = C32 { re: (s.re as f64 * c - s.im as f64 * d) as f32, im: (s.re as f64 * d + s.im as f64 * c) as f32 };
-            self.osc = (c * self.rot.0 - d * self.rot.1, c * self.rot.1 + d * self.rot.0);
+            let mixed = C32 {
+                re: (s.re as f64 * c - s.im as f64 * d) as f32,
+                im: (s.re as f64 * d + s.im as f64 * c) as f32,
+            };
+            self.osc = (
+                c * self.rot.0 - d * self.rot.1,
+                c * self.rot.1 + d * self.rot.0,
+            );
             self.count += 1;
             if self.count == 8192 {
                 self.count = 0;
@@ -118,7 +136,13 @@ mod tests {
     use super::*;
 
     /// FM-modulate audio onto a carrier at `offset` Hz in a complex baseband capture.
-    pub fn fm_modulate(audio: &[f32], audio_rate: f64, iq_rate: f64, offset: f64, dev: f64) -> Vec<C32> {
+    pub fn fm_modulate(
+        audio: &[f32],
+        audio_rate: f64,
+        iq_rate: f64,
+        offset: f64,
+        dev: f64,
+    ) -> Vec<C32> {
         let ratio = iq_rate / audio_rate;
         let n = (audio.len() as f64 * ratio) as usize;
         let mut ph = 0f64;
@@ -127,7 +151,10 @@ mod tests {
                 let a = audio[((i as f64 / ratio) as usize).min(audio.len() - 1)] as f64;
                 ph += TAU * (offset + dev * a) / iq_rate;
                 ph %= TAU;
-                C32 { re: ph.cos() as f32 * 0.5, im: ph.sin() as f32 * 0.5 }
+                C32 {
+                    re: ph.cos() as f32 * 0.5,
+                    im: ph.sin() as f32 * 0.5,
+                }
             })
             .collect()
     }
@@ -144,7 +171,9 @@ mod tests {
         let fs = 960_000.0;
         // EOT at +100 kHz, an interfering tone-modulated carrier at -12.5 kHz from it
         let mut iq = fm_modulate(&audio, ar, fs, 100_000.0, 5_000.0);
-        let tone: Vec<f32> = (0..audio.len()).map(|i| (TAU * 1000.0 * i as f64 / ar).sin() as f32).collect();
+        let tone: Vec<f32> = (0..audio.len())
+            .map(|i| (TAU * 1000.0 * i as f64 / ar).sin() as f32)
+            .collect();
         let other = fm_modulate(&tone, ar, fs, 87_500.0, 5_000.0);
         for (a, b) in iq.iter_mut().zip(other) {
             a.re += b.re;

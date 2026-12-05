@@ -36,6 +36,25 @@ struct Args {
     /// Delete passes older than this many days (0 = keep forever).
     #[arg(long, env = "FREDHUB_RETENTION_DAYS", default_value_t = 365)]
     retention_days: i64,
+    /// Probe the running hub's /healthz on --http and exit 0 if it answers (container healthcheck).
+    #[arg(long)]
+    healthcheck: bool,
+}
+
+fn healthcheck(http: &str) -> Result<()> {
+    use std::io::{Read, Write};
+    let port = http.rsplit_once(':').map(|(_, p)| p).unwrap_or("8080");
+    let mut s = std::net::TcpStream::connect(format!("127.0.0.1:{port}"))?;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+    s.write_all(b"GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+    let mut resp = String::new();
+    s.read_to_string(&mut resp)?;
+    anyhow::ensure!(
+        resp.starts_with("HTTP/1.0 200") || resp.starts_with("HTTP/1.1 200"),
+        "unhealthy: {}",
+        resp.lines().next().unwrap_or("")
+    );
+    Ok(())
 }
 
 struct AppState {
@@ -50,19 +69,41 @@ type St = Arc<AppState>;
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    let db = Db::open(&args.db, args.pass_gap * 1000).with_context(|| format!("open database {}", args.db))?;
+    if args.healthcheck {
+        return healthcheck(&args.http);
+    }
+    let db = Db::open(&args.db, args.pass_gap * 1000)
+        .with_context(|| format!("open database {}", args.db))?;
     let (live, _) = broadcast::channel(256);
-    let state: St = Arc::new(AppState { db: Mutex::new(db), live, received: AtomicU64::new(0), rejected: AtomicU64::new(0) });
+    let state: St = Arc::new(AppState {
+        db: Mutex::new(db),
+        live,
+        received: AtomicU64::new(0),
+        rejected: AtomicU64::new(0),
+    });
 
-    let sock = UdpSocket::bind(&args.udp).await.with_context(|| format!("bind udp {}", args.udp))?;
+    let sock = UdpSocket::bind(&args.udp)
+        .await
+        .with_context(|| format!("bind udp {}", args.udp))?;
     tokio::spawn(ingest(sock, state.clone()));
     if args.retention_days > 0 {
         tokio::spawn(prune_loop(state.clone(), args.retention_days));
     }
 
     let app = Router::new()
-        .route("/", get(|| async { Html(include_str!("../static/index.html")) }))
-        .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], include_str!("../static/app.js")) }))
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../static/index.html")) }),
+        )
+        .route(
+            "/app.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../static/app.js"),
+                )
+            }),
+        )
         .route("/api/frames", get(api_frames))
         .route("/api/passes", get(api_passes))
         .route("/api/passes/{id}", get(api_pass))
@@ -73,15 +114,26 @@ async fn main() -> Result<()> {
         .route("/metrics", get(metrics))
         .route("/healthz", get(|| async { "ok" }))
         .with_state(state);
-    let listener = tokio::net::TcpListener::bind(&args.http).await.with_context(|| format!("bind http {}", args.http))?;
-    eprintln!("fredhub {}: udp {} http {} db {}", env!("CARGO_PKG_VERSION"), args.udp, args.http, args.db);
-    axum::serve(listener, app).with_graceful_shutdown(shutdown()).await?;
+    let listener = tokio::net::TcpListener::bind(&args.http)
+        .await
+        .with_context(|| format!("bind http {}", args.http))?;
+    eprintln!(
+        "fredhub {}: udp {} http {} db {}",
+        env!("CARGO_PKG_VERSION"),
+        args.udp,
+        args.http,
+        args.db
+    );
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown())
+        .await?;
     Ok(())
 }
 
 async fn shutdown() {
     let ctrl_c = tokio::signal::ctrl_c();
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("signal handler");
     tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {} }
 }
 
@@ -89,8 +141,13 @@ async fn shutdown() {
 async fn ingest(sock: UdpSocket, st: St) {
     let mut buf = vec![0u8; 65536];
     loop {
-        let Ok(n) = sock.recv(&mut buf).await else { continue };
-        for line in String::from_utf8_lossy(&buf[..n]).lines().filter(|l| !l.trim().is_empty()) {
+        let Ok(n) = sock.recv(&mut buf).await else {
+            continue;
+        };
+        for line in String::from_utf8_lossy(&buf[..n])
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+        {
             match parse(line) {
                 Some(msg) => {
                     let now = chrono::Utc::now().timestamp_millis();
@@ -98,7 +155,9 @@ async fn ingest(sock: UdpSocket, st: St) {
                     match res {
                         Ok(frame) => {
                             st.received.fetch_add(1, Ordering::Relaxed);
-                            let _ = st.live.send(serde_json::to_string(&frame).unwrap_or_default());
+                            let _ = st
+                                .live
+                                .send(serde_json::to_string(&frame).unwrap_or_default());
                         }
                         Err(e) => eprintln!("fredhub: db insert failed: {e}"),
                     }
@@ -162,7 +221,9 @@ async fn api_passes(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<J
 
 async fn api_pass(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
     let db = st.db.lock().unwrap();
-    let Some(pass) = db.pass(id)? else { return Ok(StatusCode::NOT_FOUND.into_response()) };
+    let Some(pass) = db.pass(id)? else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
     let frames = db.pass_frames(id)?;
     Ok(Json(serde_json::json!({ "pass": pass, "frames": frames })).into_response())
 }
@@ -172,9 +233,15 @@ async fn api_units(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Js
     Ok(Json(serde_json::to_value(units)?))
 }
 
-async fn api_unit(State(st): State<St>, Path(addr): Path<i64>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
+async fn api_unit(
+    State(st): State<St>,
+    Path(addr): Path<i64>,
+    Query(q): Query<Limit>,
+) -> ApiResult<Json<Value>> {
     let passes = st.db.lock().unwrap().unit_passes(addr, q.get(100))?;
-    Ok(Json(serde_json::json!({ "unit_addr": addr, "passes": passes })))
+    Ok(Json(
+        serde_json::json!({ "unit_addr": addr, "passes": passes }),
+    ))
 }
 
 async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {

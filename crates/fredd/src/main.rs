@@ -16,14 +16,24 @@ use std::time::{Duration, Instant};
 const SCHEMA: u32 = 1;
 
 #[derive(Parser, Debug)]
-#[command(name = "fredd", version, about = "Decode railroad end-of-train (EOT) telemetry to JSON")]
+#[command(
+    name = "fredd",
+    version,
+    about = "Decode railroad end-of-train (EOT) telemetry to JSON"
+)]
 struct Args {
     /// wav:PATH | stdin:RATE[:s16|f32] | udp:ADDR | rtltcp:HOST:PORT | rtlsdr[:DEVICE] | iqfile:PATH (cu8)
     #[arg(short, long, env = "FREDD_INPUT", default_value = "rtlsdr:0")]
     input: String,
 
     /// Output(s): json:stdout | json:udp:HOST:PORT | json:tcp:HOST:PORT. Repeat or comma-separate.
-    #[arg(short, long, env = "FREDD_OUTPUT", value_delimiter = ',', default_value = "json:stdout")]
+    #[arg(
+        short,
+        long,
+        env = "FREDD_OUTPUT",
+        value_delimiter = ',',
+        default_value = "json:stdout"
+    )]
     output: Vec<String>,
 
     /// EOT channel frequency in Hz.
@@ -43,7 +53,12 @@ struct Args {
     gain: String,
 
     /// Frequency correction, ppm.
-    #[arg(long, env = "FREDD_PPM", default_value_t = 0, allow_hyphen_values = true)]
+    #[arg(
+        long,
+        env = "FREDD_PPM",
+        default_value_t = 0,
+        allow_hyphen_values = true
+    )]
     ppm: i32,
 
     /// Sample rate of udp: audio (rtlsdr-airband udp_stream sends 16000).
@@ -92,29 +107,50 @@ struct Message<'a> {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let outputs: Vec<Output> = args.output.iter().map(|s| Output::parse(s.trim())).collect::<Result<_>>()?;
+    let outputs: Vec<Output> = args
+        .output
+        .iter()
+        .map(|s| Output::parse(s.trim()))
+        .collect::<Result<_>>()?;
     let tuning = Tuning {
         center_hz: args.center.unwrap_or(args.freq - 200_000),
         sample_rate: args.sample_rate,
         gain_db: match args.gain.as_str() {
             "auto" | "" => None,
-            g => Some(g.parse().context("--gain must be a number in dB or 'auto'")?),
+            g => Some(
+                g.parse()
+                    .context("--gain must be a number in dB or 'auto'")?,
+            ),
         },
         ppm: args.ppm,
     };
-    let cfg = Config { max_sync_errors: args.max_sync_errors, max_bch_errors: args.max_bch_errors };
+    let cfg = Config {
+        max_sync_errors: args.max_sync_errors,
+        max_bch_errors: args.max_bch_errors,
+    };
 
     let mut src = input::open(&args.input, &tuning, args.udp_rate)?;
-    eprintln!("fredd {}: input {}", env!("CARGO_PKG_VERSION"), src.describe());
+    eprintln!(
+        "fredd {}: input {}",
+        env!("CARGO_PKG_VERSION"),
+        src.describe()
+    );
 
     let (mut channel, audio_rate, freq_hz) = match src.kind() {
         Kind::Audio { rate } => (None, rate, None),
         Kind::Iq { rate } => {
             let offset = args.freq as f64 - tuning.center_hz as f64;
-            anyhow::ensure!(offset.abs() < rate / 2.0 - 10_000.0, "channel {} Hz is outside the capture", args.freq);
+            anyhow::ensure!(
+                offset.abs() < rate / 2.0 - 10_000.0,
+                "channel {} Hz is outside the capture",
+                args.freq
+            );
             let ch = Channel::new(rate, offset, 48_000.0);
             let ar = ch.audio_rate;
-            eprintln!("fredd: centre {} Hz, channel {} Hz (offset {:+} Hz), audio {:.0} Hz", tuning.center_hz, args.freq, offset, ar);
+            eprintln!(
+                "fredd: centre {} Hz, channel {} Hz (offset {:+} Hz), audio {:.0} Hz",
+                tuning.center_hz, args.freq, offset, ar
+            );
             (Some(ch), ar, Some(args.freq))
         }
     };
@@ -132,7 +168,10 @@ fn main() -> Result<()> {
             }
             Block::Iq(iq) => {
                 audio.clear();
-                channel.as_mut().expect("IQ source has a channel").process(&iq, &mut audio);
+                channel
+                    .as_mut()
+                    .expect("IQ source has a channel")
+                    .process(&iq, &mut audio);
                 &audio
             }
         };
@@ -161,7 +200,8 @@ fn main() -> Result<()> {
             report(&decoder, audio_rate, started, args.status_file.as_deref());
         }
     }
-    report(&decoder, audio_rate, started, args.status_file.as_deref());
+    report(&decoder, audio_rate, started, None);
+    anyhow::ensure!(!src.is_live(), "input {} ended", src.describe());
     Ok(())
 }
 
@@ -177,7 +217,10 @@ fn report(dec: &Decoder, rate: f64, started: Instant, status_file: Option<&str>)
     eprintln!("fredd stats: {line}");
     if let Some(path) = status_file {
         let tmp = format!("{path}.tmp");
-        if std::fs::write(&tmp, line.to_string()).and_then(|_| std::fs::rename(&tmp, path)).is_err() {
+        if std::fs::write(&tmp, line.to_string())
+            .and_then(|_| std::fs::rename(&tmp, path))
+            .is_err()
+        {
             eprintln!("fredd: cannot write status file {path}");
         }
     }

@@ -33,6 +33,34 @@ Example message:
 
 All options also read environment variables (`FREDD_INPUT`, `FREDD_OUTPUT`, `FREDD_FREQ`, ...); see `fredd --help`.
 
+## Docker
+
+```sh
+docker buildx build -f docker/Dockerfile --target fredd   -t fredd:latest   --load .
+docker buildx build -f docker/Dockerfile --target fredhub -t fredhub:latest --load .
+cp docker-compose.example.yml docker-compose.yml   # edit station name, gain, input
+docker compose up -d                               # web UI on port 8080
+```
+
+Images are based on the sdr-enthusiasts `docker-baseimage` (s6-overlay) and build for amd64 and arm64
+(`--platform linux/amd64,linux/arm64`; the Rust stage cross-compiles, no emulation needed).
+fredd's container turns unhealthy when its input stops (e.g. no SDR plugged in).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDD_INPUT` | `rtlsdr:0` | input spec (see Quick start) |
+| `FREDD_OUTPUT` | `json:stdout` | comma-separated outputs |
+| `FREDD_FREQ` / `FREDD_CENTER` | 457937500 / freq - 200 kHz | channel and SDR centre frequency, Hz |
+| `FREDD_SAMPLE_RATE` | 960000 | SDR sample rate |
+| `FREDD_GAIN` / `FREDD_PPM` | auto / 0 | tuner gain (dB) and frequency correction |
+| `FREDD_STATION` | | station name added to messages |
+| `FREDD_MAX_BCH_ERRORS` | 1 | bit errors corrected per frame (0-2) |
+| `FREDHUB_PASS_GAP` | 120 | seconds of silence that end a train pass |
+| `FREDHUB_RETENTION_DAYS` | 365 | history kept in SQLite (0 = forever) |
+
+The hub listens for fredd JSON on UDP 5550 and serves the UI, `/api/*`, `/metrics` (Prometheus) and
+`/healthz` on 8080.
+
 ## Building
 
 ```sh

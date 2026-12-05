@@ -1,0 +1,4 @@
+#!/bin/sh
+# Don't hammer a missing SDR / unreachable rtl_tcp: wait before s6 restarts fredd.
+[ "$1" != "0" ] && sleep 5
+exit 0

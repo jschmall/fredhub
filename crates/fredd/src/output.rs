@@ -8,27 +8,43 @@ use std::time::Duration;
 
 pub enum Output {
     Stdout,
-    Udp { sock: UdpSocket, target: String },
-    Tcp { tx: SyncSender<String>, target: String },
+    Udp {
+        sock: UdpSocket,
+        target: String,
+    },
+    Tcp {
+        tx: SyncSender<String>,
+        target: String,
+    },
 }
 
 impl Output {
     /// `json:stdout`, `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`.
     pub fn parse(spec: &str) -> Result<Self> {
-        let rest = spec.strip_prefix("json:").with_context(|| format!("output '{spec}' must start with 'json:'"))?;
+        let rest = spec
+            .strip_prefix("json:")
+            .with_context(|| format!("output '{spec}' must start with 'json:'"))?;
         let (kind, target) = rest.split_once(':').unwrap_or((rest, ""));
         Ok(match kind {
             "stdout" => Output::Stdout,
             "udp" => {
-                target.to_socket_addrs().with_context(|| format!("resolve {target}"))?;
+                target
+                    .to_socket_addrs()
+                    .with_context(|| format!("resolve {target}"))?;
                 let sock = UdpSocket::bind("0.0.0.0:0")?;
-                Output::Udp { sock, target: target.into() }
+                Output::Udp {
+                    sock,
+                    target: target.into(),
+                }
             }
             "tcp" => {
                 let (tx, rx) = sync_channel::<String>(1024);
                 let t = target.to_string();
                 std::thread::spawn(move || tcp_writer(&t, rx));
-                Output::Tcp { tx, target: target.into() }
+                Output::Tcp {
+                    tx,
+                    target: target.into(),
+                }
             }
             _ => bail!("unknown output kind in '{spec}' (stdout, udp, tcp)"),
         })
@@ -68,7 +84,12 @@ fn tcp_writer(target: &str, rx: std::sync::mpsc::Receiver<String>) {
                     break;
                 }
             }
-            if conn.as_mut().map(|c| c.write_all(line.as_bytes())).transpose().is_ok() {
+            if conn
+                .as_mut()
+                .map(|c| c.write_all(line.as_bytes()))
+                .transpose()
+                .is_ok()
+            {
                 break;
             }
             conn = None;

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// Generator polynomial, degree 18 (x^18 + x^17 + x^16 + x^15 + x^12 + x^11 + x^9 + x^3 + x^2 + x + 1).
-pub const GENERATOR: u32 = 0b1111_0011_0100_0001_111;
+pub const GENERATOR: u32 = 0b111_1001_1010_0000_1111;
 /// Key XORed onto the 18 check bits before transmission.
 pub const CHECK_KEY: u32 = 0b10_1011_0111_0111_0000;
 pub const DATA_BITS: u32 = 45;
@@ -56,7 +56,10 @@ fn table() -> &'static HashMap<u32, u64> {
         for i in 0..n {
             t.insert(single[i as usize], 1u64 << i);
             for j in (i + 1)..n {
-                t.insert(single[i as usize] ^ single[j as usize], (1u64 << i) | (1u64 << j));
+                t.insert(
+                    single[i as usize] ^ single[j as usize],
+                    (1u64 << i) | (1u64 << j),
+                );
             }
         }
         t
@@ -92,7 +95,7 @@ mod tests {
 
     #[test]
     fn valid_codeword_has_zero_syndrome() {
-        for data in [0u64, 1, 0x1234_5678_9ab, DATA_MASK] {
+        for data in [0u64, 1, 0x123_4567_89ab, DATA_MASK] {
             assert_eq!(syndrome(codeword(data, check_bits(data))), 0);
         }
     }
@@ -106,7 +109,7 @@ mod tests {
 
     #[test]
     fn corrects_one_and_two_errors() {
-        let data = 0x0bad_cafe_123 & DATA_MASK;
+        let data = 0xbad_cafe_0123 & DATA_MASK;
         let cw = codeword(data, check_bits(data));
         for i in 0..CODE_BITS {
             assert_eq!(correct(cw ^ (1 << i), 1), Some((cw, 1)));

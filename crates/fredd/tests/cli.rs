@@ -27,7 +27,10 @@ fn expected() -> Vec<serde_json::Value> {
 }
 
 fn parse_lines(out: &[u8]) -> Vec<serde_json::Value> {
-    String::from_utf8_lossy(out).lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    String::from_utf8_lossy(out)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
 }
 
 fn assert_matches_expected(got: &[serde_json::Value]) {
@@ -53,28 +56,42 @@ fn decodes_demo_wav() {
     let got = parse_lines(&out.stdout);
     assert_matches_expected(&got);
     // timing of the three frames within the file
-    let offsets: Vec<f64> = got.iter().map(|g| g["stream_offset_s"].as_f64().unwrap()).collect();
-    assert!((offsets[0] - 0.12).abs() < 0.01 && (offsets[2] - 2.08).abs() < 0.01, "{offsets:?}");
+    let offsets: Vec<f64> = got
+        .iter()
+        .map(|g| g["stream_offset_s"].as_f64().unwrap())
+        .collect();
+    assert!(
+        (offsets[0] - 0.12).abs() < 0.01 && (offsets[2] - 2.08).abs() < 0.01,
+        "{offsets:?}"
+    );
 }
 
 fn demo_samples() -> Option<(Vec<f32>, u32)> {
     let wav = demo_wav()?;
     let mut r = hound::WavReader::open(wav).unwrap();
     let rate = r.spec().sample_rate;
-    let s = r.samples::<i32>().map(|v| v.unwrap() as f32 / 128.0).collect();
+    let s = r
+        .samples::<i32>()
+        .map(|v| v.unwrap() as f32 / 128.0)
+        .collect();
     Some((s, rate))
 }
 
 #[test]
 fn decodes_s16_from_stdin() {
-    let Some((samples, rate)) = demo_samples() else { return };
+    let Some((samples, rate)) = demo_samples() else {
+        return;
+    };
     let mut child = Command::new(env!("CARGO_BIN_EXE_fredd"))
         .args(["--stats-interval", "0", "-i", &format!("stdin:{rate}:s16")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let bytes: Vec<u8> = samples.iter().flat_map(|x| ((x * 32767.0) as i16).to_le_bytes()).collect();
+    let bytes: Vec<u8> = samples
+        .iter()
+        .flat_map(|x| ((x * 32767.0) as i16).to_le_bytes())
+        .collect();
     child.stdin.take().unwrap().write_all(&bytes).unwrap();
     let out = child.wait_with_output().unwrap();
     assert_matches_expected(&parse_lines(&out.stdout));
@@ -83,20 +100,29 @@ fn decodes_s16_from_stdin() {
 /// Simulates rtlsdr-airband `udp_stream` (f32 mono, 16 kHz) feeding fredd, with JSON out over UDP.
 #[test]
 fn udp_audio_in_udp_json_out() {
-    let Some((samples, rate)) = demo_samples() else { return };
+    let Some((samples, rate)) = demo_samples() else {
+        return;
+    };
     // crude 48k -> 16k decimation (average of 3) is fine for a 1.8 kHz signal
     assert_eq!(rate, 48000);
-    let audio: Vec<f32> = samples.chunks(3).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
+    let audio: Vec<f32> = samples
+        .chunks(3)
+        .map(|c| c.iter().sum::<f32>() / c.len() as f32)
+        .collect();
 
     let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
-    sink.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    sink.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
     let in_addr = probe.local_addr().unwrap();
     drop(probe);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_fredd"))
         .args(["--stats-interval", "0", "-i", &format!("udp:{in_addr}")])
-        .args(["-o", &format!("json:udp:{},json:stdout", sink.local_addr().unwrap())])
+        .args([
+            "-o",
+            &format!("json:udp:{},json:stdout", sink.local_addr().unwrap()),
+        ])
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
@@ -114,13 +140,13 @@ fn udp_audio_in_udp_json_out() {
         got.push(serde_json::from_slice::<serde_json::Value>(&buf[..n]).unwrap());
     }
     let _ = child.kill();
+    let _ = child.wait();
     assert_matches_expected(&got);
 }
 
-/// Demo audio FM-modulated into an 8-bit IQ capture (as rtl_sdr writes it), channel at +200 kHz.
-#[test]
-fn decodes_cu8_iq_file() {
-    let Some((samples, rate)) = demo_samples() else { return };
+/// Demo audio FM-modulated into an 8-bit IQ capture (as rtl_sdr writes it), channel at +200 kHz, 960 kS/s.
+fn demo_cu8() -> Option<Vec<u8>> {
+    let (samples, rate) = demo_samples()?;
     let fs = 960_000.0f64;
     let ratio = fs / rate as f64;
     let (offset, dev) = (200_000.0f64, 4_000.0f64);
@@ -135,6 +161,12 @@ fn decodes_cu8_iq_file() {
         bytes.push((127.5 + 60.0 * ph.cos() + n).clamp(0.0, 255.0) as u8);
         bytes.push((127.5 + 60.0 * ph.sin() - n).clamp(0.0, 255.0) as u8);
     }
+    Some(bytes)
+}
+
+#[test]
+fn decodes_cu8_iq_file() {
+    let Some(bytes) = demo_cu8() else { return };
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("demo3eot.cu8");
     std::fs::write(&path, bytes).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
@@ -143,8 +175,69 @@ fn decodes_cu8_iq_file() {
         .output()
         .unwrap();
     let _ = std::fs::remove_file(&path);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let got = parse_lines(&out.stdout);
     assert_matches_expected(&got);
     assert_eq!(got[0]["freq_hz"], 457_937_500);
+}
+
+/// Fake rtl_tcp server: checks the tuning commands, streams the IQ, then closes.
+/// fredd must decode the frames and then exit non-zero (a live input ended).
+#[test]
+fn rtl_tcp_protocol() {
+    use std::io::Read;
+    let Some(bytes) = demo_cu8() else { return };
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut c, _) = listener.accept().unwrap();
+        c.write_all(b"RTL0\0\0\0\x05\0\0\0\x1d").unwrap();
+        let mut cmds = Vec::new();
+        c.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut b = [0u8; 5];
+        while c.read_exact(&mut b).is_ok() {
+            cmds.push((b[0], u32::from_be_bytes([b[1], b[2], b[3], b[4]])));
+            if cmds.len() == 5 {
+                break;
+            }
+        }
+        c.write_all(&bytes).unwrap();
+        cmds
+    });
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args([
+            "--stats-interval",
+            "0",
+            "--gain",
+            "38.6",
+            "--ppm",
+            "-3",
+            "-i",
+            &format!("rtltcp:{addr}"),
+        ])
+        .output()
+        .unwrap();
+    let cmds = server.join().unwrap();
+    assert_eq!(
+        cmds,
+        vec![
+            (0x02, 960_000),
+            (0x01, 457_737_500),
+            (0x05, (-3i32) as u32),
+            (0x03, 1),
+            (0x04, 386)
+        ],
+        "rtl_tcp commands"
+    );
+    assert!(
+        !out.status.success(),
+        "fredd should report the ended live input"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ended"));
+    assert_matches_expected(&parse_lines(&out.stdout));
 }

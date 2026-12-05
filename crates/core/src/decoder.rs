@@ -14,7 +14,10 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { max_sync_errors: 1, max_bch_errors: 1 }
+        Config {
+            max_sync_errors: 1,
+            max_bch_errors: 1,
+        }
     }
 }
 
@@ -57,7 +60,11 @@ pub struct Framer {
 
 impl Framer {
     pub fn new(cfg: Config) -> Self {
-        Framer { cfg, shift: 0, captures: Vec::new() }
+        Framer {
+            cfg,
+            shift: 0,
+            captures: Vec::new(),
+        }
     }
 
     /// Push one bit; returns (frame, codeword, corrected, sync_errors) on success, and
@@ -77,7 +84,12 @@ impl Framer {
             let cw = eot::payload_to_codeword(&c.bits);
             match bch::correct(cw, self.cfg.max_bch_errors) {
                 Some((fixed, n)) => {
-                    result = Some((EotFrame::from_data(bch::data_of(fixed)), fixed, n, c.sync_errors));
+                    result = Some((
+                        EotFrame::from_data(bch::data_of(fixed)),
+                        fixed,
+                        n,
+                        c.sync_errors,
+                    ));
                     done_ok = true;
                 }
                 None => stats.bch_failed += 1,
@@ -93,7 +105,11 @@ impl Framer {
         let errs = (self.shift ^ SYNC_WORD).count_ones() as u8;
         if errs <= self.cfg.max_sync_errors && !done_ok {
             stats.syncs += 1;
-            self.captures.push(Capture { bits: [0; PAYLOAD_BITS], len: 0, sync_errors: errs });
+            self.captures.push(Capture {
+                bits: [0; PAYLOAD_BITS],
+                len: 0,
+                sync_errors: errs,
+            });
         }
         result
     }
@@ -112,7 +128,13 @@ impl Decoder {
     pub fn new(sample_rate: f64, cfg: Config) -> Self {
         // ~frame length (80 bits at 1200 baud = 67 ms) for the level average
         let power_alpha = 1.0 - (-1.0 / (0.067 * sample_rate)).exp();
-        Decoder { demod: Demodulator::new(sample_rate), framer: Framer::new(cfg), stats: Stats::default(), power: 0.0, power_alpha }
+        Decoder {
+            demod: Demodulator::new(sample_rate),
+            framer: Framer::new(cfg),
+            stats: Stats::default(),
+            power: 0.0,
+            power_alpha,
+        }
     }
 
     pub fn stats(&self) -> Stats {
@@ -124,9 +146,13 @@ impl Decoder {
         for &x in samples {
             self.stats.samples += 1;
             self.power += (x as f64 * x as f64 - self.power) * self.power_alpha;
-            let Some(bit) = self.demod.push(x) else { continue };
+            let Some(bit) = self.demod.push(x) else {
+                continue;
+            };
             self.stats.bits += 1;
-            if let Some((frame, codeword, corrected, sync_errors)) = self.framer.push(bit, &mut self.stats) {
+            if let Some((frame, codeword, corrected, sync_errors)) =
+                self.framer.push(bit, &mut self.stats)
+            {
                 self.stats.frames += 1;
                 if corrected > 0 {
                     self.stats.bch_corrected += 1;
@@ -178,7 +204,10 @@ mod tests {
     impl Lcg {
         fn gauss(&mut self) -> f32 {
             let mut u = || {
-                self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                self.0 = self
+                    .0
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 ((self.0 >> 11) as f64 + 0.5) / (1u64 << 53) as f64
             };
             let (a, b) = (u(), u());
