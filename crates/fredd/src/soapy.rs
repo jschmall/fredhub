@@ -65,7 +65,8 @@ pub struct SoapySource {
     rate: f64,
     args: String,
     buf: Vec<C32>,
-    timeouts: u32,
+    last_samples: std::time::Instant,
+    odd_returns: u32,
     overflows: Arc<AtomicU64>,
 }
 
@@ -141,7 +142,8 @@ impl SoapySource {
                 rate: t.sample_rate as f64,
                 args: args.to_string(),
                 buf: vec![C32::default(); 1 << 16],
-                timeouts: 0,
+                last_samples: std::time::Instant::now(),
+                odd_returns: 0,
                 overflows,
             };
             if set_rate(dev, SOAPY_SDR_RX, 0, t.sample_rate as f64) != 0 {
@@ -205,24 +207,30 @@ impl Source for SoapySource {
                 1_000_000,
             )
         };
+        if n > 0 {
+            self.last_samples = std::time::Instant::now();
+            return Ok(Some(Block::Iq(self.buf[..n as usize].to_vec())));
+        }
         match n {
-            n if n > 0 => {
-                self.timeouts = 0;
-                Ok(Some(Block::Iq(self.buf[..n as usize].to_vec())))
-            }
             SOAPY_SDR_OVERFLOW => {
                 self.overflows.fetch_add(1, Ordering::Relaxed);
-                Ok(Some(Block::Iq(Vec::new())))
             }
-            SOAPY_SDR_TIMEOUT | 0 => {
-                self.timeouts += 1;
-                if self.timeouts >= 10 {
-                    bail!("SoapySDR stream stalled (no samples for 10 s)");
-                }
-                Ok(Some(Block::Iq(Vec::new())))
+            SOAPY_SDR_TIMEOUT | 0 => {}
+            e if e < 0 && self.odd_returns < 5 => {
+                // SoapyRemote may report transient errors right after activation; log a few, keep reading.
+                self.odd_returns += 1;
+                eprintln!("fredd: SoapySDR readStream returned {e}");
             }
-            e => bail!("SoapySDR readStream error {e}"),
+            _ => {}
         }
+        if self.last_samples.elapsed() > std::time::Duration::from_secs(10) {
+            bail!("SoapySDR stream stalled (no samples for 10 s)");
+        }
+        if n != SOAPY_SDR_OVERFLOW {
+            // a read that returned early without waiting must not spin
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(Some(Block::Iq(Vec::new())))
     }
 
     fn describe(&self) -> String {

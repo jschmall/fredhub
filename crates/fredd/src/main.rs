@@ -138,6 +138,13 @@ fn main() -> Result<()> {
         max_bch_errors: args.max_bch_errors,
     };
 
+    // SIGINT/SIGTERM end the loop, so sources (SDR streams, child processes) are closed cleanly.
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let stop = stop.clone();
+        ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed))
+            .context("signal handler")?;
+    }
     let overflows = Arc::new(AtomicU64::new(0));
     let mut src = input::open(&args.input, &tuning, args.udp_rate, overflows.clone())?;
     eprintln!(
@@ -183,6 +190,11 @@ fn main() -> Result<()> {
     let mut next_stats = Instant::now() + Duration::from_secs(args.stats_interval.max(1));
 
     while let Some(block) = src.next_block()? {
+        if stop.load(Ordering::Relaxed) {
+            eprintln!("fredd: stopping");
+            reporter.report(&decoder, None, false);
+            return Ok(());
+        }
         let samples: &[f32] = match block {
             Block::Audio(a) => {
                 audio = a;

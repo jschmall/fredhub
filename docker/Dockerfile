@@ -34,11 +34,16 @@ ENV FREDD_INPUT="rtlsdr:0" \
     FREDD_OUTPUT="json:stdout" \
     FREDD_STATS_INTERVAL=60 \
     FREDD_STATUS_FILE=/run/fredd/status.json
-# SoapySDR for soapy: inputs (fredd loads libSoapySDR at run time), incl. SoapyRemote clients.
+# SoapySDR for soapy: inputs (fredd loads libSoapySDR at run time). The base image has its own SoapySDR 0.8
+# in /usr/local that searches only /usr/local/lib/SoapySDR/modules0.8, so link Debian's remote (SoapyRemote
+# client) and Airspy modules there.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libsoapysdr0.8 soapysdr-tools \
-       soapysdr0.8-module-remote soapysdr0.8-module-airspy soapysdr0.8-module-rtlsdr \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get install -y --no-install-recommends soapysdr0.8-module-remote soapysdr0.8-module-airspy \
+    && rm -rf /var/lib/apt/lists/* \
+    && for m in remote airspy; do \
+         ln -sf "$(ls /usr/lib/*/SoapySDR/modules0.8/lib${m}Support.so)" /usr/local/lib/SoapySDR/modules0.8/; \
+       done \
+    && SoapySDRUtil --info | grep -q 'Available factories.*remote'
 COPY docker/rootfs-fredd/ /
 COPY --from=build /out/fredd /usr/local/bin/fredd
 HEALTHCHECK --start-period=120s --interval=60s --timeout=10s CMD ["/usr/local/bin/healthcheck.sh"]
