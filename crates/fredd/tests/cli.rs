@@ -1,0 +1,150 @@
+//! End-to-end tests of the fredd binary.
+
+use std::io::Write;
+use std::net::UdpSocket;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn demo_wav() -> Option<PathBuf> {
+    let p = root().join("fixtures/thirdparty/demo3eot.wav");
+    if p.exists() {
+        Some(p)
+    } else {
+        eprintln!("SKIP: {} missing, run fixtures/fetch.sh", p.display());
+        None
+    }
+}
+
+fn expected() -> Vec<serde_json::Value> {
+    let s = std::fs::read_to_string(root().join("fixtures/demo3eot.expected.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+    v["frames"].as_array().unwrap().clone()
+}
+
+fn parse_lines(out: &[u8]) -> Vec<serde_json::Value> {
+    String::from_utf8_lossy(out).lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+fn assert_matches_expected(got: &[serde_json::Value]) {
+    let exp = expected();
+    assert_eq!(got.len(), exp.len(), "frame count");
+    for (g, e) in got.iter().zip(&exp) {
+        assert_eq!(g["schema"], 1);
+        assert_eq!(g["type"], "eot");
+        assert_eq!(g["raw"], e["raw"]);
+        assert_eq!(g["eot"], e["eot"]);
+    }
+}
+
+#[test]
+fn decodes_demo_wav() {
+    let Some(wav) = demo_wav() else { return };
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args(["--stats-interval", "0", "-i"])
+        .arg(format!("wav:{}", wav.display()))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let got = parse_lines(&out.stdout);
+    assert_matches_expected(&got);
+    // timing of the three frames within the file
+    let offsets: Vec<f64> = got.iter().map(|g| g["stream_offset_s"].as_f64().unwrap()).collect();
+    assert!((offsets[0] - 0.12).abs() < 0.01 && (offsets[2] - 2.08).abs() < 0.01, "{offsets:?}");
+}
+
+fn demo_samples() -> Option<(Vec<f32>, u32)> {
+    let wav = demo_wav()?;
+    let mut r = hound::WavReader::open(wav).unwrap();
+    let rate = r.spec().sample_rate;
+    let s = r.samples::<i32>().map(|v| v.unwrap() as f32 / 128.0).collect();
+    Some((s, rate))
+}
+
+#[test]
+fn decodes_s16_from_stdin() {
+    let Some((samples, rate)) = demo_samples() else { return };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args(["--stats-interval", "0", "-i", &format!("stdin:{rate}:s16")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let bytes: Vec<u8> = samples.iter().flat_map(|x| ((x * 32767.0) as i16).to_le_bytes()).collect();
+    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_matches_expected(&parse_lines(&out.stdout));
+}
+
+/// Simulates rtlsdr-airband `udp_stream` (f32 mono, 16 kHz) feeding fredd, with JSON out over UDP.
+#[test]
+fn udp_audio_in_udp_json_out() {
+    let Some((samples, rate)) = demo_samples() else { return };
+    // crude 48k -> 16k decimation (average of 3) is fine for a 1.8 kHz signal
+    assert_eq!(rate, 48000);
+    let audio: Vec<f32> = samples.chunks(3).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
+
+    let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sink.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let in_addr = probe.local_addr().unwrap();
+    drop(probe);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args(["--stats-interval", "0", "-i", &format!("udp:{in_addr}")])
+        .args(["-o", &format!("json:udp:{},json:stdout", sink.local_addr().unwrap())])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+    for chunk in audio.chunks(320) {
+        let b: Vec<u8> = chunk.iter().flat_map(|x| x.to_le_bytes()).collect();
+        tx.send_to(&b, in_addr).unwrap();
+        std::thread::sleep(Duration::from_micros(300));
+    }
+    let mut got = Vec::new();
+    let mut buf = [0u8; 4096];
+    while got.len() < 3 {
+        let n = sink.recv(&mut buf).expect("no JSON over UDP");
+        got.push(serde_json::from_slice::<serde_json::Value>(&buf[..n]).unwrap());
+    }
+    let _ = child.kill();
+    assert_matches_expected(&got);
+}
+
+/// Demo audio FM-modulated into an 8-bit IQ capture (as rtl_sdr writes it), channel at +200 kHz.
+#[test]
+fn decodes_cu8_iq_file() {
+    let Some((samples, rate)) = demo_samples() else { return };
+    let fs = 960_000.0f64;
+    let ratio = fs / rate as f64;
+    let (offset, dev) = (200_000.0f64, 4_000.0f64);
+    let mut ph = 0f64;
+    let mut bytes = Vec::with_capacity((samples.len() as f64 * ratio) as usize * 2);
+    let mut noise = 12345u32;
+    for i in 0..(samples.len() as f64 * ratio) as usize {
+        let a = samples[((i as f64 / ratio) as usize).min(samples.len() - 1)] as f64;
+        ph = (ph + std::f64::consts::TAU * (offset + dev * a) / fs) % std::f64::consts::TAU;
+        noise = noise.wrapping_mul(1664525).wrapping_add(1013904223);
+        let n = ((noise >> 24) as f64 - 128.0) / 16.0;
+        bytes.push((127.5 + 60.0 * ph.cos() + n).clamp(0.0, 255.0) as u8);
+        bytes.push((127.5 + 60.0 * ph.sin() - n).clamp(0.0, 255.0) as u8);
+    }
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("demo3eot.cu8");
+    std::fs::write(&path, bytes).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args(["--stats-interval", "0", "--sample-rate", "960000", "-i"])
+        .arg(format!("iqfile:{}", path.display()))
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let got = parse_lines(&out.stdout);
+    assert_matches_expected(&got);
+    assert_eq!(got[0]["freq_hz"], 457_937_500);
+}

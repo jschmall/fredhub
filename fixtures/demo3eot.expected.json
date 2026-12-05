@@ -1,0 +1,69 @@
+{
+  "source": "fixtures/thirdparty/demo3eot.wav (PyEOT, fetched by fixtures/fetch.sh)",
+  "note": "Frame 2 matches minimodem+EOTDecode bit for bit. On frames 1 and 3 minimodem truncated the tail and (frame 3) slipped one bit, so EOTDecode rejected them; fredd decodes all three with 0 BCH corrections.",
+  "frames": [
+    {
+      "stream_offset_s": 0.12,
+      "raw": "6ba56535283f2bd9",
+      "eot": {
+        "unit_addr": 39572,
+        "pressure_psig": 89,
+        "battery_cond": "ok",
+        "battery_charge_raw": 82,
+        "battery_charge_pct": 64,
+        "message_type": 0,
+        "arm_status": "normal",
+        "motion": false,
+        "marker_light": true,
+        "marker_battery": true,
+        "turbine": true,
+        "valve_circuit": true,
+        "confirmation": false,
+        "chaining": 3,
+        "spare": true
+      }
+    },
+    {
+      "stream_offset_s": 1.084,
+      "raw": "23d10853843c94ce",
+      "eot": {
+        "unit_addr": 10690,
+        "pressure_psig": 66,
+        "battery_cond": "ok",
+        "battery_charge_raw": 104,
+        "battery_charge_pct": 81,
+        "message_type": 0,
+        "arm_status": "normal",
+        "motion": false,
+        "marker_light": false,
+        "marker_battery": true,
+        "turbine": false,
+        "valve_circuit": true,
+        "confirmation": false,
+        "chaining": 3,
+        "spare": true
+      }
+    },
+    {
+      "stream_offset_s": 2.082,
+      "raw": "3b696498203f12ab",
+      "eot": {
+        "unit_addr": 19472,
+        "pressure_psig": 89,
+        "battery_cond": "ok",
+        "battery_charge_raw": 52,
+        "battery_charge_pct": 40,
+        "message_type": 0,
+        "arm_status": "normal",
+        "motion": true,
+        "marker_light": false,
+        "marker_battery": true,
+        "turbine": true,
+        "valve_circuit": true,
+        "confirmation": false,
+        "chaining": 3,
+        "spare": true
+      }
+    }
+  ]
+}

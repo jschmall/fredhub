@@ -1,0 +1,10 @@
+[package]
+name = "fredhub-core"
+description = "DSP and protocol core for decoding railroad end-of-train (EOT) telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
