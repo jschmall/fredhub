@@ -5,7 +5,9 @@ const decoders = new Map();
 const PER_PAGE = 20;
 let livePage = 1;
 let live = null; // { page, pages, total, groups: [{ pass, frames }] }
-const expanded = new Set();
+const expanded = new Set();      // pass ids whose bursts are shown
+const openBursts = new Set();    // "passId:firstFrameId" of bursts whose frames are shown
+const BURST_GAP_MS = 5000;       // frames closer than this belong to one radio burst
 let missed = 0; // frames that arrived while viewing a later page
 let route = "";
 
@@ -74,28 +76,59 @@ function renderDecoders() {
   if (el) el.innerHTML = decoderTable();
 }
 
+/** Split frames (newest first) into radio bursts: runs with gaps under BURST_GAP_MS. */
+function splitBursts(frames) {
+  const out = [];
+  for (const f of frames) {
+    const cur = out[out.length - 1];
+    if (cur && cur[cur.length - 1].ts_ms - f.ts_ms <= BURST_GAP_MS) cur.push(f);
+    else out.push([f]);
+  }
+  return out;
+}
+
+function valueCells(e) {
+  return `<td>${e.pressure_psig} psi</td><td>${yes(e.motion)}</td><td>${yes(e.marker_light)}</td>
+    <td class="${battClass[e.battery_cond] || ""}">${esc(e.battery_cond)} · ${e.battery_charge_pct}%</td><td>${esc(e.arm_status)}</td>`;
+}
+
+function burstRows(p, frames) {
+  return splitBursts(frames).map((bf) => {
+    const key = `${p.id}:${bf[bf.length - 1].id}`;
+    const open = openBursts.has(key);
+    const f = bf[0], e = f.msg.eot || {};
+    const fixed = bf.filter((x) => x.msg.bch_corrected).length;
+    return `<tr class="sub burst2" data-burst="${key}">
+        <td></td>
+        <td><span class="tog">${open ? "▾" : "▸"}</span> ${clock(f.ts_ms)}</td>
+        <td class="muted">burst</td>
+        ${valueCells(e)}
+        <td class="muted">${num(f.msg.level_dbfs, 1)} dB</td>
+        <td>${bf.length} <span class="muted">frame${bf.length === 1 ? "" : "s"}${fixed ? ` · ${fixed} BCH-fixed` : ""}</span></td>
+        <td class="muted">${esc(f.msg.station || "")}</td>
+      </tr>${open ? bf.map((fr) => frameRow(fr, false, true)).join("") : ""}`;
+  }).join("");
+}
+
 function burstBody(g, flash) {
   const p = g.pass, f = g.frames[0] || {}, e = (f.msg && f.msg.eot) || {};
   const open = expanded.has(p.id);
+  const nb = splitBursts(g.frames).length;
   const more = p.frames > g.frames.length ? `<tr class="sub"><td></td><td colspan="10" class="muted">… ${p.frames - g.frames.length} older frames on the <a href="#/pass/${p.id}">pass page</a></td></tr>` : "";
   return `<tbody data-pass="${p.id}" class="${flash ? "new" : ""}">
     <tr class="burst" data-toggle="${p.id}">
       <td class="tog" aria-label="${open ? "collapse" : "expand"}">${open ? "▾" : "▸"}</td>
       <td>${clock(p.end_ms)}</td>
       <td><a href="#/unit/${p.unit_addr}">${p.unit_addr}</a></td>
-      <td>${e.pressure_psig ?? p.last_pressure} psi</td>
-      <td>${yes(e.motion)}</td>
-      <td>${yes(e.marker_light)}</td>
-      <td class="${battClass[e.battery_cond] || ""}">${esc(e.battery_cond)} · ${e.battery_charge_pct}%</td>
-      <td>${esc(e.arm_status)}</td>
+      ${valueCells({ ...e, pressure_psig: e.pressure_psig ?? p.last_pressure })}
       <td class="muted">${num(f.msg && f.msg.level_dbfs, 1)} dB</td>
-      <td><b>${p.frames}</b> <span class="muted">frame${p.frames === 1 ? "" : "s"}${p.end_ms > p.start_ms ? " · " + dur(p.end_ms - p.start_ms) : ""}</span></td>
+      <td><b>${p.frames}</b> <span class="muted">frames · ${nb}${p.frames > g.frames.length ? "+" : ""} burst${nb === 1 ? "" : "s"}${p.end_ms > p.start_ms ? " · " + dur(p.end_ms - p.start_ms) : ""}</span></td>
       <td><a href="#/pass/${p.id}">#${p.id}</a> <span class="muted">${esc(p.station || "")}</span></td>
     </tr>
-    ${open ? g.frames.map((fr) => frameRow(fr, false, true)).join("") + more : ""}
+    ${open ? burstRows(p, g.frames) + more : ""}
   </tbody>`;
 }
-const burstHead = `<thead><tr><th></th><th>Last heard</th><th>Unit</th><th>Brake pipe</th><th>Moving</th><th>Marker</th><th>Battery</th><th>Arm</th><th>Signal</th><th>Burst</th><th>Pass · station</th></tr></thead>`;
+const burstHead = `<thead><tr><th></th><th>Last heard</th><th>Unit</th><th>Brake pipe</th><th>Moving</th><th>Marker</th><th>Battery</th><th>Arm</th><th>Signal</th><th>Frames</th><th>Pass · station</th></tr></thead>`;
 
 function pager() {
   if (!live || live.pages <= 1) return "";
@@ -137,12 +170,14 @@ async function viewLive() {
       <div class="tile"><small>Last frame</small><b id="t-last" style="font-size:16px">${t.last_frame_ms ? ago(t.last_frame_ms) : "never"}</b></div>
     </div>
     <section><h2>Decoders</h2><div id="decoders">${decoderTable()}</div></section>
-    <section><h2>Recent units <span class="muted">· one row per burst, click to expand</span></h2><div id="bursts"></div></section>`;
+    <section><h2>Recent units <span class="muted">· one row per unit pass · click to see its bursts, click a burst to see its frames</span></h2><div id="bursts"></div></section>`;
   const el = document.getElementById("bursts");
   el.addEventListener("click", (ev) => {
     const pg = ev.target.closest("[data-page]");
     if (pg && !pg.disabled) { loadBursts(+pg.dataset.page).then(() => el.scrollIntoView({ block: "start" })); return; }
     if (ev.target.closest("a")) return;
+    const br = ev.target.closest("[data-burst]");
+    if (br) { const k = br.dataset.burst; openBursts.has(k) ? openBursts.delete(k) : openBursts.add(k); renderBursts(); return; }
     const row = ev.target.closest("[data-toggle]");
     if (!row) return;
     const id = +row.dataset.toggle;
