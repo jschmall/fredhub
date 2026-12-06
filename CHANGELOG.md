@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.4.1 - 2026-12-05
+
 ### Changed
 - fredd: when a SoapySDR stream stops delivering samples for 10 s, fredd closes it and reopens it itself
   after a back-off (5, 10, 20, then 30 s) instead of exiting. A quick close and reopen can leave a
