@@ -21,17 +21,24 @@ const yes = (b) => (b ? "yes" : "—");
 // at most `d` decimals, no trailing zeros, no float noise (-79.30000305 -> -79.3)
 const num = (v, d = 3) => (v == null || Number.isNaN(+v) ? "—" : String(+(+v).toFixed(d)));
 const battClass = { ok: "ok", low: "warn", very_low: "bad", not_monitored: "muted" };
+const isHot = (f) => f.msg && f.msg.type === "hot";
+const unitOf = (f) => ((f.msg && (f.msg.eot || f.msg.hot)) || {}).unit_addr ?? f.unit_addr;
+const latestEot = (frames) => frames.find((f) => !isHot(f));
+const HOT_CMD = { status_request: "status request", emergency: "EMERGENCY brake", unknown: "unknown command" };
+/** HOT command shown across the five EOT value columns. */
+function hotCells(f) {
+  const h = f.msg.hot || {};
+  const em = h.command === "emergency";
+  const code = h.command === "unknown" ? ` 0x${(h.command_code ?? 0).toString(16).padStart(2, "0")}` : "";
+  return `<td colspan="5"><span class="tag hot">HOT</span> <span class="${em ? "bad" : ""}">${esc(HOT_CMD[h.command] || h.command)}${code}</span>${h.parity_ok === false ? ' <span class="muted" title="trailing parity bit did not match">· parity</span>' : ""}</td>`;
+}
 
 function frameRow(f, isNew, sub = false) {
   const e = f.msg.eot || {};
   return `<tr class="${isNew ? "new" : ""}${sub ? " sub" : ""}">${sub ? "<td></td>" : ""}
     <td>${clock(f.ts_ms)}</td>
-    <td><a href="#/unit/${e.unit_addr}">${e.unit_addr}</a></td>
-    <td>${e.pressure_psig} psi</td>
-    <td>${yes(e.motion)}</td>
-    <td>${yes(e.marker_light)}</td>
-    <td class="${battClass[e.battery_cond] || ""}">${esc(e.battery_cond)} · ${e.battery_charge_pct}%</td>
-    <td>${esc(e.arm_status)}</td>
+    <td><a href="#/unit/${unitOf(f)}">${unitOf(f)}</a></td>
+    ${isHot(f) ? hotCells(f) : valueCells(e)}
     <td class="muted">${num(f.msg.level_dbfs, 1)} dB${!sub && f.msg.bch_corrected ? " · fixed " + f.msg.bch_corrected : ""}</td>
     ${sub
       ? `<td class="muted">${f.msg.bch_corrected ? "BCH fixed " + f.msg.bch_corrected : ""}</td><td class="muted">${esc(f.msg.station || "")}</td>`
@@ -42,11 +49,11 @@ const frameHead = `<tr><th>Time</th><th>Unit</th><th>Brake pipe</th><th>Moving</
 
 function passTable(passes, showUnit = true) {
   if (!passes.length) return `<div class="empty">No passes yet.</div>`;
-  return `<table><tr><th>Pass</th>${showUnit ? "<th>Unit</th>" : ""}<th>Start</th><th>Duration</th><th>Frames</th><th>Pressure (min–max)</th><th>Moving</th><th>Station</th></tr>
+  return `<table><tr><th>Pass</th>${showUnit ? "<th>Unit</th>" : ""}<th>Start</th><th>Duration</th><th>Frames</th><th>HOT</th><th>Pressure (min–max)</th><th>Moving</th><th>Station</th></tr>
   ${passes.map((p) => `<tr><td><a href="#/pass/${p.id}">#${p.id}</a></td>
     ${showUnit ? `<td><a href="#/unit/${p.unit_addr}">${p.unit_addr}</a></td>` : ""}
-    <td>${time(p.start_ms)}</td><td>${dur(p.end_ms - p.start_ms)}</td><td>${p.frames}</td>
-    <td>${p.min_pressure}–${p.max_pressure} psi</td><td>${p.moving_frames}/${p.frames}</td><td class="muted">${esc(p.station || "")}</td></tr>`).join("")}</table>`;
+    <td>${time(p.start_ms)}</td><td>${dur(p.end_ms - p.start_ms)}</td><td>${p.frames}</td><td>${p.hot_frames || ""}</td>
+    <td>${p.min_pressure == null ? "—" : `${p.min_pressure}–${p.max_pressure} psi`}</td><td>${p.moving_frames}/${p.frames}</td><td class="muted">${esc(p.station || "")}</td></tr>`).join("")}</table>`;
 }
 
 function decoderTable() {
@@ -96,33 +103,37 @@ function burstRows(p, frames) {
   return splitBursts(frames).map((bf) => {
     const key = `${p.id}:${bf[bf.length - 1].id}`;
     const open = openBursts.has(key);
-    const f = bf[0], e = f.msg.eot || {};
+    const f = bf[0], ef = latestEot(bf);
     const fixed = bf.filter((x) => x.msg.bch_corrected).length;
+    const nh = bf.filter(isHot).length, ne = bf.length - nh;
     return `<tr class="sub burst2" data-burst="${key}">
         <td></td>
         <td><span class="tog">${open ? "▾" : "▸"}</span> ${clock(f.ts_ms)}</td>
         <td class="muted">burst</td>
-        ${valueCells(e)}
+        ${ef ? valueCells(ef.msg.eot || {}) : hotCells(f)}
         <td class="muted">${num(f.msg.level_dbfs, 1)} dB</td>
-        <td>${bf.length} <span class="muted">frame${bf.length === 1 ? "" : "s"}${fixed ? ` · ${fixed} BCH-fixed` : ""}</span></td>
+        <td>${ne ? `${ne} <span class="muted">frame${ne === 1 ? "" : "s"}</span>` : ""}${nh ? ` <span class="tag hot">${nh} HOT</span>` : ""}<span class="muted">${fixed ? ` · ${fixed} BCH-fixed` : ""}</span></td>
         <td class="muted">${esc(f.msg.station || "")}</td>
       </tr>${open ? bf.map((fr) => frameRow(fr, false, true)).join("") : ""}`;
   }).join("");
 }
 
 function burstBody(g, flash) {
-  const p = g.pass, f = g.frames[0] || {}, e = (f.msg && f.msg.eot) || {};
+  const p = g.pass, f = g.frames[0] || {}, ef = latestEot(g.frames);
   const open = expanded.has(p.id);
   const nb = splitBursts(g.frames).length;
-  const more = p.frames > g.frames.length ? `<tr class="sub"><td></td><td colspan="10" class="muted">… ${p.frames - g.frames.length} older frames on the <a href="#/pass/${p.id}">pass page</a></td></tr>` : "";
+  const all = p.frames + (p.hot_frames || 0);
+  const more = all > g.frames.length ? `<tr class="sub"><td></td><td colspan="10" class="muted">… ${all - g.frames.length} older frames on the <a href="#/pass/${p.id}">pass page</a></td></tr>` : "";
+  const values = ef ? valueCells({ ...ef.msg.eot, pressure_psig: ef.msg.eot.pressure_psig ?? p.last_pressure })
+    : p.last_pressure != null ? `<td>${p.last_pressure} psi</td><td colspan="4"></td>` : hotCells(f);
   return `<tbody data-pass="${p.id}" class="${flash ? "new" : ""}">
     <tr class="burst" data-toggle="${p.id}">
       <td class="tog" aria-label="${open ? "collapse" : "expand"}">${open ? "▾" : "▸"}</td>
       <td>${clock(p.end_ms)}</td>
       <td><a href="#/unit/${p.unit_addr}">${p.unit_addr}</a></td>
-      ${valueCells({ ...e, pressure_psig: e.pressure_psig ?? p.last_pressure })}
+      ${values}
       <td class="muted">${num(f.msg && f.msg.level_dbfs, 1)} dB</td>
-      <td><b>${p.frames}</b> <span class="muted">frames · ${nb}${p.frames > g.frames.length ? "+" : ""} burst${nb === 1 ? "" : "s"}${p.end_ms > p.start_ms ? " · " + dur(p.end_ms - p.start_ms) : ""}</span></td>
+      <td>${p.frames ? `<b>${p.frames}</b> <span class="muted">frames</span>` : ""}${p.hot_frames ? ` <span class="tag hot">${p.hot_frames} HOT</span>` : ""} <span class="muted">· ${nb}${all > g.frames.length ? "+" : ""} burst${nb === 1 ? "" : "s"}${p.end_ms > p.start_ms ? " · " + dur(p.end_ms - p.start_ms) : ""}</span></td>
       <td><a href="#/pass/${p.id}">#${p.id}</a> <span class="muted">${esc(p.station || "")}</span></td>
     </tr>
     ${open ? burstRows(p, g.frames) + more : ""}
@@ -164,7 +175,8 @@ async function viewLive() {
   const t = stats.totals;
   $view.innerHTML = `
     <div class="tiles">
-      <div class="tile"><small>Frames stored</small><b id="t-frames">${t.frames}</b></div>
+      <div class="tile"><small>EOT frames</small><b id="t-frames">${t.frames}</b></div>
+      <div class="tile"><small>HOT commands</small><b id="t-hot">${t.hot_frames ?? 0}</b></div>
       <div class="tile"><small>Train passes</small><b id="t-passes">${t.passes}</b></div>
       <div class="tile"><small>EOT units</small><b>${t.units}</b></div>
       <div class="tile"><small>Last frame</small><b id="t-last" style="font-size:16px">${t.last_frame_ms ? ago(t.last_frame_ms) : "never"}</b></div>
@@ -189,7 +201,8 @@ async function viewLive() {
 
 function onLiveFrame(f) {
   if (route !== "live") return;
-  const n = document.getElementById("t-frames"); if (n) n.textContent = +n.textContent + 1;
+  const hot = isHot(f);
+  const n = document.getElementById(hot ? "t-hot" : "t-frames"); if (n) n.textContent = +n.textContent + 1;
   if (f.new_pass) { const p = document.getElementById("t-passes"); if (p) p.textContent = +p.textContent + 1; }
   const l = document.getElementById("t-last"); if (l) l.textContent = "just now";
   if (!live) return;
@@ -201,14 +214,18 @@ function onLiveFrame(f) {
     g = live.groups.splice(i, 1)[0];
     const p = g.pass;
     p.end_ms = Math.max(p.end_ms, f.ts_ms);
-    p.frames += 1;
-    p.last_pressure = e.pressure_psig;
-    p.min_pressure = Math.min(p.min_pressure ?? e.pressure_psig, e.pressure_psig);
-    p.max_pressure = Math.max(p.max_pressure ?? e.pressure_psig, e.pressure_psig);
+    if (hot) p.hot_frames = (p.hot_frames || 0) + 1;
+    else {
+      p.frames += 1;
+      p.last_pressure = e.pressure_psig;
+      p.min_pressure = Math.min(p.min_pressure ?? e.pressure_psig, e.pressure_psig);
+      p.max_pressure = Math.max(p.max_pressure ?? e.pressure_psig, e.pressure_psig);
+    }
     g.frames.unshift(f);
   } else {
-    g = { pass: { id: f.pass_id, unit_addr: f.unit_addr, station: f.msg.station, start_ms: f.ts_ms, end_ms: f.ts_ms, frames: 1,
-                  min_pressure: e.pressure_psig, max_pressure: e.pressure_psig, last_pressure: e.pressure_psig, moving_frames: e.motion ? 1 : 0 },
+    const pr = hot ? null : e.pressure_psig;
+    g = { pass: { id: f.pass_id, unit_addr: f.unit_addr, station: f.msg.station, start_ms: f.ts_ms, end_ms: f.ts_ms, frames: hot ? 0 : 1,
+                  hot_frames: hot ? 1 : 0, min_pressure: pr, max_pressure: pr, last_pressure: pr, moving_frames: e.motion ? 1 : 0 },
           frames: [f] };
     live.total += 1;
     live.pages = Math.max(1, Math.ceil(live.total / PER_PAGE));
@@ -258,14 +275,15 @@ function chart(frames) {
 async function viewPass(id) {
   const d = await api(`api/passes/${encodeURIComponent(id)}`);
   const p = d.pass;
+  const eotFrames = d.frames.filter((f) => !isHot(f));
   $view.innerHTML = `
     <div class="tiles">
       <div class="tile"><small>Unit</small><b><a href="#/unit/${p.unit_addr}">${p.unit_addr}</a></b></div>
       <div class="tile"><small>Start</small><b style="font-size:16px">${time(p.start_ms)}</b></div>
       <div class="tile"><small>Duration</small><b>${dur(p.end_ms - p.start_ms)}</b></div>
-      <div class="tile"><small>Frames</small><b>${p.frames}</b></div>
+      <div class="tile"><small>Frames</small><b>${p.frames}${p.hot_frames ? ` <span class="tag hot">${p.hot_frames} HOT</span>` : ""}</b></div>
     </div>
-    <section><h2>Brake-pipe pressure</h2><div class="chart">${chart(d.frames)}</div></section>
+    <section><h2>Brake-pipe pressure</h2><div class="chart">${chart(eotFrames)}</div></section>
     <section><h2>Frames</h2><table>${frameHead}${d.frames.slice().reverse().map((f) => frameRow(f)).join("")}</table></section>`;
 }
 

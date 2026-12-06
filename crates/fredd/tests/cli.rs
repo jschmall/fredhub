@@ -241,3 +241,71 @@ fn rtl_tcp_protocol() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("ended"));
     assert_matches_expected(&parse_lines(&out.stdout));
 }
+
+/// One 2.4 MS/s capture holding an EOT carrier (+600 kHz) and a HOT carrier (-600 kHz):
+/// `--protocols eot,hot` must decode both, each tagged with its own type and frequency.
+#[test]
+fn eot_and_hot_from_one_iq_capture() {
+    use fredhub_core::{eot, ffsk, hot, EotFrame, HotFrame};
+    let (fs, ar, center) = (2_400_000.0f64, 48_000.0f64, 455_000_000u32);
+    let audio_of = |bits: Vec<u8>| {
+        let mut a = vec![0f32; 4800];
+        a.extend(ffsk::modulate(&bits, ar, 0.5));
+        a.extend(vec![0f32; 4800]);
+        a
+    };
+    let e = EotFrame::from_data((40 << 24) | (54321 << 7) | 0b100);
+    let h = HotFrame::from_data((54321 << 5) | (0x55 << 22), true);
+    let ea = audio_of(eot::air_bits(&e, 48));
+    let ha = audio_of(hot::air_bits(&h, 48));
+    let n = (ea.len().max(ha.len()) as f64 * fs / ar) as usize;
+    let at = |a: &[f32], i: usize| *a.get((i as f64 * ar / fs) as usize).unwrap_or(&0.0) as f64;
+    let (mut p1, mut p2) = (0f64, 0f64);
+    let mut bytes = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        p1 = (p1 + std::f64::consts::TAU * (600_000.0 + 4_000.0 * at(&ea, i)) / fs)
+            % std::f64::consts::TAU;
+        p2 = (p2 + std::f64::consts::TAU * (-600_000.0 + 4_000.0 * at(&ha, i)) / fs)
+            % std::f64::consts::TAU;
+        bytes.push((127.5 + 30.0 * (p1.cos() + p2.cos())) as u8);
+        bytes.push((127.5 + 30.0 * (p1.sin() + p2.sin())) as u8);
+    }
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("eot-hot.cu8");
+    std::fs::write(&path, bytes).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args([
+            "--stats-interval",
+            "0",
+            "--sample-rate",
+            "2400000",
+            "--protocols",
+            "eot,hot",
+        ])
+        .args(["--center", &center.to_string()])
+        .args([
+            "--freq",
+            &(center + 600_000).to_string(),
+            "--hot-freq",
+            &(center - 600_000).to_string(),
+        ])
+        .arg("-i")
+        .arg(format!("iqfile:{}", path.display()))
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let got = parse_lines(&out.stdout);
+    assert_eq!(got.len(), 2, "{got:?}");
+    let eot_msg = got.iter().find(|m| m["type"] == "eot").expect("eot frame");
+    let hot_msg = got.iter().find(|m| m["type"] == "hot").expect("hot frame");
+    assert_eq!(eot_msg["eot"]["unit_addr"], 54321);
+    assert_eq!(eot_msg["freq_hz"], center + 600_000);
+    assert_eq!(hot_msg["hot"]["unit_addr"], 54321);
+    assert_eq!(hot_msg["hot"]["command"], "status_request");
+    assert_eq!(hot_msg["freq_hz"], center - 600_000);
+    assert!(hot_msg.get("eot").is_none());
+}

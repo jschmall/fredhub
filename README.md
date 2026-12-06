@@ -10,7 +10,7 @@ web hub.
   Outputs: JSON lines to stdout / UDP / TCP.
 - **fredhub**: web hub. Live feed, per-unit history, train passes, Prometheus metrics.
 
-Status: early development (v1 = EOT). HOT (head-of-train) is planned for v2. See [docs/design.md](docs/design.md).
+Status: early development. Decodes EOT (end-of-train, 457.9375 MHz) and HOT (head-of-train, 452.9375 MHz) frames. See [docs/design.md](docs/design.md).
 
 ## Quick start (decoder)
 
@@ -57,12 +57,15 @@ fredd's container turns unhealthy when its input stops (e.g. no SDR plugged in).
 |---|---|---|
 | `FREDD_INPUT` | `rtlsdr:0` | input spec (see Quick start) |
 | `FREDD_OUTPUT` | `json:stdout` | comma-separated outputs |
-| `FREDD_FREQ` / `FREDD_CENTER` | 457937500 / freq - 200 kHz | channel and SDR centre frequency, Hz |
+| `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot` |
+| `FREDD_FREQ` / `FREDD_HOT_FREQ` | 457937500 / 452937500 | EOT and HOT channel frequencies, Hz |
+| `FREDD_CENTER` | freq - 200 kHz, or the midpoint with `eot,hot` | SDR centre frequency, Hz (both channels need >= 6 MS/s) |
 | `FREDD_SAMPLE_RATE` | 960000 | SDR sample rate |
 | `FREDD_GAIN` / `FREDD_PPM` | auto / 0 | tuner gain (dB) and frequency correction |
 | `FREDD_GAIN_ELEMENTS` | | SoapySDR per-stage gains, e.g. `LNA=10,MIX=8,VGA=8` |
 | `FREDD_STATION` | | station name added to messages |
-| `FREDD_MAX_BCH_ERRORS` | 1 | bit errors corrected per frame (0-2) |
+| `FREDD_MAX_BCH_ERRORS` | 1 | bit errors corrected per EOT frame (0-2) |
+| `FREDD_HOT_MAX_BCH_ERRORS` | 3 | bit errors corrected per HOT frame (0-3) |
 | `FREDHUB_PASS_GAP` | 120 | seconds of silence that end a train pass |
 | `FREDHUB_RETENTION_DAYS` | 365 | history kept in SQLite (0 = forever) |
 

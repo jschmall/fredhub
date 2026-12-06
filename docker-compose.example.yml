@@ -20,6 +20,7 @@ services:
       FREDD_GAIN: "auto"         # or a tuner gain in dB, e.g. 40.2
       FREDD_PPM: "0"
       FREDD_STATION: "my-station"
+      # FREDD_PROTOCOLS: "eot,hot"   # HOT too: needs a wideband SDR (e.g. soapy Airspy at 6000000 S/s)
       # FREDD_FREQ: "457937500"
       # FREDD_CENTER: "457737500"  # default: 200 kHz below FREDD_FREQ
       # FREDD_SAMPLE_RATE: "960000"

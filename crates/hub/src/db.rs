@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS passes (
     min_pressure INTEGER,
     max_pressure INTEGER,
     last_pressure INTEGER,
-    moving_frames INTEGER NOT NULL DEFAULT 0
+    moving_frames INTEGER NOT NULL DEFAULT 0,
+    hot_frames INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS passes_unit ON passes(unit_addr, end_ms);
 CREATE INDEX IF NOT EXISTS passes_end ON passes(end_ms);
@@ -31,7 +32,8 @@ CREATE TABLE IF NOT EXISTS frames (
     pressure INTEGER,
     motion INTEGER,
     level_dbfs REAL,
-    msg TEXT NOT NULL
+    msg TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'eot'
 );
 CREATE INDEX IF NOT EXISTS frames_ts ON frames(ts_ms);
 CREATE INDEX IF NOT EXISTS frames_pass ON frames(pass_id);
@@ -67,6 +69,8 @@ pub struct Pass {
     pub max_pressure: Option<i64>,
     pub last_pressure: Option<i64>,
     pub moving_frames: i64,
+    /// HOT (head-of-train) commands addressed to this unit during the pass.
+    pub hot_frames: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -82,6 +86,7 @@ pub struct Unit {
 #[derive(Debug, Default, Serialize)]
 pub struct Totals {
     pub frames: i64,
+    pub hot_frames: i64,
     pub passes: i64,
     pub units: i64,
     pub last_frame_ms: Option<i64>,
@@ -99,24 +104,47 @@ fn pass_row(r: &rusqlite::Row) -> rusqlite::Result<Pass> {
         max_pressure: r.get(7)?,
         last_pressure: r.get(8)?,
         moving_frames: r.get(9)?,
+        hot_frames: r.get(10)?,
     })
 }
 
-const PASS_COLS: &str = "id, unit_addr, station, start_ms, end_ms, frames, min_pressure, max_pressure, last_pressure, moving_frames";
+const PASS_COLS: &str = "id, unit_addr, station, start_ms, end_ms, frames, min_pressure, max_pressure, last_pressure, moving_frames, hot_frames";
 
 impl Db {
     pub fn open(path: &str, pass_gap_ms: i64) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        // Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as they were).
+        for (table, col, def) in [
+            ("passes", "hot_frames", "INTEGER NOT NULL DEFAULT 0"),
+            ("frames", "kind", "TEXT NOT NULL DEFAULT 'eot'"),
+        ] {
+            let has: bool = conn
+                .prepare(&format!(
+                    "SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"
+                ))?
+                .exists(params![col])?;
+            if !has {
+                conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))?;
+            }
+        }
         Ok(Db { conn, pass_gap_ms })
     }
 
-    /// Store one decoded EOT message (already validated), received at `ts_ms`.
+    /// Store one decoded EOT or HOT message (already validated), received at `ts_ms`.
+    /// A HOT command joins (or opens) the pass of the EOT unit it addresses, but does not
+    /// change that pass's EOT frame count or pressure figures.
     pub fn insert(&mut self, ts_ms: i64, msg: Value) -> Result<Frame> {
-        let eot = &msg["eot"];
+        let is_hot = msg["type"] == "hot";
+        let kind = if is_hot { "hot" } else { "eot" };
+        let eot = &msg[kind];
         let unit = eot["unit_addr"].as_i64().unwrap_or(-1);
-        let pressure = eot["pressure_psig"].as_i64();
-        let motion = eot["motion"].as_bool().unwrap_or(false);
+        let pressure = if is_hot {
+            None
+        } else {
+            eot["pressure_psig"].as_i64()
+        };
+        let motion = !is_hot && eot["motion"].as_bool().unwrap_or(false);
         let station = msg["station"].as_str().map(str::to_owned);
         let level = msg["level_dbfs"].as_f64();
 
@@ -129,6 +157,20 @@ impl Db {
             )
             .optional()?;
         let (pass_id, new_pass) = match open {
+            Some(id) if is_hot => {
+                tx.execute(
+                    "UPDATE passes SET end_ms = MAX(end_ms, ?2), hot_frames = hot_frames + 1 WHERE id = ?1",
+                    params![id, ts_ms],
+                )?;
+                (id, false)
+            }
+            None if is_hot => {
+                tx.execute(
+                    "INSERT INTO passes (unit_addr, station, start_ms, end_ms, frames, hot_frames) VALUES (?1, ?2, ?3, ?3, 0, 1)",
+                    params![unit, station, ts_ms],
+                )?;
+                (tx.last_insert_rowid(), true)
+            }
             Some(id) => {
                 tx.execute(
                     "UPDATE passes SET end_ms = MAX(end_ms, ?2), frames = frames + 1,
@@ -148,8 +190,8 @@ impl Db {
             }
         };
         tx.execute(
-            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![ts_ms, unit, pass_id, station, pressure, motion as i64, level, msg.to_string()],
+            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![ts_ms, unit, pass_id, station, pressure, motion as i64, level, msg.to_string(), kind],
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
@@ -256,10 +298,10 @@ impl Db {
 
     pub fn totals(&self) -> Result<Totals> {
         Ok(self.conn.query_row(
-            "SELECT (SELECT COUNT(*) FROM frames), (SELECT COUNT(*) FROM passes),
-                    (SELECT COUNT(DISTINCT unit_addr) FROM passes), (SELECT MAX(ts_ms) FROM frames)",
+            "SELECT (SELECT COUNT(*) FROM frames WHERE kind = 'eot'), (SELECT COUNT(*) FROM frames WHERE kind = 'hot'),
+                    (SELECT COUNT(*) FROM passes), (SELECT COUNT(DISTINCT unit_addr) FROM passes), (SELECT MAX(ts_ms) FROM frames)",
             [],
-            |r| Ok(Totals { frames: r.get(0)?, passes: r.get(1)?, units: r.get(2)?, last_frame_ms: r.get(3)? }),
+            |r| Ok(Totals { frames: r.get(0)?, hot_frames: r.get(1)?, passes: r.get(2)?, units: r.get(3)?, last_frame_ms: r.get(4)? }),
         )?)
     }
 
@@ -324,5 +366,59 @@ mod tests {
         assert_eq!(page2, vec![a1.pass_id]);
         assert_eq!(db.prune(100_000).unwrap(), 2);
         assert_eq!(db.totals().unwrap().frames, 1);
+    }
+
+    fn hot(unit: i64) -> Value {
+        json!({"schema":1,"type":"hot","station":"test","hot":{"unit_addr":unit,"command":"status_request"}})
+    }
+
+    #[test]
+    fn hot_joins_unit_pass_without_touching_eot_figures() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let e = db.insert(1_000, msg(7, 80, true)).unwrap();
+        let h = db.insert(2_000, hot(7)).unwrap();
+        assert_eq!((h.pass_id, h.new_pass), (e.pass_id, false));
+        let p = db.pass(e.pass_id).unwrap().unwrap();
+        assert_eq!(
+            (p.frames, p.hot_frames, p.last_pressure, p.end_ms),
+            (1, 1, Some(80), 2_000)
+        );
+        // HOT for an unheard unit opens a pass; a later EOT reply joins it
+        let h2 = db.insert(3_000, hot(9)).unwrap();
+        assert!(h2.new_pass);
+        let e2 = db.insert(4_000, msg(9, 70, false)).unwrap();
+        assert_eq!(e2.pass_id, h2.pass_id);
+        let p = db.pass(h2.pass_id).unwrap().unwrap();
+        assert_eq!((p.frames, p.hot_frames, p.min_pressure), (1, 1, Some(70)));
+        let t = db.totals().unwrap();
+        assert_eq!((t.frames, t.hot_frames), (2, 2));
+    }
+
+    #[test]
+    fn migrates_old_schema() {
+        let dir = std::env::temp_dir().join(format!("fredhub-mig-{}.sqlite", std::process::id()));
+        let path = dir.to_str().unwrap();
+        {
+            let c = Connection::open(path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE passes (id INTEGER PRIMARY KEY, unit_addr INTEGER NOT NULL, station TEXT, start_ms INTEGER NOT NULL,
+                   end_ms INTEGER NOT NULL, frames INTEGER NOT NULL, min_pressure INTEGER, max_pressure INTEGER, last_pressure INTEGER,
+                   moving_frames INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE frames (id INTEGER PRIMARY KEY, ts_ms INTEGER NOT NULL, unit_addr INTEGER NOT NULL, pass_id INTEGER NOT NULL,
+                   station TEXT, pressure INTEGER, motion INTEGER, level_dbfs REAL, msg TEXT NOT NULL);
+                 INSERT INTO passes VALUES (1, 7, 's', 1, 1, 1, 80, 80, 80, 0);
+                 INSERT INTO frames VALUES (1, 1, 7, 1, 's', 80, 0, -3, '{}');",
+            )
+            .unwrap();
+        }
+        let mut db = Db::open(path, 120_000).unwrap();
+        assert_eq!(db.pass(1).unwrap().unwrap().hot_frames, 0);
+        db.insert(2, hot(7)).unwrap();
+        let t = db.totals().unwrap();
+        assert_eq!((t.frames, t.hot_frames), (1, 1));
+        drop(db);
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{path}{ext}"));
+        }
     }
 }

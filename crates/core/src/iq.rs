@@ -302,7 +302,7 @@ mod tests {
         let mut frames = Vec::new();
         dec.process(&out, &mut frames);
         assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].frame, f);
+        assert_eq!(frames[0].frame, crate::Frame::Eot(f));
     }
 
     fn eot_audio(f: &crate::eot::EotFrame, ar: f64) -> Vec<f32> {
@@ -342,7 +342,7 @@ mod tests {
             let mut frames = Vec::new();
             dec.process(&out, &mut frames);
             assert_eq!(frames.len(), 1, "fs={fs}");
-            assert_eq!(frames[0].frame, f);
+            assert_eq!(frames[0].frame, crate::Frame::Eot(f));
             let p = ch.take_power().unwrap();
             // carrier amplitude 0.5 -> -6 dBFS while keyed
             assert!((p.peak_dbfs + 6.0).abs() < 1.0, "{p:?}");

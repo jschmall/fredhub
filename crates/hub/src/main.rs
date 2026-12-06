@@ -156,7 +156,7 @@ async fn ingest(sock: UdpSocket, st: St) {
         {
             let now = chrono::Utc::now().timestamp_millis();
             match parse(line) {
-                Some(Incoming::Eot(msg)) => {
+                Some(Incoming::Frame(msg)) => {
                     let res = st.db.lock().unwrap().insert(now, msg);
                     match res {
                         Ok(frame) => {
@@ -183,26 +183,32 @@ async fn ingest(sock: UdpSocket, st: St) {
 }
 
 enum Incoming {
-    Eot(Value),
+    /// A decoded EOT or HOT frame.
+    Frame(Value),
     Stats(Value),
 }
 
+/// Decoder name: station (else input), plus the channel when fredd runs several (EOT + HOT).
 fn decoder_key(msg: &Value) -> String {
-    msg["station"]
+    let base = msg["station"]
         .as_str()
         .or(msg["input"].as_str())
-        .unwrap_or("fredd")
-        .to_string()
+        .unwrap_or("fredd");
+    match msg["channel"].as_str() {
+        Some(ch) if !ch.is_empty() => format!("{base} {ch}"),
+        _ => base.to_string(),
+    }
 }
 
-/// Accept fredd schema 1 EOT and stats messages only.
+/// Accept fredd schema 1 EOT, HOT and stats messages only.
 fn parse(line: &str) -> Option<Incoming> {
     let v: Value = serde_json::from_str(line).ok()?;
     if v["schema"] != 1 {
         return None;
     }
     match v["type"].as_str()? {
-        "eot" if v["eot"]["unit_addr"].is_u64() => Some(Incoming::Eot(v)),
+        "eot" if v["eot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
+        "hot" if v["hot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
         "stats" if v["uptime_s"].is_u64() => Some(Incoming::Stats(v)),
         _ => None,
     }
@@ -345,15 +351,16 @@ async fn live(mut socket: WebSocket, mut rx: broadcast::Receiver<String>) {
 async fn metrics(State(st): State<St>) -> ApiResult<Response> {
     let t = st.db.lock().unwrap().totals()?;
     let body = format!(
-        "# HELP fredhub_messages_received_total EOT messages accepted since start.\n\
+        "# HELP fredhub_messages_received_total EOT/HOT messages accepted since start.\n\
          # TYPE fredhub_messages_received_total counter\n\
          fredhub_messages_received_total {}\n\
-         # HELP fredhub_messages_rejected_total Datagrams that were not valid fredd EOT messages.\n\
+         # HELP fredhub_messages_rejected_total Datagrams that were not valid fredd messages.\n\
          # TYPE fredhub_messages_rejected_total counter\n\
          fredhub_messages_rejected_total {}\n\
-         # HELP fredhub_frames Frames stored in the database.\n\
+         # HELP fredhub_frames Frames stored in the database, by protocol.\n\
          # TYPE fredhub_frames gauge\n\
-         fredhub_frames {}\n\
+         fredhub_frames{{type=\"eot\"}} {}\n\
+         fredhub_frames{{type=\"hot\"}} {}\n\
          # HELP fredhub_passes Train passes stored in the database.\n\
          # TYPE fredhub_passes gauge\n\
          fredhub_passes {}\n\
@@ -366,6 +373,7 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
         st.received.load(Ordering::Relaxed),
         st.rejected.load(Ordering::Relaxed),
         t.frames,
+        t.hot_frames,
         t.passes,
         t.units,
         t.last_frame_ms.map(|m| m as f64 / 1000.0).unwrap_or(0.0),
@@ -453,7 +461,7 @@ mod tests {
     fn accepts_only_fredd_eot() {
         assert!(matches!(
             parse(r#"{"schema":1,"type":"eot","eot":{"unit_addr":5}}"#),
-            Some(super::Incoming::Eot(_))
+            Some(super::Incoming::Frame(_))
         ));
         assert!(matches!(
             parse(r#"{"schema":1,"type":"stats","uptime_s":5}"#),
@@ -461,6 +469,10 @@ mod tests {
         ));
         assert!(parse(r#"{"schema":2,"type":"eot","eot":{"unit_addr":5}}"#).is_none());
         assert!(parse(r#"{"schema":1,"type":"hot","eot":{"unit_addr":5}}"#).is_none());
+        assert!(matches!(
+            parse(r#"{"schema":1,"type":"hot","hot":{"unit_addr":5}}"#),
+            Some(super::Incoming::Frame(_))
+        ));
         assert!(parse("garbage").is_none());
     }
 }

@@ -10,8 +10,8 @@ that stores and shows it. Before this project the only open decoders were small 
 
 | System | Direction | Frequency | Status |
 |---|---|---|---|
-| EOT (end-of-train, "FRED") | rear -> head | 457.9375 MHz | **v1** |
-| HOT (head-of-train) | head -> rear | 452.9375 MHz | v2 |
+| EOT (end-of-train, "FRED") | rear -> head | 457.9375 MHz | decoded |
+| HOT (head-of-train) | head -> rear | 452.9375 MHz | decoded (layout to be confirmed on more captures) |
 | DPU (Locotrol) | | 457.925 MHz | out of scope (proprietary) |
 | ATCS | | 896/935 MHz | possible later phase |
 
@@ -48,6 +48,32 @@ the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 
 | 43 | marker light battery weak |
 | 44 | marker light on |
 
+## HOT frame
+
+The head end sends HOT frames to its rear unit (a status request, or an emergency brake application).
+After a `...010101` preamble, a frame is 88 bits:
+
+| Bits | Content |
+|---|---|
+| 24 | frame sync `100011110001000100101001` |
+| 30 | data, LSB first per field |
+| 33 | BCH(63,30) check bits, MSB first, no key |
+| 1 | even parity over the 63 code bits |
+
+fredd searches for the 30-bit word `010101100011110001000100101001` (last 6 preamble bits + frame sync,
+up to 2 bit errors). Generator polynomial: `1110011011010111000010110011111011` (degree 33). The code's
+minimum distance is at least 13, so fredd corrects up to 3 bit errors by default (`--hot-max-bch-errors`).
+The parity bit is reported (`parity_ok`) but not required.
+
+| Data bit(s) | Field |
+|---|---|
+| 0-4 | header (meaning unknown, reported as `header`) |
+| 5-21 | unit address of the EOT being commanded (17 bits) |
+| 22-29 | command: `0x55` status request, `0xAA` emergency |
+
+The hub files a HOT command under the pass of the unit it addresses (or opens one), so a status
+request and the EOT reply show up in the same burst. Pass pressure figures come from EOT frames only.
+
 ## Components
 
 ### fredd (decoder)
@@ -59,8 +85,10 @@ the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 
 - **IQ path:** frequency shift -> order-3 CIC decimation to ~200 kHz (multi-MS/s inputs such as an Airspy
   at 3 or 6 MS/s) -> FIR low-pass/decimate to ~48 kHz -> FM discriminator. The channel also measures
   its power (mean and 10 ms peak per stats interval), which fredd reports with its stats. Built as a per-channel
-  `Channel` so one capture can feed several channels later (EOT 457.9375 and DPU 457.925 fit one RTL-SDR
-  window; HOT needs a second dongle, or one wideband SDR such as an Airspy Mini at 6 MS/s).
+  `Channel`, so one capture feeds several channels: with `--protocols eot,hot` fredd runs one channel and
+  decoder per protocol, centred by default midway between 457.9375 and 452.9375 MHz. The 5 MHz span
+  needs a wideband SDR (an Airspy Mini at 6 MS/s puts each channel 2.5 MHz off centre); otherwise run one
+  fredd per dongle. Audio inputs run both framers on the same audio.
 - **Demodulator:** band-pass prefilter, sliding mark/space correlators, normalised difference,
   zero-crossing clock-recovery loop. Several sync captures run at once, so a false sync never hides a real frame.
 - **Outputs:** JSON lines to stdout, UDP and TCP, several at once (`-o json:udp:hub:5550,json:stdout`).
@@ -81,4 +109,4 @@ included but runs only by hand until the project is published.
 
 - v1: EOT decoder, JSON over UDP, minimal hub, amd64 + arm64 images.
 - v1.x: MQTT, real-world fixtures, multi-channel config, SoapySDR input.
-- v2: HOT decoding (452.9375 MHz).
+- v2: HOT decoding (452.9375 MHz): done; field meanings beyond address and command still to confirm.
