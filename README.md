@@ -92,6 +92,29 @@ Each decoded frame is one JSON line, for example:
  "level_dbfs":-9.8,"bch_corrected":0,"hot":{"unit_addr":10690,"command":"status_request", ...}}
 ```
 
+### What the messages look like
+
+Typical decodes and what they mean (fields abbreviated; values as fredd reports them):
+
+| Protocol | Situation | Key fields | Shown in the hub |
+|---|---|---|---|
+| EOT | Train running normally | `pressure_psig: 90`, `motion: true`, `marker_light: true`, `battery_cond: "ok"`, `arm_status: "normal"` | 90 psi · moving · marker on · ok |
+| EOT | Service brake application | `pressure_psig` drops from ~90 to ~70, then recovers | pressure dip in the pass graph |
+| EOT | Emergency brake application | `pressure_psig` falls to `0` within a few frames while `motion: true`, then `motion: false` | 0 psi; the train stops |
+| EOT | Parked train or unit not on a train | `pressure_psig: 0`, `motion: false` | 0 psi · not moving |
+| EOT | Unit being armed to a locomotive | `message_type: 7`, `arm_status: "arming"`, then `"armed"` once `confirmation: true` | Arm: arming → armed |
+| EOT | Weak battery | `battery_cond: "low"` or `"very_low"`, `battery_charge_pct: 31` | low · 31% (orange / red) |
+| EOT | Unit that does not report a charge level | `battery_cond: "ok"`, `battery_charge_raw: 0` | ok |
+| HOT | Status request to the rear unit (regular) | `command: "status_request"`, `command_code: 85` (`0x55`) | status request |
+| HOT | Emergency brake command | `command: "emergency"`, `command_code: 170` (`0xAA`) | **EMERGENCY brake** (red) |
+| HOT | Any other command code | `command: "unknown"`, `command_code: N` | unknown command 0xNN |
+
+The EOT frame has no separate emergency flag: an emergency shows up as the brake-pipe pressure the unit
+reports collapsing to 0 psi, often right after a HOT emergency command addressed to the same unit. A HOT
+command's `unit_addr` is the address of the EOT unit it is sent to, so both appear under the same unit.
+Every frame also carries `level_dbfs` (signal level) and `bch_corrected` (bit errors fixed by the error
+correction).
+
 The frame formats are described in [docs/design.md](docs/design.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Legal
