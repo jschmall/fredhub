@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-06
+
 ### Added
 - Hub: **Trains** page. A unit's passes less than `FREDHUB_TRAIN_GAP` (15 min) apart form one train, listed
   as a train (moving), a locomotive polling (HOT commands only, the EOT not heard) or an idle unit (not moving).
