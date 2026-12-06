@@ -7,6 +7,21 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Added
+- fredd `--probe FREQ,...` (`FREDD_PROBE`): survey extra channels, e.g. `457925000,452925000` for distributed
+  power (DPU). Anything with EOT or HOT framing there (also with mark and space swapped) is sent as a
+  `"type":"probe"` message. A probe close to an existing channel shares its first stage, so it costs little CPU.
+- fredd `--record-channels` (`FREDD_RECORD_CHANNELS`): record only some channels, e.g. `probe`.
+- Every frame from an IQ input carries `freq_offset_hz`, the measured carrier offset (frequency error plus
+  Doppler shift), for a later train speed estimate. The hub stores it.
+- Hub: probe frames are stored apart from passes, listed at `/api/probe` and in a "Probe channels" section
+  of the live page (shown only when probes are in use), counted in `/api/stats` and `/metrics`.
+
+### Fixed
+- The IQ channel filter passed ±15 kHz, so a signal on the neighbouring 12.5 kHz channel (DPU at 457.9250
+  next to EOT at 457.9375) reached the decoder and could block EOT frames. It now passes ±6 kHz and stops
+  a 10 dB stronger neighbour.
+
 ## 0.3.0 - 2026-12-05
 
 ### Changed

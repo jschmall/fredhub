@@ -7,8 +7,8 @@ mod soapy;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use fredhub_core::iq::Channel;
-use fredhub_core::{Config, Decoded, Decoder, EotFrame, Frame, HotFrame, Protocol};
+use fredhub_core::iq::{Back, Front, C32, HZ_PER_UNIT};
+use fredhub_core::{Config, Decoded, Decoder, EotFrame, Frame, HotFrame, Protocol, Stats};
 use input::{Block, Kind, Tuning};
 use output::Output;
 use serde::Serialize;
@@ -48,6 +48,12 @@ struct Args {
         default_value = "eot"
     )]
     protocols: Vec<String>,
+
+    /// Extra channels to survey (Hz, comma-separated), e.g. 457925000,452925000 for DPU.
+    /// Frames found there with EOT or HOT framing (also with mark/space swapped) are sent as
+    /// `"type":"probe"`; with --record-dir their transmissions are recorded. IQ inputs only.
+    #[arg(long, env = "FREDD_PROBE", value_delimiter = ',')]
+    probe: Vec<u32>,
 
     /// EOT channel frequency in Hz.
     #[arg(long, env = "FREDD_FREQ", default_value_t = 457_937_500)]
@@ -112,6 +118,11 @@ struct Args {
     #[arg(long, env = "FREDD_RECORD_DIR")]
     record_dir: Option<std::path::PathBuf>,
 
+    /// Record only these channels (comma-separated names or prefixes: eot, hot, probe,
+    /// probe-457925000); empty = all channels.
+    #[arg(long, env = "FREDD_RECORD_CHANNELS", value_delimiter = ',')]
+    record_channels: Vec<String>,
+
     /// Carrier level over the noise floor that starts a recording, dB.
     #[arg(long, env = "FREDD_RECORD_THRESHOLD", default_value_t = 10.0)]
     record_threshold: f32,
@@ -137,8 +148,18 @@ struct Message<'a> {
     station: Option<&'a str>,
     freq_hz: Option<u32>,
     level_dbfs: f32,
+    /// Carrier frequency minus the channel frequency, Hz (IQ inputs only): SDR and
+    /// transmitter frequency error plus Doppler shift.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    freq_offset_hz: Option<f32>,
     bch_corrected: u8,
     sync_errors: u8,
+    /// Probe channels: the framing that matched ("eot" or "hot").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    probe_as: Option<&'static str>,
+    /// Probe channels: the frame was found with complemented bits (mark/space tones swapped).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inverted: Option<bool>,
     /// 63-bit codeword (data << check_bits | check; EOT check bits un-keyed), hex.
     raw: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -147,14 +168,39 @@ struct Message<'a> {
     hot: Option<HotFrame>,
 }
 
-/// One demodulated channel (or the whole audio input) and its decoder.
+/// One demodulated channel (or the whole audio input) and its decoders.
 struct Chan {
-    channel: Option<Channel>,
-    decoder: Decoder,
+    /// IQ inputs: index of the shared first stage in `fronts`, and this channel's second stage.
+    back: Option<(usize, Back)>,
+    /// Decoders and whether each one complements the bits (mark/space swapped).
+    decoders: Vec<(Decoder, bool)>,
+    probe: bool,
     audio_rate: f64,
     freq_hz: Option<u32>,
     reporter: Reporter,
     recorder: Option<record::Recorder>,
+}
+
+fn add_stats(a: Stats, b: Stats) -> Stats {
+    Stats {
+        samples: a.samples.max(b.samples),
+        bits: a.bits + b.bits,
+        syncs: a.syncs + b.syncs,
+        frames: a.frames + b.frames,
+        hot_frames: a.hot_frames + b.hot_frames,
+        bch_corrected: a.bch_corrected + b.bch_corrected,
+        bch_failed: a.bch_failed + b.bch_failed,
+    }
+}
+
+impl Chan {
+    fn stats(&self) -> Stats {
+        self.decoders
+            .iter()
+            .map(|(d, _)| d.stats())
+            .reduce(add_stats)
+            .unwrap_or_default()
+    }
 }
 
 fn parse_protocols(list: &[String]) -> Result<Vec<Protocol>> {
@@ -259,8 +305,12 @@ fn main() -> Result<()> {
             None
         },
     };
+    let mut fronts: Vec<(Front, Vec<C32>)> = Vec::new();
     let mut chans: Vec<Chan> = match src.kind() {
         Kind::Audio { rate } => {
+            if !args.probe.is_empty() {
+                eprintln!("fredd: --probe needs an IQ input; ignored");
+            }
             let name = protocols
                 .iter()
                 .map(|&p| proto_name(p))
@@ -268,28 +318,53 @@ fn main() -> Result<()> {
                 .join("+");
             vec![Chan {
                 reporter: mk_reporter(&name, None, rate, true),
-                channel: None,
-                decoder: Decoder::with_protocols(rate, cfg, &protocols),
+                back: None,
+                decoders: vec![(Decoder::with_protocols(rate, cfg, &protocols), false)],
+                probe: false,
                 audio_rate: rate,
                 freq_hz: None,
                 recorder: None,
             }]
         }
         Kind::Iq { rate } => {
-            let mut v = Vec::new();
-            for (i, &p) in protocols.iter().enumerate() {
-                let freq = freq_of(p);
+            let in_capture = |what: &str, freq: u32| -> Result<f64> {
                 let offset = freq as f64 - tuning.center_hz as f64;
                 anyhow::ensure!(
                     offset.abs() < rate / 2.0 - 10_000.0,
-                    "{} channel {} Hz is outside the capture ({} Hz +- {:.0} Hz); raise --sample-rate or set --center",
-                    proto_name(p),
-                    freq,
+                    "{what} channel {freq} Hz is outside the capture ({} Hz +- {:.0} Hz); raise --sample-rate or set --center",
                     tuning.center_hz,
                     rate / 2.0
                 );
-                let ch = Channel::new(rate, offset, 48_000.0);
-                let ar = ch.audio_rate;
+                Ok(offset)
+            };
+            let wanted = |name: &str| {
+                let list: Vec<&str> = args
+                    .record_channels
+                    .iter()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                list.is_empty() || list.iter().any(|p| name.starts_with(p))
+            };
+            let recorder = |name: String, ar: f64| {
+                args.record_dir.as_ref().filter(|_| wanted(&name)).map(|d| {
+                    record::Recorder::new(
+                        d.clone(),
+                        name,
+                        ar,
+                        args.record_threshold,
+                        args.record_max,
+                    )
+                })
+            };
+            let mut v = Vec::new();
+            for (i, &p) in protocols.iter().enumerate() {
+                let freq = freq_of(p);
+                let offset = in_capture(proto_name(p), freq)?;
+                let front = Front::new(rate, offset);
+                let back = Back::new(front.mid_rate, 0.0, 48_000.0);
+                fronts.push((front, Vec::new()));
+                let ar = back.audio_rate;
                 eprintln!(
                     "fredd: centre {} Hz, {} channel {} Hz (offset {:+} Hz), audio {:.0} Hz",
                     tuning.center_hz,
@@ -300,19 +375,63 @@ fn main() -> Result<()> {
                 );
                 v.push(Chan {
                     reporter: mk_reporter(proto_name(p), Some(freq), ar, i == 0),
-                    channel: Some(ch),
-                    decoder: Decoder::with_protocols(ar, cfg, &[p]),
+                    back: Some((fronts.len() - 1, back)),
+                    decoders: vec![(Decoder::with_protocols(ar, cfg, &[p]), false)],
+                    probe: false,
                     audio_rate: ar,
                     freq_hz: Some(freq),
-                    recorder: args.record_dir.as_ref().map(|d| {
-                        record::Recorder::new(
-                            d.clone(),
-                            format!("{}-{}", proto_name(p), freq),
-                            ar,
-                            args.record_threshold,
-                            args.record_max,
-                        )
-                    }),
+                    recorder: recorder(format!("{}-{}", proto_name(p), freq), ar),
+                });
+            }
+            for &freq in &args.probe {
+                let offset = in_capture("probe", freq)?;
+                // take it from a nearby channel's first stage if possible (cheap), else add one
+                let near = fronts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (f, _))| (offset - f.offset_hz).abs() <= f.reach_hz())
+                    .min_by(|a, b| {
+                        let da = (offset - a.1 .0.offset_hz).abs();
+                        let db = (offset - b.1 .0.offset_hz).abs();
+                        da.total_cmp(&db)
+                    })
+                    .map(|(i, _)| i);
+                let fi = match near {
+                    Some(i) => i,
+                    None => {
+                        fronts.push((Front::new(rate, offset), Vec::new()));
+                        fronts.len() - 1
+                    }
+                };
+                let front = &fronts[fi].0;
+                let back = Back::new(front.mid_rate, offset - front.offset_hz, 48_000.0);
+                let ar = back.audio_rate;
+                eprintln!(
+                    "fredd: probe channel {} Hz (offset {:+} Hz, {}), audio {:.0} Hz",
+                    freq,
+                    offset,
+                    if near.is_some() {
+                        "shared first stage"
+                    } else {
+                        "own first stage"
+                    },
+                    ar
+                );
+                let both = [Protocol::Eot, Protocol::Hot];
+                v.push(Chan {
+                    reporter: mk_reporter(&format!("probe-{freq}"), Some(freq), ar, false),
+                    back: Some((fi, back)),
+                    decoders: vec![
+                        (Decoder::with_protocols(ar, cfg, &both), false),
+                        (
+                            Decoder::with_protocols(ar, cfg, &both).invert_bits(true),
+                            true,
+                        ),
+                    ],
+                    probe: true,
+                    audio_rate: ar,
+                    freq_hz: Some(freq),
+                    recorder: recorder(format!("probe-{freq}"), ar),
                 });
             }
             v
@@ -326,54 +445,72 @@ fn main() -> Result<()> {
         if stop.load(Ordering::Relaxed) {
             eprintln!("fredd: stopping");
             for c in &mut chans {
-                c.reporter.report(&c.decoder, None, false);
+                let s = c.stats();
+                c.reporter.report(s, None, false);
             }
             return Ok(());
+        }
+        if let Block::Iq(iq) = &block {
+            for (f, mid) in &mut fronts {
+                mid.clear();
+                f.process(iq, mid);
+            }
         }
         for c in &mut chans {
             let samples: &[f32] = match &block {
                 Block::Audio(a) => a,
-                Block::Iq(iq) => {
+                Block::Iq(_) => {
                     audio.clear();
-                    let ch = c.channel.as_mut().expect("IQ source has a channel");
-                    ch.process(iq, &mut audio);
+                    let (fi, back) = c.back.as_mut().expect("IQ source has a channel");
+                    back.process(&fronts[*fi].1, &mut audio);
                     if let Some(r) = c.recorder.as_mut() {
-                        r.push(&audio, ch.power_now_dbfs());
+                        r.push(&audio, back.power_now_dbfs());
                     }
                     &audio
                 }
             };
-            c.decoder.process(samples, &mut found);
-            for d in found.drain(..) {
-                let (eot, hot) = match d.frame {
-                    Frame::Eot(f) => (Some(f), None),
-                    Frame::Hot(f) => (None, Some(f)),
-                };
-                let msg = Message {
-                    schema: SCHEMA,
-                    kind: proto_name(d.frame.protocol()),
-                    time: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    stream_offset_s: (d.end_sample as f64 / c.audio_rate * 1000.0).round() / 1000.0,
-                    station: args.station.as_deref(),
-                    freq_hz: c.freq_hz,
-                    level_dbfs: (d.level_dbfs * 10.0).round() / 10.0,
-                    bch_corrected: d.bch_corrected,
-                    sync_errors: d.sync_errors,
-                    raw: format!("{:016x}", d.codeword),
-                    eot,
-                    hot,
-                };
-                let line = serde_json::to_string(&msg)?;
-                for o in &outputs {
-                    o.send(&line);
+            for (dec, inv) in &mut c.decoders {
+                dec.process(samples, &mut found);
+                for d in found.drain(..) {
+                    let proto = proto_name(d.frame.protocol());
+                    let (eot, hot) = match d.frame {
+                        Frame::Eot(f) => (Some(f), None),
+                        Frame::Hot(f) => (None, Some(f)),
+                    };
+                    let msg = Message {
+                        schema: SCHEMA,
+                        kind: if c.probe { "probe" } else { proto },
+                        time: chrono::Utc::now()
+                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        stream_offset_s: (d.end_sample as f64 / c.audio_rate * 1000.0).round()
+                            / 1000.0,
+                        station: args.station.as_deref(),
+                        freq_hz: c.freq_hz,
+                        level_dbfs: (d.level_dbfs * 10.0).round() / 10.0,
+                        freq_offset_hz: c.back.as_ref().map(|_| {
+                            ((d.audio_mean as f64 * HZ_PER_UNIT) * 10.0).round() as f32 / 10.0
+                        }),
+                        bch_corrected: d.bch_corrected,
+                        sync_errors: d.sync_errors,
+                        probe_as: c.probe.then_some(proto),
+                        inverted: c.probe.then_some(*inv),
+                        raw: format!("{:016x}", d.codeword),
+                        eot,
+                        hot,
+                    };
+                    let line = serde_json::to_string(&msg)?;
+                    for o in &outputs {
+                        o.send(&line);
+                    }
                 }
             }
         }
         if args.stats_interval > 0 && Instant::now() >= next_stats {
             next_stats += Duration::from_secs(args.stats_interval);
             for c in &mut chans {
-                let power = c.channel.as_mut().and_then(|ch| ch.take_power());
-                let line = c.reporter.report(&c.decoder, power, true);
+                let power = c.back.as_mut().and_then(|(_, b)| b.take_power());
+                let s = c.stats();
+                let line = c.reporter.report(s, power, true);
                 for o in outputs.iter().filter(|o| o.is_network()) {
                     o.send(&line);
                 }
@@ -381,7 +518,8 @@ fn main() -> Result<()> {
         }
     }
     for c in &mut chans {
-        c.reporter.report(&c.decoder, None, false);
+        let s = c.stats();
+        c.reporter.report(s, None, false);
     }
     anyhow::ensure!(!src.is_live(), "input {} ended", src.describe());
     Ok(())
@@ -424,11 +562,10 @@ impl Reporter {
     /// Log stats to stderr, optionally refresh the status file; returns the JSON stats message.
     fn report(
         &mut self,
-        dec: &Decoder,
+        s: Stats,
         power: Option<fredhub_core::iq::PowerStats>,
         write_status: bool,
     ) -> String {
-        let s = dec.stats();
         let now = Instant::now();
         let interval = now.duration_since(self.last).as_secs_f64().max(1e-3);
         // Seconds of signal per wall-clock second in this interval: ~1.0 for a healthy live SDR.

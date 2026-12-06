@@ -9,3 +9,6 @@ fredhub is an independent implementation. No code from the projects below is inc
   `fixtures/fetch.sh` and is not redistributed in this repository.
 - **russinnes/EOTDecode**, https://github.com/russinnes/EOTDecode was used as a reference decoder
   (minimodem + Python) to cross-check results on the sample recording.
+- **trickv/traintap** (GPL-3.0), https://github.com/trickv/traintap: its notes on distributed power (DPU) at
+  457.9250 MHz, train-pass correlation and Doppler speed estimation informed fredhub's DPU survey and
+  planned speed estimate. Ideas only; no code is used.

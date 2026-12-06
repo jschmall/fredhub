@@ -56,6 +56,8 @@ fredd is configured with environment variables (or the matching command-line opt
 | `FREDD_FREQ` / `FREDD_HOT_FREQ` | `457937500` / `452937500` | channel frequencies, Hz |
 | `FREDD_CENTER` | automatic | SDR centre frequency, Hz |
 | `FREDD_RECORD_DIR` | | save the audio of every transmission heard as WAV files |
+| `FREDD_RECORD_CHANNELS` | all | record only these channels, e.g. `probe` or `eot,probe` |
+| `FREDD_PROBE` | | extra channels to survey, Hz, e.g. `457925000,452925000` (distributed power); see below |
 
 Input examples:
 
@@ -113,7 +115,18 @@ The EOT frame has no separate emergency flag: an emergency shows up as the brake
 reports collapsing to 0 psi, often right after a HOT emergency command addressed to the same unit. A HOT
 command's `unit_addr` is the address of the EOT unit it is sent to, so both appear under the same unit.
 Every frame also carries `level_dbfs` (signal level) and `bch_corrected` (bit errors fixed by the error
-correction).
+correction). Frames from an SDR carry `freq_offset_hz`: how far the carrier was from the channel
+frequency, i.e. SDR and transmitter frequency error plus Doppler shift (about 1.5 Hz per m/s).
+
+### Probe channels
+
+`FREDD_PROBE` adds channels that fredd listens to for anything with EOT or HOT framing, to find out what
+is sent there. The first use is distributed power (DPU, mid-train locomotives), reported at 457.9250 MHz
+next to EOT. Matches are sent as `"type":"probe"` with `probe_as` (`eot` or `hot`, the framing that
+matched) and `inverted` (mark and space tones swapped). Their fields are decoded as if the frame were
+EOT or HOT and may mean something else. The hub lists them under "Probe channels" and at `/api/probe`.
+With `FREDD_RECORD_DIR` and `FREDD_RECORD_CHANNELS=probe`, fredd also saves each transmission heard on
+the probe channels as a WAV file.
 
 The frame formats are described in [docs/design.md](docs/design.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 

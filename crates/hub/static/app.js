@@ -250,10 +250,33 @@ async function viewLive() {
     </div>
     <section><h2>Decoders</h2><div id="decoders">${decoderTable()}</div></section>
     <section><h2>Recent EOT units <span class="muted">· end-of-train, rear → head · click a unit for its bursts, a burst for its frames</span></h2><div id="sec-eot"></div></section>
-    <section><h2>Recent HOT commands <span class="muted">· head-of-train, head → rear · click a unit for its transmissions, a transmission for its frames</span></h2><div id="sec-hot"></div></section>`;
+    <section><h2>Recent HOT commands <span class="muted">· head-of-train, head → rear · click a unit for its transmissions, a transmission for its frames</span></h2><div id="sec-hot"></div></section>
+    <section hidden><h2>Probe channels <span class="muted">· survey of other channels (e.g. DPU) · fields are shown as if the frame were EOT/HOT and may mean something else</span></h2><div id="sec-probe"></div></section>`;
   wireSection("eot");
   wireSection("hot");
-  await Promise.all([loadSection("eot", sections.eot.page), loadSection("hot", sections.hot.page)]);
+  await Promise.all([loadSection("eot", sections.eot.page), loadSection("hot", sections.hot.page),
+    api(`api/probe?limit=${PROBE_SHOW}`).then((rows) => { probeRows = rows; renderProbes(); })]);
+}
+
+// Probe channels (fredd --probe): survey of unknown traffic such as DPU, shown only when used.
+let probeRows = [];
+const PROBE_SHOW = 15;
+const hasProbes = () => probeRows.length || [...decoders.values()].some((d) => String(d.stats.channel || "").startsWith("probe-"));
+function probeRow(r) {
+  const k = r.probe_as, f = r[k] || {};
+  const what = k === "hot" ? `HOT ${esc(f.command || "")}` : `EOT ${f.pressure_psig ?? "?"} psi${f.motion ? " · moving" : ""}`;
+  return `<tr><td>${clock(r.ts_ms)}</td><td>${(r.freq_hz / 1e6).toFixed(4)} MHz</td><td>${k.toUpperCase()}${r.inverted ? " (mark/space swapped)" : ""}</td>
+    <td>${esc(f.unit_addr)}</td><td>${what}</td><td>${num(r.freq_offset_hz, 1)} Hz</td><td>${num(r.level_dbfs, 1)} dBFS</td>
+    <td>${r.bch_corrected ? `${r.bch_corrected} fixed` : "clean"}</td><td class="muted">${esc(r.raw)}</td></tr>`;
+}
+function renderProbes() {
+  const el = document.getElementById("sec-probe");
+  if (!el) return;
+  el.parentElement.hidden = !hasProbes();
+  el.innerHTML = probeRows.length
+    ? `<table><thead><tr><th>Time</th><th>Channel</th><th>Framing</th><th>Unit</th><th>Fields (as decoded)</th><th>Carrier offset</th><th>Signal</th><th>BCH</th><th>Raw</th></tr></thead>
+       ${probeRows.slice(0, PROBE_SHOW).map(probeRow).join("")}</table>`
+    : `<div class="empty">Nothing with EOT or HOT framing heard on the probe channels yet.</div>`;
 }
 
 function onLiveFrame(f) {
@@ -371,7 +394,8 @@ function connect() {
   ws.onmessage = (ev) => {
     try {
       const m = JSON.parse(ev.data);
-      if (m.kind === "decoder") { decoders.set(m.key, m); if (route === "live") renderDecoders(); }
+      if (m.kind === "decoder") { decoders.set(m.key, m); if (route === "live") { renderDecoders(); renderProbes(); } }
+      else if (m.kind === "probe") { probeRows.unshift({ ...m.msg, ts_ms: m.ts_ms }); probeRows.length = Math.min(probeRows.length, PROBE_SHOW); if (route === "live") renderProbes(); }
       else onLiveFrame(m);
     } catch (_) {}
   };

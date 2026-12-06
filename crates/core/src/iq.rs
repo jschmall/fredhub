@@ -100,14 +100,113 @@ pub struct PowerStats {
     pub peak_dbfs: f32,
 }
 
-/// One channel of a wideband capture, producing FM-demodulated audio:
-/// shift -> CIC (to ~200 kHz, multi-MS/s inputs only) -> FIR low-pass/decimate -> FM discriminator.
-pub struct Channel {
-    /// Channel frequency minus capture centre frequency, Hz.
-    pub offset_hz: f64,
+/// Audio full scale (1.0) of the FM discriminator output corresponds to this deviation, Hz.
+/// The mean of the audio over a transmission is therefore its carrier offset / `HZ_PER_UNIT`.
+pub const HZ_PER_UNIT: f64 = 5_000.0;
+
+/// Rate the CIC stage aims for (at least this, so the FIR stage sees ±7 kHz well inside).
+const CIC_TARGET: f64 = 192_000.0;
+/// Channel filter: -6 dB at this offset from the channel centre ...
+const CHANNEL_CUTOFF_HZ: f64 = 7_500.0;
+/// ... over this transition width. Passes an EOT/HOT signal (±5 kHz incl. transmitter
+/// tolerance) and stops a neighbour 12.5 kHz away (e.g. DPU next to EOT) from ~9 kHz on.
+const CHANNEL_TRANSITION_HZ: f64 = 3_000.0;
+
+fn db(p: f64) -> f32 {
+    (10.0 * p.max(1e-20).log10()) as f32
+}
+
+/// Complex oscillator that shifts a signal down by a fixed frequency.
+struct Mixer {
     rot: (f64, f64),
     osc: (f64, f64),
+    count: u32,
+}
+
+impl Mixer {
+    fn new(offset_hz: f64, rate: f64) -> Self {
+        let w = -TAU * offset_hz / rate;
+        Mixer {
+            rot: (w.cos(), w.sin()),
+            osc: (1.0, 0.0),
+            count: 0,
+        }
+    }
+
+    #[inline]
+    fn mix(&mut self, s: C32) -> (f64, f64) {
+        let (c, d) = self.osc;
+        let re = s.re as f64 * c - s.im as f64 * d;
+        let im = s.re as f64 * d + s.im as f64 * c;
+        self.osc = (
+            c * self.rot.0 - d * self.rot.1,
+            c * self.rot.1 + d * self.rot.0,
+        );
+        self.count += 1;
+        if self.count == 8192 {
+            self.count = 0;
+            let m = (self.osc.0 * self.osc.0 + self.osc.1 * self.osc.1).sqrt();
+            self.osc = (self.osc.0 / m, self.osc.1 / m);
+        }
+        (re, im)
+    }
+}
+
+/// First stage, shared by channels close together: shift by `offset_hz` and (for
+/// multi-MS/s inputs) CIC-decimate to ~192 kHz. Neighbouring channels within about
+/// ±80 kHz of the shift frequency can be taken from its output by a [`Back`].
+pub struct Front {
+    /// Shift frequency minus capture centre frequency, Hz.
+    pub offset_hz: f64,
+    mixer: Mixer,
     cic: Option<Cic>,
+    /// Output sample rate.
+    pub mid_rate: f64,
+}
+
+impl Front {
+    pub fn new(input_rate: f64, offset_hz: f64) -> Self {
+        let cic_decim = (input_rate / CIC_TARGET).floor() as usize;
+        let (cic, mid_rate) = if cic_decim >= 2 {
+            (Some(Cic::new(cic_decim)), input_rate / cic_decim as f64)
+        } else {
+            (None, input_rate)
+        };
+        Front {
+            offset_hz,
+            mixer: Mixer::new(offset_hz, input_rate),
+            cic,
+            mid_rate,
+        }
+    }
+
+    /// Largest |channel offset| from this front's shift frequency that a [`Back`] can take.
+    pub fn reach_hz(&self) -> f64 {
+        (self.mid_rate / 2.0 - CHANNEL_CUTOFF_HZ - CHANNEL_TRANSITION_HZ).max(0.0)
+    }
+
+    pub fn process(&mut self, iq: &[C32], out: &mut Vec<C32>) {
+        for &s in iq {
+            let (re, im) = self.mixer.mix(s);
+            match &mut self.cic {
+                None => out.push(C32 {
+                    re: re as f32,
+                    im: im as f32,
+                }),
+                Some(cic) => {
+                    if let Some(v) = cic.push(re, im) {
+                        out.push(v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Second stage: fine shift to the channel (0 for the front's own channel), channel
+/// filter + decimation to audio rate, FM discriminator, channel power.
+pub struct Back {
+    mixer: Option<Mixer>,
     taps: Vec<f32>,
     hist: Vec<C32>,
     pos: usize,
@@ -115,7 +214,6 @@ pub struct Channel {
     phase: usize,
     prev: C32,
     gain: f32,
-    count: u32,
     pow_sum: f64,
     pow_n: u64,
     pow_ema: f64,
@@ -124,48 +222,27 @@ pub struct Channel {
     pub audio_rate: f64,
 }
 
-/// Rate the CIC stage aims for (at least this, so the FIR stage sees ±7 kHz well inside).
-const CIC_TARGET: f64 = 192_000.0;
-
-fn db(p: f64) -> f32 {
-    (10.0 * p.max(1e-20).log10()) as f32
-}
-
-impl Channel {
-    /// `audio_target`: wanted audio rate; the real rate is in [`Channel::audio_rate`].
-    pub fn new(input_rate: f64, offset_hz: f64, audio_target: f64) -> Self {
-        let cic_decim = (input_rate / CIC_TARGET).floor() as usize;
-        let (cic, mid_rate) = if cic_decim >= 2 {
-            (Some(Cic::new(cic_decim)), input_rate / cic_decim as f64)
-        } else {
-            (None, input_rate)
-        };
+impl Back {
+    /// `offset_hz`: channel frequency minus the front's shift frequency.
+    pub fn new(mid_rate: f64, offset_hz: f64, audio_target: f64) -> Self {
         let decim = (mid_rate / audio_target).round().max(1.0) as usize;
         let audio_rate = mid_rate / decim as f64;
-        // NFM 12.5 kHz channel: pass ±7 kHz, stop by the output Nyquist.
-        let cutoff = 7_000f64.min(audio_rate * 0.45);
-        let transition = (audio_rate / 2.0 - cutoff).max(2_000.0);
-        let ntaps = ((4.0 * mid_rate / transition) as usize).clamp(15, 1023);
         let taps = if decim == 1 {
             vec![1.0]
         } else {
-            lowpass((cutoff + audio_rate / 2.0) / 2.0, mid_rate, ntaps)
+            let cutoff = CHANNEL_CUTOFF_HZ.min(audio_rate * 0.4);
+            let ntaps = ((5.5 * mid_rate / CHANNEL_TRANSITION_HZ) as usize).clamp(15, 2047);
+            lowpass(cutoff, mid_rate, ntaps)
         };
-        let w = -TAU * offset_hz / input_rate;
-        Channel {
-            offset_hz,
-            rot: (w.cos(), w.sin()),
-            osc: (1.0, 0.0),
-            cic,
+        Back {
+            mixer: (offset_hz != 0.0).then(|| Mixer::new(offset_hz, mid_rate)),
             hist: vec![C32::default(); taps.len()],
             taps,
             pos: 0,
             decim,
             phase: 0,
             prev: C32::default(),
-            // ±5 kHz deviation -> ±1.0
-            gain: (audio_rate / (TAU * 5_000.0)) as f32,
-            count: 0,
+            gain: (audio_rate / (TAU * HZ_PER_UNIT)) as f32,
             pow_sum: 0.0,
             pow_n: 0,
             pow_ema: 0.0,
@@ -195,33 +272,20 @@ impl Channel {
         Some(s)
     }
 
-    pub fn process(&mut self, iq: &[C32], audio: &mut Vec<f32>) {
+    pub fn process(&mut self, mid: &[C32], audio: &mut Vec<f32>) {
         let n = self.taps.len();
-        for &s in iq {
-            let (c, d) = self.osc;
-            let re = s.re as f64 * c - s.im as f64 * d;
-            let im = s.re as f64 * d + s.im as f64 * c;
-            self.osc = (
-                c * self.rot.0 - d * self.rot.1,
-                c * self.rot.1 + d * self.rot.0,
-            );
-            self.count += 1;
-            if self.count == 8192 {
-                self.count = 0;
-                let m = (self.osc.0 * self.osc.0 + self.osc.1 * self.osc.1).sqrt();
-                self.osc = (self.osc.0 / m, self.osc.1 / m);
-            }
-            let mixed = match &mut self.cic {
-                None => C32 {
-                    re: re as f32,
-                    im: im as f32,
-                },
-                Some(cic) => match cic.push(re, im) {
-                    Some(v) => v,
-                    None => continue,
-                },
+        for &s in mid {
+            let s = match &mut self.mixer {
+                None => s,
+                Some(m) => {
+                    let (re, im) = m.mix(s);
+                    C32 {
+                        re: re as f32,
+                        im: im as f32,
+                    }
+                }
             };
-            self.hist[self.pos] = mixed;
+            self.hist[self.pos] = s;
             self.pos = (self.pos + 1) % n;
             self.phase += 1;
             if self.phase < self.decim {
@@ -247,6 +311,48 @@ impl Channel {
             self.prev = y;
             audio.push(pi.atan2(pr) * self.gain);
         }
+    }
+}
+
+/// One channel of a wideband capture, producing FM-demodulated audio:
+/// a [`Front`] of its own followed by a [`Back`].
+pub struct Channel {
+    /// Channel frequency minus capture centre frequency, Hz.
+    pub offset_hz: f64,
+    front: Front,
+    back: Back,
+    mid: Vec<C32>,
+    pub audio_rate: f64,
+}
+
+impl Channel {
+    /// `audio_target`: wanted audio rate; the real rate is in [`Channel::audio_rate`].
+    pub fn new(input_rate: f64, offset_hz: f64, audio_target: f64) -> Self {
+        let front = Front::new(input_rate, offset_hz);
+        let back = Back::new(front.mid_rate, 0.0, audio_target);
+        Channel {
+            offset_hz,
+            audio_rate: back.audio_rate,
+            front,
+            back,
+            mid: Vec::new(),
+        }
+    }
+
+    /// Current channel power (10 ms average), dBFS.
+    pub fn power_now_dbfs(&self) -> f32 {
+        self.back.power_now_dbfs()
+    }
+
+    /// Channel power since the last call (None if no samples were processed).
+    pub fn take_power(&mut self) -> Option<PowerStats> {
+        self.back.take_power()
+    }
+
+    pub fn process(&mut self, iq: &[C32], audio: &mut Vec<f32>) {
+        self.mid.clear();
+        self.front.process(iq, &mut self.mid);
+        self.back.process(&self.mid, audio);
     }
 }
 
@@ -352,6 +458,102 @@ mod tests {
             // carrier amplitude 0.5 -> -6 dBFS while keyed
             assert!((p.peak_dbfs + 6.0).abs() < 1.0, "{p:?}");
             assert!(ch.take_power().is_none());
+        }
+    }
+
+    /// EOT-format frame at `offset` on a 6 MS/s capture, with an FM carrier carrying
+    /// other data `neighbour_db` stronger 12.5 kHz below it.
+    fn eot_next_to_strong_neighbour(
+        f: &crate::eot::EotFrame,
+        g: &crate::eot::EotFrame,
+        fs: f64,
+        offset: f64,
+        neighbour_db: f32,
+        carrier_err: f64,
+    ) -> Vec<C32> {
+        let ar = 48_000.0;
+        let mut iq = fm_modulate(&eot_audio(f, ar), ar, fs, offset + carrier_err, 3_500.0);
+        let other = fm_modulate(&eot_audio(g, ar), ar, fs, offset - 12_500.0, 3_500.0);
+        let k = 10f32.powf(neighbour_db / 20.0);
+        for (a, b) in iq.iter_mut().zip(other) {
+            a.re += k * b.re;
+            a.im += k * b.im;
+        }
+        iq
+    }
+
+    fn decode_all(audio: &[f32], rate: f64) -> Vec<crate::Decoded> {
+        let mut dec = crate::Decoder::new(rate, crate::Config::default());
+        let mut frames = Vec::new();
+        dec.process(audio, &mut frames);
+        frames
+    }
+
+    #[test]
+    fn rejects_a_stronger_channel_12k5_away() {
+        use crate::eot::EotFrame;
+        let f = EotFrame::from_data(0x1_0203_0405);
+        let g = EotFrame::from_data(0x0_5a5a_5a5a);
+        let fs = 6_000_000.0;
+        // wanted signal 1 kHz off its nominal frequency (transmitter tolerance)
+        let iq = eot_next_to_strong_neighbour(&f, &g, fs, 2_500_000.0, 10.0, 1_000.0);
+        let mut ch = Channel::new(fs, 2_500_000.0, 48_000.0);
+        let mut out = Vec::new();
+        for c in iq.chunks(65536) {
+            ch.process(c, &mut out);
+        }
+        let frames = decode_all(&out, ch.audio_rate);
+        assert_eq!(frames.len(), 1, "{frames:?}");
+        assert_eq!(frames[0].frame, crate::Frame::Eot(f));
+    }
+
+    #[test]
+    fn neighbour_channel_from_a_shared_front() {
+        use crate::eot::EotFrame;
+        let f = EotFrame::from_data(0x1_0203_0405);
+        let g = EotFrame::from_data(0x0_5a5a_5a5a);
+        let fs = 6_000_000.0;
+        // the neighbour (g) is the weaker one here: 10 dB below f
+        let iq = eot_next_to_strong_neighbour(&f, &g, fs, 2_500_000.0, -10.0, 0.0);
+        let mut front = Front::new(fs, 2_500_000.0);
+        assert!(front.reach_hz() > 50_000.0, "{}", front.reach_hz());
+        let mut own = Back::new(front.mid_rate, 0.0, 48_000.0);
+        let mut nb = Back::new(front.mid_rate, -12_500.0, 48_000.0);
+        let (mut mid, mut a, mut b) = (Vec::new(), Vec::new(), Vec::new());
+        for c in iq.chunks(65536) {
+            mid.clear();
+            front.process(c, &mut mid);
+            own.process(&mid, &mut a);
+            nb.process(&mid, &mut b);
+        }
+        let fa = decode_all(&a, own.audio_rate);
+        let fb = decode_all(&b, nb.audio_rate);
+        assert_eq!(fa.len(), 1, "{fa:?}");
+        assert_eq!(fa[0].frame, crate::Frame::Eot(f));
+        assert_eq!(fb.len(), 1, "{fb:?}");
+        assert_eq!(fb[0].frame, crate::Frame::Eot(g));
+    }
+
+    #[test]
+    fn frame_mean_gives_the_carrier_offset() {
+        use crate::eot::EotFrame;
+        let f = EotFrame::from_data(0x1_2345_6789);
+        let ar = 48_000.0;
+        let fs = 6_000_000.0;
+        for err in [-640.0, -25.0, 0.0, 37.0, 410.0] {
+            let iq = fm_modulate(&eot_audio(&f, ar), ar, fs, 1_000_000.0 + err, 3_500.0);
+            let mut ch = Channel::new(fs, 1_000_000.0, 48_000.0);
+            let mut out = Vec::new();
+            for c in iq.chunks(65536) {
+                ch.process(c, &mut out);
+            }
+            let frames = decode_all(&out, ch.audio_rate);
+            assert_eq!(frames.len(), 1);
+            let hz = frames[0].audio_mean as f64 * HZ_PER_UNIT;
+            assert!(
+                (hz - err).abs() < 8.0,
+                "carrier {err:+} Hz measured {hz:+.1} Hz"
+            );
         }
     }
 }

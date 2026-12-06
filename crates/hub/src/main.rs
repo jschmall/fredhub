@@ -115,6 +115,7 @@ async fn main() -> Result<()> {
         .route("/api/units", get(api_units))
         .route("/api/units/{addr}", get(api_unit))
         .route("/api/stats", get(api_stats))
+        .route("/api/probe", get(api_probe))
         .route("/api/decoders", get(api_decoders))
         .route("/api/live", get(api_live))
         .route("/metrics", get(metrics))
@@ -168,6 +169,18 @@ async fn ingest(sock: UdpSocket, st: St) {
                         Err(e) => eprintln!("fredhub: db insert failed: {e}"),
                     }
                 }
+                Some(Incoming::Probe(msg)) => {
+                    let res = st.db.lock().unwrap().insert_probe(now, &msg);
+                    match res {
+                        Ok(_) => {
+                            st.received.fetch_add(1, Ordering::Relaxed);
+                            let out =
+                                serde_json::json!({"kind": "probe", "ts_ms": now, "msg": msg});
+                            let _ = st.live.send(out.to_string());
+                        }
+                        Err(e) => eprintln!("fredhub: db insert failed: {e}"),
+                    }
+                }
                 Some(Incoming::Stats(msg)) => {
                     let key = decoder_key(&msg);
                     let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
@@ -185,6 +198,8 @@ async fn ingest(sock: UdpSocket, st: St) {
 enum Incoming {
     /// A decoded EOT or HOT frame.
     Frame(Value),
+    /// A frame found on a fredd probe channel (survey of unknown traffic).
+    Probe(Value),
     Stats(Value),
 }
 
@@ -200,7 +215,7 @@ fn decoder_key(msg: &Value) -> String {
     }
 }
 
-/// Accept fredd schema 1 EOT, HOT and stats messages only.
+/// Accept fredd schema 1 EOT, HOT, probe and stats messages only.
 fn parse(line: &str) -> Option<Incoming> {
     let v: Value = serde_json::from_str(line).ok()?;
     if v["schema"] != 1 {
@@ -209,6 +224,12 @@ fn parse(line: &str) -> Option<Incoming> {
     match v["type"].as_str()? {
         "eot" if v["eot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
         "hot" if v["hot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
+        "probe"
+            if v["freq_hz"].is_u64()
+                && matches!(v["probe_as"].as_str(), Some(k @ ("eot" | "hot")) if v[k]["unit_addr"].is_u64()) =>
+        {
+            Some(Incoming::Probe(v))
+        }
         "stats" if v["uptime_s"].is_u64() => Some(Incoming::Stats(v)),
         _ => None,
     }
@@ -326,6 +347,12 @@ async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
     })))
 }
 
+/// Newest frames found on fredd probe channels.
+async fn api_probe(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
+    let rows = st.db.lock().unwrap().probe_frames(q.get(100))?;
+    Ok(Json(Value::Array(rows)))
+}
+
 async fn api_decoders(State(st): State<St>) -> Json<Value> {
     let d = st.decoders.lock().unwrap();
     Json(Value::Array(
@@ -369,6 +396,7 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
          # TYPE fredhub_frames gauge\n\
          fredhub_frames{{type=\"eot\"}} {}\n\
          fredhub_frames{{type=\"hot\"}} {}\n\
+         fredhub_frames{{type=\"probe\"}} {}\n\
          # HELP fredhub_passes Train passes stored in the database.\n\
          # TYPE fredhub_passes gauge\n\
          fredhub_passes {}\n\
@@ -382,6 +410,7 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
         st.rejected.load(Ordering::Relaxed),
         t.frames,
         t.hot_frames,
+        t.probe_frames,
         t.passes,
         t.units,
         t.last_frame_ms.map(|m| m as f64 / 1000.0).unwrap_or(0.0),
@@ -481,6 +510,17 @@ mod tests {
             parse(r#"{"schema":1,"type":"hot","hot":{"unit_addr":5}}"#),
             Some(super::Incoming::Frame(_))
         ));
+        assert!(matches!(
+            parse(
+                r#"{"schema":1,"type":"probe","freq_hz":457925000,"probe_as":"eot","inverted":false,"eot":{"unit_addr":5}}"#
+            ),
+            Some(super::Incoming::Probe(_))
+        ));
+        assert!(parse(r#"{"schema":1,"type":"probe","freq_hz":457925000,"probe_as":"hot","eot":{"unit_addr":5}}"#).is_none());
+        assert!(
+            parse(r#"{"schema":1,"type":"probe","probe_as":"eot","eot":{"unit_addr":5}}"#)
+                .is_none()
+        );
         assert!(parse("garbage").is_none());
     }
 }

@@ -309,3 +309,70 @@ fn eot_and_hot_from_one_iq_capture() {
     assert_eq!(hot_msg["freq_hz"], center - 600_000);
     assert!(hot_msg.get("eot").is_none());
 }
+
+#[test]
+fn probe_channel_next_to_eot() {
+    use fredhub_core::{eot, ffsk, EotFrame};
+    let (fs, ar, center) = (2_400_000.0f64, 48_000.0f64, 455_000_000u32);
+    let audio_of = |bits: Vec<u8>, sign: f32| {
+        let mut a = vec![0f32; 4800];
+        a.extend(ffsk::modulate(&bits, ar, 0.5).into_iter().map(|x| x * sign));
+        a.extend(vec![0f32; 4800]);
+        a
+    };
+    let e = EotFrame::from_data((40 << 24) | (54321 << 7) | 0b100);
+    let d = EotFrame::from_data((10 << 24) | (11111 << 7) | 0b100);
+    // EOT 200 Hz above its channel; an EOT-framed signal with mark/space swapped
+    // (complemented bits) 12.5 kHz below it
+    let ea = audio_of(eot::air_bits(&e, 48), 1.0);
+    let da = audio_of(
+        eot::air_bits(&d, 48).into_iter().map(|b| b ^ 1).collect(),
+        1.0,
+    );
+    let n = (ea.len().max(da.len()) as f64 * fs / ar) as usize;
+    let at = |a: &[f32], i: usize| *a.get((i as f64 * ar / fs) as usize).unwrap_or(&0.0) as f64;
+    let (mut p1, mut p2) = (0f64, 0f64);
+    let mut bytes = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        p1 = (p1 + std::f64::consts::TAU * (600_200.0 + 3_500.0 * at(&ea, i)) / fs)
+            % std::f64::consts::TAU;
+        p2 = (p2 + std::f64::consts::TAU * (587_500.0 + 3_500.0 * at(&da, i)) / fs)
+            % std::f64::consts::TAU;
+        bytes.push((127.5 + 30.0 * (p1.cos() + p2.cos())) as u8);
+        bytes.push((127.5 + 30.0 * (p1.sin() + p2.sin())) as u8);
+    }
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("eot-probe.cu8");
+    std::fs::write(&path, bytes).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args(["--stats-interval", "0", "--sample-rate", "2400000"])
+        .args(["--center", &center.to_string()])
+        .args(["--freq", &(center + 600_000).to_string()])
+        .args(["--probe", &(center + 587_500).to_string()])
+        .arg("-i")
+        .arg(format!("iqfile:{}", path.display()))
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("shared first stage"), "{stderr}");
+    let got = parse_lines(&out.stdout);
+    assert_eq!(got.len(), 2, "{got:?}");
+    let eot_msg = got.iter().find(|m| m["type"] == "eot").expect("eot frame");
+    let probe = got
+        .iter()
+        .find(|m| m["type"] == "probe")
+        .expect("probe frame");
+    assert_eq!(eot_msg["eot"]["unit_addr"], 54321);
+    let off = eot_msg["freq_offset_hz"].as_f64().unwrap();
+    assert!((off - 200.0).abs() < 15.0, "{off}");
+    assert!(eot_msg.get("probe_as").is_none());
+    assert_eq!(probe["probe_as"], "eot");
+    assert_eq!(probe["inverted"], true);
+    assert_eq!(probe["freq_hz"], center + 587_500);
+    assert_eq!(probe["eot"]["unit_addr"], 11111);
+    assert!(
+        probe["freq_offset_hz"].as_f64().unwrap().abs() < 15.0,
+        "{probe}"
+    );
+}

@@ -38,6 +38,20 @@ CREATE TABLE IF NOT EXISTS frames (
 CREATE INDEX IF NOT EXISTS frames_ts ON frames(ts_ms);
 CREATE INDEX IF NOT EXISTS frames_pass ON frames(pass_id);
 CREATE INDEX IF NOT EXISTS frames_unit ON frames(unit_addr, ts_ms);
+-- Frames found on fredd probe channels (survey of unknown traffic, e.g. DPU); not part of passes.
+CREATE TABLE IF NOT EXISTS probe_frames (
+    id INTEGER PRIMARY KEY,
+    ts_ms INTEGER NOT NULL,
+    station TEXT,
+    freq_hz INTEGER NOT NULL,
+    probe_as TEXT NOT NULL,
+    inverted INTEGER NOT NULL,
+    unit_addr INTEGER,
+    level_dbfs REAL,
+    freq_offset_hz REAL,
+    msg TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS probe_frames_ts ON probe_frames(ts_ms);
 ";
 
 /// Created after the migrations (it needs the `kind` column).
@@ -95,6 +109,7 @@ pub struct Totals {
     pub passes: i64,
     pub units: i64,
     pub last_frame_ms: Option<i64>,
+    pub probe_frames: i64,
 }
 
 fn pass_row(r: &rusqlite::Row) -> rusqlite::Result<Pass> {
@@ -123,6 +138,7 @@ impl Db {
         for (table, col, def) in [
             ("passes", "hot_frames", "INTEGER NOT NULL DEFAULT 0"),
             ("frames", "kind", "TEXT NOT NULL DEFAULT 'eot'"),
+            ("frames", "freq_offset_hz", "REAL"),
         ] {
             let has: bool = conn
                 .prepare(&format!(
@@ -196,8 +212,9 @@ impl Db {
             }
         };
         tx.execute(
-            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![ts_ms, unit, pass_id, station, pressure, motion as i64, level, msg.to_string(), kind],
+            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg, kind, freq_offset_hz)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![ts_ms, unit, pass_id, station, pressure, motion as i64, level, msg.to_string(), kind, msg["freq_offset_hz"].as_f64()],
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
@@ -209,6 +226,41 @@ impl Db {
             new_pass,
             msg,
         })
+    }
+
+    /// Store one probe-channel frame (already validated).
+    pub fn insert_probe(&mut self, ts_ms: i64, msg: &Value) -> Result<i64> {
+        let probe_as = msg["probe_as"].as_str().unwrap_or("eot");
+        self.conn.execute(
+            "INSERT INTO probe_frames (ts_ms, station, freq_hz, probe_as, inverted, unit_addr, level_dbfs, freq_offset_hz, msg)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                ts_ms,
+                msg["station"].as_str(),
+                msg["freq_hz"].as_i64(),
+                probe_as,
+                msg["inverted"].as_bool().unwrap_or(false) as i64,
+                msg[probe_as]["unit_addr"].as_i64(),
+                msg["level_dbfs"].as_f64(),
+                msg["freq_offset_hz"].as_f64(),
+                msg.to_string()
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Newest probe-channel frames first (the stored messages, with `id` and `ts_ms` added).
+    pub fn probe_frames(&self, limit: i64) -> Result<Vec<Value>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, ts_ms, msg FROM probe_frames ORDER BY ts_ms DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = st.query_map(params![limit], |r| {
+            let mut v: Value = serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or(Value::Null);
+            v["id"] = r.get::<_, i64>(0)?.into();
+            v["ts_ms"] = r.get::<_, i64>(1)?.into();
+            Ok(v)
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     fn frames_where(&self, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Frame>> {
@@ -335,9 +387,10 @@ impl Db {
     pub fn totals(&self) -> Result<Totals> {
         Ok(self.conn.query_row(
             "SELECT (SELECT COUNT(*) FROM frames WHERE kind = 'eot'), (SELECT COUNT(*) FROM frames WHERE kind = 'hot'),
-                    (SELECT COUNT(*) FROM passes), (SELECT COUNT(DISTINCT unit_addr) FROM passes), (SELECT MAX(ts_ms) FROM frames)",
+                    (SELECT COUNT(*) FROM passes), (SELECT COUNT(DISTINCT unit_addr) FROM passes), (SELECT MAX(ts_ms) FROM frames),
+                    (SELECT COUNT(*) FROM probe_frames)",
             [],
-            |r| Ok(Totals { frames: r.get(0)?, hot_frames: r.get(1)?, passes: r.get(2)?, units: r.get(3)?, last_frame_ms: r.get(4)? }),
+            |r| Ok(Totals { frames: r.get(0)?, hot_frames: r.get(1)?, passes: r.get(2)?, units: r.get(3)?, last_frame_ms: r.get(4)?, probe_frames: r.get(5)? }),
         )?)
     }
 
@@ -349,6 +402,10 @@ impl Db {
             params![cutoff_ms],
         )?;
         let n = tx.execute("DELETE FROM passes WHERE end_ms < ?1", params![cutoff_ms])?;
+        tx.execute(
+            "DELETE FROM probe_frames WHERE ts_ms < ?1",
+            params![cutoff_ms],
+        )?;
         tx.commit()?;
         Ok(n)
     }
@@ -480,5 +537,29 @@ mod tests {
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{path}{ext}"));
         }
+    }
+
+    #[test]
+    fn probe_frames_are_kept_apart_from_passes() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let mut m = msg(7, 90, true);
+        m["freq_offset_hz"] = json!(-12.5);
+        db.insert(1_000, m).unwrap();
+        let off: Option<f64> = db
+            .conn
+            .query_row("SELECT freq_offset_hz FROM frames", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(off, Some(-12.5));
+        let p = json!({"schema":1,"type":"probe","station":"test","freq_hz":457925000,"probe_as":"eot",
+                       "inverted":true,"freq_offset_hz":3.0,"level_dbfs":-20.0,"eot":{"unit_addr":4242}});
+        db.insert_probe(2_000, &p).unwrap();
+        let t = db.totals().unwrap();
+        assert_eq!((t.frames, t.probe_frames, t.passes, t.units), (1, 1, 1, 1));
+        let rows = db.probe_frames(10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["eot"]["unit_addr"], 4242);
+        assert_eq!(rows[0]["ts_ms"], 2_000);
+        db.prune(3_000).unwrap();
+        assert_eq!(db.totals().unwrap().probe_frames, 0);
     }
 }

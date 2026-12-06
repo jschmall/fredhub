@@ -83,13 +83,25 @@ request and the EOT reply show up in the same burst. Pass pressure figures come 
   (mono, 16 kHz, so an existing airband channel can feed fredd), `rtltcp:` and `rtlsdr:` IQ (the latter runs
   `rtl_sdr` as a child process), `soapy:` (SoapySDR loaded at run time, so SoapyRemote and Airspy work),
   `iqfile:` for tests.
-- **IQ path:** frequency shift -> order-3 CIC decimation to ~200 kHz (multi-MS/s inputs such as an Airspy
-  at 3 or 6 MS/s) -> FIR low-pass/decimate to ~48 kHz -> FM discriminator. The channel also measures
-  its power (mean and 10 ms peak per stats interval), which fredd reports with its stats. Built as a per-channel
-  `Channel`, so one capture feeds several channels: with `--protocols eot,hot` fredd runs one channel and
-  decoder per protocol, centred by default midway between 457.9375 and 452.9375 MHz. The 5 MHz span
+- **IQ path:** a `Front` (frequency shift -> order-3 CIC decimation to ~200 kHz for multi-MS/s inputs such
+  as an Airspy at 3 or 6 MS/s) feeds one or more `Back`s (fine shift -> channel FIR low-pass/decimate to
+  ~48 kHz -> FM discriminator). The channel filter is -6 dB at ±7.5 kHz with a 3 kHz transition, so a
+  neighbour 12.5 kHz away (DPU at 457.9250 next to EOT at 457.9375) is stopped even when it is 10 dB
+  stronger. Each `Back` also measures its power (mean and 10 ms peak per stats interval), which fredd
+  reports with its stats. One capture feeds several channels: with `--protocols eot,hot` fredd runs one
+  channel and decoder per protocol, centred by default midway between 457.9375 and 452.9375 MHz. The 5 MHz span
   needs a wideband SDR (an Airspy Mini at 6 MS/s puts each channel 2.5 MHz off centre); otherwise run one
   fredd per dongle. Audio inputs run both framers on the same audio.
+- **Carrier offset:** the discriminator output is scaled so 1.0 = 5 kHz deviation, and the FFSK tones average
+  out over a frame, so the mean of the audio over the frame's sync word and payload is the carrier offset.
+  fredd reports it as `freq_offset_hz` (IQ inputs): SDR and transmitter frequency error, plus Doppler
+  shift (±1.53 Hz per m/s at 458 MHz), which the hub can use to estimate train speed.
+- **Probe channels** (`--probe`): extra channels for surveying unknown traffic (first use: distributed power,
+  DPU, reported at 457.9250 and possibly 452.9250 MHz). A probe within reach of an existing `Front` shares
+  it, so it costs only a `Back`. Each probe runs EOT and HOT framers twice, on the bits as demodulated and
+  on the complemented bits (mark and space tones swapped). Matches are sent as `"type":"probe"` with
+  `probe_as` and `inverted`, and stored by the hub apart from passes. `--record-channels probe` records
+  only the probes' transmissions.
 - **Demodulator:** band-pass prefilter, sliding mark/space correlators, normalised difference,
   zero-crossing clock-recovery loop. Several sync captures run at once, so a false sync never hides a real frame.
 - **Outputs:** JSON lines to stdout, UDP and TCP, several at once (`-o json:udp:hub:5550,json:stdout`).
@@ -111,3 +123,6 @@ included but runs only by hand until the project is published.
 - v1: EOT decoder, JSON over UDP, minimal hub, amd64 + arm64 images.
 - v1.x: MQTT, real-world fixtures, multi-channel config, SoapySDR input.
 - v2: HOT decoding (452.9375 MHz): done; field meanings beyond address and command still to confirm.
+- DPU: phase 0 (0.4.0) surveys 457.9250 / 452.9250 with probe channels and records transmissions; a
+  decoder follows once real captures show the framing. Train view (EOT + HOT + DPU of one train),
+  Doppler speed estimate and idle-unit detection are planned for the hub.

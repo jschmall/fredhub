@@ -2,7 +2,7 @@
 
 use crate::bch;
 use crate::eot::{self, EotFrame};
-use crate::ffsk::Demodulator;
+use crate::ffsk::{Demodulator, BAUD};
 use crate::hot::{self, HotFrame};
 use serde::Serialize;
 
@@ -119,6 +119,10 @@ pub struct Decoded {
     pub end_sample: u64,
     /// RMS input level around the frame, dBFS.
     pub level_dbfs: f32,
+    /// Mean of the input audio over the frame (sync word + payload). For FM-discriminator
+    /// audio this is the carrier offset in units of the discriminator scale
+    /// (see `iq::HZ_PER_UNIT`): the FFSK tones average out, the offset remains.
+    pub audio_mean: f32,
 }
 
 impl Decoded {
@@ -235,6 +239,11 @@ pub struct Decoder {
     stats: Stats,
     power: f64,
     power_alpha: f64,
+    /// Recent input samples (ring), for the per-frame mean.
+    recent: Vec<f32>,
+    recent_pos: usize,
+    sample_rate: f64,
+    invert_bits: bool,
 }
 
 impl Decoder {
@@ -256,7 +265,19 @@ impl Decoder {
             stats: Stats::default(),
             power: 0.0,
             power_alpha,
+            // longest frame: HOT, 24 sync + 64 payload bits = 73 ms
+            recent: vec![0.0; (0.08 * sample_rate).ceil() as usize + 1],
+            recent_pos: 0,
+            sample_rate,
+            invert_bits: false,
         }
+    }
+
+    /// Complement every demodulated bit (mark and space tones swapped), for surveying
+    /// unknown channels.
+    pub fn invert_bits(mut self, on: bool) -> Self {
+        self.invert_bits = on;
+        self
     }
 
     pub fn stats(&self) -> Stats {
@@ -268,9 +289,12 @@ impl Decoder {
         for &x in samples {
             self.stats.samples += 1;
             self.power += (x as f64 * x as f64 - self.power) * self.power_alpha;
+            self.recent[self.recent_pos] = x;
+            self.recent_pos = (self.recent_pos + 1) % self.recent.len();
             let Some(bit) = self.demod.push(x) else {
                 continue;
             };
+            let bit = bit ^ self.invert_bits as u8;
             self.stats.bits += 1;
             for fr in &mut self.framers {
                 if let Some((frame, codeword, corrected, sync_errors)) =
@@ -283,6 +307,16 @@ impl Decoder {
                     if corrected > 0 {
                         self.stats.bch_corrected += 1;
                     }
+                    let (sync_bits, payload) =
+                        (frame.protocol().sync().1, frame.protocol().payload_bits());
+                    let n = (((sync_bits as usize + payload) as f64 / BAUD) * self.sample_rate)
+                        as usize;
+                    let n = n.clamp(1, self.recent.len());
+                    let len = self.recent.len();
+                    let sum: f64 = (1..=n)
+                        .map(|k| self.recent[(self.recent_pos + len - k) % len] as f64)
+                        .sum();
+                    let audio_mean = (sum / n as f64) as f32;
                     out.push(Decoded {
                         frame,
                         codeword,
@@ -290,6 +324,7 @@ impl Decoder {
                         sync_errors,
                         end_sample: self.stats.samples - 1,
                         level_dbfs: (10.0 * (self.power.max(1e-12)).log10() + 3.0103) as f32,
+                        audio_mean,
                     });
                 }
             }
