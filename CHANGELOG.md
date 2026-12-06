@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-05
+
 ### Added
 - fredd `--probe FREQ,...` (`FREDD_PROBE`): survey extra channels, e.g. `457925000,452925000` for distributed
   power (DPU). Anything with EOT or HOT framing there (also with mark and space swapped) is sent as a
