@@ -54,6 +54,7 @@ struct Api {
     last_error: LastError,
     unmake: Unmake,
     read_stream: ReadStream,
+    activate_stream: ActivateStream,
     deactivate_stream: DeactivateStream,
     close_stream: CloseStream,
 }
@@ -92,7 +93,17 @@ pub struct SoapySource {
     opened: std::time::Instant,
     got_samples: bool,
     empty: Empty,
+    /// Last (re)activation, and how many re-activations since samples last arrived.
+    activated: std::time::Instant,
+    reactivations: u32,
 }
+
+/// A stream that returns only empty reads this long gets deactivated and activated again.
+/// SoapyAirspy ignores a failed airspy_start_rx in activateStream and then returns 0
+/// samples forever; a second start often works.
+const REACTIVATE_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+const MAX_REACTIVATIONS: u32 = 3;
+const STALL_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
 
 // The device and stream handles are only used from the thread that owns the source.
 unsafe impl Send for SoapySource {}
@@ -139,6 +150,7 @@ impl SoapySource {
             last_error,
             unmake,
             read_stream: sym!(lib, "SoapySDRDevice_readStream", ReadStream),
+            activate_stream: activate,
             deactivate_stream: sym!(lib, "SoapySDRDevice_deactivateStream", DeactivateStream),
             close_stream: sym!(lib, "SoapySDRDevice_closeStream", CloseStream),
             _lib: lib,
@@ -172,6 +184,8 @@ impl SoapySource {
                 opened: std::time::Instant::now(),
                 got_samples: false,
                 empty: Empty::default(),
+                activated: std::time::Instant::now(),
+                reactivations: 0,
             };
             if set_rate(dev, SOAPY_SDR_RX, 0, t.sample_rate as f64) != 0 {
                 return Err(err("set sample rate"));
@@ -238,12 +252,20 @@ impl Source for SoapySource {
             if !self.got_samples {
                 self.got_samples = true;
                 eprintln!(
-                    "fredd: SoapySDR first samples {:.1} s after activation ({:?})",
+                    "fredd: SoapySDR first samples {:.1} s after opening, after {} re-activation(s) ({:?})",
                     self.opened.elapsed().as_secs_f64(),
+                    self.reactivations,
                     self.empty
                 );
             }
+            if self.reactivations > 0 && self.got_samples {
+                eprintln!(
+                    "fredd: SoapySDR samples resumed after {} re-activation(s)",
+                    self.reactivations
+                );
+            }
             self.empty = Empty::default();
+            self.reactivations = 0;
             self.last_samples = std::time::Instant::now();
             return Ok(Some(Block::Iq(self.buf[..n as usize].to_vec())));
         }
@@ -269,9 +291,32 @@ impl Source for SoapySource {
             }
             _ => {}
         }
-        if self.last_samples.elapsed() > std::time::Duration::from_secs(10) {
+        if self.empty.zeros > 0
+            && self.reactivations < MAX_REACTIVATIONS
+            && self.last_samples.elapsed() > REACTIVATE_AFTER
+            && self.activated.elapsed() > REACTIVATE_AFTER
+        {
+            self.reactivations += 1;
+            eprintln!(
+                "fredd: SoapySDR stream gives only empty reads ({:?}); re-activating it ({}/{})",
+                self.empty, self.reactivations, MAX_REACTIVATIONS
+            );
+            // SAFETY: stream and device are valid for the lifetime of this source.
+            let ret = unsafe {
+                (self.api.deactivate_stream)(self.dev, self.stream, 0, 0);
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                (self.api.activate_stream)(self.dev, self.stream, 0, 0, 0)
+            };
+            if ret != 0 {
+                eprintln!("fredd: SoapySDR activateStream returned {ret}");
+            }
+            self.activated = std::time::Instant::now();
+        }
+        if self.last_samples.elapsed() > STALL_AFTER {
             return Err(Stalled(format!(
-                "no samples for 10 s ({}; readStream returned {:?})",
+                "no samples for {} s after {} re-activations ({}; readStream returned {:?})",
+                STALL_AFTER.as_secs(),
+                self.reactivations,
                 if self.got_samples {
                     "after streaming"
                 } else {
