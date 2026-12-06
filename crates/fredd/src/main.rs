@@ -452,7 +452,45 @@ fn main() -> Result<()> {
     let mut found: Vec<Decoded> = Vec::new();
     let mut next_stats = Instant::now() + Duration::from_secs(args.stats_interval.max(1));
 
-    while let Some(block) = src.next_block()? {
+    // Back-off before reopening a stalled SDR stream: 5, 10, 20, 30, 30 ... s (reset by samples).
+    let mut backoff = 5u64;
+    loop {
+        let block = match src.next_block() {
+            Ok(Some(b)) => b,
+            Ok(None) => break,
+            Err(e) if e.downcast_ref::<soapy::Stalled>().is_some() => {
+                // Reopen in-process instead of exiting: a quick close/reopen can leave a
+                // SoapyRemote server serving no samples, so wait (longer each time) first.
+                eprintln!("fredd: {e}; closing the stream, reopening in {backoff} s");
+                drop(src);
+                loop {
+                    let until = Instant::now() + Duration::from_secs(backoff);
+                    while Instant::now() < until {
+                        if stop.load(Ordering::Relaxed) {
+                            eprintln!("fredd: stopping");
+                            return Ok(());
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    backoff = (backoff * 2).min(30);
+                    match input::open(&args.input, &tuning, args.udp_rate, overflows.clone()) {
+                        Ok(s) => {
+                            src = s;
+                            break;
+                        }
+                        Err(e) => eprintln!("fredd: reopen failed: {e:#}; retrying in {backoff} s"),
+                    }
+                }
+                eprintln!("fredd: reopened {}", src.describe());
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        if matches!(&block, Block::Iq(v) if !v.is_empty())
+            || matches!(&block, Block::Audio(a) if !a.is_empty())
+        {
+            backoff = 5;
+        }
         if stop.load(Ordering::Relaxed) {
             eprintln!("fredd: stopping");
             for c in &mut chans {

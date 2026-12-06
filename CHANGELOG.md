@@ -7,6 +7,13 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Changed
+- fredd: when a SoapySDR stream stops delivering samples for 10 s, fredd closes it and reopens it itself
+  after a back-off (5, 10, 20, then 30 s) instead of exiting. A quick close and reopen can leave a
+  SoapyRemote server serving no samples for a while.
+- fredd logs how long a SoapySDR stream took to deliver its first samples, and on a stall what
+  readStream returned (timeouts, empty reads, overflows, error codes).
+
 ### Fixed
 - fredd: an empty `FREDD_PROBE` (e.g. `PROBE=` in a compose `.env`) means no probe channels instead of an error.
 - fredd container: the restart back-off after an error no longer exceeds s6's 5 s limit for finish

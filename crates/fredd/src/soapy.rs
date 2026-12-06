@@ -58,6 +58,27 @@ struct Api {
     close_stream: CloseStream,
 }
 
+/// The stream delivered no samples for a while; the caller may reopen the device.
+#[derive(Debug)]
+pub struct Stalled(pub String);
+
+impl std::fmt::Display for Stalled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SoapySDR stream stalled: {}", self.0)
+    }
+}
+
+impl std::error::Error for Stalled {}
+
+/// What readStream returned while no samples arrived (for stall diagnostics).
+#[derive(Debug, Default)]
+struct Empty {
+    timeouts: u32,
+    zeros: u32,
+    overflows: u32,
+    errors: Vec<(c_int, u32)>,
+}
+
 pub struct SoapySource {
     api: Api,
     dev: *mut Dev,
@@ -68,6 +89,9 @@ pub struct SoapySource {
     last_samples: std::time::Instant,
     odd_returns: u32,
     overflows: Arc<AtomicU64>,
+    opened: std::time::Instant,
+    got_samples: bool,
+    empty: Empty,
 }
 
 // The device and stream handles are only used from the thread that owns the source.
@@ -145,6 +169,9 @@ impl SoapySource {
                 last_samples: std::time::Instant::now(),
                 odd_returns: 0,
                 overflows,
+                opened: std::time::Instant::now(),
+                got_samples: false,
+                empty: Empty::default(),
             };
             if set_rate(dev, SOAPY_SDR_RX, 0, t.sample_rate as f64) != 0 {
                 return Err(err("set sample rate"));
@@ -208,14 +235,33 @@ impl Source for SoapySource {
             )
         };
         if n > 0 {
+            if !self.got_samples {
+                self.got_samples = true;
+                eprintln!(
+                    "fredd: SoapySDR first samples {:.1} s after activation ({:?})",
+                    self.opened.elapsed().as_secs_f64(),
+                    self.empty
+                );
+            }
+            self.empty = Empty::default();
             self.last_samples = std::time::Instant::now();
             return Ok(Some(Block::Iq(self.buf[..n as usize].to_vec())));
         }
         match n {
             SOAPY_SDR_OVERFLOW => {
+                self.empty.overflows += 1;
                 self.overflows.fetch_add(1, Ordering::Relaxed);
             }
-            SOAPY_SDR_TIMEOUT | 0 => {}
+            SOAPY_SDR_TIMEOUT => self.empty.timeouts += 1,
+            0 => self.empty.zeros += 1,
+            e if e < 0 => match self.empty.errors.iter_mut().find(|(c, _)| *c == e) {
+                Some((_, k)) => *k += 1,
+                None => self.empty.errors.push((e, 1)),
+            },
+            _ => {}
+        }
+        match n {
+            SOAPY_SDR_OVERFLOW | SOAPY_SDR_TIMEOUT | 0 => {}
             e if e < 0 && self.odd_returns < 5 => {
                 // SoapyRemote may report transient errors right after activation; log a few, keep reading.
                 self.odd_returns += 1;
@@ -224,7 +270,16 @@ impl Source for SoapySource {
             _ => {}
         }
         if self.last_samples.elapsed() > std::time::Duration::from_secs(10) {
-            bail!("SoapySDR stream stalled (no samples for 10 s)");
+            return Err(Stalled(format!(
+                "no samples for 10 s ({}; readStream returned {:?})",
+                if self.got_samples {
+                    "after streaming"
+                } else {
+                    "none since activation"
+                },
+                self.empty
+            ))
+            .into());
         }
         if n != SOAPY_SDR_OVERFLOW {
             // a read that returned early without waiting must not spin
