@@ -51,19 +51,20 @@ the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 
 ## HOT frame
 
 The head end sends HOT frames to its rear unit (a status request, or an emergency brake application).
-After a `...010101` preamble, a frame is 88 bits:
+After an alternating preamble (some units add a few other bits, e.g. `0110011`, just before the
+frame sync), a frame is 88 bits:
 
 | Bits | Content |
 |---|---|
 | 24 | frame sync `100011110001000100101001` |
 | 30 | data, LSB first per field |
 | 33 | BCH(63,30) check bits, MSB first, no key |
-| 1 | even parity over the 63 code bits |
+| 1 | odd parity over the 63 code bits |
 
-fredd searches for the 30-bit word `010101100011110001000100101001` (last 6 preamble bits + frame sync,
-up to 2 bit errors). Generator polynomial: `1110011011010111000010110011111011` (degree 33). The code's
+fredd searches for the 24-bit frame sync alone (up to 2 bit errors), since the bits before it vary. Generator polynomial: `1110011011010111000010110011111011` (degree 33). The code's
 minimum distance is at least 13, so fredd corrects up to 3 bit errors by default (`--hot-max-bch-errors`).
-The parity bit is reported (`parity_ok`) but not required.
+The parity bit is reported (`parity_ok`) but not required. All real frames seen so far (first live
+test, 2026-12-05) were status requests (`0x55`) with header `3`.
 
 | Data bit(s) | Field |
 |---|---|

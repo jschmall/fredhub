@@ -1,18 +1,21 @@
 //! HOT (head-of-train -> rear) frame layout and parsing.
 //!
-//! Layout (from public reverse-engineering work, see NOTICE.md; to be confirmed
-//! against more real-world captures): after an alternating bit-sync preamble
-//! ending in `...010101`, a 24-bit frame sync `100011110001000100101001`, then
-//! 64 bits: 30 data bits (LSB first per field), 33 BCH(63,30) check bits (MSB
-//! first, no key), and one even-parity bit over the 63 code bits.
+//! Layout (from public reverse-engineering work, see NOTICE.md, checked against
+//! real captures): an alternating bit-sync preamble, a 24-bit frame sync
+//! `100011110001000100101001`, then 64 bits: 30 data bits (LSB first per field),
+//! 33 BCH(63,30) check bits (MSB first, no key), and an odd-parity bit over the
+//! 63 code bits.
+//!
+//! Some head-end units send a few non-alternating bits (e.g. `0110011`) between
+//! the preamble and the frame sync, so fredd syncs on the frame sync alone.
 
 use crate::bch::HOT as CODE;
 use serde::Serialize;
 
-/// Last 6 preamble bits + 24-bit frame sync, first bit in the MSB.
-pub const SYNC_WORD: u32 = 0b01_0101_1000_1111_0001_0001_0010_1001;
-pub const SYNC_BITS: u32 = 30;
+/// 24-bit frame sync, first bit in the MSB (searched for without the preamble).
 pub const FRAME_SYNC: u32 = 0b1000_1111_0001_0001_0010_1001;
+pub const SYNC_WORD: u32 = FRAME_SYNC;
+pub const SYNC_BITS: u32 = 24;
 /// 30 data + 33 check + 1 parity.
 pub const PAYLOAD_BITS: usize = 64;
 
@@ -36,7 +39,7 @@ pub struct HotFrame {
     pub command_code: u8,
     /// Data bits 0-4 (meaning not yet known).
     pub header: u8,
-    /// The trailing even-parity bit matched.
+    /// The trailing odd-parity bit matched.
     pub parity_ok: bool,
 }
 
@@ -75,9 +78,10 @@ pub fn payload_to_codeword(bits: &[u8]) -> (u64, u8) {
     (CODE.codeword(data, check), bits[63] & 1)
 }
 
-/// Even parity of the 63 code bits.
+/// Odd-parity bit for the 63 code bits (all 64 bits then hold an odd number of ones).
+/// Every real frame seen so far follows this.
 pub fn parity(cw: u64) -> u8 {
-    (cw.count_ones() & 1) as u8
+    1 ^ (cw.count_ones() & 1) as u8
 }
 
 pub fn codeword_to_payload(cw: u64) -> [u8; PAYLOAD_BITS] {
@@ -109,11 +113,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sync_word_matches_preamble_and_frame_sync() {
+    fn sync_word_follows_preamble() {
         let bits = air_bits(&HotFrame::from_data(0, true), 6);
-        let w = bits[..30].iter().fold(0u32, |a, &b| (a << 1) | b as u32);
+        let w = bits[6..30].iter().fold(0u32, |a, &b| (a << 1) | b as u32);
         assert_eq!(w, SYNC_WORD);
-        assert_eq!(SYNC_WORD & 0xff_ffff, FRAME_SYNC);
+    }
+
+    /// Real frames (raw = corrected codeword, parity bit as received).
+    #[test]
+    fn real_frames() {
+        for (raw, unit, parity_bit) in [
+            (0x2ac0_5e86_4e39_72bf_u64, 65914, 1),
+            (0x2ae1_a7c7_d259_7a66, 99999, 1),
+        ] {
+            assert_eq!(CODE.syndrome(raw), 0);
+            let f = HotFrame::from_data(CODE.data_of(raw), parity(raw) == parity_bit);
+            assert_eq!(
+                (f.unit_addr, f.command, f.header, f.parity_ok),
+                (unit, HotCommand::StatusRequest, 3, true)
+            );
+        }
     }
 
     #[test]

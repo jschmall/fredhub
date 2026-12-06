@@ -175,6 +175,11 @@ impl Channel {
         }
     }
 
+    /// Current channel power (10 ms average), dBFS.
+    pub fn power_now_dbfs(&self) -> f32 {
+        db(self.pow_ema)
+    }
+
     /// Channel power since the last call (None if no samples were processed).
     pub fn take_power(&mut self) -> Option<PowerStats> {
         if self.pow_n == 0 {

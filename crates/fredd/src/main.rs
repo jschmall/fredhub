@@ -2,6 +2,7 @@
 
 mod input;
 mod output;
+mod record;
 mod soapy;
 
 use anyhow::{Context, Result};
@@ -107,6 +108,18 @@ struct Args {
     #[arg(long, env = "FREDD_STATS_INTERVAL", default_value_t = 60)]
     stats_interval: u64,
 
+    /// IQ inputs: save each transmission heard on a channel as a WAV file (demodulated audio) in this directory.
+    #[arg(long, env = "FREDD_RECORD_DIR")]
+    record_dir: Option<std::path::PathBuf>,
+
+    /// Carrier level over the noise floor that starts a recording, dB.
+    #[arg(long, env = "FREDD_RECORD_THRESHOLD", default_value_t = 10.0)]
+    record_threshold: f32,
+
+    /// Stop recording after this many files (per channel).
+    #[arg(long, env = "FREDD_RECORD_MAX", default_value_t = 200)]
+    record_max: u32,
+
     /// Write a small JSON status file (used by the container healthcheck).
     #[arg(long, env = "FREDD_STATUS_FILE")]
     status_file: Option<String>,
@@ -141,6 +154,7 @@ struct Chan {
     audio_rate: f64,
     freq_hz: Option<u32>,
     reporter: Reporter,
+    recorder: Option<record::Recorder>,
 }
 
 fn parse_protocols(list: &[String]) -> Result<Vec<Protocol>> {
@@ -215,6 +229,9 @@ fn main() -> Result<()> {
             .context("signal handler")?;
     }
     let overflows = Arc::new(AtomicU64::new(0));
+    if let Some(d) = &args.record_dir {
+        std::fs::create_dir_all(d).with_context(|| format!("create {}", d.display()))?;
+    }
     let mut src = input::open(&args.input, &tuning, args.udp_rate, overflows.clone())?;
     eprintln!(
         "fredd {}: input {}",
@@ -255,6 +272,7 @@ fn main() -> Result<()> {
                 decoder: Decoder::with_protocols(rate, cfg, &protocols),
                 audio_rate: rate,
                 freq_hz: None,
+                recorder: None,
             }]
         }
         Kind::Iq { rate } => {
@@ -286,6 +304,15 @@ fn main() -> Result<()> {
                     decoder: Decoder::with_protocols(ar, cfg, &[p]),
                     audio_rate: ar,
                     freq_hz: Some(freq),
+                    recorder: args.record_dir.as_ref().map(|d| {
+                        record::Recorder::new(
+                            d.clone(),
+                            format!("{}-{}", proto_name(p), freq),
+                            ar,
+                            args.record_threshold,
+                            args.record_max,
+                        )
+                    }),
                 });
             }
             v
@@ -308,10 +335,11 @@ fn main() -> Result<()> {
                 Block::Audio(a) => a,
                 Block::Iq(iq) => {
                     audio.clear();
-                    c.channel
-                        .as_mut()
-                        .expect("IQ source has a channel")
-                        .process(iq, &mut audio);
+                    let ch = c.channel.as_mut().expect("IQ source has a channel");
+                    ch.process(iq, &mut audio);
+                    if let Some(r) = c.recorder.as_mut() {
+                        r.push(&audio, ch.power_now_dbfs());
+                    }
                     &audio
                 }
             };

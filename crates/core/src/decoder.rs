@@ -12,7 +12,7 @@ pub struct Config {
     pub max_sync_errors: u8,
     /// Bit errors the EOT BCH decoder may correct (0..=2).
     pub max_bch_errors: u8,
-    /// Bit errors tolerated in the 30-bit HOT sync word.
+    /// Bit errors tolerated in the 24-bit HOT frame sync.
     pub hot_max_sync_errors: u8,
     /// Bit errors the HOT BCH(63,30) decoder may correct (0..=3).
     pub hot_max_bch_errors: u8,
