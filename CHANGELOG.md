@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.4.2 - 2026-12-05
+
 ### Changed
 - fredd: a SoapySDR stream that returns only empty reads for 3 s is deactivated and activated again
   (up to 3 times) before fredd closes and reopens the device. SoapyAirspy ignores a failed
