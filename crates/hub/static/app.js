@@ -1,8 +1,12 @@
 "use strict";
 const $view = document.getElementById("view");
 const $conn = document.getElementById("conn");
-let liveRows = [];
 const decoders = new Map();
+const PER_PAGE = 20;
+let livePage = 1;
+let live = null; // { page, pages, total, groups: [{ pass, frames }] }
+const expanded = new Set();
+let missed = 0; // frames that arrived while viewing a later page
 let route = "";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -12,11 +16,13 @@ const dur = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` :
 const ago = (ms) => { const s = (Date.now() - ms) / 1000; return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`; };
 const api = async (path) => { const r = await fetch(path); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); };
 const yes = (b) => (b ? "yes" : "—");
+// at most `d` decimals, no trailing zeros, no float noise (-79.30000305 -> -79.3)
+const num = (v, d = 3) => (v == null || Number.isNaN(+v) ? "—" : String(+(+v).toFixed(d)));
 const battClass = { ok: "ok", low: "warn", very_low: "bad", not_monitored: "muted" };
 
-function frameRow(f, isNew) {
+function frameRow(f, isNew, sub = false) {
   const e = f.msg.eot || {};
-  return `<tr class="${isNew ? "new" : ""}">
+  return `<tr class="${isNew ? "new" : ""}${sub ? " sub" : ""}">${sub ? "<td></td>" : ""}
     <td>${clock(f.ts_ms)}</td>
     <td><a href="#/unit/${e.unit_addr}">${e.unit_addr}</a></td>
     <td>${e.pressure_psig} psi</td>
@@ -24,9 +30,10 @@ function frameRow(f, isNew) {
     <td>${yes(e.marker_light)}</td>
     <td class="${battClass[e.battery_cond] || ""}">${esc(e.battery_cond)} · ${e.battery_charge_pct}%</td>
     <td>${esc(e.arm_status)}</td>
-    <td class="muted">${f.msg.level_dbfs ?? ""} dB${f.msg.bch_corrected ? " · fixed " + f.msg.bch_corrected : ""}</td>
-    <td class="muted">${esc(f.msg.station || "")}</td>
-    <td><a href="#/pass/${f.pass_id}">#${f.pass_id}</a></td>
+    <td class="muted">${num(f.msg.level_dbfs, 1)} dB${!sub && f.msg.bch_corrected ? " · fixed " + f.msg.bch_corrected : ""}</td>
+    ${sub
+      ? `<td class="muted">${f.msg.bch_corrected ? "BCH fixed " + f.msg.bch_corrected : ""}</td><td class="muted">${esc(f.msg.station || "")}</td>`
+      : `<td class="muted">${esc(f.msg.station || "")}</td><td><a href="#/pass/${f.pass_id}">#${f.pass_id}</a></td>`}
   </tr>`;
 }
 const frameHead = `<tr><th>Time</th><th>Unit</th><th>Brake pipe</th><th>Moving</th><th>Marker</th><th>Battery</th><th>Arm</th><th>Signal</th><th>Station</th><th>Pass</th></tr>`;
@@ -53,7 +60,7 @@ function decoderTable() {
       <td class="${stale ? "bad" : "ok"}">${stale ? "stale" : "ok"} · ${ago(d.received_ms)}</td>
       <td class="muted" title="${esc(s.input)}">${esc(String(s.input || "").slice(0, 48))}</td>
       <td class="${rtClass}">${rt == null ? "" : rt.toFixed(3)}</td>
-      <td>${s.power_mean_dbfs ?? "—"} / <span class="${keyed ? "warn" : ""}" title="${keyed ? "a carrier keyed up in this interval" : ""}">${s.power_peak_dbfs ?? "—"}</span></td>
+      <td>${num(s.power_mean_dbfs)} / <span class="${keyed ? "warn" : ""}" title="${keyed ? "a carrier keyed up in this interval" : ""}">${num(s.power_peak_dbfs)}</span></td>
       <td>${s.syncs}</td><td>${s.frames}</td><td>${s.bch_failed}</td>
       <td class="${s.overflows ? "warn" : ""}">${s.overflows}</td>
       <td class="muted">${dur(s.uptime_s * 1000)}</td>
@@ -67,10 +74,60 @@ function renderDecoders() {
   if (el) el.innerHTML = decoderTable();
 }
 
+function burstBody(g, flash) {
+  const p = g.pass, f = g.frames[0] || {}, e = (f.msg && f.msg.eot) || {};
+  const open = expanded.has(p.id);
+  const more = p.frames > g.frames.length ? `<tr class="sub"><td></td><td colspan="10" class="muted">… ${p.frames - g.frames.length} older frames on the <a href="#/pass/${p.id}">pass page</a></td></tr>` : "";
+  return `<tbody data-pass="${p.id}" class="${flash ? "new" : ""}">
+    <tr class="burst" data-toggle="${p.id}">
+      <td class="tog" aria-label="${open ? "collapse" : "expand"}">${open ? "▾" : "▸"}</td>
+      <td>${clock(p.end_ms)}</td>
+      <td><a href="#/unit/${p.unit_addr}">${p.unit_addr}</a></td>
+      <td>${e.pressure_psig ?? p.last_pressure} psi</td>
+      <td>${yes(e.motion)}</td>
+      <td>${yes(e.marker_light)}</td>
+      <td class="${battClass[e.battery_cond] || ""}">${esc(e.battery_cond)} · ${e.battery_charge_pct}%</td>
+      <td>${esc(e.arm_status)}</td>
+      <td class="muted">${num(f.msg && f.msg.level_dbfs, 1)} dB</td>
+      <td><b>${p.frames}</b> <span class="muted">frame${p.frames === 1 ? "" : "s"}${p.end_ms > p.start_ms ? " · " + dur(p.end_ms - p.start_ms) : ""}</span></td>
+      <td><a href="#/pass/${p.id}">#${p.id}</a> <span class="muted">${esc(p.station || "")}</span></td>
+    </tr>
+    ${open ? g.frames.map((fr) => frameRow(fr, false, true)).join("") + more : ""}
+  </tbody>`;
+}
+const burstHead = `<thead><tr><th></th><th>Last heard</th><th>Unit</th><th>Brake pipe</th><th>Moving</th><th>Marker</th><th>Battery</th><th>Arm</th><th>Signal</th><th>Burst</th><th>Pass · station</th></tr></thead>`;
+
+function pager() {
+  if (!live || live.pages <= 1) return "";
+  const btn = (n, label = n, dis = false) => `<button data-page="${n}" ${dis ? "disabled" : ""} class="${n === live.page && label === n ? "cur" : ""}">${label}</button>`;
+  const nums = [];
+  for (let n = 1; n <= live.pages; n++) {
+    if (n === 1 || n === live.pages || Math.abs(n - live.page) <= 2) nums.push(btn(n));
+    else if (nums[nums.length - 1] !== "…") nums.push("…");
+  }
+  return `<div class="pager">${btn(live.page - 1, "‹ Prev", live.page <= 1)}${nums.join("")}${btn(live.page + 1, "Next ›", live.page >= live.pages)}
+    <span class="muted">${live.total} bursts</span></div>`;
+}
+
+function renderBursts(flashId) {
+  const el = document.getElementById("bursts");
+  if (!el || !live) return;
+  const note = missed && livePage !== 1 ? `<div class="notice">${missed} new frame${missed === 1 ? "" : "s"} since you left page 1 · <button data-page="1">Back to page 1</button></div>` : "";
+  el.innerHTML = live.groups.length
+    ? `${note}<table class="bursts">${burstHead}${live.groups.map((g) => burstBody(g, g.pass.id === flashId)).join("")}</table>${pager()}`
+    : `<div class="empty">Waiting for frames from fredd…</div>`;
+}
+
+async function loadBursts(page) {
+  livePage = page;
+  if (page === 1) missed = 0;
+  live = await api(`api/bursts?page=${page}&per_page=${PER_PAGE}`);
+  renderBursts();
+}
+
 async function viewLive() {
-  const [stats, frames, decs] = await Promise.all([api("api/stats"), api("api/frames?limit=100"), api("api/decoders")]);
+  const [stats, decs] = await Promise.all([api("api/stats"), api("api/decoders")]);
   decs.forEach((d) => decoders.set(d.key, d));
-  liveRows = frames;
   const t = stats.totals;
   $view.innerHTML = `
     <div class="tiles">
@@ -80,22 +137,50 @@ async function viewLive() {
       <div class="tile"><small>Last frame</small><b id="t-last" style="font-size:16px">${t.last_frame_ms ? ago(t.last_frame_ms) : "never"}</b></div>
     </div>
     <section><h2>Decoders</h2><div id="decoders">${decoderTable()}</div></section>
-    <section><h2>Live frames</h2>
-      ${frames.length ? `<table id="live">${frameHead}${frames.map((f) => frameRow(f)).join("")}</table>` : `<div class="empty" id="live-empty">Waiting for frames from fredd…</div><table id="live" hidden>${frameHead}</table>`}
-    </section>`;
+    <section><h2>Recent units <span class="muted">· one row per burst, click to expand</span></h2><div id="bursts"></div></section>`;
+  const el = document.getElementById("bursts");
+  el.addEventListener("click", (ev) => {
+    const pg = ev.target.closest("[data-page]");
+    if (pg && !pg.disabled) { loadBursts(+pg.dataset.page).then(() => el.scrollIntoView({ block: "start" })); return; }
+    if (ev.target.closest("a")) return;
+    const row = ev.target.closest("[data-toggle]");
+    if (!row) return;
+    const id = +row.dataset.toggle;
+    expanded.has(id) ? expanded.delete(id) : expanded.add(id);
+    renderBursts();
+  });
+  await loadBursts(livePage);
 }
 
 function onLiveFrame(f) {
   if (route !== "live") return;
-  const table = document.getElementById("live");
-  if (!table) return;
-  table.hidden = false;
-  document.getElementById("live-empty")?.remove();
-  table.rows[0].insertAdjacentHTML("afterend", frameRow(f, true));
-  while (table.rows.length > 201) table.deleteRow(-1);
   const n = document.getElementById("t-frames"); if (n) n.textContent = +n.textContent + 1;
   if (f.new_pass) { const p = document.getElementById("t-passes"); if (p) p.textContent = +p.textContent + 1; }
   const l = document.getElementById("t-last"); if (l) l.textContent = "just now";
+  if (!live) return;
+  if (livePage !== 1) { missed++; renderBursts(); return; }
+  const e = f.msg.eot || {};
+  let i = live.groups.findIndex((g) => g.pass.id === f.pass_id);
+  let g;
+  if (i >= 0) {
+    g = live.groups.splice(i, 1)[0];
+    const p = g.pass;
+    p.end_ms = Math.max(p.end_ms, f.ts_ms);
+    p.frames += 1;
+    p.last_pressure = e.pressure_psig;
+    p.min_pressure = Math.min(p.min_pressure ?? e.pressure_psig, e.pressure_psig);
+    p.max_pressure = Math.max(p.max_pressure ?? e.pressure_psig, e.pressure_psig);
+    g.frames.unshift(f);
+  } else {
+    g = { pass: { id: f.pass_id, unit_addr: f.unit_addr, station: f.msg.station, start_ms: f.ts_ms, end_ms: f.ts_ms, frames: 1,
+                  min_pressure: e.pressure_psig, max_pressure: e.pressure_psig, last_pressure: e.pressure_psig, moving_frames: e.motion ? 1 : 0 },
+          frames: [f] };
+    live.total += 1;
+    live.pages = Math.max(1, Math.ceil(live.total / PER_PAGE));
+  }
+  live.groups.unshift(g);
+  live.groups.length = Math.min(live.groups.length, PER_PAGE);
+  renderBursts(g.pass.id);
 }
 
 async function viewPasses() {

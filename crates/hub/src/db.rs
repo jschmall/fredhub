@@ -185,15 +185,34 @@ impl Db {
         self.frames_where("ORDER BY id DESC LIMIT ?1", params![limit])
     }
 
+    /// Newest `limit` frames of a pass, newest first.
+    pub fn pass_frames_recent(&self, pass_id: i64, limit: i64) -> Result<Vec<Frame>> {
+        self.frames_where(
+            "WHERE pass_id = ?1 ORDER BY ts_ms DESC, id DESC LIMIT ?2",
+            params![pass_id, limit],
+        )
+    }
+
+    pub fn pass_count(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM passes", [], |r| r.get(0))?)
+    }
+
     pub fn pass_frames(&self, pass_id: i64) -> Result<Vec<Frame>> {
         self.frames_where("WHERE pass_id = ?1 ORDER BY ts_ms", params![pass_id])
     }
 
     pub fn recent_passes(&self, limit: i64) -> Result<Vec<Pass>> {
+        self.passes_page(limit, 0)
+    }
+
+    /// Passes ordered by latest activity, newest first.
+    pub fn passes_page(&self, limit: i64, offset: i64) -> Result<Vec<Pass>> {
         let mut st = self.conn.prepare(&format!(
-            "SELECT {PASS_COLS} FROM passes ORDER BY end_ms DESC LIMIT ?1"
+            "SELECT {PASS_COLS} FROM passes ORDER BY end_ms DESC, id DESC LIMIT ?1 OFFSET ?2"
         ))?;
-        let rows = st.query_map(params![limit], pass_row)?;
+        let rows = st.query_map(params![limit, offset], pass_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -298,6 +317,11 @@ mod tests {
         let t = db.totals().unwrap();
         assert_eq!((t.frames, t.passes, t.units), (4, 3, 2));
         assert_eq!(db.pass_frames(a1.pass_id).unwrap().len(), 2);
+        let recent = db.pass_frames_recent(a1.pass_id, 1).unwrap();
+        assert_eq!(recent[0].id, a2.id);
+        assert_eq!(db.pass_count().unwrap(), 3);
+        let page2: Vec<i64> = db.passes_page(2, 2).unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(page2, vec![a1.pass_id]);
         assert_eq!(db.prune(100_000).unwrap(), 2);
         assert_eq!(db.totals().unwrap().frames, 1);
     }

@@ -110,6 +110,7 @@ async fn main() -> Result<()> {
         )
         .route("/api/frames", get(api_frames))
         .route("/api/passes", get(api_passes))
+        .route("/api/bursts", get(api_bursts))
         .route("/api/passes/{id}", get(api_pass))
         .route("/api/units", get(api_units))
         .route("/api/units/{addr}", get(api_unit))
@@ -248,6 +249,32 @@ async fn api_frames(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<J
 async fn api_passes(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
     let passes = st.db.lock().unwrap().recent_passes(q.get(50))?;
     Ok(Json(serde_json::to_value(passes)?))
+}
+
+#[derive(Deserialize)]
+struct PageQuery {
+    page: Option<i64>,
+    per_page: Option<i64>,
+}
+
+/// Live page: the latest passes (a unit's burst of frames), newest activity first, with their frames.
+async fn api_bursts(State(st): State<St>, Query(q): Query<PageQuery>) -> ApiResult<Json<Value>> {
+    let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
+    let page = q.page.unwrap_or(1).max(1);
+    let db = st.db.lock().unwrap();
+    let total = db.pass_count()?;
+    let mut groups = Vec::new();
+    for p in db.passes_page(per_page, (page - 1) * per_page)? {
+        let frames = db.pass_frames_recent(p.id, 200)?;
+        groups.push(serde_json::json!({ "pass": p, "frames": frames }));
+    }
+    Ok(Json(serde_json::json!({
+        "page": page,
+        "per_page": per_page,
+        "total": total,
+        "pages": ((total + per_page - 1) / per_page).max(1),
+        "groups": groups,
+    })))
 }
 
 async fn api_pass(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {

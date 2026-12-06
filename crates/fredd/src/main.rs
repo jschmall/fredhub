@@ -289,7 +289,7 @@ impl Reporter {
         let realtime = (s.samples - self.last_samples) as f64 / self.audio_rate / interval;
         self.last = now;
         self.last_samples = s.samples;
-        let r1 = |v: f32| (v * 10.0).round() / 10.0;
+        let r1 = |v: f32| (v as f64 * 10.0).round() / 10.0;
         let msg = serde_json::json!({
             "schema": SCHEMA,
             "type": "stats",

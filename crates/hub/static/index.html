@@ -44,6 +44,18 @@ a { color: var(--accent); }
 .empty { padding: 20px 14px; color: var(--muted); }
 svg text { fill: var(--muted); font-size: 11px; }
 .chart { padding: 10px 14px; }
+section h2 .muted { font-weight: 400; font-size: 12px; }
+table.bursts tr.burst { cursor: pointer; }
+table.bursts tr.burst:hover td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+table.bursts td.tog { width: 18px; color: var(--muted); padding-right: 0; }
+table.bursts tr.sub td { background: color-mix(in srgb, var(--line) 35%, transparent); font-size: 13px; }
+table.bursts tbody.new tr.burst td { animation: flash 2s ease-out; }
+.pager { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); }
+.pager button, .notice button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; }
+.pager button.cur { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.pager button:disabled { opacity: .4; cursor: default; }
+.pager .muted { margin-left: auto; font-size: 12px; }
+.notice { padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--warn); }
 </style>
 </head>
 <body>
