@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-05
+
 ### Changed
 - Hub: the battery column shows the charge level only when the unit reports one. Units that send 0
   (no level reported) show just the condition, e.g. "ok", instead of a misleading "ok · 0%".
