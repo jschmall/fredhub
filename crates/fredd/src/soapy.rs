@@ -104,6 +104,9 @@ pub struct SoapySource {
 const REACTIVATE_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 const MAX_REACTIVATIONS: u32 = 3;
 const STALL_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long one `next_block` keeps reading through empty reads before it returns (so the caller
+/// can still check for a stop request and the stall logic runs).
+const EMPTY_SPIN: std::time::Duration = std::time::Duration::from_millis(100);
 
 // The device and stream handles are only used from the thread that owns the source.
 unsafe impl Send for SoapySource {}
@@ -236,17 +239,29 @@ impl Source for SoapySource {
         let mut flags: c_int = 0;
         let mut time_ns: c_longlong = 0;
         let ptrs = [self.buf.as_mut_ptr() as *mut c_void];
-        // SAFETY: buf holds buf.len() CF32 elements (C32 is two f32 in order).
-        let n = unsafe {
-            (self.api.read_stream)(
-                self.dev,
-                self.stream,
-                ptrs.as_ptr(),
-                self.buf.len(),
-                &mut flags,
-                &mut time_ns,
-                1_000_000,
-            )
+        // Empty reads (0 elements) are read again at once, for up to EMPTY_SPIN: over SoapyRemote
+        // each one is a packet counted by the stream's flow control, and while the device starts up
+        // the server sends them in bursts. Reading them slowly (fredd up to 0.6.0 slept 5 ms after
+        // each) left fredd behind a growing queue of empty packets and the stream never caught up.
+        let spin_start = std::time::Instant::now();
+        let n = loop {
+            // SAFETY: buf holds buf.len() CF32 elements (C32 is two f32 in order).
+            let n = unsafe {
+                (self.api.read_stream)(
+                    self.dev,
+                    self.stream,
+                    ptrs.as_ptr(),
+                    self.buf.len(),
+                    &mut flags,
+                    &mut time_ns,
+                    1_000_000,
+                )
+            };
+            if n == 0 && spin_start.elapsed() < EMPTY_SPIN {
+                self.empty.zeros += 1;
+                continue;
+            }
+            break n;
         };
         if n > 0 {
             if !self.got_samples {
@@ -326,8 +341,8 @@ impl Source for SoapySource {
             ))
             .into());
         }
-        if n != SOAPY_SDR_OVERFLOW {
-            // a read that returned early without waiting must not spin
+        if n < 0 && n != SOAPY_SDR_OVERFLOW && n != SOAPY_SDR_TIMEOUT {
+            // an error returned without waiting: don't spin on it
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         Ok(Some(Block::Iq(Vec::new())))
