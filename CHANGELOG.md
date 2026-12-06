@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.6.1 - 2026-12-06
+
 ### Fixed
 - fredd: a SoapyRemote stream could stay without samples after start-up for minutes. fredd slept 5 ms
   after every empty read, so it fell behind the burst of empty packets the server sends while the device
