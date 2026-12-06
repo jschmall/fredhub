@@ -97,9 +97,17 @@ function splitBursts(frames) {
   return out;
 }
 
+/** Battery condition, plus the charge level when the unit reports one (many send 0 = not reported). */
+function battCell(e) {
+  const cond = String(e.battery_cond ?? "").replace(/_/g, " ");
+  const charge = e.battery_charge_raw ?? e.battery_charge_pct;
+  const title = charge > 0 ? `charge ${e.battery_charge_raw ?? "?"}/127` : "this unit does not report a charge level";
+  return `<td class="${battClass[e.battery_cond] || ""}" title="${title}">${esc(cond)}${charge > 0 ? ` · ${e.battery_charge_pct}%` : ""}</td>`;
+}
+
 function valueCells(e) {
   return `<td>${e.pressure_psig} psi</td><td>${yes(e.motion)}</td><td>${yes(e.marker_light)}</td>
-    <td class="${battClass[e.battery_cond] || ""}">${esc(e.battery_cond)} · ${e.battery_charge_pct}%</td><td>${esc(e.arm_status)}</td>`;
+    ${battCell(e)}<td>${esc(e.arm_status)}</td>`;
 }
 
 function burstRows(p, frames) {
