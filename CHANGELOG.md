@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-06
+
 ### Changed
 - Hub: new layout with a sidebar: Dashboard, Trains, EOT decodes, HOT decodes, Passes, Units, Decoders.
   The dashboard shows summary tiles (decoders, units in range now, last train, totals), the map, and the
