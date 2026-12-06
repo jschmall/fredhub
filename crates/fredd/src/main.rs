@@ -52,8 +52,9 @@ struct Args {
     /// Extra channels to survey (Hz, comma-separated), e.g. 457925000,452925000 for DPU.
     /// Frames found there with EOT or HOT framing (also with mark/space swapped) are sent as
     /// `"type":"probe"`; with --record-dir their transmissions are recorded. IQ inputs only.
+    /// Empty = no probes.
     #[arg(long, env = "FREDD_PROBE", value_delimiter = ',')]
-    probe: Vec<u32>,
+    probe: Vec<String>,
 
     /// EOT channel frequency in Hz.
     #[arg(long, env = "FREDD_FREQ", default_value_t = 457_937_500)]
@@ -238,6 +239,16 @@ fn main() -> Result<()> {
         .map(|s| Output::parse(s.trim()))
         .collect::<Result<_>>()?;
     let protocols = parse_protocols(&args.protocols)?;
+    let probes: Vec<u32> = args
+        .probe
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse()
+                .with_context(|| format!("--probe '{s}' must be a frequency in Hz"))
+        })
+        .collect::<Result<_>>()?;
     let freq_of = |p: Protocol| match p {
         Protocol::Eot => args.freq,
         Protocol::Hot => args.hot_freq,
@@ -308,7 +319,7 @@ fn main() -> Result<()> {
     let mut fronts: Vec<(Front, Vec<C32>)> = Vec::new();
     let mut chans: Vec<Chan> = match src.kind() {
         Kind::Audio { rate } => {
-            if !args.probe.is_empty() {
+            if !probes.is_empty() {
                 eprintln!("fredd: --probe needs an IQ input; ignored");
             }
             let name = protocols
@@ -383,7 +394,7 @@ fn main() -> Result<()> {
                     recorder: recorder(format!("{}-{}", proto_name(p), freq), ar),
                 });
             }
-            for &freq in &args.probe {
+            for &freq in &probes {
                 let offset = in_capture("probe", freq)?;
                 // take it from a nearby channel's first stage if possible (cheap), else add one
                 let near = fronts

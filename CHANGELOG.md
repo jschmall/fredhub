@@ -8,6 +8,7 @@ The JSON message format has its own `schema` number, raised only when it changes
 ## Unreleased
 
 ### Fixed
+- fredd: an empty `FREDD_PROBE` (e.g. `PROBE=` in a compose `.env`) means no probe channels instead of an error.
 - fredd container: the restart back-off after an error no longer exceeds s6's 5 s limit for finish
   scripts (which logged "finish script lifetime reached maximum value").
 

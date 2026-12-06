@@ -376,3 +376,15 @@ fn probe_channel_next_to_eot() {
         "{probe}"
     );
 }
+
+#[test]
+fn empty_probe_list_means_no_probes() {
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .env("FREDD_PROBE", "")
+        .args(["--stats-interval", "0", "-i", "wav:/nonexistent.wav"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("--probe"), "{stderr}");
+    assert!(stderr.contains("nonexistent"), "{stderr}");
+}
