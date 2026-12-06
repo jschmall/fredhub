@@ -7,6 +7,9 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Fixed
+- fredd image build: the SoapySDR module check could fail at random (`grep -q` closing the pipe early, exit 141).
+
 ## 0.5.0 - 2026-12-06
 
 ### Added

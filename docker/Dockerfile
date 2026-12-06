@@ -43,7 +43,7 @@ RUN apt-get update \
     && for m in remote airspy; do \
          ln -sf "$(ls /usr/lib/*/SoapySDR/modules0.8/lib${m}Support.so)" /usr/local/lib/SoapySDR/modules0.8/; \
        done \
-    && SoapySDRUtil --info | grep -q 'Available factories.*remote'
+    && SoapySDRUtil --info | grep 'Available factories.*remote' >/dev/null
 COPY docker/rootfs-fredd/ /
 COPY --from=build /out/fredd /usr/local/bin/fredd
 HEALTHCHECK --start-period=120s --interval=60s --timeout=10s CMD ["/usr/local/bin/healthcheck.sh"]
