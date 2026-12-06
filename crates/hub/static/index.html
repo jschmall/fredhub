@@ -62,6 +62,10 @@ table.bursts tbody.new tr.burst td { animation: flash 2s ease-out; }
 .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 4px; vertical-align: 1px; }
 .tag.hot { background: color-mix(in srgb, var(--chart) 15%, transparent); color: var(--chart); }
 .tile .tag { font-size: 12px; }
+.seg button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; cursor: pointer; font: inherit; font-size: 12px; }
+.seg button.cur { border-color: var(--accent); color: var(--accent); }
+section h2 .seg { float: right; font-weight: 400; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 12px; vertical-align: -1px; }
 .notice { padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--warn); }
 </style>
 </head>
@@ -70,8 +74,10 @@ table.bursts tbody.new tr.burst td { animation: flash 2s ease-out; }
   <h1>fred<span>hub</span> <small id="ver"></small></h1>
   <nav>
     <a href="#/" data-view="live">Live</a>
+    <a href="#/trains" data-view="trains">Trains</a>
     <a href="#/passes" data-view="passes">Passes</a>
     <a href="#/units" data-view="units">Units</a>
+    <a href="map" id="maplink" hidden>Map</a>
   </nav>
   <div id="conn" class="down">offline</div>
 </header>

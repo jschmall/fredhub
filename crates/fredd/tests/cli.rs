@@ -366,6 +366,9 @@ fn probe_channel_next_to_eot() {
     assert_eq!(eot_msg["eot"]["unit_addr"], 54321);
     let off = eot_msg["freq_offset_hz"].as_f64().unwrap();
     assert!((off - 200.0).abs() < 15.0, "{off}");
+    // carrier amplitude 30/127.5 of full scale -> about -12.6 dBFS
+    let rf = eot_msg["rf_dbfs"].as_f64().unwrap();
+    assert!((-16.0..-9.0).contains(&rf), "{rf}");
     assert!(eot_msg.get("probe_as").is_none());
     assert_eq!(probe["probe_as"], "eot");
     assert_eq!(probe["inverted"], true);

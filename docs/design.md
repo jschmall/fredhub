@@ -110,6 +110,36 @@ request and the EOT reply show up in the same burst. Pass pressure figures come 
 
 UDP JSON in -> SQLite -> web UI with a live feed and per-unit history; train-pass detection (a burst of
 frames from one unit = one pass); brake-pipe pressure graph per pass; Prometheus `/metrics`.
+
+**Trains (0.5.0).** Built at query time from passes, so the rules can change without a migration:
+
+- Passes of one unit less than `FREDHUB_TRAIN_GAP` (15 min) apart form one train. On a main line a unit
+  is heard for 1-2 hours; the first site's data had 3-13 passes (120 s gap) per train.
+- Kind: `polling` (HOT frames only: a locomotive asks an EOT that is out of range, sometimes all night),
+  `idle` (EOT moving in under 10% of frames), else `train`.
+- Corroboration: a pass counts once it has a frame without BCH correction, or two frames. Single
+  corrected frames from unknown units (odd pressures, never heard again) were noise in the field data.
+- Transmitters: EOT frames are grouped into bursts (gaps < 5 s, median carrier offset), and bursts into
+  transmitters by offset (single-link, 60 Hz). The rear unit sends 8 frames per burst about once a minute;
+  a second transmitter on the same address with 2-3 frame bursts, 150-300 Hz higher and a higher brake-pipe
+  pressure (front of the train) was heard on most trains at the first site. What it is is not confirmed.
+
+**Speed.** Doppler at 457.9375 MHz is 1.53 Hz per m/s (about 3.4 Hz per mph peak to peak across the pass:
++v before, -v after closest approach). The fit models the rear unit's burst offsets on a straight track
+at distance d: `offset(t) = c0 + c1 (t - t0) - (f v / c) x / sqrt(d^2 + x^2)`, `x = v (t - t0)`, with a
+grid search over v (2-45 m/s) and t0 (around the RF level peak when frames carry `rf_dbfs`) and least
+squares for c0, c1 over +-15 min. c1 absorbs the slow drift seen in the data (all EOT units drifting
+together by about +-25 Hz over hours, also while stopped; the HOT transmitter on the same SDR did not,
+so it is not the SDR). A speed is reported only when both plateaus have bursts, the step explains most of
+the variance (residual < 35% of a drift-only line), the RMS residual is under 8 Hz and the step is over
+5 Hz. Per-burst offsets scatter by 3-6 Hz, so slow trains (under ~5 mph) are not measurable. d comes
+from `FREDHUB_TRACK_DISTANCE_M` or the nearest main line in OpenStreetMap.
+
+**Tracks.** With a station position the hub asks Overpass for `railway=rail` ways within 25 km, caches
+them in `railways.json` next to the database, refreshes monthly and retries failed fetches after
+1, 2, 5, 15 min then hourly. Nearest line: flat projection around the station, point-to-segment distance;
+main = `usage=main` without `service`. A later step can fit the Doppler curve along the real track shape
+instead of a straight line, and place trains on the map.
 MQTT / Home Assistant "train passing" sensor is planned after v1.
 
 ### Containers
@@ -123,6 +153,8 @@ included but runs only by hand until the project is published.
 - v1: EOT decoder, JSON over UDP, minimal hub, amd64 + arm64 images.
 - v1.x: MQTT, real-world fixtures, multi-channel config, SoapySDR input.
 - v2: HOT decoding (452.9375 MHz): done; field meanings beyond address and command still to confirm.
-- DPU: phase 0 (0.4.0) surveys 457.9250 / 452.9250 with probe channels and records transmissions; a
-  decoder follows once real captures show the framing. Train view (EOT + HOT + DPU of one train),
-  Doppler speed estimate and idle-unit detection are planned for the hub.
+- DPU: phase 0 (0.4.0) surveys 457.9250 / 452.9250 with probe channels and records transmissions.
+  457.9250 carried only key-up splatter from EOT at the first site; 452.9250 carries a framed 1200-baud
+  FFSK protocol (no EOT/HOT sync) while trains are present: the decoding candidate for phase 2.
+- Phase 1 (0.5.0): train view, idle and polling units, corroboration, transmitters per address, Doppler
+  speed, map with OpenStreetMap railway lines, per-frame RF level.

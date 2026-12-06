@@ -11,4 +11,12 @@ fredhub is an independent implementation. No code from the projects below is inc
   (minimodem + Python) to cross-check results on the sample recording.
 - **trickv/traintap** (GPL-3.0), https://github.com/trickv/traintap: its notes on distributed power (DPU) at
   457.9250 MHz, train-pass correlation and Doppler speed estimation informed fredhub's DPU survey and
-  planned speed estimate. Ideas only; no code is used.
+  speed estimate. Ideas only; no code is used.
+
+## Included and used
+
+- **Leaflet** 1.9.4 (BSD-2-Clause), https://leafletjs.com: the map page. Included unmodified in
+  `crates/hub/static/vendor/leaflet/` with its license.
+- **OpenStreetMap** data (ODbL), © OpenStreetMap contributors, https://www.openstreetmap.org/copyright:
+  railway lines fetched at run time through the Overpass API; base map tiles.
+- **OpenRailwayMap** tiles (CC-BY-SA 2.0), https://www.openrailwaymap.org: railway overlay on the map page.

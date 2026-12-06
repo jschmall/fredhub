@@ -9,6 +9,8 @@ const sections = { eot: { page: 1, data: null, missed: 0 }, hot: { page: 1, data
 const expanded = new Set();      // "kind:passId" of unit rows whose bursts are shown
 const openBursts = new Set();    // "kind:passId:oldestFrameId" of bursts whose frames are shown
 let route = "";
+let cfg = { speed_units: ["mph", "kmh"] };
+let trainHours = 24;
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const time = (ms) => new Date(ms).toLocaleString();
@@ -76,7 +78,9 @@ function decoderTable() {
       <td class="muted">${dur(s.uptime_s * 1000)}</td>
     </tr>`;
   });
-  return `<table><tr><th>Decoder</th><th>Status</th><th>Input</th><th title="seconds of signal per second">Realtime</th><th title="channel power over the last interval, dBFS">Power mean / peak</th><th>Syncs</th><th>Frames</th><th>BCH failed</th><th>Overflows</th><th>Uptime</th></tr>${rows.join("")}</table>`;
+  const silent = [...decoders.values()].filter((d) => Date.now() - d.received_ms > 3 * 1000 * Math.max(5, d.stats.interval_s || 60));
+  const notice = silent.map((d) => `<div class="notice">Decoder ${esc(d.key)} has not reported for ${dur(Date.now() - d.received_ms)}: no frames are being received from it.</div>`).join("");
+  return `${notice}<table><tr><th>Decoder</th><th>Status</th><th>Input</th><th title="seconds of signal per second">Realtime</th><th title="channel power over the last interval, dBFS">Power mean / peak</th><th>Syncs</th><th>Frames</th><th>BCH failed</th><th>Overflows</th><th>Uptime</th></tr>${rows.join("")}</table>`;
 }
 
 function renderDecoders() {
@@ -319,6 +323,91 @@ function onLiveFrame(f) {
   renderSection(kind, g.pass.id);
 }
 
+const UNIT = { mph: [2.236936, "mph"], kmh: [3.6, "km/h"], ms: [1, "m/s"] };
+const speedText = (ms) => cfg.speed_units.map((u) => `${Math.round(ms * UNIT[u][0])} ${UNIT[u][1]}`).join(" · ");
+const NO_SPEED = {
+  no_track_distance: "no track distance (set FREDHUB_LAT/LON or FREDHUB_TRACK_DISTANCE_M)",
+  too_few_bursts: "too few bursts",
+  no_clear_pass: "no clear pass (slow, stopped, or closest approach not heard)",
+};
+function speedCell(t) {
+  const s = t.speed;
+  if (!s) return `<td class="muted">—</td>`;
+  if (s.none) return `<td class="muted" title="${esc(NO_SPEED[s.none] || s.none)}">—</td>`;
+  return `<td title="closest ${clock(s.closest_ms)}, ${s.bursts} bursts, fit ±${s.rms_hz} Hz">${speedText(s.speed_ms)}</td>`;
+}
+function txCell(t) {
+  const tx = t.transmitters || [];
+  if (!tx.length) return `<td class="muted">—</td>`;
+  const extra = tx.slice(1).filter((x) => x.frames >= 2);
+  return `<td title="${esc(tx.map((x) => `${x.main ? "main" : "other"}: ${x.offset_hz} Hz, ${x.bursts} bursts, ${x.frames_per_burst} frames/burst, ${x.min_pressure ?? "?"}–${x.max_pressure ?? "?"} psi`).join("\n"))}">${extra.length ? `rear + ${extra.length} other` : "rear"}</td>`;
+}
+const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "—");
+const range = (t) => (t.min_pressure == null ? "—" : t.min_pressure === t.max_pressure ? `${t.min_pressure} psi` : `${t.min_pressure}–${t.max_pressure} psi`);
+const trainLink = (t, text) => `<a href="#/train/${t.unit_addr}/${t.start_ms}">${text}</a>`;
+
+async function viewTrains() {
+  const d = await api(`api/trains?hours=${trainHours}`);
+  const by = (k) => d.trains.filter((t) => t.kind === k);
+  const seg = `<span class="seg">${[24, 72, 168].map((h) => `<button data-h="${h}" class="${h === trainHours ? "cur" : ""}">${h < 48 ? `${h} h` : `${h / 24} d`}</button>`).join(" ")}</span>`;
+  const trains = by("train"), polling = by("polling"), idle = by("idle");
+  $view.innerHTML = `
+    <section><h2>Trains <span class="muted">· EOT units heard moving, last ${trainHours < 48 ? `${trainHours} h` : `${trainHours / 24} days`}</span>${seg}</h2>
+    ${trains.length ? `<table><tr><th>Unit</th><th>First heard</th><th>In range</th><th>EOT</th><th>HOT</th><th>Moving</th><th>Brake pipe</th><th title="transmitters heard under this address">Transmitters</th><th title="Doppler estimate at closest approach">Speed</th></tr>
+      ${trains.map((t) => `<tr><td>${trainLink(t, t.unit_addr)}</td><td>${time(t.start_ms)}</td><td>${dur(t.end_ms - t.start_ms)}</td><td>${t.eot_frames}</td><td>${t.hot_frames || ""}</td><td>${pct(t.moving_frames, t.eot_frames)}</td><td>${range(t)}</td>${txCell(t)}${speedCell(t)}</tr>`).join("")}</table>`
+      : `<div class="empty">No trains in this period.</div>`}</section>
+    <section><h2>Locomotives polling <span class="muted">· HOT commands to an EOT that was not heard</span></h2>
+    ${polling.length ? `<table><tr><th>Unit addressed</th><th>First</th><th>Last</th><th>Span</th><th>HOT commands</th></tr>
+      ${polling.map((t) => `<tr><td>${trainLink(t, t.unit_addr)}</td><td>${time(t.start_ms)}</td><td>${ago(t.end_ms)}</td><td>${dur(t.end_ms - t.start_ms)}</td><td>${t.hot_frames}</td></tr>`).join("")}</table>`
+      : `<div class="empty">None.</div>`}</section>
+    <section><h2>Idle units <span class="muted">· EOT heard, (almost) never moving: parked trains, units off a train</span></h2>
+    ${idle.length ? `<table><tr><th>Unit</th><th>First heard</th><th>In range</th><th>EOT</th><th>HOT</th><th>Brake pipe</th></tr>
+      ${idle.map((t) => `<tr><td>${trainLink(t, t.unit_addr)}</td><td>${time(t.start_ms)}</td><td>${dur(t.end_ms - t.start_ms)}</td><td>${t.eot_frames}</td><td>${t.hot_frames || ""}</td><td>${range(t)}</td></tr>`).join("")}</table>`
+      : `<div class="empty">None.</div>`}</section>`;
+  $view.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => { trainHours = +b.dataset.h; render(); }));
+}
+
+const TX_COLORS = ["var(--chart)", "var(--accent)", "var(--ok)", "var(--warn)"];
+/** Scatter of bursts over time: y = field, colour = transmitter. */
+function burstChart(bursts, field, label, fit) {
+  const pts = bursts.filter((b) => b[field] != null);
+  if (pts.length < 2) return `<div class="empty">Not enough data for a graph.</div>`;
+  const W = 900, H = 220, L = 52, R = 10, T = 10, B = 28;
+  const xs = pts.map((b) => b.ts_ms), ys = pts.map((b) => b[field]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  let y0 = Math.min(...ys), y1 = Math.max(...ys);
+  if (y1 - y0 < 20) { const m = (y0 + y1) / 2; y0 = m - 10; y1 = m + 10; }
+  const sx = (x) => L + ((x - x0) / Math.max(1, x1 - x0)) * (W - L - R);
+  const sy = (y) => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
+  const grid = [0, 0.5, 1].map((k) => { const v = y0 + k * (y1 - y0); return `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${sy(v) + 4}" text-anchor="end">${Math.round(v)}</text>`; }).join("");
+  const mark = fit && fit.closest_ms >= x0 && fit.closest_ms <= x1 ? `<line x1="${sx(fit.closest_ms)}" x2="${sx(fit.closest_ms)}" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="4 4"/>` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(label)}">${grid}${mark}
+    ${pts.map((b) => `<circle cx="${sx(b.ts_ms)}" cy="${sy(b[field])}" r="3" fill="${TX_COLORS[b.transmitter % TX_COLORS.length]}"><title>${clock(b.ts_ms)}: ${num(b[field], 1)} · ${b.frames} frames${b.motion ? " · moving" : ""}</title></circle>`).join("")}
+    <text x="${L}" y="${H - 4}">${clock(x0)}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${clock(x1)}</text>
+    <text x="${W / 2}" y="${H - 4}" text-anchor="middle">${esc(label)}</text></svg>`;
+}
+
+async function viewTrain(unit, start) {
+  const t = await api(`api/trains/${encodeURIComponent(unit)}/${encodeURIComponent(start)}`);
+  const s = t.speed;
+  const speedTile = !s ? "—" : s.none ? `<span class="muted" style="font-size:13px">${esc(NO_SPEED[s.none] || s.none)}</span>` : speedText(s.speed_ms);
+  const legend = (t.transmitters || []).map((x, i) => `<span class="legend"><i style="background:${TX_COLORS[i % TX_COLORS.length]}"></i>${x.main ? "rear unit" : "other transmitter"}: ${x.offset_hz} Hz, ${x.bursts} bursts × ${x.frames_per_burst} frames, ${x.min_pressure ?? "?"}–${x.max_pressure ?? "?"} psi${x.rf_dbfs != null ? `, ${x.rf_dbfs} dBFS` : ""}</span>`).join("<br>");
+  const hasRf = t.bursts.some((b) => b.rf_dbfs != null);
+  $view.innerHTML = `
+    <div class="tiles">
+      <div class="tile"><small>Unit</small><b><a href="#/unit/${t.unit_addr}">${t.unit_addr}</a></b></div>
+      <div class="tile"><small>${t.kind === "polling" ? "Polled (HOT only)" : t.kind === "idle" ? "Idle unit" : "Train"}</small><b style="font-size:16px">${time(t.start_ms)}</b></div>
+      <div class="tile"><small>In range</small><b>${dur(t.end_ms - t.start_ms)}</b></div>
+      <div class="tile"><small>Frames</small><b>${t.eot_frames}${t.hot_frames ? ` <span class="tag hot">${t.hot_frames} HOT</span>` : ""}</b></div>
+      <div class="tile"><small>Speed</small><b>${speedTile}</b></div>
+    </div>
+    ${t.bursts.length ? `<section><h2>Carrier offset per burst <span class="muted">· Doppler: a train passing at speed steps down by about 3 Hz per mph at closest approach</span></h2>
+      <div class="chart">${burstChart(t.bursts, "offset_hz", "Hz from channel centre", s && !s.none ? s : null)}<div class="muted" style="font-size:12px">${legend}</div></div></section>` : ""}
+    ${hasRf ? `<section><h2>RF level per burst</h2><div class="chart">${burstChart(t.bursts, "rf_dbfs", "dBFS (strongest frame)", s && !s.none ? s : null)}</div></section>` : ""}
+    ${t.bursts.length ? `<section><h2>Brake-pipe pressure</h2><div class="chart">${burstChart(t.bursts, "pressure", "psi", null)}</div></section>` : ""}
+    <section><h2>Passes</h2><div class="empty">${t.pass_ids.map((id) => `<a href="#/pass/${id}">#${id}</a>`).join(" ")}</div></section>`;
+}
+
 async function viewPasses() {
   const passes = await api("api/passes?limit=200");
   $view.innerHTML = `<section><h2>Recent train passes</h2>${passTable(passes)}</section>`;
@@ -375,9 +464,11 @@ async function render() {
   const h = location.hash.replace(/^#\/?/, "");
   const [name, arg] = h.split("/");
   route = name || "live";
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === route || (route === "unit" && a.dataset.view === "units") || (route === "pass" && a.dataset.view === "passes")));
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === route || (route === "unit" && a.dataset.view === "units") || (route === "pass" && a.dataset.view === "passes") || (route === "train" && a.dataset.view === "trains")));
   try {
     if (route === "passes") await viewPasses();
+    else if (route === "trains") await viewTrains();
+    else if (route === "train") await viewTrain(arg, h.split("/")[2]);
     else if (route === "units") await viewUnits();
     else if (route === "unit") await viewUnit(arg);
     else if (route === "pass") await viewPass(arg);
@@ -402,6 +493,7 @@ function connect() {
 }
 
 window.addEventListener("hashchange", render);
+api("api/config").then((c) => { cfg = c; document.getElementById("maplink").hidden = !c.map; }).catch(() => {});
 api("api/stats").then((s) => { document.getElementById("ver").textContent = s.version ? `v${s.version}` : ""; }).catch(() => {});
 setInterval(() => { if (route === "live") renderDecoders(); }, 10000);
 render();

@@ -128,7 +128,7 @@ struct Args {
     #[arg(long, env = "FREDD_RECORD_THRESHOLD", default_value_t = 10.0)]
     record_threshold: f32,
 
-    /// Stop recording after this many files (per channel).
+    /// Keep this many recordings per channel; older ones are deleted (also those of earlier runs).
     #[arg(long, env = "FREDD_RECORD_MAX", default_value_t = 200)]
     record_max: u32,
 
@@ -149,6 +149,10 @@ struct Message<'a> {
     station: Option<&'a str>,
     freq_hz: Option<u32>,
     level_dbfs: f32,
+    /// RF channel power over the frame, dBFS (IQ inputs only). Falls with distance, unlike
+    /// `level_dbfs` (the demodulated audio level), which is nearly constant for FM.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rf_dbfs: Option<f32>,
     /// Carrier frequency minus the channel frequency, Hz (IQ inputs only): SDR and
     /// transmitter frequency error plus Doppler shift.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -536,6 +540,10 @@ fn main() -> Result<()> {
                         station: args.station.as_deref(),
                         freq_hz: c.freq_hz,
                         level_dbfs: (d.level_dbfs * 10.0).round() / 10.0,
+                        rf_dbfs: c
+                            .back
+                            .as_ref()
+                            .map(|(_, b)| (b.power_frame_dbfs() * 10.0).round() / 10.0),
                         freq_offset_hz: c.back.as_ref().map(|_| {
                             ((d.audio_mean as f64 * HZ_PER_UNIT) * 10.0).round() as f32 / 10.0
                         }),

@@ -1,6 +1,8 @@
 //! fredhub: receive fredd JSON over UDP, store it, serve a web UI.
 
 mod db;
+mod tracks;
+mod trains;
 
 use anyhow::{Context, Result};
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
@@ -37,6 +39,36 @@ struct Args {
     /// Delete passes older than this many days (0 = keep forever).
     #[arg(long, env = "FREDHUB_RETENTION_DAYS", default_value_t = 365)]
     retention_days: i64,
+    /// Minutes between passes of one unit that still count as the same train.
+    #[arg(long, env = "FREDHUB_TRAIN_GAP", default_value_t = 15)]
+    train_gap: i64,
+    /// Station latitude, decimal degrees (map and nearest track). Empty: no map.
+    #[arg(long, env = "FREDHUB_LAT", default_value = "")]
+    lat: String,
+    /// Station longitude, decimal degrees.
+    #[arg(long, env = "FREDHUB_LON", default_value = "")]
+    lon: String,
+    /// Distance from the station to the track, metres, for the speed estimate. Empty: the nearest
+    /// main line from OpenStreetMap (needs FREDHUB_LAT/LON).
+    #[arg(long, env = "FREDHUB_TRACK_DISTANCE_M", default_value = "")]
+    track_distance_m: String,
+    /// Speed units shown: any of mph, kmh, ms (comma-separated).
+    #[arg(long, env = "FREDHUB_SPEED_UNITS", default_value = "mph,kmh")]
+    speed_units: String,
+    /// Fetch railway lines around the station from OpenStreetMap (Overpass API) and show map tiles
+    /// from OpenStreetMap and OpenRailwayMap. `off` keeps the location on this host.
+    #[arg(long, env = "FREDHUB_MAP", default_value = "on")]
+    map: String,
+    /// Overpass API endpoint.
+    #[arg(
+        long,
+        env = "FREDHUB_OVERPASS_URL",
+        default_value = "https://overpass-api.de/api/interpreter"
+    )]
+    overpass_url: String,
+    /// Radius around the station for railway lines, metres.
+    #[arg(long, env = "FREDHUB_TRACKS_RADIUS_M", default_value_t = 25_000.0)]
+    tracks_radius_m: f64,
     /// Probe the running hub's /healthz on --http and exit 0 if it answers (container healthcheck).
     #[arg(long)]
     healthcheck: bool,
@@ -65,6 +97,78 @@ struct AppState {
     rejected: AtomicU64,
     /// Latest stats message per decoder (keyed by station, else input), with receive time.
     decoders: Mutex<BTreeMap<String, (i64, Value)>>,
+    cfg: Config,
+    tracks: Arc<Mutex<Option<tracks::Tracks>>>,
+}
+
+/// Hub settings the API and the train view use.
+#[derive(Debug, Clone, serde::Serialize)]
+struct Config {
+    lat: Option<f64>,
+    lon: Option<f64>,
+    map: bool,
+    track_distance_m: Option<f64>,
+    speed_units: Vec<String>,
+    train_gap_ms: i64,
+}
+
+fn opt_f64(name: &str, s: &str) -> Result<Option<f64>> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        s.parse()
+            .with_context(|| format!("{name}: not a number: {s}"))?,
+    ))
+}
+
+impl Config {
+    fn from_args(a: &Args) -> Result<Self> {
+        let lat = opt_f64("FREDHUB_LAT", &a.lat)?;
+        let lon = opt_f64("FREDHUB_LON", &a.lon)?;
+        anyhow::ensure!(
+            lat.is_some() == lon.is_some(),
+            "set both FREDHUB_LAT and FREDHUB_LON, or neither"
+        );
+        if let (Some(la), Some(lo)) = (lat, lon) {
+            anyhow::ensure!(
+                (-90.0..=90.0).contains(&la) && (-180.0..=180.0).contains(&lo),
+                "FREDHUB_LAT/LON out of range"
+            );
+        }
+        let map = match a.map.trim() {
+            "" | "on" | "true" | "1" => true,
+            "off" | "false" | "0" => false,
+            m => anyhow::bail!("FREDHUB_MAP: on or off, not {m}"),
+        };
+        let mut speed_units = Vec::new();
+        for u in a
+            .speed_units
+            .split(',')
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+        {
+            let u = match u.to_ascii_lowercase().as_str() {
+                "mph" => "mph",
+                "kmh" | "km/h" | "kph" => "kmh",
+                "ms" | "m/s" => "ms",
+                _ => anyhow::bail!("FREDHUB_SPEED_UNITS: mph, kmh or ms, not {u}"),
+            };
+            speed_units.push(u.to_owned());
+        }
+        if speed_units.is_empty() {
+            speed_units = vec!["mph".into(), "kmh".into()];
+        }
+        Ok(Config {
+            lat,
+            lon,
+            map: map && lat.is_some(),
+            track_distance_m: opt_f64("FREDHUB_TRACK_DISTANCE_M", &a.track_distance_m)?,
+            speed_units,
+            train_gap_ms: a.train_gap.max(1) * 60_000,
+        })
+    }
 }
 
 type St = Arc<AppState>;
@@ -75,6 +179,7 @@ async fn main() -> Result<()> {
     if args.healthcheck {
         return healthcheck(&args.http);
     }
+    let cfg = Config::from_args(&args)?;
     let db = Db::open(&args.db, args.pass_gap * 1000)
         .with_context(|| format!("open database {}", args.db))?;
     let (live, _) = broadcast::channel(256);
@@ -84,7 +189,23 @@ async fn main() -> Result<()> {
         received: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
         decoders: Mutex::new(BTreeMap::new()),
+        cfg: cfg.clone(),
+        tracks: Arc::new(Mutex::new(None)),
     });
+    if let (true, Some(lat), Some(lon)) = (cfg.map, cfg.lat, cfg.lon) {
+        let cache = std::path::Path::new(&args.db)
+            .parent()
+            .map(|p| p.join("railways.json"))
+            .unwrap_or_else(|| "railways.json".into());
+        let src = tracks::Source {
+            cache,
+            url: args.overpass_url.clone(),
+            lat,
+            lon,
+            radius_m: args.tracks_radius_m.clamp(1_000.0, 100_000.0),
+        };
+        tokio::spawn(src.run(state.tracks.clone()));
+    }
 
     let sock = UdpSocket::bind(&args.udp)
         .await
@@ -108,6 +229,47 @@ async fn main() -> Result<()> {
                 )
             }),
         )
+        .route(
+            "/map",
+            get(|| async { Html(include_str!("../static/map.html")) }),
+        )
+        .route(
+            "/map.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../static/map.js"),
+                )
+            }),
+        )
+        .route(
+            "/vendor/leaflet.js",
+            get(|| async {
+                (
+                    [
+                        (header::CONTENT_TYPE, "text/javascript"),
+                        (header::CACHE_CONTROL, "max-age=86400"),
+                    ],
+                    include_str!("../static/vendor/leaflet/leaflet.js"),
+                )
+            }),
+        )
+        .route(
+            "/vendor/leaflet.css",
+            get(|| async {
+                (
+                    [
+                        (header::CONTENT_TYPE, "text/css"),
+                        (header::CACHE_CONTROL, "max-age=86400"),
+                    ],
+                    include_str!("../static/vendor/leaflet/leaflet.css"),
+                )
+            }),
+        )
+        .route("/api/config", get(api_config))
+        .route("/api/tracks", get(api_tracks))
+        .route("/api/trains", get(api_trains))
+        .route("/api/trains/{unit}/{start_ms}", get(api_train))
         .route("/api/frames", get(api_frames))
         .route("/api/passes", get(api_passes))
         .route("/api/bursts", get(api_bursts))
@@ -347,6 +509,135 @@ async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
     })))
 }
 
+/// Distance to the track for the speed estimate: configured, else the nearest main line, else
+/// the nearest line of any kind.
+fn track_distance(st: &AppState) -> (Option<f64>, &'static str) {
+    if let Some(d) = st.cfg.track_distance_m {
+        return (Some(d), "configured");
+    }
+    match st.tracks.lock().unwrap().as_ref().map(|t| t.nearest()) {
+        Some((_, Some(m))) => (Some(m.distance_m), "nearest_main_line"),
+        Some((Some(a), None)) => (Some(a.distance_m), "nearest_line"),
+        _ => (None, "unknown"),
+    }
+}
+
+async fn api_config(State(st): State<St>) -> Json<Value> {
+    let (d, src) = track_distance(&st);
+    let mut v = serde_json::to_value(&st.cfg).unwrap_or_default();
+    v["track_distance_m"] = serde_json::json!(d);
+    v["track_distance_source"] = serde_json::json!(src);
+    Json(v)
+}
+
+/// Railway lines near the station (from OpenStreetMap) and the nearest ones.
+async fn api_tracks(State(st): State<St>) -> ApiResult<Response> {
+    let t = st.tracks.lock().unwrap();
+    let Some(t) = t.as_ref() else {
+        return Ok((
+            StatusCode::NOT_FOUND,
+            "no railway lines (FREDHUB_LAT/LON unset, FREDHUB_MAP=off, or not fetched yet)",
+        )
+            .into_response());
+    };
+    let (nearest, nearest_main) = t.nearest();
+    Ok(Json(serde_json::json!({
+        "fetched_ms": t.fetched_ms, "radius_m": t.radius_m,
+        "nearest": nearest, "nearest_main": nearest_main, "lines": t.lines,
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+struct TrainsQuery {
+    /// Look back this many hours (default 24, max 24*31).
+    hours: Option<i64>,
+}
+
+fn train_json(
+    db: &Db,
+    t: &trains::Train,
+    track_m: Option<f64>,
+    with_bursts: bool,
+) -> Result<Value> {
+    let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
+    let bursts = trains::bursts(&pts);
+    let tx = trains::transmitters(&bursts);
+    let main: Vec<trains::Burst> = tx
+        .first()
+        .map(|m| m.members.iter().map(|&i| bursts[i].clone()).collect())
+        .unwrap_or_default();
+    let speed = match t.kind {
+        trains::Kind::Train => match trains::speed(&main, track_m) {
+            Ok(s) => serde_json::json!(s),
+            Err(e) => serde_json::json!({ "none": e }),
+        },
+        _ => Value::Null,
+    };
+    let mut v = serde_json::to_value(t)?;
+    v["transmitters"] = serde_json::to_value(&tx)?;
+    v["speed"] = speed;
+    if with_bursts {
+        let which: Vec<usize> = (0..bursts.len())
+            .map(|i| tx.iter().position(|x| x.members.contains(&i)).unwrap_or(0))
+            .collect();
+        v["bursts"] = Value::Array(
+            bursts
+                .iter()
+                .zip(which)
+                .map(|(b, w)| {
+                    let mut j = serde_json::to_value(b).unwrap_or_default();
+                    j["transmitter"] = w.into();
+                    j
+                })
+                .collect(),
+        );
+        v["hot"] = serde_json::to_value(pts.iter().filter(|p| p.hot).collect::<Vec<_>>())?;
+    }
+    Ok(v)
+}
+
+/// Trains (unit presences) of the last hours, newest first.
+async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiResult<Json<Value>> {
+    let hours = q.hours.unwrap_or(24).clamp(1, 24 * 31);
+    let now = chrono::Utc::now().timestamp_millis();
+    let (track_m, _) = track_distance(&st);
+    let db = st.db.lock().unwrap();
+    // passes that started earlier but continue into the window are included whole
+    let passes = db.passes_between(now - hours * 3_600_000, now)?;
+    let mut list = trains::group(&passes, st.cfg.train_gap_ms);
+    list.sort_by_key(|t| std::cmp::Reverse(t.end_ms));
+    let out: Vec<Value> = list
+        .iter()
+        .map(|t| train_json(&db, t, track_m, false))
+        .collect::<Result<_>>()?;
+    Ok(Json(
+        serde_json::json!({ "hours": hours, "track_distance_m": track_m, "trains": out }),
+    ))
+}
+
+/// One train with its bursts, for the detail view.
+async fn api_train(
+    State(st): State<St>,
+    Path((unit, start_ms)): Path<(i64, i64)>,
+) -> ApiResult<Response> {
+    let (track_m, _) = track_distance(&st);
+    let db = st.db.lock().unwrap();
+    let gap = st.cfg.train_gap_ms;
+    let passes: Vec<db::Pass> = db
+        .passes_between(start_ms - gap, i64::MAX)?
+        .into_iter()
+        .filter(|p| p.unit_addr == unit)
+        .collect();
+    let Some(t) = trains::group(&passes, gap)
+        .into_iter()
+        .find(|t| t.start_ms == start_ms)
+    else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    Ok(Json(train_json(&db, &t, track_m, true)?).into_response())
+}
+
 /// Newest frames found on fredd probe channels.
 async fn api_probe(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
     let rows = st.db.lock().unwrap().probe_frames(q.get(100))?;
@@ -493,6 +784,39 @@ fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
 #[cfg(test)]
 mod tests {
     use super::parse;
+    use crate::{Args, Config};
+    use clap::Parser;
+
+    #[test]
+    fn config_from_env_style_args() {
+        let a = Args::parse_from([
+            "fredhub",
+            "--track-distance-m",
+            "",
+            "--speed-units",
+            "mph, km/h",
+        ]);
+        let c = Config::from_args(&a).unwrap();
+        assert_eq!((c.lat, c.track_distance_m, c.map), (None, None, false));
+        assert_eq!(c.speed_units, ["mph", "kmh"]);
+        let a = Args::parse_from([
+            "fredhub",
+            "--lat",
+            "45.5",
+            "--lon=-100.25",
+            "--track-distance-m",
+            "600",
+        ]);
+        let c = Config::from_args(&a).unwrap();
+        assert_eq!(
+            (c.lat, c.lon, c.map, c.track_distance_m),
+            (Some(45.5), Some(-100.25), true, Some(600.0))
+        );
+        assert!(Config::from_args(&Args::parse_from(["fredhub", "--lat", "45"])).is_err());
+        assert!(
+            Config::from_args(&Args::parse_from(["fredhub", "--speed-units", "knots"])).is_err()
+        );
+    }
 
     #[test]
     fn accepts_only_fredd_eot() {

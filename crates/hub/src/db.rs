@@ -90,7 +90,25 @@ pub struct Pass {
     pub moving_frames: i64,
     /// HOT (head-of-train) commands addressed to this unit during the pass.
     pub hot_frames: i64,
+    /// Frames (EOT and HOT) that passed the BCH check without correction.
+    pub clean_frames: i64,
 }
+
+/// One frame of a unit, reduced to what train and speed analysis needs.
+#[derive(Debug, Clone, Serialize)]
+pub struct Point {
+    pub ts_ms: i64,
+    pub hot: bool,
+    pub freq_offset_hz: Option<f64>,
+    pub rf_dbfs: Option<f64>,
+    pub bch_corrected: i64,
+    pub pressure: Option<i64>,
+    pub motion: bool,
+}
+
+/// A pass counts (is shown, makes a unit) once it has a frame that needed no BCH correction, or
+/// at least two frames: a single corrected frame from an otherwise unheard unit is often noise.
+pub const CORROBORATED: &str = "(clean_frames > 0 OR frames + hot_frames >= 2)";
 
 #[derive(Debug, Serialize)]
 pub struct Unit {
@@ -125,20 +143,25 @@ fn pass_row(r: &rusqlite::Row) -> rusqlite::Result<Pass> {
         last_pressure: r.get(8)?,
         moving_frames: r.get(9)?,
         hot_frames: r.get(10)?,
+        clean_frames: r.get(11)?,
     })
 }
 
-const PASS_COLS: &str = "id, unit_addr, station, start_ms, end_ms, frames, min_pressure, max_pressure, last_pressure, moving_frames, hot_frames";
+const PASS_COLS: &str = "id, unit_addr, station, start_ms, end_ms, frames, min_pressure, max_pressure, last_pressure, moving_frames, hot_frames, clean_frames";
 
 impl Db {
     pub fn open(path: &str, pass_gap_ms: i64) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
         // Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as they were).
+        let mut added = Vec::new();
         for (table, col, def) in [
             ("passes", "hot_frames", "INTEGER NOT NULL DEFAULT 0"),
             ("frames", "kind", "TEXT NOT NULL DEFAULT 'eot'"),
             ("frames", "freq_offset_hz", "REAL"),
+            ("frames", "rf_dbfs", "REAL"),
+            ("frames", "bch_corrected", "INTEGER NOT NULL DEFAULT 0"),
+            ("passes", "clean_frames", "INTEGER NOT NULL DEFAULT 0"),
         ] {
             let has: bool = conn
                 .prepare(&format!(
@@ -147,7 +170,20 @@ impl Db {
                 .exists(params![col])?;
             if !has {
                 conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))?;
+                added.push(col);
             }
+        }
+        // Fill new columns from the stored messages (0.4.x databases).
+        if added.contains(&"bch_corrected") {
+            conn.execute_batch(
+                "UPDATE frames SET bch_corrected = COALESCE(json_extract(msg, '$.bch_corrected'), 0),
+                                   freq_offset_hz = COALESCE(freq_offset_hz, json_extract(msg, '$.freq_offset_hz'))",
+            )?;
+        }
+        if added.contains(&"clean_frames") {
+            conn.execute_batch(
+                "UPDATE passes SET clean_frames = (SELECT COUNT(*) FROM frames f WHERE f.pass_id = passes.id AND f.bch_corrected = 0)",
+            )?;
         }
         conn.execute_batch(INDEXES)?;
         Ok(Db { conn, pass_gap_ms })
@@ -169,6 +205,8 @@ impl Db {
         let motion = !is_hot && eot["motion"].as_bool().unwrap_or(false);
         let station = msg["station"].as_str().map(str::to_owned);
         let level = msg["level_dbfs"].as_f64();
+        let corrected = msg["bch_corrected"].as_i64().unwrap_or(0);
+        let clean = (corrected == 0) as i64;
 
         let tx = self.conn.transaction()?;
         let open: Option<i64> = tx
@@ -181,15 +219,15 @@ impl Db {
         let (pass_id, new_pass) = match open {
             Some(id) if is_hot => {
                 tx.execute(
-                    "UPDATE passes SET end_ms = MAX(end_ms, ?2), hot_frames = hot_frames + 1 WHERE id = ?1",
-                    params![id, ts_ms],
+                    "UPDATE passes SET end_ms = MAX(end_ms, ?2), hot_frames = hot_frames + 1, clean_frames = clean_frames + ?3 WHERE id = ?1",
+                    params![id, ts_ms, clean],
                 )?;
                 (id, false)
             }
             None if is_hot => {
                 tx.execute(
-                    "INSERT INTO passes (unit_addr, station, start_ms, end_ms, frames, hot_frames) VALUES (?1, ?2, ?3, ?3, 0, 1)",
-                    params![unit, station, ts_ms],
+                    "INSERT INTO passes (unit_addr, station, start_ms, end_ms, frames, hot_frames, clean_frames) VALUES (?1, ?2, ?3, ?3, 0, 1, ?4)",
+                    params![unit, station, ts_ms, clean],
                 )?;
                 (tx.last_insert_rowid(), true)
             }
@@ -197,24 +235,25 @@ impl Db {
                 tx.execute(
                     "UPDATE passes SET end_ms = MAX(end_ms, ?2), frames = frames + 1,
                        min_pressure = MIN(COALESCE(min_pressure, ?3), ?3), max_pressure = MAX(COALESCE(max_pressure, ?3), ?3),
-                       last_pressure = ?3, moving_frames = moving_frames + ?4 WHERE id = ?1",
-                    params![id, ts_ms, pressure, motion as i64],
+                       last_pressure = ?3, moving_frames = moving_frames + ?4, clean_frames = clean_frames + ?5 WHERE id = ?1",
+                    params![id, ts_ms, pressure, motion as i64, clean],
                 )?;
                 (id, false)
             }
             None => {
                 tx.execute(
-                    "INSERT INTO passes (unit_addr, station, start_ms, end_ms, frames, min_pressure, max_pressure, last_pressure, moving_frames)
-                     VALUES (?1, ?2, ?3, ?3, 1, ?4, ?4, ?4, ?5)",
-                    params![unit, station, ts_ms, pressure, motion as i64],
+                    "INSERT INTO passes (unit_addr, station, start_ms, end_ms, frames, min_pressure, max_pressure, last_pressure, moving_frames, clean_frames)
+                     VALUES (?1, ?2, ?3, ?3, 1, ?4, ?4, ?4, ?5, ?6)",
+                    params![unit, station, ts_ms, pressure, motion as i64, clean],
                 )?;
                 (tx.last_insert_rowid(), true)
             }
         };
         tx.execute(
-            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg, kind, freq_offset_hz)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![ts_ms, unit, pass_id, station, pressure, motion as i64, level, msg.to_string(), kind, msg["freq_offset_hz"].as_f64()],
+            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg, kind, freq_offset_hz, rf_dbfs, bch_corrected)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![ts_ms, unit, pass_id, station, pressure, motion as i64, level, msg.to_string(), kind,
+                    msg["freq_offset_hz"].as_f64(), msg["rf_dbfs"].as_f64(), corrected],
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
@@ -308,10 +347,10 @@ impl Db {
         };
         let mut st = self.conn.prepare(&format!(
             "SELECT {PASS_COLS}, (SELECT MAX(ts_ms) FROM frames f WHERE f.pass_id = passes.id AND f.kind = ?1) AS last
-             FROM passes WHERE {cond} ORDER BY last DESC, id DESC LIMIT ?2 OFFSET ?3"
+             FROM passes WHERE {cond} AND {CORROBORATED} ORDER BY last DESC, id DESC LIMIT ?2 OFFSET ?3"
         ))?;
         let rows = st.query_map(params![kind, limit, offset], |r| {
-            Ok((pass_row(r)?, r.get(11)?))
+            Ok((pass_row(r)?, r.get(12)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -323,7 +362,7 @@ impl Db {
             "frames > 0"
         };
         Ok(self.conn.query_row(
-            &format!("SELECT COUNT(*) FROM passes WHERE {cond}"),
+            &format!("SELECT COUNT(*) FROM passes WHERE {cond} AND {CORROBORATED}"),
             [],
             |r| r.get(0),
         )?)
@@ -340,7 +379,7 @@ impl Db {
     /// Passes ordered by latest activity, newest first.
     pub fn passes_page(&self, limit: i64, offset: i64) -> Result<Vec<Pass>> {
         let mut st = self.conn.prepare(&format!(
-            "SELECT {PASS_COLS} FROM passes ORDER BY end_ms DESC, id DESC LIMIT ?1 OFFSET ?2"
+            "SELECT {PASS_COLS} FROM passes WHERE {CORROBORATED} ORDER BY end_ms DESC, id DESC LIMIT ?1 OFFSET ?2"
         ))?;
         let rows = st.query_map(params![limit, offset], pass_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -366,11 +405,11 @@ impl Db {
     }
 
     pub fn units(&self, limit: i64) -> Result<Vec<Unit>> {
-        let mut st = self.conn.prepare(
+        let mut st = self.conn.prepare(&format!(
             "SELECT unit_addr, MIN(start_ms), MAX(end_ms), COUNT(*), SUM(frames),
                     (SELECT last_pressure FROM passes p2 WHERE p2.unit_addr = p.unit_addr ORDER BY end_ms DESC LIMIT 1)
-             FROM passes p GROUP BY unit_addr ORDER BY MAX(end_ms) DESC LIMIT ?1",
-        )?;
+             FROM passes p WHERE {CORROBORATED} GROUP BY unit_addr ORDER BY MAX(end_ms) DESC LIMIT ?1",
+        ))?;
         let rows = st.query_map(params![limit], |r| {
             Ok(Unit {
                 unit_addr: r.get(0)?,
@@ -386,12 +425,42 @@ impl Db {
 
     pub fn totals(&self) -> Result<Totals> {
         Ok(self.conn.query_row(
-            "SELECT (SELECT COUNT(*) FROM frames WHERE kind = 'eot'), (SELECT COUNT(*) FROM frames WHERE kind = 'hot'),
-                    (SELECT COUNT(*) FROM passes), (SELECT COUNT(DISTINCT unit_addr) FROM passes), (SELECT MAX(ts_ms) FROM frames),
-                    (SELECT COUNT(*) FROM probe_frames)",
+            &format!("SELECT (SELECT COUNT(*) FROM frames WHERE kind = 'eot'), (SELECT COUNT(*) FROM frames WHERE kind = 'hot'),
+                    (SELECT COUNT(*) FROM passes WHERE {CORROBORATED}), (SELECT COUNT(DISTINCT unit_addr) FROM passes WHERE {CORROBORATED}),
+                    (SELECT MAX(ts_ms) FROM frames),
+                    (SELECT COUNT(*) FROM probe_frames)"),
             [],
             |r| Ok(Totals { frames: r.get(0)?, hot_frames: r.get(1)?, passes: r.get(2)?, units: r.get(3)?, last_frame_ms: r.get(4)?, probe_frames: r.get(5)? }),
         )?)
+    }
+
+    /// Corroborated passes overlapping [from_ms, to_ms], oldest first.
+    pub fn passes_between(&self, from_ms: i64, to_ms: i64) -> Result<Vec<Pass>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {PASS_COLS} FROM passes WHERE end_ms >= ?1 AND start_ms <= ?2 AND {CORROBORATED} ORDER BY start_ms, id"
+        ))?;
+        let rows = st.query_map(params![from_ms, to_ms], pass_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The frames of one unit in [from_ms, to_ms], oldest first, reduced to [`Point`]s.
+    pub fn unit_points(&self, unit: i64, from_ms: i64, to_ms: i64) -> Result<Vec<Point>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT ts_ms, kind, freq_offset_hz, rf_dbfs, bch_corrected, pressure, motion FROM frames
+             WHERE unit_addr = ?1 AND ts_ms BETWEEN ?2 AND ?3 ORDER BY ts_ms, id",
+        )?;
+        let rows = st.query_map(params![unit, from_ms, to_ms], |r| {
+            Ok(Point {
+                ts_ms: r.get(0)?,
+                hot: r.get::<_, String>(1)? == "hot",
+                freq_offset_hz: r.get(2)?,
+                rf_dbfs: r.get(3)?,
+                bch_corrected: r.get(4)?,
+                pressure: r.get(5)?,
+                motion: r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Delete frames and passes that ended before `cutoff_ms`.
@@ -509,6 +578,87 @@ mod tests {
         );
         let f = db.pass_frames_kind(h2.pass_id, "hot", 10).unwrap();
         assert_eq!((f.len(), f[0].id), (1, h2.id));
+    }
+
+    #[test]
+    fn single_corrected_frame_waits_for_corroboration() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let mut m = msg(51293, 112, false);
+        m["bch_corrected"] = json!(1);
+        db.insert(1_000, m.clone()).unwrap();
+        assert!(db.recent_passes(10).unwrap().is_empty());
+        assert_eq!(db.totals().unwrap().units, 0);
+        // a second frame from the unit confirms it, corrected or not
+        db.insert(2_000, m).unwrap();
+        assert_eq!(db.recent_passes(10).unwrap().len(), 1);
+        // a single clean frame counts at once
+        let mut c = msg(7, 80, true);
+        c["freq_offset_hz"] = json!(280.5);
+        c["rf_dbfs"] = json!(-41.2);
+        db.insert(3_000, c).unwrap();
+        let p = db.recent_passes(10).unwrap();
+        assert_eq!((p.len(), p[0].clean_frames), (2, 1));
+        let pts = db.unit_points(7, 0, 10_000).unwrap();
+        assert_eq!(
+            (pts[0].freq_offset_hz, pts[0].rf_dbfs, pts[0].motion),
+            (Some(280.5), Some(-41.2), true)
+        );
+        assert_eq!(db.passes_between(2_500, 3_500).unwrap().len(), 1);
+    }
+
+    /// Run the train analysis over frames exported from a hub (`/api/passes/{id}` JSON files in
+    /// $FREDHUB_REPLAY): `scripts/cargo.sh test -p fredhub replay -- --ignored --nocapture`.
+    /// $FREDHUB_REPLAY_DB keeps the database in that file.
+    #[test]
+    #[ignore]
+    fn replay() {
+        let Ok(dir) = std::env::var("FREDHUB_REPLAY") else {
+            return;
+        };
+        let mut frames: Vec<(i64, Value)> = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let v: Value =
+                serde_json::from_slice(&std::fs::read(e.unwrap().path()).unwrap()).unwrap();
+            for f in v["frames"].as_array().unwrap() {
+                frames.push((f["ts_ms"].as_i64().unwrap(), f["msg"].clone()));
+            }
+        }
+        frames.sort_by_key(|f| f.0);
+        let path = std::env::var("FREDHUB_REPLAY_DB").unwrap_or(":memory:".into());
+        let mut db = Db::open(&path, 120_000).unwrap();
+        for (ts, m) in frames {
+            db.insert(ts, m).unwrap();
+        }
+        let d = std::env::var("FREDHUB_TRACK_DISTANCE_M")
+            .ok()
+            .and_then(|s| s.parse().ok());
+        let passes = db.passes_between(0, i64::MAX).unwrap();
+        for t in crate::trains::group(&passes, 15 * 60_000) {
+            let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms).unwrap();
+            let b = crate::trains::bursts(&pts);
+            let tx = crate::trains::transmitters(&b);
+            let main: Vec<_> = tx
+                .first()
+                .map(|m| m.members.iter().map(|&i| b[i].clone()).collect())
+                .unwrap_or_default();
+            let sp = crate::trains::speed(&main, d);
+            println!(
+                "{:>6} {:?} {} +{:>4} min  eot {:>4} hot {:>3} moving {:>4}  tx {:?}  speed {:?}",
+                t.unit_addr,
+                t.kind,
+                chrono::DateTime::from_timestamp_millis(t.start_ms)
+                    .unwrap()
+                    .format("%H:%M"),
+                (t.end_ms - t.start_ms) / 60_000,
+                t.eot_frames,
+                t.hot_frames,
+                t.moving_frames,
+                tx.iter()
+                    .map(|x| (x.offset_hz, x.bursts, x.frames_per_burst))
+                    .collect::<Vec<_>>(),
+                sp.map(|s| (s.speed_mph, s.rms_hz, s.ratio)),
+            );
+        }
     }
 
     #[test]

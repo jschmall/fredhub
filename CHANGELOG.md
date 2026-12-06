@@ -7,6 +7,28 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Added
+- Hub: **Trains** page. A unit's passes less than `FREDHUB_TRAIN_GAP` (15 min) apart form one train, listed
+  as a train (moving), a locomotive polling (HOT commands only, the EOT not heard) or an idle unit (not moving).
+  Each train shows the transmitters heard under its address (the rear unit and, often, a second one with
+  short bursts and a different carrier offset), and a detail page with carrier offset, RF level and
+  brake-pipe pressure per burst. `/api/trains`, `/api/trains/{unit}/{start_ms}`.
+- Hub: train speed from the Doppler shift of the rear unit as it passes, in `FREDHUB_SPEED_UNITS`
+  (`mph,kmh` by default), shown only when the pass is clear.
+- Hub: `FREDHUB_LAT` / `FREDHUB_LON` turn on a **Map** page (OpenStreetMap and OpenRailwayMap) and fetch the
+  railway lines around the station from OpenStreetMap, cached in `railways.json` next to the database. The
+  nearest main line gives the distance for the speed estimate unless `FREDHUB_TRACK_DISTANCE_M` is set.
+  `FREDHUB_MAP=off` keeps the position local.
+- fredd: frames from an SDR carry `rf_dbfs`, the RF level of the channel during the frame. Unlike `level_dbfs`
+  (the FM audio level, nearly constant), it falls with distance.
+- Hub: a notice on the live page when a decoder stops reporting.
+
+### Changed
+- Hub: a single frame that needed BCH correction from a unit not otherwise heard is no longer shown as a
+  pass or unit until a second frame confirms it; such frames were mostly noise.
+- fredd: the recorder keeps the newest `FREDD_RECORD_MAX` files per channel and deletes older ones, instead
+  of stopping at the limit.
+
 ## 0.4.2 - 2026-12-05
 
 ### Changed

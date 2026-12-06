@@ -2,7 +2,8 @@
 //! inspecting unknown traffic and collecting real-world test fixtures.
 //!
 //! A transmission starts when the channel power rises `threshold_db` over the noise floor
-//! (a slow average of the power while idle) and ends after `HANG_S` below it.
+//! (a slow average of the power while idle) and ends after `HANG_S` below it. Each channel
+//! keeps its newest `max_files` recordings: older ones (also from earlier runs) are deleted.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -26,12 +27,27 @@ pub struct Recorder {
     rec: Option<Vec<f32>>,
     quiet: usize,
     peak_db: f32,
-    left: u32,
+    max_files: usize,
+    /// This channel's recordings, oldest first.
+    files: VecDeque<PathBuf>,
     warmup: usize,
 }
 
 impl Recorder {
     pub fn new(dir: PathBuf, prefix: String, rate: f64, threshold_db: f32, max_files: u32) -> Self {
+        // recordings from earlier runs count towards the limit (names sort by time)
+        let mut old: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&format!("{prefix}-")) && n.ends_with(".wav"))
+            })
+            .collect();
+        old.sort();
         Recorder {
             dir,
             prefix,
@@ -42,7 +58,8 @@ impl Recorder {
             rec: None,
             quiet: 0,
             peak_db: -200.0,
-            left: max_files,
+            max_files: max_files as usize,
+            files: old.into(),
             warmup: (WARMUP_S * rate) as usize,
         }
     }
@@ -54,7 +71,7 @@ impl Recorder {
 
     /// Feed one block of channel audio with the channel power at its end.
     pub fn push(&mut self, audio: &[f32], power_db: f32) {
-        if self.left == 0 || audio.is_empty() {
+        if self.max_files == 0 || audio.is_empty() {
             return;
         }
         let floor = *self.floor_db.get_or_insert(power_db);
@@ -127,18 +144,18 @@ impl Recorder {
         })();
         match res {
             Ok(()) => {
-                self.left -= 1;
                 eprintln!(
-                    "fredd: recorded {} ({:.1} s, peak {:+.0} dB over floor){}",
+                    "fredd: recorded {} ({:.1} s, peak {:+.0} dB over floor)",
                     path.display(),
                     buf.len() as f64 / self.rate,
                     self.peak_db - floor,
-                    if self.left == 0 {
-                        "; recording limit reached"
-                    } else {
-                        ""
-                    }
                 );
+                self.files.push_back(path);
+                while self.files.len() > self.max_files {
+                    if let Some(old) = self.files.pop_front() {
+                        let _ = std::fs::remove_file(&old);
+                    }
+                }
             }
             Err(e) => eprintln!("fredd: cannot write {}: {e}", path.display()),
         }
@@ -153,7 +170,7 @@ mod tests {
     fn records_one_file_per_transmission() {
         let dir = std::env::temp_dir().join(format!("fredd-rec-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut r = Recorder::new(dir.clone(), "hot-452937500".into(), 48_000.0, 10.0, 5);
+        let mut r = Recorder::new(dir.clone(), "hot-452937500".into(), 48_000.0, 10.0, 3);
         let block = vec![0.1f32; 48]; // 1 ms, like small SDR blocks
         let feed = |r: &mut Recorder, db: f32, blocks: usize| {
             for _ in 0..blocks {
@@ -185,6 +202,18 @@ mod tests {
         let secs = rd.duration() as f64 / 48_000.0;
         assert!((1.25..1.45).contains(&secs), "{secs}");
         assert!(files[0].to_str().unwrap().contains("hot-452937500-"));
+        // one more transmission: the limit (3) keeps the newest files, the first is deleted
+        feed(&mut r, -50.0, 3_000);
+        feed(&mut r, -30.0, 300);
+        feed(&mut r, -50.0, 1_000);
+        let mut now: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        now.sort();
+        assert_eq!(now.len(), 3, "{now:?}");
+        assert!(!now.contains(&files[0]), "{now:?}");
+        assert!(now.contains(&files[1]), "{now:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

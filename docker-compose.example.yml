@@ -47,6 +47,11 @@ services:
     environment:
       FREDHUB_PASS_GAP: "120"
       FREDHUB_RETENTION_DAYS: "365"
+      # FREDHUB_LAT: "45.0000"          # your antenna position: map + nearest track (sent to OpenStreetMap)
+      # FREDHUB_LON: "-100.0000"
+      # FREDHUB_MAP: "off"              # keep the position local
+      # FREDHUB_TRACK_DISTANCE_M: "600" # override the distance used for the speed estimate
+      FREDHUB_SPEED_UNITS: "mph,kmh"
 
 volumes:
   fredhub-data:

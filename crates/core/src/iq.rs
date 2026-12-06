@@ -218,6 +218,9 @@ pub struct Back {
     pow_n: u64,
     pow_ema: f64,
     pow_alpha: f64,
+    /// Power averaged over about one frame (67 ms), for the level of a decoded frame.
+    pow_frame: f64,
+    pow_frame_alpha: f64,
     pow_peak: f64,
     pub audio_rate: f64,
 }
@@ -247,6 +250,8 @@ impl Back {
             pow_n: 0,
             pow_ema: 0.0,
             pow_alpha: 1.0 - (-1.0 / (0.010 * audio_rate)).exp(),
+            pow_frame: 0.0,
+            pow_frame_alpha: 1.0 - (-1.0 / (0.067 * audio_rate)).exp(),
             pow_peak: 0.0,
             audio_rate,
         }
@@ -255,6 +260,12 @@ impl Back {
     /// Current channel power (10 ms average), dBFS.
     pub fn power_now_dbfs(&self) -> f32 {
         db(self.pow_ema)
+    }
+
+    /// Channel power over about the last frame (67 ms average), dBFS: the RF level of a
+    /// frame that just ended. Unlike the audio level of FM, it falls with distance.
+    pub fn power_frame_dbfs(&self) -> f32 {
+        db(self.pow_frame)
     }
 
     /// Channel power since the last call (None if no samples were processed).
@@ -304,6 +315,7 @@ impl Back {
             self.pow_sum += p;
             self.pow_n += 1;
             self.pow_ema += (p - self.pow_ema) * self.pow_alpha;
+            self.pow_frame += (p - self.pow_frame) * self.pow_frame_alpha;
             self.pow_peak = self.pow_peak.max(self.pow_ema);
             // arg(y * conj(prev))
             let pr = y.re * self.prev.re + y.im * self.prev.im;
