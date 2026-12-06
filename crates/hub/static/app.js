@@ -2,13 +2,12 @@
 const $view = document.getElementById("view");
 const $conn = document.getElementById("conn");
 const decoders = new Map();
-const PER_PAGE = 20;
-let livePage = 1;
-let live = null; // { page, pages, total, groups: [{ pass, frames }] }
-const expanded = new Set();      // pass ids whose bursts are shown
-const openBursts = new Set();    // "passId:firstFrameId" of bursts whose frames are shown
+const PER_PAGE = 10;
 const BURST_GAP_MS = 5000;       // frames closer than this belong to one radio burst
-let missed = 0; // frames that arrived while viewing a later page
+// One live section per protocol: { page, data: { page, pages, total, groups: [{ pass, last_ms, frames }] }, missed }
+const sections = { eot: { page: 1, data: null, missed: 0 }, hot: { page: 1, data: null, missed: 0 } };
+const expanded = new Set();      // "kind:passId" of unit rows whose bursts are shown
+const openBursts = new Set();    // "kind:passId:oldestFrameId" of bursts whose frames are shown
 let route = "";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -26,7 +25,6 @@ const num = (v, d = 3) => (v == null || Number.isNaN(+v) ? "—" : String(+(+v).
 const battClass = { ok: "ok", low: "warn", very_low: "bad", not_monitored: "muted" };
 const isHot = (f) => f.msg && f.msg.type === "hot";
 const unitOf = (f) => ((f.msg && (f.msg.eot || f.msg.hot)) || {}).unit_addr ?? f.unit_addr;
-const latestEot = (frames) => frames.find((f) => !isHot(f));
 const HOT_CMD = { status_request: "status request", emergency: "EMERGENCY brake", unknown: "unknown command" };
 /** HOT command shown across the five EOT value columns. */
 function hotCells(f) {
@@ -110,74 +108,132 @@ function valueCells(e) {
     ${battCell(e)}<td>${esc(e.arm_status)}</td>`;
 }
 
-function burstRows(p, frames) {
-  return splitBursts(frames).map((bf) => {
-    const key = `${p.id}:${bf[bf.length - 1].id}`;
-    const open = openBursts.has(key);
-    const f = bf[0], ef = latestEot(bf);
-    const fixed = bf.filter((x) => x.msg.bch_corrected).length;
-    const nh = bf.filter(isHot).length, ne = bf.length - nh;
-    return `<tr class="sub burst2" data-burst="${key}">
-        <td></td>
-        <td><span class="tog">${open ? "▾" : "▸"}</span> ${clock(f.ts_ms)}</td>
-        <td class="muted">burst</td>
-        ${ef ? valueCells(ef.msg.eot || {}) : hotCells(f)}
-        <td class="muted">${num(f.msg.level_dbfs, 1)} dB</td>
-        <td>${ne ? `${ne} <span class="muted">frame${ne === 1 ? "" : "s"}</span>` : ""}${nh ? ` <span class="tag hot">${nh} HOT</span>` : ""}<span class="muted">${fixed ? ` · ${fixed} BCH-fixed` : ""}</span></td>
-        <td class="muted">${esc(f.msg.station || "")}</td>
-      </tr>${open ? bf.map((fr) => frameRow(fr, false, true)).join("") : ""}`;
-  }).join("");
+const fixedNote = (frames) => { const n = frames.filter((x) => x.msg.bch_corrected).length; return n ? ` · ${n} BCH-fixed` : ""; };
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const unitLink = (u) => `<a href="#/unit/${u}">${u}</a>`;
+const tog = (open) => `<span class="tog">${open ? "▾" : "▸"}</span>`;
+
+// ---- EOT section: unit pass -> bursts -> frames ----
+const EOT_HEAD = `<thead><tr><th></th><th>Last heard</th><th>Unit</th><th>Brake pipe</th><th>Moving</th><th>Marker</th><th>Battery</th><th>Arm</th><th>Signal</th><th>Frames</th><th>Pass</th></tr></thead>`;
+
+function eotFrameRow(f) {
+  return `<tr class="sub"><td></td><td>${clock(f.ts_ms)}</td><td>${unitLink(unitOf(f))}</td>${valueCells(f.msg.eot || {})}
+    <td class="muted">${num(f.msg.level_dbfs, 1)} dB</td><td class="muted">${f.msg.bch_corrected ? "BCH fixed " + f.msg.bch_corrected : ""}</td><td></td></tr>`;
 }
 
-function burstBody(g, flash) {
-  const p = g.pass, f = g.frames[0] || {}, ef = latestEot(g.frames);
-  const open = expanded.has(p.id);
-  const nb = splitBursts(g.frames).length;
-  const all = p.frames + (p.hot_frames || 0);
-  const more = all > g.frames.length ? `<tr class="sub"><td></td><td colspan="10" class="muted">… ${all - g.frames.length} older frames on the <a href="#/pass/${p.id}">pass page</a></td></tr>` : "";
-  const values = ef ? valueCells({ ...ef.msg.eot, pressure_psig: ef.msg.eot.pressure_psig ?? p.last_pressure })
-    : p.last_pressure != null ? `<td>${p.last_pressure} psi</td><td colspan="4"></td>` : hotCells(f);
-  return `<tbody data-pass="${p.id}" class="${flash ? "new" : ""}">
-    <tr class="burst" data-toggle="${p.id}">
-      <td class="tog" aria-label="${open ? "collapse" : "expand"}">${open ? "▾" : "▸"}</td>
-      <td>${clock(p.end_ms)}</td>
-      <td><a href="#/unit/${p.unit_addr}">${p.unit_addr}</a></td>
-      ${values}
-      <td class="muted">${num(f.msg && f.msg.level_dbfs, 1)} dB</td>
-      <td>${p.frames ? `<b>${p.frames}</b> <span class="muted">frames</span>` : ""}${p.hot_frames ? ` <span class="tag hot">${p.hot_frames} HOT</span>` : ""} <span class="muted">· ${nb}${all > g.frames.length ? "+" : ""} burst${nb === 1 ? "" : "s"}${p.end_ms > p.start_ms ? " · " + dur(p.end_ms - p.start_ms) : ""}</span></td>
-      <td><a href="#/pass/${p.id}">#${p.id}</a> <span class="muted">${esc(p.station || "")}</span></td>
-    </tr>
-    ${open ? burstRows(p, g.frames) + more : ""}
+function eotGroup(g, flash) {
+  const p = g.pass, f = g.frames[0], key = `eot:${p.id}`, open = expanded.has(key);
+  const bursts = splitBursts(g.frames), more = p.frames > g.frames.length;
+  const rows = !open ? "" : bursts.map((bf) => {
+    const bk = `${key}:${bf[bf.length - 1].id}`, bo = openBursts.has(bk), h = bf[0];
+    return `<tr class="sub burst2" data-burst="${bk}"><td></td><td>${tog(bo)} ${clock(h.ts_ms)}</td><td class="muted">burst</td>
+        ${valueCells(h.msg.eot || {})}<td class="muted">${num(h.msg.level_dbfs, 1)} dB</td>
+        <td>${bf.length} <span class="muted">frame${bf.length === 1 ? "" : "s"}${fixedNote(bf)}</span></td><td></td></tr>
+      ${bo ? bf.map(eotFrameRow).join("") : ""}`;
+  }).join("") + (more ? `<tr class="sub"><td></td><td colspan="10" class="muted">… ${p.frames - g.frames.length} older frames on the <a href="#/pass/${p.id}">pass page</a></td></tr>` : "");
+  return `<tbody class="${flash ? "new" : ""}">
+    <tr class="burst" data-toggle="${key}">
+      <td class="tog">${open ? "▾" : "▸"}</td><td>${clock(g.last_ms ?? f.ts_ms)}</td><td>${unitLink(p.unit_addr)}</td>
+      ${valueCells(f.msg.eot || {})}
+      <td class="muted">${num(f.msg.level_dbfs, 1)} dB</td>
+      <td><b>${p.frames}</b> <span class="muted">frames · ${bursts.length}${more ? "+" : ""} burst${bursts.length === 1 ? "" : "s"}${p.end_ms > p.start_ms ? " · " + dur((g.last_ms ?? p.end_ms) - p.start_ms) : ""}</span></td>
+      <td><a href="#/pass/${p.id}">#${p.id}</a></td>
+    </tr>${rows}
   </tbody>`;
 }
-const burstHead = `<thead><tr><th></th><th>Last heard</th><th>Unit</th><th>Brake pipe</th><th>Moving</th><th>Marker</th><th>Battery</th><th>Arm</th><th>Signal</th><th>Frames</th><th>Pass · station</th></tr></thead>`;
 
-function pager() {
-  if (!live || live.pages <= 1) return "";
-  const btn = (n, label = n, dis = false) => `<button data-page="${n}" ${dis ? "disabled" : ""} class="${n === live.page && label === n ? "cur" : ""}">${label}</button>`;
+// ---- HOT section: unit -> transmissions -> frames ----
+const HOT_HEAD = `<thead><tr><th></th><th>Last heard</th><th>Unit addressed</th><th>Command</th><th>Frames</th><th title="trailing odd-parity bit">Parity</th><th>Signal</th><th>Pass</th></tr></thead>`;
+
+function cmdCell(frames) {
+  const em = frames.some((x) => (x.msg.hot || {}).command === "emergency");
+  if (em) return `<td><span class="bad"><b>EMERGENCY brake</b></span></td>`;
+  const h = frames[0].msg.hot || {};
+  const code = h.command === "unknown" ? ` 0x${(h.command_code ?? 0).toString(16).padStart(2, "0")}` : "";
+  return `<td>${esc(HOT_CMD[h.command] || h.command)}${code}</td>`;
+}
+function parityCell(frames) {
+  const bad = frames.filter((x) => (x.msg.hot || {}).parity_ok === false).length;
+  return bad ? `<td class="warn">${bad} failed</td>` : `<td class="ok">ok</td>`;
+}
+
+function hotFrameRow(f) {
+  const h = f.msg.hot || {};
+  return `<tr class="sub"><td></td><td>${clock(f.ts_ms)}</td><td>${unitLink(unitOf(f))}</td>${cmdCell([f])}
+    <td class="muted">code 0x${(h.command_code ?? 0).toString(16).padStart(2, "0")} · header ${h.header ?? "?"}${f.msg.bch_corrected ? " · BCH fixed " + f.msg.bch_corrected : ""}</td>
+    ${parityCell([f])}<td class="muted">${num(f.msg.level_dbfs, 1)} dB</td><td></td></tr>`;
+}
+
+function hotGroup(g, flash) {
+  const p = g.pass, f = g.frames[0], key = `hot:${p.id}`, open = expanded.has(key);
+  const tx = splitBursts(g.frames), n = p.hot_frames || g.frames.length, more = n > g.frames.length;
+  const rows = !open ? "" : tx.map((bf) => {
+    const bk = `${key}:${bf[bf.length - 1].id}`, bo = openBursts.has(bk), h = bf[0];
+    return `<tr class="sub burst2" data-burst="${bk}"><td></td><td>${tog(bo)} ${clock(h.ts_ms)}</td><td class="muted">transmission</td>
+        ${cmdCell(bf)}<td>${bf.length} <span class="muted">frame${bf.length === 1 ? "" : "s"}${fixedNote(bf)}</span></td>
+        ${parityCell(bf)}<td class="muted">${num(h.msg.level_dbfs, 1)} dB</td><td></td></tr>
+      ${bo ? bf.map(hotFrameRow).join("") : ""}`;
+  }).join("") + (more ? `<tr class="sub"><td></td><td colspan="7" class="muted">… ${n - g.frames.length} older frames on the <a href="#/pass/${p.id}">pass page</a></td></tr>` : "");
+  return `<tbody class="${flash ? "new" : ""}">
+    <tr class="burst" data-toggle="${key}">
+      <td class="tog">${open ? "▾" : "▸"}</td><td>${clock(g.last_ms ?? f.ts_ms)}</td><td>${unitLink(p.unit_addr)}</td>
+      ${cmdCell(g.frames)}
+      <td><b>${n}</b> <span class="muted">frame${n === 1 ? "" : "s"} · ${plural(tx.length, "transmission")}${more ? "+" : ""}</span></td>
+      ${parityCell(g.frames)}<td class="muted">${num(f.msg.level_dbfs, 1)} dB</td>
+      <td><a href="#/pass/${p.id}">#${p.id}</a></td>
+    </tr>${rows}
+  </tbody>`;
+}
+
+// ---- shared section plumbing ----
+const KIND = {
+  eot: { head: EOT_HEAD, group: eotGroup, empty: "No EOT frames yet." },
+  hot: { head: HOT_HEAD, group: hotGroup, empty: "No HOT commands yet (fredd needs FREDD_PROTOCOLS=eot,hot or hot)." },
+};
+
+function pager(kind, d) {
+  if (!d || d.pages <= 1) return "";
+  const btn = (n, label = n, dis = false) => `<button data-page="${n}" ${dis ? "disabled" : ""} class="${n === d.page && label === n ? "cur" : ""}">${label}</button>`;
   const nums = [];
-  for (let n = 1; n <= live.pages; n++) {
-    if (n === 1 || n === live.pages || Math.abs(n - live.page) <= 2) nums.push(btn(n));
+  for (let n = 1; n <= d.pages; n++) {
+    if (n === 1 || n === d.pages || Math.abs(n - d.page) <= 2) nums.push(btn(n));
     else if (nums[nums.length - 1] !== "…") nums.push("…");
   }
-  return `<div class="pager">${btn(live.page - 1, "‹ Prev", live.page <= 1)}${nums.join("")}${btn(live.page + 1, "Next ›", live.page >= live.pages)}
-    <span class="muted">${live.total} bursts</span></div>`;
+  return `<div class="pager">${btn(d.page - 1, "‹ Prev", d.page <= 1)}${nums.join("")}${btn(d.page + 1, "Next ›", d.page >= d.pages)}
+    <span class="muted">${plural(d.total, "unit pass")}</span></div>`;
 }
 
-function renderBursts(flashId) {
-  const el = document.getElementById("bursts");
-  if (!el || !live) return;
-  const note = missed && livePage !== 1 ? `<div class="notice">${missed} new frame${missed === 1 ? "" : "s"} since you left page 1 · <button data-page="1">Back to page 1</button></div>` : "";
-  el.innerHTML = live.groups.length
-    ? `${note}<table class="bursts">${burstHead}${live.groups.map((g) => burstBody(g, g.pass.id === flashId)).join("")}</table>${pager()}`
-    : `<div class="empty">Waiting for frames from fredd…</div>`;
+function renderSection(kind, flashId) {
+  const el = document.getElementById(`sec-${kind}`), sec = sections[kind], d = sec.data, K = KIND[kind];
+  if (!el || !d) return;
+  const note = sec.missed && sec.page !== 1 ? `<div class="notice">${plural(sec.missed, "new frame")} since you left page 1 · <button data-page="1">Back to page 1</button></div>` : "";
+  el.innerHTML = d.groups.length
+    ? `${note}<table class="bursts">${K.head}${d.groups.map((g) => K.group(g, g.pass.id === flashId)).join("")}</table>${pager(kind, d)}`
+    : `<div class="empty">${K.empty}</div>`;
 }
 
-async function loadBursts(page) {
-  livePage = page;
-  if (page === 1) missed = 0;
-  live = await api(`api/bursts?page=${page}&per_page=${PER_PAGE}`);
-  renderBursts();
+async function loadSection(kind, page) {
+  const sec = sections[kind];
+  sec.page = page;
+  if (page === 1) sec.missed = 0;
+  sec.data = await api(`api/bursts?kind=${kind}&page=${page}&per_page=${PER_PAGE}`);
+  renderSection(kind);
+}
+
+function wireSection(kind) {
+  const el = document.getElementById(`sec-${kind}`);
+  el.addEventListener("click", (ev) => {
+    const pg = ev.target.closest("[data-page]");
+    if (pg && !pg.disabled) { loadSection(kind, +pg.dataset.page).then(() => el.parentElement.scrollIntoView({ block: "start" })); return; }
+    if (ev.target.closest("a")) return;
+    const br = ev.target.closest("[data-burst]");
+    if (br) { const k = br.dataset.burst; openBursts.has(k) ? openBursts.delete(k) : openBursts.add(k); renderSection(kind); return; }
+    const row = ev.target.closest("[data-toggle]");
+    if (!row) return;
+    const k = row.dataset.toggle;
+    expanded.has(k) ? expanded.delete(k) : expanded.add(k);
+    renderSection(kind);
+  });
 }
 
 async function viewLive() {
@@ -193,39 +249,30 @@ async function viewLive() {
       <div class="tile"><small>Last frame</small><b id="t-last" style="font-size:16px">${t.last_frame_ms ? ago(t.last_frame_ms) : "never"}</b></div>
     </div>
     <section><h2>Decoders</h2><div id="decoders">${decoderTable()}</div></section>
-    <section><h2>Recent units <span class="muted">· one row per unit pass · click to see its bursts, click a burst to see its frames</span></h2><div id="bursts"></div></section>`;
-  const el = document.getElementById("bursts");
-  el.addEventListener("click", (ev) => {
-    const pg = ev.target.closest("[data-page]");
-    if (pg && !pg.disabled) { loadBursts(+pg.dataset.page).then(() => el.scrollIntoView({ block: "start" })); return; }
-    if (ev.target.closest("a")) return;
-    const br = ev.target.closest("[data-burst]");
-    if (br) { const k = br.dataset.burst; openBursts.has(k) ? openBursts.delete(k) : openBursts.add(k); renderBursts(); return; }
-    const row = ev.target.closest("[data-toggle]");
-    if (!row) return;
-    const id = +row.dataset.toggle;
-    expanded.has(id) ? expanded.delete(id) : expanded.add(id);
-    renderBursts();
-  });
-  await loadBursts(livePage);
+    <section><h2>Recent EOT units <span class="muted">· end-of-train, rear → head · click a unit for its bursts, a burst for its frames</span></h2><div id="sec-eot"></div></section>
+    <section><h2>Recent HOT commands <span class="muted">· head-of-train, head → rear · click a unit for its transmissions, a transmission for its frames</span></h2><div id="sec-hot"></div></section>`;
+  wireSection("eot");
+  wireSection("hot");
+  await Promise.all([loadSection("eot", sections.eot.page), loadSection("hot", sections.hot.page)]);
 }
 
 function onLiveFrame(f) {
   if (route !== "live") return;
-  const hot = isHot(f);
-  const n = document.getElementById(hot ? "t-hot" : "t-frames"); if (n) n.textContent = +n.textContent + 1;
+  const kind = isHot(f) ? "hot" : "eot";
+  const n = document.getElementById(kind === "hot" ? "t-hot" : "t-frames"); if (n) n.textContent = +n.textContent + 1;
   if (f.new_pass) { const p = document.getElementById("t-passes"); if (p) p.textContent = +p.textContent + 1; }
   const l = document.getElementById("t-last"); if (l) l.textContent = "just now";
-  if (!live) return;
-  if (livePage !== 1) { missed++; renderBursts(); return; }
+  const sec = sections[kind], d = sec.data;
+  if (!d) return;
+  if (sec.page !== 1) { sec.missed++; renderSection(kind); return; }
   const e = f.msg.eot || {};
-  let i = live.groups.findIndex((g) => g.pass.id === f.pass_id);
+  const i = d.groups.findIndex((g) => g.pass.id === f.pass_id);
   let g;
   if (i >= 0) {
-    g = live.groups.splice(i, 1)[0];
+    g = d.groups.splice(i, 1)[0];
     const p = g.pass;
     p.end_ms = Math.max(p.end_ms, f.ts_ms);
-    if (hot) p.hot_frames = (p.hot_frames || 0) + 1;
+    if (kind === "hot") p.hot_frames = (p.hot_frames || 0) + 1;
     else {
       p.frames += 1;
       p.last_pressure = e.pressure_psig;
@@ -234,16 +281,19 @@ function onLiveFrame(f) {
     }
     g.frames.unshift(f);
   } else {
-    const pr = hot ? null : e.pressure_psig;
-    g = { pass: { id: f.pass_id, unit_addr: f.unit_addr, station: f.msg.station, start_ms: f.ts_ms, end_ms: f.ts_ms, frames: hot ? 0 : 1,
-                  hot_frames: hot ? 1 : 0, min_pressure: pr, max_pressure: pr, last_pressure: pr, moving_frames: e.motion ? 1 : 0 },
+    // first frame of this kind in the pass (the pass itself may be older): new row
+    const pr = kind === "hot" ? null : e.pressure_psig;
+    g = { pass: { id: f.pass_id, unit_addr: f.unit_addr, station: f.msg.station, start_ms: f.ts_ms, end_ms: f.ts_ms,
+                  frames: kind === "hot" ? 0 : 1, hot_frames: kind === "hot" ? 1 : 0, min_pressure: pr, max_pressure: pr,
+                  last_pressure: pr, moving_frames: e.motion ? 1 : 0 },
           frames: [f] };
-    live.total += 1;
-    live.pages = Math.max(1, Math.ceil(live.total / PER_PAGE));
+    d.total += 1;
+    d.pages = Math.max(1, Math.ceil(d.total / PER_PAGE));
   }
-  live.groups.unshift(g);
-  live.groups.length = Math.min(live.groups.length, PER_PAGE);
-  renderBursts(g.pass.id);
+  g.last_ms = f.ts_ms;
+  d.groups.unshift(g);
+  d.groups.length = Math.min(d.groups.length, PER_PAGE);
+  renderSection(kind, g.pass.id);
 }
 
 async function viewPasses() {

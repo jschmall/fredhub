@@ -7,6 +7,15 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-05
+
+### Changed
+- Hub: the live page has separate "Recent EOT units" and "Recent HOT commands" sections, 10 unit passes
+  per page each with its own pager. Each section has columns for its own protocol: EOT shows brake
+  pipe, motion, marker, battery and arm status; HOT shows the unit addressed, command, frame and
+  transmission counts and parity. The station/SDR name is no longer shown in these sections.
+- `/api/bursts` takes `kind=eot|hot` (default `eot`) and returns 10 groups per page by default.
+
 ## 0.2.1 - 2026-12-05
 
 ### Changed

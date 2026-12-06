@@ -261,18 +261,26 @@ async fn api_passes(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<J
 struct PageQuery {
     page: Option<i64>,
     per_page: Option<i64>,
+    /// "eot" (default) or "hot".
+    kind: Option<String>,
 }
 
-/// Live page: the latest passes (a unit's burst of frames), newest activity first, with their frames.
+/// Live page: the latest unit passes with frames of one kind (EOT or HOT), newest first,
+/// each with its newest frames of that kind.
 async fn api_bursts(State(st): State<St>, Query(q): Query<PageQuery>) -> ApiResult<Json<Value>> {
-    let per_page = q.per_page.unwrap_or(20).clamp(1, 100);
+    let per_page = q.per_page.unwrap_or(10).clamp(1, 100);
     let page = q.page.unwrap_or(1).max(1);
+    let kind = if q.kind.as_deref() == Some("hot") {
+        "hot"
+    } else {
+        "eot"
+    };
     let db = st.db.lock().unwrap();
-    let total = db.pass_count()?;
+    let total = db.pass_count_kind(kind)?;
     let mut groups = Vec::new();
-    for p in db.passes_page(per_page, (page - 1) * per_page)? {
-        let frames = db.pass_frames_recent(p.id, 200)?;
-        groups.push(serde_json::json!({ "pass": p, "frames": frames }));
+    for (p, last_ms) in db.passes_page_kind(kind, per_page, (page - 1) * per_page)? {
+        let frames = db.pass_frames_kind(p.id, kind, 200)?;
+        groups.push(serde_json::json!({ "pass": p, "last_ms": last_ms, "frames": frames }));
     }
     Ok(Json(serde_json::json!({
         "page": page,
