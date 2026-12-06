@@ -59,6 +59,20 @@ struct Args {
     /// from OpenStreetMap and OpenRailwayMap. `off` keeps the location on this host.
     #[arg(long, env = "FREDHUB_MAP", default_value = "on")]
     map: String,
+    /// Default map background: carto, osm or esri (each has a light and a dark variant; users can
+    /// switch on the map). Default: carto with FREDHUB_CARTO_KEY, else osm.
+    #[arg(long, env = "FREDHUB_MAP_TILES", default_value = "")]
+    map_tiles: String,
+    /// CARTO basemaps key (free from carto.com/basemaps/apikey; without one CARTO tiles are
+    /// watermarked and the CARTO background is not offered). It is sent to browsers in tile URLs:
+    /// restrict it to the hub's website in the CARTO dashboard.
+    #[arg(
+        long,
+        env = "FREDHUB_CARTO_KEY",
+        default_value = "",
+        hide_env_values = true
+    )]
+    carto_key: String,
     /// Overpass API endpoint.
     #[arg(
         long,
@@ -107,6 +121,9 @@ struct Config {
     lat: Option<f64>,
     lon: Option<f64>,
     map: bool,
+    map_tiles: String,
+    /// Sent to the browser for CARTO tile URLs (not a secret: it is visible in every tile request).
+    carto_key: Option<String>,
     track_distance_m: Option<f64>,
     speed_units: Vec<String>,
     train_gap_ms: i64,
@@ -142,6 +159,21 @@ impl Config {
             "off" | "false" | "0" => false,
             m => anyhow::bail!("FREDHUB_MAP: on or off, not {m}"),
         };
+        let carto_key = Some(a.carto_key.trim().to_owned()).filter(|k| !k.is_empty());
+        let map_tiles = match a.map_tiles.trim().to_ascii_lowercase().as_str() {
+            "" if carto_key.is_some() => "carto",
+            "" => "osm",
+            "carto" if carto_key.is_none() => {
+                anyhow::bail!(
+                    "FREDHUB_MAP_TILES=carto needs FREDHUB_CARTO_KEY (CARTO tiles need a key)"
+                )
+            }
+            "carto" => "carto",
+            "osm" => "osm",
+            "esri" => "esri",
+            t => anyhow::bail!("FREDHUB_MAP_TILES: carto, osm or esri, not {t}"),
+        }
+        .to_owned();
         let mut speed_units = Vec::new();
         for u in a
             .speed_units
@@ -164,6 +196,8 @@ impl Config {
             lat,
             lon,
             map: map && lat.is_some(),
+            map_tiles,
+            carto_key,
             track_distance_m: opt_f64("FREDHUB_TRACK_DISTANCE_M", &a.track_distance_m)?,
             speed_units,
             train_gap_ms: a.train_gap.max(1) * 60_000,
@@ -229,18 +263,10 @@ async fn main() -> Result<()> {
                 )
             }),
         )
+        // the map moved onto the dashboard (0.6.0)
         .route(
             "/map",
-            get(|| async { Html(include_str!("../static/map.html")) }),
-        )
-        .route(
-            "/map.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../static/map.js"),
-                )
-            }),
+            get(|| async { axum::response::Redirect::permanent("./") }),
         )
         .route(
             "/vendor/leaflet.js",
@@ -266,6 +292,7 @@ async fn main() -> Result<()> {
                 )
             }),
         )
+        .route("/vendor/images/{name}", get(vendor_image))
         .route("/api/config", get(api_config))
         .route("/api/tracks", get(api_tracks))
         .route("/api/trains", get(api_trains))
@@ -507,6 +534,28 @@ async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
         "rejected": st.rejected.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
     })))
+}
+
+/// Leaflet's control and marker images (referenced from leaflet.css as images/...).
+async fn vendor_image(Path(name): Path<String>) -> Response {
+    let body: &'static [u8] = match name.as_str() {
+        "layers.png" => include_bytes!("../static/vendor/leaflet/images/layers.png"),
+        "layers-2x.png" => include_bytes!("../static/vendor/leaflet/images/layers-2x.png"),
+        "marker-icon.png" => include_bytes!("../static/vendor/leaflet/images/marker-icon.png"),
+        "marker-icon-2x.png" => {
+            include_bytes!("../static/vendor/leaflet/images/marker-icon-2x.png")
+        }
+        "marker-shadow.png" => include_bytes!("../static/vendor/leaflet/images/marker-shadow.png"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "max-age=86400"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// Distance to the track for the speed estimate: configured, else the nearest main line, else
@@ -815,6 +864,21 @@ mod tests {
         assert!(Config::from_args(&Args::parse_from(["fredhub", "--lat", "45"])).is_err());
         assert!(
             Config::from_args(&Args::parse_from(["fredhub", "--speed-units", "knots"])).is_err()
+        );
+        assert_eq!(
+            Config::from_args(&Args::parse_from(["fredhub"]))
+                .unwrap()
+                .map_tiles,
+            "osm"
+        );
+        let c = Config::from_args(&Args::parse_from(["fredhub", "--carto-key", " k1 "])).unwrap();
+        assert_eq!(
+            (c.map_tiles.as_str(), c.carto_key.as_deref()),
+            ("carto", Some("k1"))
+        );
+        assert!(Config::from_args(&Args::parse_from(["fredhub", "--map-tiles", "carto"])).is_err());
+        assert!(
+            Config::from_args(&Args::parse_from(["fredhub", "--map-tiles", "google"])).is_err()
         );
     }
 

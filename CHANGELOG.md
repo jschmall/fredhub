@@ -7,6 +7,21 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Changed
+- Hub: new layout with a sidebar: Dashboard, Trains, EOT decodes, HOT decodes, Passes, Units, Decoders.
+  The dashboard shows summary tiles (decoders, units in range now, last train, totals), the map, and the
+  last 24 hours of trains. EOT and HOT decodes have their own pages, with RF level, carrier offset and raw
+  bits per frame, and HOT rows say whether the addressed EOT was heard. The Decoders page lists every
+  figure each decoder reports, and the probe channels. `/map` now leads to the dashboard.
+- Hub: light, dark or automatic theme (sidebar), remembered per browser; the map follows it.
+
+### Added
+- Hub map backgrounds in light and dark: OpenStreetMap, Esri gray and CARTO (needs `FREDHUB_CARTO_KEY`,
+  free from CARTO). `FREDHUB_MAP_TILES` sets the default; each browser remembers its choice.
+
+### Fixed
+- Hub: "unit passs" in the pager.
+
 ### Fixed
 - fredd image build: the SoapySDR module check could fail at random (`grep -q` closing the pipe early, exit 141).
 

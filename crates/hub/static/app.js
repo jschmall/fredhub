@@ -2,14 +2,14 @@
 const $view = document.getElementById("view");
 const $conn = document.getElementById("conn");
 const decoders = new Map();
-const PER_PAGE = 10;
+const PER_PAGE = 20;
 const BURST_GAP_MS = 5000;       // frames closer than this belong to one radio burst
 // One live section per protocol: { page, data: { page, pages, total, groups: [{ pass, last_ms, frames }] }, missed }
 const sections = { eot: { page: 1, data: null, missed: 0 }, hot: { page: 1, data: null, missed: 0 } };
 const expanded = new Set();      // "kind:passId" of unit rows whose bursts are shown
 const openBursts = new Set();    // "kind:passId:oldestFrameId" of bursts whose frames are shown
 let route = "";
-let cfg = { speed_units: ["mph", "kmh"] };
+let cfg = { speed_units: ["mph", "kmh"], map: false };
 let trainHours = 24;
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -22,6 +22,7 @@ const dur = (ms) => {
 const ago = (ms) => { const s = (Date.now() - ms) / 1000; return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`; };
 const api = async (path) => { const r = await fetch(path); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); };
 const yes = (b) => (b ? "yes" : "—");
+const cfgReady = api("api/config").then((c) => { cfg = c; }).catch(() => {});
 // at most `d` decimals, no trailing zeros, no float noise (-79.30000305 -> -79.3)
 const num = (v, d = 3) => (v == null || Number.isNaN(+v) ? "—" : String(+(+v).toFixed(d)));
 const battClass = { ok: "ok", low: "warn", very_low: "bad", not_monitored: "muted" };
@@ -59,6 +60,7 @@ function passTable(passes, showUnit = true) {
     <td>${p.min_pressure == null ? "—" : `${p.min_pressure}–${p.max_pressure} psi`}</td><td>${p.moving_frames}/${p.frames}</td><td class="muted">${esc(p.station || "")}</td></tr>`).join("")}</table>`;
 }
 
+const isStale = (d) => Date.now() - d.received_ms > 3 * 1000 * Math.max(5, d.stats.interval_s || 60);
 function decoderTable() {
   if (!decoders.size) return `<div class="empty">No decoder has reported yet (fredd sends stats to its UDP/TCP outputs every FREDD_STATS_INTERVAL seconds).</div>`;
   const rows = [...decoders.values()].map((d) => {
@@ -86,6 +88,12 @@ function decoderTable() {
 function renderDecoders() {
   const el = document.getElementById("decoders");
   if (el) el.innerHTML = decoderTable();
+  const dd = document.getElementById("dec-detail");
+  if (dd) dd.innerHTML = decoderDetail();
+  const td = document.getElementById("t-dec");
+  if (td) td.innerHTML = decoderSummary();
+  const silent = [...decoders.values()].filter(isStale).length;
+  document.getElementById("dec-cnt").innerHTML = silent ? `<span class="bad">${silent} silent</span>` : "";
 }
 
 /** Split frames (newest first) into radio bursts: runs with gaps under BURST_GAP_MS. */
@@ -120,9 +128,18 @@ const tog = (open) => `<span class="tog">${open ? "▾" : "▸"}</span>`;
 // ---- EOT section: unit pass -> bursts -> frames ----
 const EOT_HEAD = `<thead><tr><th></th><th>Last heard</th><th>Unit</th><th>Brake pipe</th><th>Moving</th><th>Marker</th><th>Battery</th><th>Arm</th><th>Signal</th><th>Frames</th><th>Pass</th></tr></thead>`;
 
+/** Signal details of one frame: audio level, RF level, carrier offset; raw bits as a tooltip. */
+function sigCell(f) {
+  const m = f.msg;
+  const parts = [`${num(m.level_dbfs, 1)} dB`];
+  if (m.rf_dbfs != null) parts.push(`RF ${num(m.rf_dbfs, 1)} dBFS`);
+  if (m.freq_offset_hz != null) parts.push(`${m.freq_offset_hz > 0 ? "+" : ""}${num(m.freq_offset_hz, 0)} Hz`);
+  return `<td class="muted" title="${esc(m.raw ? `raw ${m.raw}` : "")}">${parts.join(" · ")}</td>`;
+}
+
 function eotFrameRow(f) {
   return `<tr class="sub"><td></td><td>${clock(f.ts_ms)}</td><td>${unitLink(unitOf(f))}</td>${valueCells(f.msg.eot || {})}
-    <td class="muted">${num(f.msg.level_dbfs, 1)} dB</td><td class="muted">${f.msg.bch_corrected ? "BCH fixed " + f.msg.bch_corrected : ""}</td><td></td></tr>`;
+    ${sigCell(f)}<td class="muted">${f.msg.bch_corrected ? "BCH fixed " + f.msg.bch_corrected : ""}</td><td></td></tr>`;
 }
 
 function eotGroup(g, flash) {
@@ -165,7 +182,7 @@ function hotFrameRow(f) {
   const h = f.msg.hot || {};
   return `<tr class="sub"><td></td><td>${clock(f.ts_ms)}</td><td>${unitLink(unitOf(f))}</td>${cmdCell([f])}
     <td class="muted">code 0x${(h.command_code ?? 0).toString(16).padStart(2, "0")} · header ${h.header ?? "?"}${f.msg.bch_corrected ? " · BCH fixed " + f.msg.bch_corrected : ""}</td>
-    ${parityCell([f])}<td class="muted">${num(f.msg.level_dbfs, 1)} dB</td><td></td></tr>`;
+    ${parityCell([f])}${sigCell(f)}<td></td></tr>`;
 }
 
 function hotGroup(g, flash) {
@@ -180,7 +197,7 @@ function hotGroup(g, flash) {
   }).join("") + (more ? `<tr class="sub"><td></td><td colspan="7" class="muted">… ${n - g.frames.length} older frames on the <a href="#/pass/${p.id}">pass page</a></td></tr>` : "");
   return `<tbody class="${flash ? "new" : ""}">
     <tr class="burst" data-toggle="${key}">
-      <td class="tog">${open ? "▾" : "▸"}</td><td>${clock(g.last_ms ?? f.ts_ms)}</td><td>${unitLink(p.unit_addr)}</td>
+      <td class="tog">${open ? "▾" : "▸"}</td><td>${clock(g.last_ms ?? f.ts_ms)}</td><td>${unitLink(p.unit_addr)} <span class="muted" title="whether the EOT unit with this address was heard in the same pass">${p.frames ? `· EOT heard (${p.frames})` : "· EOT not heard"}</span></td>
       ${cmdCell(g.frames)}
       <td><b>${n}</b> <span class="muted">frame${n === 1 ? "" : "s"} · ${plural(tx.length, "transmission")}${more ? "+" : ""}</span></td>
       ${parityCell(g.frames)}<td class="muted">${num(f.msg.level_dbfs, 1)} dB</td>
@@ -204,7 +221,7 @@ function pager(kind, d) {
     else if (nums[nums.length - 1] !== "…") nums.push("…");
   }
   return `<div class="pager">${btn(d.page - 1, "‹ Prev", d.page <= 1)}${nums.join("")}${btn(d.page + 1, "Next ›", d.page >= d.pages)}
-    <span class="muted">${plural(d.total, "unit pass")}</span></div>`;
+    <span class="muted">${`${d.total} unit pass${d.total === 1 ? "" : "es"}`}</span></div>`;
 }
 
 function renderSection(kind, flashId) {
@@ -240,26 +257,178 @@ function wireSection(kind) {
   });
 }
 
-async function viewLive() {
-  const [stats, decs] = await Promise.all([api("api/stats"), api("api/decoders")]);
+const SECTION_NOTE = {
+  eot: "end-of-train, rear → head · click a unit for its bursts, a burst for its frames · hover a frame's signal for its raw bits",
+  hot: "head-of-train, head → rear · click a unit for its transmissions, a transmission for its frames",
+};
+async function viewDecodes(kind) {
+  const t = (await api("api/stats")).totals;
+  $view.innerHTML = kind === "eot"
+    ? `<div class="tiles">
+        <div class="tile"><small>EOT frames</small><b id="t-frames">${t.frames}</b></div>
+        <div class="tile"><small>Train passes</small><b id="t-passes">${t.passes}</b></div>
+        <div class="tile"><small>EOT units</small><b>${t.units}</b></div>
+        <div class="tile"><small>Last frame</small><b id="t-last" style="font-size:16px">${t.last_frame_ms ? ago(t.last_frame_ms) : "never"}</b></div></div>
+      <section><h2>EOT decodes <span class="muted">· ${SECTION_NOTE.eot}</span></h2><div id="sec-eot"></div></section>`
+    : `<div class="tiles">
+        <div class="tile"><small>HOT commands</small><b id="t-hot">${t.hot_frames ?? 0}</b></div>
+        <div class="tile"><small>Last frame</small><b id="t-last" style="font-size:16px">${t.last_frame_ms ? ago(t.last_frame_ms) : "never"}</b></div></div>
+      <section><h2>HOT decodes <span class="muted">· ${SECTION_NOTE.hot}</span></h2><div id="sec-hot"></div></section>`;
+  wireSection(kind);
+  await loadSection(kind, sections[kind].page);
+}
+
+async function viewDecoders() {
+  const decs = await api("api/decoders");
   decs.forEach((d) => decoders.set(d.key, d));
-  const t = stats.totals;
+  $view.innerHTML = `
+    <section><h2>Decoders <span class="muted">· fredd instances and channels reporting to this hub</span></h2><div id="decoders"></div></section>
+    <div id="dec-detail"></div>
+    <section hidden><h2>Probe channels <span class="muted">· survey of other channels (e.g. DPU) · fields are shown as if the frame were EOT/HOT and may mean something else</span></h2><div id="sec-probe"></div></section>`;
+  renderDecoders();
+  probeRows = await api(`api/probe?limit=${PROBE_SHOW}`);
+  renderProbes();
+}
+
+/** All fields of each decoder's latest stats message. */
+function decoderDetail() {
+  const fmt = (k, v) => (v == null ? "—" : typeof v === "number" ? (k.endsWith("_s") && v > 120 ? `${num(v)} (${dur(v * 1000)})` : num(v)) : typeof v === "object" ? esc(JSON.stringify(v)) : esc(v));
+  return [...decoders.values()].map((d) => `<section><h2>${esc(d.key)} <span class="muted">· last report ${ago(d.received_ms)}</span></h2>
+    <dl class="kv">${Object.entries(d.stats).filter(([k]) => k !== "type").map(([k, v]) => `<dt>${esc(k)}</dt><dd>${fmt(k, v)}</dd>`).join("")}</dl></section>`).join("");
+}
+
+// ---- dashboard ----
+const IN_RANGE_MS = 5 * 60_000;
+async function viewDashboard() {
+  const [stats, decs, tr] = await Promise.all([api("api/stats"), api("api/decoders"), api("api/trains?hours=24"), cfgReady]);
+  decs.forEach((d) => decoders.set(d.key, d));
+  const t = stats.totals, now = Date.now();
+  const near = tr.trains.filter((x) => now - x.end_ms < IN_RANGE_MS);
+  const last = tr.trains.find((x) => x.kind === "train");
+  const kindName = { train: "train", polling: "loco polling", idle: "idle unit" };
   $view.innerHTML = `
     <div class="tiles">
+      <div class="tile"><small>Decoders</small><b id="t-dec">${decoderSummary()}</b></div>
+      <div class="tile"><small>In range now</small><b>${near.length ? near.map((x) => trainLink(x, x.unit_addr)).join(" ") : "—"}</b></div>
+      <div class="tile"><small>Last train</small><b style="font-size:16px">${last ? `${trainLink(last, last.unit_addr)} · ${ago(last.end_ms)}${last.speed && last.speed.speed_ms ? ` · ${speedText(last.speed.speed_ms)}` : ""}` : "—"}</b></div>
       <div class="tile"><small>EOT frames</small><b id="t-frames">${t.frames}</b></div>
       <div class="tile"><small>HOT commands</small><b id="t-hot">${t.hot_frames ?? 0}</b></div>
-      <div class="tile"><small>Train passes</small><b id="t-passes">${t.passes}</b></div>
-      <div class="tile"><small>EOT units</small><b>${t.units}</b></div>
+      <div class="tile"><small>Units heard</small><b>${t.units}</b></div>
       <div class="tile"><small>Last frame</small><b id="t-last" style="font-size:16px">${t.last_frame_ms ? ago(t.last_frame_ms) : "never"}</b></div>
     </div>
-    <section><h2>Decoders</h2><div id="decoders">${decoderTable()}</div></section>
-    <section><h2>Recent EOT units <span class="muted">· end-of-train, rear → head · click a unit for its bursts, a burst for its frames</span></h2><div id="sec-eot"></div></section>
-    <section><h2>Recent HOT commands <span class="muted">· head-of-train, head → rear · click a unit for its transmissions, a transmission for its frames</span></h2><div id="sec-hot"></div></section>
-    <section hidden><h2>Probe channels <span class="muted">· survey of other channels (e.g. DPU) · fields are shown as if the frame were EOT/HOT and may mean something else</span></h2><div id="sec-probe"></div></section>`;
-  wireSection("eot");
-  wireSection("hot");
-  await Promise.all([loadSection("eot", sections.eot.page), loadSection("hot", sections.hot.page),
-    api(`api/probe?limit=${PROBE_SHOW}`).then((rows) => { probeRows = rows; renderProbes(); })]);
+    <div id="mapslot"></div>
+    <section><h2>Last 24 hours <span class="muted">· <a href="#/trains">all trains</a></span></h2>
+    ${tr.trains.length ? `<table><tr><th>Unit</th><th>Kind</th><th>Last heard</th><th>In range</th><th>EOT</th><th>HOT</th><th>Brake pipe</th><th>Speed</th></tr>
+      ${tr.trains.slice(0, 10).map((x) => `<tr><td>${trainLink(x, x.unit_addr)}</td><td>${kindName[x.kind]}${now - x.end_ms < IN_RANGE_MS ? ' <span class="ok">● in range</span>' : ""}</td><td>${ago(x.end_ms)}</td><td>${dur(x.end_ms - x.start_ms)}</td><td>${x.eot_frames || ""}</td><td>${x.hot_frames || ""}</td><td>${range(x)}</td>${speedCell(x)}</tr>`).join("")}</table>`
+      : `<div class="empty">Nothing heard in the last 24 hours.</div>`}</section>`;
+  showMap(document.getElementById("mapslot"));
+}
+
+function decoderSummary() {
+  if (!decoders.size) return `<span class="muted">none</span>`;
+  const byKey = new Map();
+  for (const d of decoders.values()) {
+    const k = String(d.stats.input || d.key);
+    byKey.set(k, (byKey.get(k) || true) && !isStale(d));
+  }
+  const ok = [...byKey.values()].filter(Boolean).length, n = byKey.size;
+  return `<a href="#/decoders" class="${ok === n ? "ok" : "bad"}" style="text-decoration:none">${ok === n ? "ok" : `${n - ok} silent`}</a> <span class="muted" style="font-size:13px">${n} input${n === 1 ? "" : "s"}</span>`;
+}
+
+// ---- map (dashboard) ----
+const TILES = {
+  carto: {
+    name: "CARTO", maxNativeZoom: 20,
+    light: ["https://basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}{r}.png?key={key}"],
+    dark: ["https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key={key}"],
+    needsKey: true,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+  },
+  osm: {
+    name: "OpenStreetMap", maxNativeZoom: 19,
+    light: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+    dark: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], darkFilter: true,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  },
+  esri: {
+    name: "Esri gray", maxNativeZoom: 16,
+    light: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}"],
+    dark: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+           "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"],
+    attribution: 'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors, and the GIS User Community',
+  },
+};
+const M = { map: null, groups: {}, kind: null, note: "" };
+const baseKinds = () => Object.keys(TILES).filter((k) => !TILES[k].needsKey || cfg.carto_key);
+const isDark = () => document.documentElement.dataset.dark === "1";
+const $mapbox = document.getElementById("mapbox");
+
+function fillBase(kind) {
+  const T = TILES[kind], g = M.groups[kind], dark = isDark();
+  g.clearLayers();
+  (dark ? T.dark : T.light).forEach((url) => g.addLayer(L.tileLayer(url, {
+    maxZoom: 19, maxNativeZoom: T.maxNativeZoom, attribution: T.attribution, key: encodeURIComponent(cfg.carto_key || ""),
+    className: dark && T.darkFilter ? "tiles-dark" : "",
+  })));
+}
+
+async function initMap() {
+  const map = L.map($mapbox, { zoomControl: true }).setView([cfg.lat, cfg.lon], 12);
+  M.map = map;
+  const bases = {};
+  // CARTO tiles need a key (FREDHUB_CARTO_KEY); without one they are watermarked, so not offered
+  for (const k of baseKinds()) { M.groups[k] = L.layerGroup(); fillBase(k); bases[TILES[k].name] = M.groups[k]; }
+  const saved = localStorage.getItem("fredhub-tiles");
+  M.kind = baseKinds().includes(saved) ? saved : baseKinds().includes(cfg.map_tiles) ? cfg.map_tiles : "osm";
+  M.groups[M.kind].addTo(map);
+  const orm = L.tileLayer("https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png", {
+    maxZoom: 19, subdomains: "abc", className: "orm-overlay",
+    attribution: '<a href="https://www.openrailwaymap.org/">OpenRailwayMap</a> (CC-BY-SA)',
+  }).addTo(map);
+  const lines = L.layerGroup().addTo(map);
+  L.control.layers(bases, { OpenRailwayMap: orm, "Nearby lines (OSM data)": lines }).addTo(map);
+  map.on("baselayerchange", (e) => {
+    const k = baseKinds().find((x) => M.groups[x] === e.layer);
+    if (k) { M.kind = k; localStorage.setItem("fredhub-tiles", k); }
+  });
+  L.circleMarker([cfg.lat, cfg.lon], { radius: 7, color: "#c2410c", weight: 2, fillOpacity: 0.9 }).addTo(map).bindTooltip("Station");
+  let t;
+  try { t = await api("api/tracks"); } catch (_) { M.note = "Railway lines not fetched yet (the hub retries after a few minutes, then hourly)."; return; }
+  for (const l of t.lines) {
+    const main = l.usage === "main" && !l.service;
+    L.polyline(l.coords, { color: main ? "#2563eb" : "#64748b", weight: main ? 4 : 2, opacity: main ? 0.55 : 0.45 })
+      .bindTooltip(esc([l.name, l.usage, l.service].filter(Boolean).join(" · ") || "railway")).addTo(lines);
+  }
+  const km = (m) => `${m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`} (${(m / 1609.344).toFixed(2)} mi)`;
+  const parts = [];
+  for (const [n, label] of [[t.nearest_main, "nearest main line"], [t.nearest, "nearest track"]]) {
+    if (!n || (label === "nearest track" && t.nearest_main && n.line_id === t.nearest_main.line_id)) continue;
+    L.polyline([[cfg.lat, cfg.lon], n.point], { color: "#c2410c", dashArray: "6 6", weight: 2 }).addTo(map);
+    parts.push(`${label} ${km(n.distance_m)}${n.name ? ` · ${esc(n.name)}` : ""}`);
+  }
+  const src = (cfg.track_distance_source || "").replace(/_/g, " ");
+  M.note = `${parts.join(" · ") || "no railway line within the search radius"} · speed estimate uses ${cfg.track_distance_m == null ? "no distance" : `${km(cfg.track_distance_m)} (${esc(src)})`} · ${t.lines.length} lines within ${t.radius_m / 1000} km`;
+}
+
+/** Put the (single, long-lived) map into `slot` on the dashboard. */
+async function showMap(slot) {
+  if (!slot) return;
+  if (!cfg.map) {
+    slot.innerHTML = `<section><div class="empty">No map: set <code>FREDHUB_LAT</code> and <code>FREDHUB_LON</code> (and leave <code>FREDHUB_MAP</code> on) to show the railway lines around the station.</div></section>`;
+    return;
+  }
+  slot.appendChild($mapbox);
+  $mapbox.classList.remove("hidden");
+  const note = document.createElement("div");
+  note.className = "mapnote";
+  slot.appendChild(note);
+  if (!M.map) await initMap();
+  M.map.invalidateSize();
+  note.innerHTML = M.note;
+}
+function parkMap() {
+  if ($mapbox.parentElement !== document.body) { document.body.appendChild($mapbox); $mapbox.classList.add("hidden"); }
 }
 
 // Probe channels (fredd --probe): survey of unknown traffic such as DPU, shown only when used.
@@ -284,13 +453,13 @@ function renderProbes() {
 }
 
 function onLiveFrame(f) {
-  if (route !== "live") return;
   const kind = isHot(f) ? "hot" : "eot";
+  if (route !== "dashboard" && route !== kind) return;
   const n = document.getElementById(kind === "hot" ? "t-hot" : "t-frames"); if (n) n.textContent = +n.textContent + 1;
   if (f.new_pass) { const p = document.getElementById("t-passes"); if (p) p.textContent = +p.textContent + 1; }
   const l = document.getElementById("t-last"); if (l) l.textContent = "just now";
   const sec = sections[kind], d = sec.data;
-  if (!d) return;
+  if (route !== kind || !d) return;
   if (sec.page !== 1) { sec.missed++; renderSection(kind); return; }
   const e = f.msg.eot || {};
   const i = d.groups.findIndex((g) => g.pass.id === f.pass_id);
@@ -460,23 +629,51 @@ async function viewPass(id) {
     <section><h2>Frames</h2><table>${frameHead}${d.frames.slice().reverse().map((f) => frameRow(f)).join("")}</table></section>`;
 }
 
+const NAV_OF = { unit: "units", pass: "passes", train: "trains" };
 async function render() {
   const h = location.hash.replace(/^#\/?/, "");
-  const [name, arg] = h.split("/");
-  route = name || "live";
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === route || (route === "unit" && a.dataset.view === "units") || (route === "pass" && a.dataset.view === "passes") || (route === "train" && a.dataset.view === "trains")));
+  const [name, arg, arg2] = h.split("/");
+  route = name || "dashboard";
+  if (route === "live") route = "dashboard";
+  const navView = NAV_OF[route] || route;
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === navView));
+  document.getElementById("side").classList.remove("open");
+  parkMap();
   try {
     if (route === "passes") await viewPasses();
     else if (route === "trains") await viewTrains();
-    else if (route === "train") await viewTrain(arg, h.split("/")[2]);
+    else if (route === "train") await viewTrain(arg, arg2);
+    else if (route === "eot" || route === "hot") await viewDecodes(route);
+    else if (route === "decoders") await viewDecoders();
     else if (route === "units") await viewUnits();
     else if (route === "unit") await viewUnit(arg);
     else if (route === "pass") await viewPass(arg);
-    else await viewLive();
+    else { route = "dashboard"; await viewDashboard(); }
   } catch (e) {
     $view.innerHTML = `<section><div class="empty bad">${esc(e.message)}</div></section>`;
   }
 }
+
+// ---- theme: auto (follows the system), light or dark; the map follows it ----
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme(t) {
+  const root = document.documentElement;
+  root.dataset.theme = t;
+  const dark = t === "dark" || (t === "auto" && darkQuery.matches);
+  const changed = root.dataset.dark !== (dark ? "1" : "0");
+  root.dataset.dark = dark ? "1" : "0";
+  document.querySelectorAll("#theme button").forEach((b) => b.classList.toggle("cur", b.dataset.t === t));
+  if (changed && M.map) baseKinds().forEach(fillBase);
+}
+document.getElementById("theme").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-t]");
+  if (!b) return;
+  localStorage.setItem("fredhub-theme", b.dataset.t);
+  applyTheme(b.dataset.t);
+});
+darkQuery.addEventListener("change", () => applyTheme(document.documentElement.dataset.theme));
+applyTheme(localStorage.getItem("fredhub-theme") || "auto");
+document.getElementById("menu").addEventListener("click", () => document.getElementById("side").classList.toggle("open"));
 
 function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${location.pathname.replace(/[^/]*$/, "")}api/live`);
@@ -485,16 +682,17 @@ function connect() {
   ws.onmessage = (ev) => {
     try {
       const m = JSON.parse(ev.data);
-      if (m.kind === "decoder") { decoders.set(m.key, m); if (route === "live") { renderDecoders(); renderProbes(); } }
-      else if (m.kind === "probe") { probeRows.unshift({ ...m.msg, ts_ms: m.ts_ms }); probeRows.length = Math.min(probeRows.length, PROBE_SHOW); if (route === "live") renderProbes(); }
+      if (m.kind === "decoder") { decoders.set(m.key, m); renderDecoders(); if (route === "decoders") renderProbes(); }
+      else if (m.kind === "probe") { probeRows.unshift({ ...m.msg, ts_ms: m.ts_ms }); probeRows.length = Math.min(probeRows.length, PROBE_SHOW); if (route === "decoders") renderProbes(); }
       else onLiveFrame(m);
     } catch (_) {}
   };
 }
 
 window.addEventListener("hashchange", render);
-api("api/config").then((c) => { cfg = c; document.getElementById("maplink").hidden = !c.map; }).catch(() => {});
+
 api("api/stats").then((s) => { document.getElementById("ver").textContent = s.version ? `v${s.version}` : ""; }).catch(() => {});
-setInterval(() => { if (route === "live") renderDecoders(); }, 10000);
+setInterval(renderDecoders, 10000);
+api("api/decoders").then((d) => { d.forEach((x) => decoders.set(x.key, x)); renderDecoders(); }).catch(() => {});
 render();
 connect();

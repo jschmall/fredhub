@@ -80,12 +80,22 @@ fredhub:
 | `FREDHUB_TRAIN_GAP` | `15` | minutes between passes of one unit that still count as the same train |
 | `FREDHUB_LAT` / `FREDHUB_LON` | | your antenna's position, decimal degrees: turns on the map and the nearest-track lookup |
 | `FREDHUB_MAP` | `on` | `off` keeps the position on your host: no map tiles, no OpenStreetMap query |
+| `FREDHUB_MAP_TILES` | `carto` with a key, else `osm` | default map background: `carto`, `osm` or `esri` (users can switch on the map) |
+| `FREDHUB_CARTO_KEY` | | CARTO basemaps key (free at carto.com/basemaps/apikey); without it the CARTO background is not offered |
 | `FREDHUB_TRACK_DISTANCE_M` | | distance to the track in metres for the speed estimate; by default the nearest main line from OpenStreetMap |
 | `FREDHUB_SPEED_UNITS` | `mph,kmh` | units shown: any of `mph`, `kmh`, `ms` |
 | `FREDHUB_TRACKS_RADIUS_M` | `25000` | search radius for railway lines |
 | `FREDHUB_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Overpass API server for railway lines |
 
 The hub receives frames on UDP port 5550 and serves the web UI, `/api/*`, `/metrics` and `/healthz` on port 8080.
+
+### Pages
+
+A sidebar leads to the **Dashboard** (summary tiles, the map, the last 24 hours of trains), **Trains**,
+**EOT decodes** and **HOT decodes** (every unit pass with its bursts and frames, including RF level and
+carrier offset), **Passes**, **Units** and **Decoders** (every figure each decoder reports, probe channels,
+and a notice when a decoder goes silent). The theme follows the system or can be set to light or dark;
+the map follows it.
 
 ### Trains, map and speed
 
@@ -107,10 +117,13 @@ shows a speed only when the fit is clear. Slow or stopped trains, or trains whos
 not heard, show no speed rather than a guess.
 
 With `FREDHUB_LAT` / `FREDHUB_LON` set, the hub fetches the railway lines around you from OpenStreetMap
-(Overpass API) once a month and caches them next to the database (`railways.json`). The **Map** page
-shows them on OpenStreetMap and OpenRailwayMap tiles with the nearest track and its distance, which the
-speed estimate then uses. This sends your position to the Overpass server, and your browser loads map
-tiles for the area from openstreetmap.org and openrailwaymap.org; `FREDHUB_MAP=off` avoids both. The
+(Overpass API) once a month and caches them next to the database (`railways.json`). The dashboard map
+shows them with the OpenRailwayMap overlay, the nearest track and its distance, which the speed estimate
+then uses. Backgrounds, each in a light and a dark style: OpenStreetMap (dark is a colour-inverted
+version), Esri light/dark gray, and CARTO Positron/Dark Matter. CARTO needs a free key
+(`FREDHUB_CARTO_KEY`); the key is visible in the browser's tile requests, so restrict it to your hub's
+address in the CARTO dashboard. This sends your position to the Overpass server, and your browser loads
+map tiles for the area from the chosen tile service and openrailwaymap.org; `FREDHUB_MAP=off` avoids both. The
 hub's own pages and `/api/config` show the position, so put the hub behind access control if that matters.
 
 ## Output

@@ -1,32 +1,61 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fredhub</title>
+<script>document.documentElement.dataset.theme = localStorage.getItem("fredhub-theme") || "auto";</script>
+<link rel="stylesheet" href="vendor/leaflet.css">
 <style>
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --text: #1b1f24; --muted: #5f6b7a; --line: #dde2e8;
   --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --chart: #2563eb;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root[data-theme="auto"] {
     --bg: #111418; --panel: #1a1f25; --text: #e6e9ed; --muted: #95a1ae; --line: #2a313a;
     --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --chart: #60a5fa;
   }
 }
+
+:root[data-theme="dark"] {
+    --bg: #111418; --panel: #1a1f25; --text: #e6e9ed; --muted: #95a1ae; --line: #2a313a;
+    --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --chart: #60a5fa;
+}
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { display: flex; align-items: center; gap: 20px; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-header h1 { margin: 0; font-size: 18px; letter-spacing: .02em; }
+.layout { display: flex; min-height: 100vh; }
+aside { position: sticky; top: 0; height: 100vh; width: 190px; flex: none; display: flex; flex-direction: column; gap: 4px;
+  padding: 14px 10px; background: var(--panel); border-right: 1px solid var(--line); }
+aside h1 { margin: 0 6px 12px; font-size: 18px; letter-spacing: .02em; }
 header h1 span { color: var(--accent); }
 header h1 small { color: var(--muted); font-size: 11px; font-weight: 400; letter-spacing: 0; }
-nav a { color: var(--muted); text-decoration: none; margin-right: 14px; font-weight: 500; }
-nav a.active, nav a:hover { color: var(--text); }
-#conn { margin-left: auto; font-size: 12px; color: var(--muted); }
+nav { display: flex; flex-direction: column; gap: 2px; }
+nav a { color: var(--muted); text-decoration: none; font-weight: 500; padding: 6px 10px; border-radius: 6px; }
+nav a:hover { color: var(--text); background: color-mix(in srgb, var(--line) 50%, transparent); }
+nav a.active { color: var(--text); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+nav a .cnt { float: right; font-size: 11px; color: var(--muted); font-weight: 400; }
+aside .foot { margin-top: auto; padding: 0 6px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
+#conn { font-size: 12px; color: var(--muted); }
+#menu { display: none; }
+@media (max-width: 820px) {
+  .layout { display: block; }
+  aside { position: fixed; z-index: 2000; left: 0; transform: translateX(-100%); transition: transform .15s; box-shadow: 0 0 20px rgba(0,0,0,.3); }
+  aside.open { transform: none; }
+  #menu { display: block; position: sticky; top: 0; z-index: 1500; background: var(--panel); border: 0; border-bottom: 1px solid var(--line);
+    width: 100%; text-align: left; padding: 10px 14px; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; }
+}
 #conn.up::before { content: "● "; color: var(--ok); }
 #conn.down::before { content: "● "; color: var(--bad); }
-main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+main { flex: 1; min-width: 0; max-width: 1280px; margin: 0 auto; padding: 16px; }
+#mapbox { height: 52vh; min-height: 320px; border-radius: 8px; border: 1px solid var(--line); overflow: hidden; margin-bottom: 16px; }
+#mapbox.hidden { display: none; }
+.leaflet-container { font: inherit; background: var(--bg); }
+.tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
+:root[data-dark="1"] .orm-overlay { opacity: .75; }
+.mapnote { padding: 6px 2px 0; font-size: 12px; color: var(--muted); }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; padding: 10px 14px; font-variant-numeric: tabular-nums; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
 .tile b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
@@ -70,18 +99,28 @@ section h2 .seg { float: right; font-weight: 400; }
 </style>
 </head>
 <body>
-<header>
+<button id="menu" aria-label="Menu">☰ fred<span style="color:var(--accent)">hub</span></button>
+<div class="layout">
+<aside id="side">
   <h1>fred<span>hub</span> <small id="ver"></small></h1>
   <nav>
-    <a href="#/" data-view="live">Live</a>
+    <a href="#/" data-view="dashboard">Dashboard</a>
     <a href="#/trains" data-view="trains">Trains</a>
+    <a href="#/eot" data-view="eot">EOT decodes</a>
+    <a href="#/hot" data-view="hot">HOT decodes</a>
     <a href="#/passes" data-view="passes">Passes</a>
     <a href="#/units" data-view="units">Units</a>
-    <a href="map" id="maplink" hidden>Map</a>
+    <a href="#/decoders" data-view="decoders">Decoders <span class="cnt" id="dec-cnt"></span></a>
   </nav>
-  <div id="conn" class="down">offline</div>
-</header>
+  <div class="foot">
+    <div id="conn" class="down">offline</div>
+    <span class="seg" id="theme"><button data-t="auto">auto</button> <button data-t="light">light</button> <button data-t="dark">dark</button></span>
+  </div>
+</aside>
 <main id="view"></main>
+</div>
+<div id="mapbox" class="hidden"></div>
+<script src="vendor/leaflet.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

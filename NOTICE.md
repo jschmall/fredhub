@@ -19,4 +19,7 @@ fredhub is an independent implementation. No code from the projects below is inc
   `crates/hub/static/vendor/leaflet/` with its license.
 - **OpenStreetMap** data (ODbL), © OpenStreetMap contributors, https://www.openstreetmap.org/copyright:
   railway lines fetched at run time through the Overpass API; base map tiles.
-- **OpenRailwayMap** tiles (CC-BY-SA 2.0), https://www.openrailwaymap.org: railway overlay on the map page.
+- **OpenRailwayMap** tiles (CC-BY-SA 2.0), https://www.openrailwaymap.org: railway overlay on the map.
+- **CARTO** basemaps (Positron, Dark Matter), © CARTO, https://carto.com/attributions: optional map
+  background, used with the operator's own key.
+- **Esri** World Light/Dark Gray Canvas tiles, © Esri and its data providers: optional map background.
