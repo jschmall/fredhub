@@ -14,7 +14,10 @@ let route = "";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const time = (ms) => new Date(ms).toLocaleString();
 const clock = (ms) => new Date(ms).toLocaleTimeString();
-const dur = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
+const dur = (ms) => {
+  const s = Math.round(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return s < 60 ? `${s}s` : m < 60 ? `${m}m ${s % 60}s` : h < 24 ? `${h}h ${m % 60}m` : `${d}d ${h % 24}h`;
+};
 const ago = (ms) => { const s = (Date.now() - ms) / 1000; return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`; };
 const api = async (path) => { const r = await fetch(path); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); };
 const yes = (b) => (b ? "yes" : "—");
@@ -317,6 +320,7 @@ function connect() {
 }
 
 window.addEventListener("hashchange", render);
+api("api/stats").then((s) => { document.getElementById("ver").textContent = s.version ? `v${s.version}` : ""; }).catch(() => {});
 setInterval(() => { if (route === "live") renderDecoders(); }, 10000);
 render();
 connect();

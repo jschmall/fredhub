@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to fredhub are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
+The JSON message format has its own `schema` number, raised only when it changes incompatibly.
+
+## Unreleased
+
+## 0.2.0 - 2026-12-05
+
+### Added
+- HOT (head-of-train, 452.9375 MHz) decoding: unit address and command (status request, emergency).
+- fredd `--protocols eot,hot`: one SDR capture feeds an EOT and a HOT channel (e.g. Airspy Mini at 6 MS/s).
+- fredd `--record-dir`: saves the audio of every transmission heard on a channel as a WAV file.
+- Hub: HOT commands shown with the unit's pass; HOT counts in tiles, passes and metrics.
+- Hub: the live page groups each unit's pass into one row, expandable to its radio bursts and their frames,
+  20 units per page.
+- Hub: version shown in the header.
+
+### Changed
+- Power and signal levels are shown with at most 3 decimals; long uptimes read as days and hours.
+- The compose example builds the images itself (`docker compose up -d --build`).
+
+## 0.1.0 - 2026-12-05
+
+### Added
+- fredd: EOT decoder (1200 baud FFSK, BCH(63,45) error correction) with RTL-SDR, rtl_tcp, SoapySDR
+  (including SoapyRemote and Airspy), rtlsdr-airband UDP audio, WAV and raw audio inputs; JSON output to
+  stdout, UDP and TCP; decoder statistics.
+- fredhub: web hub with live feed, train passes, unit history, brake-pressure graphs, JSON API and
+  Prometheus metrics, stored in SQLite.
+- Multi-arch Docker images (amd64, arm64) with healthchecks.

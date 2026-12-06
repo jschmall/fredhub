@@ -1,13 +1,12 @@
 # fredhub example stack: an RTL-SDR decoder feeding the web hub.
 # Copy to docker-compose.yml, adjust, then: docker compose up -d   (web UI on http://<host>:8080)
 #
-# Images are built locally until published:
-#   docker buildx build -f docker/Dockerfile --target fredd   -t fredd:latest   --load .
-#   docker buildx build -f docker/Dockerfile --target fredhub -t fredhub:latest --load .
+# Run from the repository root; `docker compose up -d --build` builds both images locally.
 
 services:
   fredd:
     image: fredd:latest
+    build: { context: ., dockerfile: docker/Dockerfile, target: fredd }
     container_name: fredd
     restart: unless-stopped
     device_cgroup_rules:
@@ -37,6 +36,7 @@ services:
 
   fredhub:
     image: fredhub:latest
+    build: { context: ., dockerfile: docker/Dockerfile, target: fredhub }
     container_name: fredhub
     restart: unless-stopped
     ports:

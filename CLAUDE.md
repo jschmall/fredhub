@@ -1,6 +1,6 @@
 # fredhub
 
-Rust workspace: `crates/core` (DSP + EOT protocol, no I/O), `crates/fredd` (decoder binary),
+Rust workspace: `crates/core` (DSP + EOT/HOT protocols, no I/O), `crates/fredd` (decoder binary),
 `crates/hub` (web hub binary `fredhub`). Design and frame format: `docs/design.md`.
 
 - No local Rust toolchain is assumed: `scripts/cargo.sh <args>` runs cargo in the `rust:1-bookworm` image
@@ -10,3 +10,18 @@ Rust workspace: `crates/core` (DSP + EOT protocol, no I/O), `crates/fredd` (deco
 - License MIT. Do not copy code from PyEOT (GPL) or EOTDecode (its decoder files are PyEOT-derived);
   protocol facts are documented in `docs/design.md`.
 - Keep host names and site details out of tracked files (they go in `CLAUDE.local.md`).
+
+## Versions and releases
+
+- SemVer (0.x), one version for the whole workspace (`version` in the root `Cargo.toml`).
+- Every user-visible change adds a line under `## Unreleased` in `CHANGELOG.md`, in the same commit.
+- Release: rename `Unreleased` to `## X.Y.Z - date`, bump `Cargo.toml` (and `Cargo.lock`), commit
+  "Release X.Y.Z", annotated tag `vX.Y.Z`, push branch and tag to `origin` (Forgejo).
+- The JSON `schema` number changes only when the message format breaks.
+
+## Publishing
+
+- Public on GitHub only through the Forgejo push mirror; never push to GitHub directly.
+- Nothing identifying in tracked files or commit metadata: no host names, internal IPs, device serials,
+  station names, emails, tokens. Use `192.0.2.x` / `my-station` in examples; screenshots come from demo data.
+- Commit identity for this repo is set in `.git/config` (GitHub noreply address).
