@@ -176,7 +176,8 @@ EOT or HOT and may mean something else. The hub lists them under "Probe channels
 With `FREDD_RECORD_DIR` and `FREDD_RECORD_CHANNELS=probe`, fredd also saves each transmission heard on
 the probe channels as a WAV file.
 
-The frame formats are described in [docs/design.md](docs/design.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+The frame formats are described in [docs/design.md](docs/design.md); the train-position plan is in
+[docs/positioning.md](docs/positioning.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Legal
 

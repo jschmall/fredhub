@@ -7,6 +7,10 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Added
+- docs/positioning.md: train-position plan (Doppler along the track, PTC 220 MHz ITC radio, defect
+  detectors, ATCS status) and a signal survey checklist.
+
 ## 0.6.1 - 2026-12-06
 
 ### Fixed
