@@ -86,9 +86,11 @@ train heard at that time (time and point exact, speed and axle count as cross-ch
 
 ## Part 3: survey (first step, no fredhub code needed)
 
-Answers which of the above exist at a site. Run on spare receivers sharing the site antenna (a 450 MHz antenna
-will be off-resonance at 220 and 935 MHz: note reduced sensitivity, it is still a useful yes/no). About 24 h,
-ideally covering several trains that fredhub also logs, so events can be correlated by UTC time.
+Answers which of the above exist at a site. Run on spare receivers sharing the site antenna. A multiband
+scanner antenna (VHF 150–175 MHz, 220 MHz and UHF up to 900+ MHz) covers every band in this survey; if a
+band sits at the edge of the antenna's rated range (220 MHz and 935 MHz often do), expect some loss there and
+read a quiet band as "weak or absent" rather than "absent". About 24 h, ideally covering several trains that
+fredhub also logs, so events can be correlated by UTC time.
 
 1. **ITC, live decode:** an RTL-SDR at 2.4 MS/s centred near 221.05 MHz covers the whole 220.1–222.0 MHz
    band. Run OpenITC `monitor` (whole band) and keep its text output with UTC timestamps. Count per link type
