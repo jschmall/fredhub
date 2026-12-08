@@ -45,7 +45,7 @@ fredd is configured with environment variables (or the matching command-line opt
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FREDD_INPUT` | `rtlsdr:0` | where the signal comes from (examples below) |
+| `FREDD_INPUT` | `rtlsdr:index=0` | where the signal comes from (examples below) |
 | `FREDD_OUTPUT` | `json:stdout` | where frames go: `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `json:stdout` (comma-separated) |
 | `FREDD_STATION` | | your station name, shown in the hub |
 | `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot`; empty for a dongle that only listens to `FREDD_PROBE` channels |
@@ -65,7 +65,8 @@ fredd is configured with environment variables (or the matching command-line opt
 Input examples:
 
 ```sh
-FREDD_INPUT=rtlsdr:0                       # first RTL-SDR dongle (index or serial number)
+FREDD_INPUT=rtlsdr:00000101                # RTL-SDR dongle by serial number (exact match, never an index)
+FREDD_INPUT=rtlsdr:index=0                 # RTL-SDR dongle by position in the USB device list
 FREDD_INPUT=rtltcp:192.0.2.10:1234         # rtl_tcp server
 FREDD_INPUT=soapy:driver=airspy            # local Airspy via SoapySDR
 FREDD_INPUT="soapy:driver=remote,remote=tcp://192.0.2.20:55132,remote:driver=airspy,remote:prot=tcp"   # SoapyRemote
@@ -111,9 +112,12 @@ distributed-power channels), `fredd-hot` (HOT plus the 452 MHz ones) and `fredd-
 `FREDD_INPUT` to its dongle. An RTL-SDR at 960 kS/s–1.536 MS/s covers about 1 MHz, enough for one channel
 and its neighbours; the centre defaults to 200 kHz below the channel (or set `FREDD_CENTER`).
 
-- **Give each dongle a serial number with a letter in it** (`rtl_eeprom -d 0 -s FH-EOT`, then replug), and
-  use `FREDD_INPUT=rtlsdr:FH-EOT`. A purely numeric value such as `rtlsdr:01` is taken as the dongle's
-  position in the USB device list first (index 1), and only then as a serial, so it can open the wrong dongle.
+- **Select dongles by serial number**: `FREDD_INPUT=rtlsdr:SERIAL` (or `rtlsdr:serial=SERIAL`) matches the
+  serial exactly, also a purely numeric one such as `01`; it is never taken as a position. fredd logs every
+  dongle it finds with its index and serial at start, and refuses to start if no dongle or more than one has
+  that serial (many dongles ship as `00000001`: give each a unique one with `rtl_eeprom -d INDEX -s NEW` and
+  replug). `rtlsdr:index=N` picks by position in the USB device list, which can change when dongles are
+  added or replugged.
 - `FREDD_PPM` takes whole numbers; TCXO dongles usually need `0`.
 
 fredhub:

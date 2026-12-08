@@ -3,6 +3,7 @@
 mod input;
 mod output;
 mod record;
+mod rtl_device;
 mod soapy;
 
 use anyhow::{Context, Result};
@@ -26,8 +27,9 @@ const SCHEMA: u32 = 1;
     about = "Decode railroad end-of-train (EOT) and head-of-train (HOT) telemetry to JSON"
 )]
 struct Args {
-    /// wav:PATH | stdin:RATE[:s16|f32] | udp:ADDR | rtltcp:HOST:PORT | rtlsdr[:DEVICE] | soapy:ARGS | iqfile:PATH (cu8)
-    #[arg(short, long, env = "FREDD_INPUT", default_value = "rtlsdr:0")]
+    /// wav:PATH | stdin:RATE[:s16|f32] | udp:ADDR | rtltcp:HOST:PORT | rtlsdr[:SERIAL|:serial=S|:index=N]
+    /// | soapy:ARGS | iqfile:PATH (cu8). rtlsdr:VALUE matches the serial number exactly (never an index).
+    #[arg(short, long, env = "FREDD_INPUT", default_value = "rtlsdr:index=0")]
     input: String,
 
     /// Output(s): json:stdout | json:udp:HOST:PORT | json:tcp:HOST:PORT. Repeat or comma-separate.

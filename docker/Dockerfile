@@ -30,7 +30,7 @@ FROM ghcr.io/sdr-enthusiasts/docker-baseimage:rtlsdr AS fredd
 LABEL org.opencontainers.image.title="fredd" \
       org.opencontainers.image.description="Railroad EOT telemetry decoder (fredhub)" \
       org.opencontainers.image.licenses="MIT"
-ENV FREDD_INPUT="rtlsdr:0" \
+ENV FREDD_INPUT="rtlsdr:index=0" \
     FREDD_OUTPUT="json:stdout" \
     FREDD_STATS_INTERVAL=60 \
     FREDD_STATUS_FILE=/run/fredd/status.json

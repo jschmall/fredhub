@@ -31,7 +31,7 @@ services:
       <<: *fredd-env
       FREDD_NAME: "eot"
       FREDD_ENABLED: "true"
-      FREDD_INPUT: "rtlsdr:00000101"      # serial number of this dongle (or an index)
+      FREDD_INPUT: "rtlsdr:00000101"      # this dongle's serial number (exact); rtlsdr:index=N for a position
       FREDD_PROTOCOLS: "eot"
       FREDD_PROBE: "457925000,457950000"  # default centre: 200 kHz below the EOT channel
       # FREDD_RECORD_DIR: "/rec"

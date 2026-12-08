@@ -67,7 +67,7 @@ pub fn open(
         "rtltcp" => Box::new(rtltcp(if arg.is_empty() { "127.0.0.1:1234" } else { arg }, tuning)?),
         "rtlsdr" => Box::new(rtl_sdr(arg, tuning)?),
         "soapy" => Box::new(crate::soapy::SoapySource::open(arg, tuning, overflows)?),
-        _ => bail!("unknown input '{spec}' (wav:PATH, stdin:RATE[:s16|f32], udp:ADDR, rtltcp:HOST:PORT, rtlsdr[:DEVICE], soapy:ARGS, iqfile:PATH)"),
+        _ => bail!("unknown input '{spec}' (wav:PATH, stdin:RATE[:s16|f32], udp:ADDR, rtltcp:HOST:PORT, rtlsdr[:SERIAL|:index=N], soapy:ARGS, iqfile:PATH)"),
     })
 }
 
@@ -314,16 +314,25 @@ impl Drop for ChildGuard {
 }
 
 fn rtl_sdr(device: &str, t: &Tuning) -> Result<Cu8Reader> {
+    use crate::rtl_device;
+    let sel = rtl_device::Select::parse(device)?;
+    let devs = rtl_device::list()?;
+    let index = rtl_device::resolve(&sel, &devs)?;
+    eprintln!("fredd: rtlsdr: {}", rtl_device::describe(&devs, index));
+    let serial = devs
+        .iter()
+        .find(|d| d.index == index)
+        .and_then(|d| d.serial.clone())
+        .unwrap_or_else(|| "?".into());
     let mut cmd = Command::new("rtl_sdr");
-    cmd.args(["-d", if device.is_empty() { "0" } else { device }])
-        .args([
-            "-f",
-            &t.center_hz.to_string(),
-            "-s",
-            &t.sample_rate.to_string(),
-            "-p",
-            &t.ppm.to_string(),
-        ]);
+    cmd.args(["-d", &index.to_string()]).args([
+        "-f",
+        &t.center_hz.to_string(),
+        "-s",
+        &t.sample_rate.to_string(),
+        "-p",
+        &t.ppm.to_string(),
+    ]);
     if let Some(g) = t.gain_db {
         cmd.args(["-g", &g.to_string()]);
     }
@@ -333,10 +342,7 @@ fn rtl_sdr(device: &str, t: &Tuning) -> Result<Cu8Reader> {
     Ok(Cu8Reader {
         reader: Box::new(BufReader::with_capacity(1 << 18, out)),
         rate: t.sample_rate as f64,
-        name: format!(
-            "rtl_sdr device {}",
-            if device.is_empty() { "0" } else { device }
-        ),
+        name: format!("rtl_sdr index {index} (serial {serial})"),
         live: true,
         _child: Some(ChildGuard(child)),
     })

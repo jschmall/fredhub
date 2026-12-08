@@ -7,6 +7,13 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Changed
+- fredd: `rtlsdr:VALUE` now always selects the dongle whose serial number is exactly VALUE, also a numeric
+  one such as `01` (rtl_sdr took a number below the device count as an index first). Use `rtlsdr:index=N` to
+  pick by position; the default input is now `rtlsdr:index=0`. fredd logs every dongle found (index and
+  serial) and stops with a clear message if the serial matches none or several. **Upgrade note:** an input
+  like `rtlsdr:0` that meant "first dongle" must become `rtlsdr:index=0`.
+
 ### Added
 - README: "SDR setups" section (one wideband SDR vs one RTL-SDR per channel, bit packing, SoapyRemote
   bandwidth, non-numeric RTL-SDR serial numbers).
