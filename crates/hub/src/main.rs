@@ -392,16 +392,24 @@ enum Incoming {
     Stats(Value),
 }
 
-/// Decoder name: station (else input), plus the channel when fredd runs several (EOT + HOT).
+/// Decoder name: station (else input), then the fredd name (FREDD_NAME, one per dongle) and
+/// the channel when fredd runs several (EOT + HOT), each when present.
 fn decoder_key(msg: &Value) -> String {
-    let base = msg["station"]
+    let mut key = msg["station"]
         .as_str()
         .or(msg["input"].as_str())
-        .unwrap_or("fredd");
-    match msg["channel"].as_str() {
-        Some(ch) if !ch.is_empty() => format!("{base} {ch}"),
-        _ => base.to_string(),
+        .unwrap_or("fredd")
+        .to_string();
+    for part in [msg["name"].as_str(), msg["channel"].as_str()]
+        .into_iter()
+        .flatten()
+    {
+        if !part.is_empty() {
+            key.push(' ');
+            key.push_str(part);
+        }
     }
+    key
 }
 
 /// Accept fredd schema 1 EOT, HOT, probe and stats messages only.
@@ -809,6 +817,16 @@ fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
             .replace('\n', " ")
     };
     let mut out = String::new();
+    out += "# HELP fredhub_decoder_enabled 1 = decoding, 0 = switched off (FREDD_ENABLED=false).\n";
+    out += "# TYPE fredhub_decoder_enabled gauge\n";
+    for (k, (_, v)) in decoders {
+        let on = v["enabled"].as_bool().unwrap_or(true);
+        out += &format!(
+            "fredhub_decoder_enabled{{decoder=\"{}\"}} {}\n",
+            label(k),
+            on as u8
+        );
+    }
     out +=
         "# HELP fredhub_decoder_last_report_timestamp_seconds When the decoder last sent stats.\n";
     out += "# TYPE fredhub_decoder_last_report_timestamp_seconds gauge\n";
@@ -910,5 +928,42 @@ mod tests {
                 .is_none()
         );
         assert!(parse("garbage").is_none());
+    }
+
+    #[test]
+    fn decoder_key_and_disabled_stats() {
+        use super::{decoder_key, decoder_metrics};
+        let k = |s: &str| decoder_key(&serde_json::from_str(s).unwrap());
+        assert_eq!(k(r#"{"station":"s1","channel":"eot"}"#), "s1 eot");
+        assert_eq!(
+            k(r#"{"station":"s1","name":"hot-dpu","channel":"probe-457950000"}"#),
+            "s1 hot-dpu probe-457950000"
+        );
+        assert_eq!(
+            k(r#"{"station":"s1","name":null,"channel":"hot"}"#),
+            "s1 hot"
+        );
+        assert_eq!(k(r#"{"input":"rtlsdr:x","name":"itc"}"#), "rtlsdr:x itc");
+        assert_eq!(k("{}"), "fredd");
+        // a disabled fredd's stats message: no channel, no realtime
+        let line = r#"{"schema":1,"type":"stats","station":"s1","name":"itc","enabled":false,"uptime_s":61,"frames":0}"#;
+        let Some(super::Incoming::Stats(v)) = parse(line) else {
+            panic!("disabled stats rejected")
+        };
+        let mut m = std::collections::BTreeMap::new();
+        m.insert(decoder_key(&v), (0i64, v));
+        let on: serde_json::Value =
+            serde_json::json!({"station":"s1","channel":"eot","uptime_s":5,"realtime":1.0});
+        m.insert(decoder_key(&on), (0, on));
+        let out = decoder_metrics(&m);
+        assert!(
+            out.contains("fredhub_decoder_enabled{decoder=\"s1 itc\"} 0"),
+            "{out}"
+        );
+        assert!(
+            out.contains("fredhub_decoder_enabled{decoder=\"s1 eot\"} 1"),
+            "{out}"
+        );
+        assert!(!out.contains("fredhub_decoder_realtime_ratio{decoder=\"s1 itc\"}"));
     }
 }

@@ -40,7 +40,8 @@ struct Args {
     )]
     output: Vec<String>,
 
-    /// Protocols to decode: eot, hot, or both ("eot,hot").
+    /// Protocols to decode: eot, hot, or both ("eot,hot"). May be empty when --probe is set
+    /// (a dongle that only surveys probe channels, e.g. DPU).
     #[arg(
         long,
         env = "FREDD_PROTOCOLS",
@@ -135,6 +136,26 @@ struct Args {
     /// Write a small JSON status file (used by the container healthcheck).
     #[arg(long, env = "FREDD_STATUS_FILE")]
     status_file: Option<String>,
+
+    /// false: don't open the input; only send `"enabled":false` stats and keep the status file
+    /// fresh (a dongle switched off in compose stays healthy and shows as disabled in fredhub).
+    #[arg(long, env = "FREDD_ENABLED", default_value = "true", value_parser = parse_bool)]
+    enabled: bool,
+
+    /// Name of this fredd (dongle role, e.g. eot, hot-dpu), added to every message. Tells
+    /// several fredd of one station apart in fredhub.
+    #[arg(long, env = "FREDD_NAME")]
+    name: Option<String>,
+}
+
+fn parse_bool(s: &str) -> std::result::Result<bool, String> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "on" | "yes" => Ok(true),
+        "false" | "0" | "off" | "no" => Ok(false),
+        _ => Err(format!(
+            "'{s}' is not a boolean (true/false, 1/0, on/off, yes/no)"
+        )),
+    }
 }
 
 #[derive(Serialize)]
@@ -147,6 +168,9 @@ struct Message<'a> {
     stream_offset_s: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     station: Option<&'a str>,
+    /// FREDD_NAME, when set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'a str>,
     freq_hz: Option<u32>,
     level_dbfs: f32,
     /// RF channel power over the frame, dBFS (IQ inputs only). Falls with distance, unlike
@@ -208,7 +232,8 @@ impl Chan {
     }
 }
 
-fn parse_protocols(list: &[String]) -> Result<Vec<Protocol>> {
+/// Protocols to decode; an empty list is allowed only for a probe-only fredd.
+fn parse_protocols(list: &[String], has_probes: bool) -> Result<Vec<Protocol>> {
     let mut out = Vec::new();
     for p in list
         .iter()
@@ -218,13 +243,19 @@ fn parse_protocols(list: &[String]) -> Result<Vec<Protocol>> {
         let p = match p.as_str() {
             "eot" => Protocol::Eot,
             "hot" => Protocol::Hot,
+            "itc" => anyhow::bail!(
+                "ITC decoding is not implemented yet; set FREDD_ENABLED=false for this dongle"
+            ),
             _ => anyhow::bail!("unknown protocol '{p}' (eot, hot)"),
         };
         if !out.contains(&p) {
             out.push(p);
         }
     }
-    anyhow::ensure!(!out.is_empty(), "no protocol selected");
+    anyhow::ensure!(
+        !out.is_empty() || has_probes,
+        "no protocol selected (set FREDD_PROTOCOLS, or FREDD_PROBE for a probe-only fredd)"
+    );
     Ok(out)
 }
 
@@ -242,7 +273,18 @@ fn main() -> Result<()> {
         .iter()
         .map(|s| Output::parse(s.trim()))
         .collect::<Result<_>>()?;
-    let protocols = parse_protocols(&args.protocols)?;
+    // SIGINT/SIGTERM end the loop, so sources (SDR streams, child processes) are closed cleanly.
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let stop = stop.clone();
+        ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed))
+            .context("signal handler")?;
+    }
+    // A disabled fredd checks nothing else: its compose entry may name a protocol (itc)
+    // that this version cannot decode yet.
+    if !args.enabled {
+        return run_disabled(&args, &outputs, &stop);
+    }
     let probes: Vec<u32> = args
         .probe
         .iter()
@@ -253,14 +295,15 @@ fn main() -> Result<()> {
                 .with_context(|| format!("--probe '{s}' must be a frequency in Hz"))
         })
         .collect::<Result<_>>()?;
+    let protocols = parse_protocols(&args.protocols, !probes.is_empty())?;
     let freq_of = |p: Protocol| match p {
         Protocol::Eot => args.freq,
         Protocol::Hot => args.hot_freq,
     };
-    let default_center = if protocols.len() > 1 {
-        ((args.freq as u64 + args.hot_freq as u64) / 2) as u32
-    } else {
-        freq_of(protocols[0]) - 200_000
+    let default_center = match protocols.as_slice() {
+        [] => probes[0] - 200_000,
+        [p] => freq_of(*p) - 200_000,
+        _ => ((args.freq as u64 + args.hot_freq as u64) / 2) as u32,
     };
     let tuning = Tuning {
         center_hz: args.center.unwrap_or(default_center),
@@ -282,13 +325,6 @@ fn main() -> Result<()> {
         ..Config::default()
     };
 
-    // SIGINT/SIGTERM end the loop, so sources (SDR streams, child processes) are closed cleanly.
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    {
-        let stop = stop.clone();
-        ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed))
-            .context("signal handler")?;
-    }
     let overflows = Arc::new(AtomicU64::new(0));
     if let Some(d) = &args.record_dir {
         std::fs::create_dir_all(d).with_context(|| format!("create {}", d.display()))?;
@@ -304,6 +340,7 @@ fn main() -> Result<()> {
     let input_name = src.describe();
     let mk_reporter = |name: &str, freq_hz: Option<u32>, audio_rate: f64, first: bool| Reporter {
         station: args.station.clone(),
+        name: args.name.clone(),
         channel: name.to_string(),
         input: input_name.clone(),
         freq_hz,
@@ -323,6 +360,10 @@ fn main() -> Result<()> {
     let mut fronts: Vec<(Front, Vec<C32>)> = Vec::new();
     let mut chans: Vec<Chan> = match src.kind() {
         Kind::Audio { rate } => {
+            anyhow::ensure!(
+                !protocols.is_empty(),
+                "a probe-only fredd needs an IQ input (--probe works on IQ inputs only)"
+            );
             if !probes.is_empty() {
                 eprintln!("fredd: --probe needs an IQ input; ignored");
             }
@@ -538,6 +579,7 @@ fn main() -> Result<()> {
                         stream_offset_s: (d.end_sample as f64 / c.audio_rate * 1000.0).round()
                             / 1000.0,
                         station: args.station.as_deref(),
+                        name: args.name.as_deref(),
                         freq_hz: c.freq_hz,
                         level_dbfs: (d.level_dbfs * 10.0).round() / 10.0,
                         rf_dbfs: c
@@ -600,8 +642,67 @@ fn parse_gain_elements(spec: &str) -> Result<Vec<(String, f64)>> {
         .collect()
 }
 
+/// FREDD_ENABLED=false: never open the input; report `"enabled":false` stats until stopped.
+fn run_disabled(
+    args: &Args,
+    outputs: &[Output],
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<()> {
+    eprintln!(
+        "fredd {}: disabled (FREDD_ENABLED=false), not opening {}",
+        env!("CARGO_PKG_VERSION"),
+        args.input
+    );
+    let started = Instant::now();
+    let every = Duration::from_secs(args.stats_interval.max(1));
+    let mut next = Instant::now();
+    loop {
+        if Instant::now() >= next {
+            next += every;
+            let msg = serde_json::json!({
+                "schema": SCHEMA,
+                "type": "stats",
+                "time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                "station": args.station,
+                "name": args.name,
+                "enabled": false,
+                "input": args.input,
+                "uptime_s": started.elapsed().as_secs(),
+                "interval_s": every.as_secs(),
+                "audio_s": 0, "bits": 0, "syncs": 0, "frames": 0, "hot_frames": 0,
+                "bch_corrected": 0, "bch_failed": 0, "overflows": 0,
+            });
+            let line = msg.to_string();
+            eprintln!("fredd stats: {line}");
+            for o in outputs.iter().filter(|o| o.is_network()) {
+                o.send(&line);
+            }
+            if let Some(path) = &args.status_file {
+                write_status(path, &line);
+            }
+        }
+        if stop.load(Ordering::Relaxed) {
+            eprintln!("fredd: stopping");
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Replace the status file atomically (read by the container healthcheck).
+fn write_status(path: &str, line: &str) {
+    let tmp = format!("{path}.tmp");
+    if std::fs::write(&tmp, line)
+        .and_then(|_| std::fs::rename(&tmp, path))
+        .is_err()
+    {
+        eprintln!("fredd: cannot write status file {path}");
+    }
+}
+
 struct Reporter {
     station: Option<String>,
+    name: Option<String>,
     /// Channel name: "eot", "hot", or "eot+hot" for audio inputs.
     channel: String,
     input: String,
@@ -635,6 +736,8 @@ impl Reporter {
             "type": "stats",
             "time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             "station": self.station,
+            "name": self.name,
+            "enabled": true,
             "channel": self.channel,
             "input": self.input,
             "freq_hz": self.freq_hz,
@@ -652,13 +755,7 @@ impl Reporter {
         let line = msg.to_string();
         eprintln!("fredd stats: {line}");
         if let (true, Some(path)) = (write_status, &self.status_file) {
-            let tmp = format!("{path}.tmp");
-            if std::fs::write(&tmp, &line)
-                .and_then(|_| std::fs::rename(&tmp, path))
-                .is_err()
-            {
-                eprintln!("fredd: cannot write status file {path}");
-            }
+            self::write_status(path, &line);
         }
         line
     }

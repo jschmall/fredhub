@@ -25,7 +25,7 @@ Both run as Docker containers (amd64 and arm64).
 | Goal | SDR |
 |---|---|
 | EOT only | any RTL-SDR dongle, or an existing rtlsdr-airband channel on 457.9375 MHz |
-| EOT + HOT together | an SDR that covers 5 MHz at once, e.g. an Airspy Mini at 6 MS/s |
+| EOT + HOT together | an SDR that covers 5 MHz at once, e.g. an Airspy Mini at 6 MS/s, or one RTL-SDR per channel |
 
 A 450–470 MHz antenna near the tracks is enough; a train is usually heard for a few minutes before and after it passes.
 
@@ -48,7 +48,9 @@ fredd is configured with environment variables (or the matching command-line opt
 | `FREDD_INPUT` | `rtlsdr:0` | where the signal comes from (examples below) |
 | `FREDD_OUTPUT` | `json:stdout` | where frames go: `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `json:stdout` (comma-separated) |
 | `FREDD_STATION` | | your station name, shown in the hub |
-| `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot` |
+| `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot`; empty for a dongle that only listens to `FREDD_PROBE` channels |
+| `FREDD_NAME` | | name of this fredd (its dongle's role, e.g. `eot`, `hot-dpu`), shown in the hub |
+| `FREDD_ENABLED` | `true` | `false`: don't open the SDR; the container keeps running and shows as disabled in the hub |
 | `FREDD_SAMPLE_RATE` | `960000` | SDR sample rate; use `6000000` for `eot,hot` on an Airspy |
 | `FREDD_GAIN` | `auto` | tuner gain in dB |
 | `FREDD_GAIN_ELEMENTS` | | per-stage gains for SoapySDR devices, e.g. `LNA=10,MIX=8,VGA=10` |
@@ -70,6 +72,15 @@ FREDD_INPUT="soapy:driver=remote,remote=tcp://192.0.2.20:55132,remote:driver=air
 FREDD_INPUT=udp:0.0.0.0:5555               # audio from an rtlsdr-airband udp_stream output (16 kHz)
 FREDD_INPUT=wav:recording.wav              # a recording
 ```
+
+### One dongle per role
+
+`docker-compose.example.yml` runs one fredd per RTL-SDR dongle: `fredd-eot` (EOT plus the 457 MHz
+distributed-power channels), `fredd-hot` (HOT plus the 452 MHz ones) and `fredd-itc`, a placeholder for the
+220 MHz PTC radio that stays off until fredd can decode it. Each sets `FREDD_INPUT` to its dongle's serial
+number and `FREDD_NAME` to its role. Set `FREDD_ENABLED: "false"` to switch a dongle off without removing its
+service. With one wideband SDR (an Airspy at 6 MS/s) a single fredd with `FREDD_PROTOCOLS=eot,hot` does the
+same; the example file has that variant commented out.
 
 fredhub:
 
@@ -169,8 +180,8 @@ frequency, i.e. SDR and transmitter frequency error plus Doppler shift (about 1.
 ### Probe channels
 
 `FREDD_PROBE` adds channels that fredd listens to for anything with EOT or HOT framing, to find out what
-is sent there. The first use is distributed power (DPU, mid-train locomotives), reported at 457.9250 MHz
-next to EOT. Matches are sent as `"type":"probe"` with `probe_as` (`eot` or `hot`, the framing that
+is sent there. The first use is distributed power (DPU, mid-train locomotives), on 452.9250/457.9250 and
+452.9500/457.9500 MHz next to HOT and EOT. Matches are sent as `"type":"probe"` with `probe_as` (`eot` or `hot`, the framing that
 matched) and `inverted` (mark and space tones swapped). Their fields are decoded as if the frame were
 EOT or HOT and may mean something else. The hub lists them under "Probe channels" and at `/api/probe`.
 With `FREDD_RECORD_DIR` and `FREDD_RECORD_CHANNELS=probe`, fredd also saves each transmission heard on

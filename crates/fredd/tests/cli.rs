@@ -391,3 +391,121 @@ fn empty_probe_list_means_no_probes() {
     assert!(!stderr.contains("--probe"), "{stderr}");
     assert!(stderr.contains("nonexistent"), "{stderr}");
 }
+
+#[test]
+fn disabled_reports_stats_without_opening_input() {
+    let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sock.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let status = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("disabled-status.json");
+    let _ = std::fs::remove_file(&status);
+    let child = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .env("FREDD_ENABLED", "false")
+        .env("FREDD_NAME", "itc")
+        .env("FREDD_PROTOCOLS", "itc") // not validated while disabled
+        .args(["--stats-interval", "1", "--station", "s1"])
+        .args(["-i", "rtlsdr:99"])
+        .arg("-o")
+        .arg(format!("json:udp:{}", sock.local_addr().unwrap()))
+        .arg("--status-file")
+        .arg(&status)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut buf = [0u8; 4096];
+    let n = sock.recv(&mut buf).expect("stats message");
+    let v: serde_json::Value = serde_json::from_slice(&buf[..n]).unwrap();
+    assert_eq!(v["type"], "stats");
+    assert_eq!(v["enabled"], false);
+    assert_eq!(v["name"], "itc");
+    assert_eq!(v["station"], "s1");
+    assert!(v["uptime_s"].is_u64());
+    // the status file follows shortly after the UDP send
+    std::thread::sleep(Duration::from_millis(300));
+    let st: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&status).unwrap()).unwrap();
+    assert_eq!(st["enabled"], false);
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("disabled"), "{stderr}");
+    assert!(!stderr.to_lowercase().contains("device"), "{stderr}");
+    let _ = std::fs::remove_file(&status);
+}
+
+#[test]
+fn itc_protocol_not_implemented() {
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .env("FREDD_PROTOCOLS", "itc")
+        .args(["--stats-interval", "0", "-i", "wav:/nonexistent.wav"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("ITC decoding is not implemented yet"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("FREDD_ENABLED=false"), "{stderr}");
+}
+
+#[test]
+fn empty_protocols_need_probes() {
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .env("FREDD_PROTOCOLS", "")
+        .env("FREDD_PROBE", "")
+        .args(["--stats-interval", "0", "-i", "wav:/nonexistent.wav"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(stderr.contains("no protocol selected"), "{stderr}");
+}
+
+#[test]
+fn probe_only_fredd_with_name() {
+    use fredhub_core::{eot, ffsk, EotFrame};
+    // DPU-style dongle: no EOT/HOT channel, one probe; default centre = 200 kHz below it
+    let (fs, ar, probe) = (960_000.0f64, 48_000.0f64, 457_950_000u32);
+    let d = EotFrame::from_data((10 << 24) | (22222 << 7) | 0b100);
+    let mut a = vec![0f32; 4800];
+    a.extend(ffsk::modulate(&eot::air_bits(&d, 48), ar, 0.5));
+    a.extend(vec![0f32; 4800]);
+    let n = (a.len() as f64 * fs / ar) as usize;
+    let mut p = 0f64;
+    let mut bytes = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let x = *a.get((i as f64 * ar / fs) as usize).unwrap_or(&0.0) as f64;
+        p = (p + std::f64::consts::TAU * (200_000.0 + 3_500.0 * x) / fs) % std::f64::consts::TAU;
+        bytes.push((127.5 + 40.0 * p.cos()) as u8);
+        bytes.push((127.5 + 40.0 * p.sin()) as u8);
+    }
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("probe-only.cu8");
+    std::fs::write(&path, bytes).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .env("FREDD_PROTOCOLS", "")
+        .env("FREDD_NAME", "hot-dpu")
+        .args(["--stats-interval", "0", "--sample-rate", "960000"])
+        .args(["--probe", &probe.to_string()])
+        .arg("-i")
+        .arg(format!("iqfile:{}", path.display()))
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("probe channel {probe} Hz (offset +200000 Hz")),
+        "{stderr}"
+    );
+    let got = parse_lines(&out.stdout);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["type"], "probe");
+    assert_eq!(got[0]["name"], "hot-dpu");
+    assert_eq!(got[0]["eot"]["unit_addr"], 22222);
+}

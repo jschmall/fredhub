@@ -61,6 +61,8 @@ function passTable(passes, showUnit = true) {
 }
 
 const isStale = (d) => Date.now() - d.received_ms > 3 * 1000 * Math.max(5, d.stats.interval_s || 60);
+/** A fredd switched off in compose (FREDD_ENABLED=false): reports, but decodes nothing. */
+const isDisabled = (d) => d.stats.enabled === false;
 function decoderTable() {
   if (!decoders.size) return `<div class="empty">No decoder has reported yet (fredd sends stats to its UDP/TCP outputs every FREDD_STATS_INTERVAL seconds).</div>`;
   const rows = [...decoders.values()].map((d) => {
@@ -69,6 +71,13 @@ function decoderTable() {
     const rt = s.realtime;
     const rtClass = rt == null ? "" : rt > 0.98 && rt < 1.02 ? "ok" : rt > 0.9 ? "warn" : "bad";
     const keyed = s.power_peak_dbfs != null && s.power_mean_dbfs != null && s.power_peak_dbfs - s.power_mean_dbfs > 10;
+    if (isDisabled(d)) return `<tr>
+      <td>${esc(d.key)}</td>
+      <td class="${stale ? "bad" : ""}"><span class="badge" title="FREDD_ENABLED=false: the SDR is not opened">disabled</span> · ${ago(d.received_ms)}</td>
+      <td class="muted" title="${esc(s.input)}">${esc(String(s.input || "").slice(0, 48))}</td>
+      <td></td><td></td><td></td><td></td><td></td><td></td>
+      <td class="muted">${dur(s.uptime_s * 1000)}</td>
+    </tr>`;
     return `<tr>
       <td>${esc(d.key)}</td>
       <td class="${stale ? "bad" : "ok"}">${stale ? "stale" : "ok"} · ${ago(d.received_ms)}</td>
@@ -327,12 +336,15 @@ async function viewDashboard() {
 function decoderSummary() {
   if (!decoders.size) return `<span class="muted">none</span>`;
   const byKey = new Map();
+  const off = [...decoders.values()].filter((d) => isDisabled(d) && !isStale(d)).length;
   for (const d of decoders.values()) {
+    if (isDisabled(d)) continue;
     const k = String(d.stats.input || d.key);
     byKey.set(k, (byKey.get(k) || true) && !isStale(d));
   }
   const ok = [...byKey.values()].filter(Boolean).length, n = byKey.size;
-  return `<a href="#/decoders" class="${ok === n ? "ok" : "bad"}" style="text-decoration:none">${ok === n ? "ok" : `${n - ok} silent`}</a> <span class="muted" style="font-size:13px">${n} input${n === 1 ? "" : "s"}</span>`;
+  const offNote = off ? ` · ${off} disabled` : "";
+  return `<a href="#/decoders" class="${ok === n ? "ok" : "bad"}" style="text-decoration:none">${ok === n ? "ok" : `${n - ok} silent`}</a> <span class="muted" style="font-size:13px">${n} input${n === 1 ? "" : "s"}${offNote}</span>`;
 }
 
 // ---- map (dashboard) ----

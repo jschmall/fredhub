@@ -158,5 +158,7 @@ included but runs only by hand until the project is published.
   FFSK protocol (no EOT/HOT sync) while trains are present: the decoding candidate for phase 2.
 - Phase 1 (0.5.0): train view, idle and polling units, corroboration, transmitters per address, Doppler
   speed, map with OpenStreetMap railway lines, per-frame RF level.
+- One fredd per dongle (0.7.0): `FREDD_NAME`, `FREDD_ENABLED`, probe-only fredd; compose example with EOT,
+  HOT/DPU and a reserved ITC (220 MHz PTC) role that stays disabled until an ITC decoder exists.
 - Train positions: plan (Doppler along the track, PTC/ITC radio, defect detectors) and a signal survey
   in [positioning.md](positioning.md).

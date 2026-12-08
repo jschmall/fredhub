@@ -8,6 +8,14 @@ The JSON message format has its own `schema` number, raised only when it changes
 ## Unreleased
 
 ### Added
+- fredd: `FREDD_ENABLED=false` keeps the container running without opening the SDR; it still sends stats
+  (`"enabled":false`) and keeps the healthcheck green. The hub shows such a decoder as "disabled" and
+  exports `fredhub_decoder_enabled`.
+- fredd: `FREDD_NAME` labels a fredd (its dongle's role) in every message; the hub's decoder names include it.
+- fredd: a probe-only fredd (`FREDD_PROTOCOLS` empty, `FREDD_PROBE` set), e.g. for a DPU dongle; its centre
+  defaults to 200 kHz below the first probe channel. `FREDD_PROTOCOLS=itc` stops with "not implemented yet".
+- docker-compose.example.yml: one fredd service per RTL-SDR dongle (EOT, HOT/DPU, ITC placeholder), the
+  single-Airspy setup kept as a commented alternative.
 - docs/positioning.md: train-position plan (Doppler along the track, PTC 220 MHz ITC radio, defect
   detectors, ATCS status) and a signal survey checklist.
 
