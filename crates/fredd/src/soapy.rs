@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 const SOAPY_SDR_RX: c_int = 1;
 const SOAPY_SDR_TIMEOUT: c_int = -1;
+const SOAPY_SDR_STREAM_ERROR: c_int = -2;
 const SOAPY_SDR_OVERFLOW: c_int = -4;
 
 type Dev = c_void;
@@ -59,13 +60,14 @@ struct Api {
     close_stream: CloseStream,
 }
 
-/// The stream delivered no samples for a while; the caller may reopen the device.
+/// The device handle is no longer usable (no samples for a while, or a stream error such as a
+/// lost SoapyRemote connection); the caller should drop the source and reopen the device.
 #[derive(Debug)]
 pub struct Stalled(pub String);
 
 impl std::fmt::Display for Stalled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "SoapySDR stream stalled: {}", self.0)
+        write!(f, "SoapySDR stream lost: {}", self.0)
     }
 }
 
@@ -104,6 +106,8 @@ pub struct SoapySource {
 const REACTIVATE_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 const MAX_REACTIVATIONS: u32 = 3;
 const STALL_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+/// Right after a (re)activation SoapyRemote may report a few transient errors; later ones end the handle.
+const ERROR_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long one `next_block` keeps reading through empty reads before it returns (so the caller
 /// can still check for a stop request and the stall logic runs).
 const EMPTY_SPIN: std::time::Duration = std::time::Duration::from_millis(100);
@@ -299,10 +303,21 @@ impl Source for SoapySource {
         }
         match n {
             SOAPY_SDR_OVERFLOW | SOAPY_SDR_TIMEOUT | 0 => {}
-            e if e < 0 && self.odd_returns < 5 => {
+            SOAPY_SDR_STREAM_ERROR => {
+                // SoapyRemote returns this when the stream socket fails (e.g. the server restarted):
+                // the handle never recovers, so give it up at once.
+                return Err(Stalled(format!(
+                    "readStream returned stream error {n} (connection lost?)"
+                ))
+                .into());
+            }
+            e if e < 0 && self.odd_returns < 5 && self.activated.elapsed() < ERROR_GRACE => {
                 // SoapyRemote may report transient errors right after activation; log a few, keep reading.
                 self.odd_returns += 1;
                 eprintln!("fredd: SoapySDR readStream returned {e}");
+            }
+            e if e < 0 => {
+                return Err(Stalled(format!("readStream returned error {e}")).into());
             }
             _ => {}
         }

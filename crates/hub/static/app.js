@@ -75,7 +75,7 @@ function decoderTable() {
       <td>${esc(d.key)}</td>
       <td class="${stale ? "bad" : ""}"><span class="badge" title="FREDD_ENABLED=false: the SDR is not opened">disabled</span> · ${ago(d.received_ms)}</td>
       <td class="muted" title="${esc(s.input)}">${esc(String(s.input || "").slice(0, 48))}</td>
-      <td></td><td></td><td></td><td></td><td></td><td></td>
+      <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
       <td class="muted">${dur(s.uptime_s * 1000)}</td>
     </tr>`;
     return `<tr>
@@ -86,12 +86,13 @@ function decoderTable() {
       <td>${num(s.power_mean_dbfs)} / <span class="${keyed ? "warn" : ""}" title="${keyed ? "a carrier keyed up in this interval" : ""}">${num(s.power_peak_dbfs)}</span></td>
       <td>${s.syncs}</td><td>${s.frames}</td><td>${s.bch_failed}</td>
       <td class="${s.overflows ? "warn" : ""}">${s.overflows}</td>
+      <td class="${s.reconnects ? "warn" : ""}">${s.reconnects ?? ""}</td>
       <td class="muted">${dur(s.uptime_s * 1000)}</td>
     </tr>`;
   });
   const silent = [...decoders.values()].filter((d) => Date.now() - d.received_ms > 3 * 1000 * Math.max(5, d.stats.interval_s || 60));
   const notice = silent.map((d) => `<div class="notice">Decoder ${esc(d.key)} has not reported for ${dur(Date.now() - d.received_ms)}: no frames are being received from it.</div>`).join("");
-  return `${notice}<table><tr><th>Decoder</th><th>Status</th><th>Input</th><th title="seconds of signal per second">Realtime</th><th title="channel power over the last interval, dBFS">Power mean / peak</th><th>Syncs</th><th>Frames</th><th>BCH failed</th><th>Overflows</th><th>Uptime</th></tr>${rows.join("")}</table>`;
+  return `${notice}<table><tr><th>Decoder</th><th>Status</th><th>Input</th><th title="seconds of signal per second">Realtime</th><th title="channel power over the last interval, dBFS">Power mean / peak</th><th>Syncs</th><th>Frames</th><th>BCH failed</th><th>Overflows</th><th title="SDR device closed and reopened after a lost stream">Reconnects</th><th>Uptime</th></tr>${rows.join("")}</table>`;
 }
 
 function renderDecoders() {

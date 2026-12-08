@@ -769,7 +769,7 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
 
 /// Per-decoder gauges from the latest stats message of each fredd.
 fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
-    const FIELDS: [(&str, &str, &str); 8] = [
+    const FIELDS: [(&str, &str, &str); 9] = [
         (
             "realtime",
             "fredhub_decoder_realtime_ratio",
@@ -804,6 +804,11 @@ fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
             "overflows",
             "fredhub_decoder_overflows",
             "SDR overflows (lost samples) since the decoder started.",
+        ),
+        (
+            "reconnects",
+            "fredhub_decoder_reconnects",
+            "SDR reconnects (device closed and reopened) since the decoder started.",
         ),
         (
             "uptime_s",

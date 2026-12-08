@@ -7,6 +7,16 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Fixed
+- fredd: a SoapyRemote server restart no longer leaves fredd hung. A stream error (`-2`, e.g. connection reset) or
+  another readStream error after start-up now closes the device and reopens it with the same args, after 5, 10, 20,
+  40, 60 ... s; after 10 attempts without samples fredd exits so the container restarts it.
+- fredd: new watchdog (`FREDD_WATCHDOG_S`, default 30 s): if an SDR call never returns, fredd exits with code 3 and is
+  restarted; it also exits 10 s after a stop request that the decode loop can't act on.
+
+### Added
+- `reconnects` in fredd's stats (hub: Reconnects column, `fredhub_decoder_reconnects` metric).
+
 ## 0.8.0 - 2026-12-07
 
 ### Changed

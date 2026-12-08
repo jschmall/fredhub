@@ -5,6 +5,7 @@ mod output;
 mod record;
 mod rtl_device;
 mod soapy;
+mod watchdog;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -148,6 +149,19 @@ struct Args {
     /// several fredd of one station apart in fredhub.
     #[arg(long, env = "FREDD_NAME")]
     name: Option<String>,
+
+    /// Exit (code 3) when the decode loop makes no progress for this many seconds, e.g. a
+    /// SoapySDR call that never returns; s6/Docker then restart fredd. 0 = off. Live inputs only.
+    #[arg(long, env = "FREDD_WATCHDOG_S", default_value_t = 30)]
+    watchdog_s: u64,
+}
+
+/// Reopen attempts without samples in between before fredd gives up and exits.
+const MAX_RECONNECT_ATTEMPTS: u32 = 10;
+
+/// Wait before reconnect attempt `n` (1-based): 5, 10, 20, 40, 60, 60 ... s.
+fn reconnect_backoff_s(n: u32) -> u64 {
+    (5u64 << n.saturating_sub(1).min(4)).min(60)
 }
 
 fn parse_bool(s: &str) -> std::result::Result<bool, String> {
@@ -328,6 +342,16 @@ fn main() -> Result<()> {
     };
 
     let overflows = Arc::new(AtomicU64::new(0));
+    let reconnects = Arc::new(AtomicU64::new(0));
+    let hb = watchdog::Heartbeat::new();
+    // files and stdin have no SDR call that can hang (stdin may legitimately wait)
+    if !(args.input.starts_with("wav:") || args.input.starts_with("stdin:")) {
+        watchdog::spawn(
+            hb.clone(),
+            Duration::from_secs(args.watchdog_s),
+            stop.clone(),
+        );
+    }
     if let Some(d) = &args.record_dir {
         std::fs::create_dir_all(d).with_context(|| format!("create {}", d.display()))?;
     }
@@ -352,6 +376,7 @@ fn main() -> Result<()> {
         last: Instant::now(),
         last_samples: 0,
         overflows: overflows.clone(),
+        reconnects: reconnects.clone(),
         // one status file per process: written by the first channel
         status_file: if first {
             args.status_file.clone()
@@ -499,36 +524,52 @@ fn main() -> Result<()> {
     let mut found: Vec<Decoded> = Vec::new();
     let mut next_stats = Instant::now() + Duration::from_secs(args.stats_interval.max(1));
 
-    // Back-off before reopening a stalled SDR stream: 5, 10, 20, 30, 30 ... s (reset by samples).
-    let mut backoff = 5u64;
+    // Reconnect attempts since samples last arrived (reset by samples).
+    let mut attempts = 0u32;
     loop {
+        hb.beat();
         let block = match src.next_block() {
             Ok(Some(b)) => b,
             Ok(None) => break,
             Err(e) if e.downcast_ref::<soapy::Stalled>().is_some() => {
-                // Reopen in-process instead of exiting: a quick close/reopen can leave a
-                // SoapyRemote server serving no samples, so wait (longer each time) first.
-                eprintln!("fredd: {e}; closing the stream, reopening in {backoff} s");
+                // Close the handle and reopen in-process with the same args, waiting longer each
+                // time (a quick close/reopen can find a SoapyRemote server still restarting).
+                eprintln!("fredd: {e}; closing the device");
                 drop(src);
+                hb.beat();
                 loop {
-                    let until = Instant::now() + Duration::from_secs(backoff);
+                    attempts += 1;
+                    if attempts > MAX_RECONNECT_ATTEMPTS {
+                        eprintln!(
+                            "fredd: no samples after {MAX_RECONNECT_ATTEMPTS} reconnect attempts; exiting"
+                        );
+                        std::process::exit(1);
+                    }
+                    let wait = reconnect_backoff_s(attempts);
+                    eprintln!(
+                        "fredd: reconnect attempt {attempts}/{MAX_RECONNECT_ATTEMPTS}: reopening {} in {wait} s",
+                        args.input
+                    );
+                    let until = Instant::now() + Duration::from_secs(wait);
                     while Instant::now() < until {
+                        hb.beat();
                         if stop.load(Ordering::Relaxed) {
                             eprintln!("fredd: stopping");
                             return Ok(());
                         }
                         std::thread::sleep(Duration::from_millis(100));
                     }
-                    backoff = (backoff * 2).min(30);
+                    hb.beat();
                     match input::open(&args.input, &tuning, args.udp_rate, overflows.clone()) {
                         Ok(s) => {
                             src = s;
                             break;
                         }
-                        Err(e) => eprintln!("fredd: reopen failed: {e:#}; retrying in {backoff} s"),
+                        Err(e) => eprintln!("fredd: reopen failed: {e:#}"),
                     }
                 }
-                eprintln!("fredd: reopened {}", src.describe());
+                reconnects.fetch_add(1, Ordering::Relaxed);
+                eprintln!("fredd: reconnected {} (attempt {attempts})", src.describe());
                 continue;
             }
             Err(e) => return Err(e),
@@ -536,7 +577,7 @@ fn main() -> Result<()> {
         if matches!(&block, Block::Iq(v) if !v.is_empty())
             || matches!(&block, Block::Audio(a) if !a.is_empty())
         {
-            backoff = 5;
+            attempts = 0;
         }
         if stop.load(Ordering::Relaxed) {
             eprintln!("fredd: stopping");
@@ -672,7 +713,7 @@ fn run_disabled(
                 "uptime_s": started.elapsed().as_secs(),
                 "interval_s": every.as_secs(),
                 "audio_s": 0, "bits": 0, "syncs": 0, "frames": 0, "hot_frames": 0,
-                "bch_corrected": 0, "bch_failed": 0, "overflows": 0,
+                "bch_corrected": 0, "bch_failed": 0, "overflows": 0, "reconnects": 0,
             });
             let line = msg.to_string();
             eprintln!("fredd stats: {line}");
@@ -715,6 +756,7 @@ struct Reporter {
     last: Instant,
     last_samples: u64,
     overflows: Arc<AtomicU64>,
+    reconnects: Arc<AtomicU64>,
     status_file: Option<String>,
 }
 
@@ -751,6 +793,7 @@ impl Reporter {
             "bits": s.bits, "syncs": s.syncs, "frames": s.frames, "hot_frames": s.hot_frames,
             "bch_corrected": s.bch_corrected, "bch_failed": s.bch_failed,
             "overflows": self.overflows.load(Ordering::Relaxed),
+            "reconnects": self.reconnects.load(Ordering::Relaxed),
             "power_mean_dbfs": power.map(|p| r1(p.mean_dbfs)),
             "power_peak_dbfs": power.map(|p| r1(p.peak_dbfs)),
         });
@@ -760,5 +803,17 @@ impl Reporter {
             self::write_status(path, &line);
         }
         line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_backoff_doubles_to_a_minute() {
+        let waits: Vec<u64> = (1..=7).map(reconnect_backoff_s).collect();
+        assert_eq!(waits, [5, 10, 20, 40, 60, 60, 60]);
+        assert_eq!(reconnect_backoff_s(u32::MAX), 60);
     }
 }

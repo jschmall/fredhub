@@ -57,6 +57,7 @@ fredd is configured with environment variables (or the matching command-line opt
 | `FREDD_PPM` | `0` | frequency correction |
 | `FREDD_FREQ` / `FREDD_HOT_FREQ` | `457937500` / `452937500` | channel frequencies, Hz |
 | `FREDD_CENTER` | automatic | SDR centre frequency, Hz |
+| `FREDD_WATCHDOG_S` | `30` | exit (so the container restarts fredd) when the SDR stops answering for this long; `0` = off. A lost SoapyRemote stream is first reopened in-process (5, 10 … 60 s back-off, 10 tries) |
 | `FREDD_RECORD_DIR` | | save the audio of every transmission heard as WAV files |
 | `FREDD_RECORD_CHANNELS` | all | record only these channels, e.g. `probe` or `eot,probe` |
 | `FREDD_RECORD_MAX` | `200` | recordings kept per channel; the oldest are deleted |
