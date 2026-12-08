@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.8.1 - 2026-12-08
+
 ### Fixed
 - fredd: a SoapyRemote server restart no longer leaves fredd hung. A stream error (`-2`, e.g. connection reset) or
   another readStream error after start-up now closes the device and reopens it with the same args, after 5, 10, 20,
