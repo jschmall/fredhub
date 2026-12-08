@@ -25,7 +25,7 @@ Both run as Docker containers (amd64 and arm64).
 | Goal | SDR |
 |---|---|
 | EOT only | any RTL-SDR dongle, or an existing rtlsdr-airband channel on 457.9375 MHz |
-| EOT + HOT together | an SDR that covers 5 MHz at once, e.g. an Airspy Mini at 6 MS/s, or one RTL-SDR per channel |
+| EOT + HOT together | an SDR that covers 5 MHz at once (Airspy Mini at 6 MS/s, Airspy R2 at 10 MS/s), or one RTL-SDR per channel; see [SDR setups](#sdr-setups) |
 
 A 450–470 MHz antenna near the tracks is enough; a train is usually heard for a few minutes before and after it passes.
 
@@ -73,14 +73,48 @@ FREDD_INPUT=udp:0.0.0.0:5555               # audio from an rtlsdr-airband udp_st
 FREDD_INPUT=wav:recording.wav              # a recording
 ```
 
-### One dongle per role
+### SDR setups
 
-`docker-compose.example.yml` runs one fredd per RTL-SDR dongle: `fredd-eot` (EOT plus the 457 MHz
+fredd can use one wideband SDR for everything, or one RTL-SDR dongle per channel. Both report to the
+same hub, and they can be mixed (for example an Airspy for EOT and HOT plus an RTL-SDR for another band).
+
+| | One wideband SDR | One RTL-SDR per channel |
+|---|---|---|
+| Hardware | Airspy Mini (6 MS/s) or Airspy R2 (10 MS/s) via SoapySDR | one dongle per role, about 1 MS/s each |
+| fredd services | one, `FREDD_PROTOCOLS=eot,hot` | one per dongle (`fredd-eot`, `fredd-hot`, ...) |
+| CPU | higher (6–10 MS/s in one process) | lower |
+| Distributed-power probes | all four channels in one fredd | split by band: 457 MHz on the EOT dongle, 452 MHz on the HOT dongle |
+| Switching a role off | change `FREDD_PROTOCOLS` | `FREDD_ENABLED: "false"` on that service |
+
+**One wideband SDR.** HOT (452.9375 MHz) and EOT (457.9375 MHz) are 5 MHz apart, so the SDR must receive
+about 6 MHz at once; the centre defaults to midway between them. This is the commented `fredd` service in
+`docker-compose.example.yml`:
+
+```yaml
+FREDD_INPUT: "soapy:driver=airspy"         # add ,serial=<hex serial> with several Airspys
+FREDD_PROTOCOLS: "eot,hot"
+FREDD_SAMPLE_RATE: "6000000"               # Airspy Mini; an Airspy R2 needs 10000000 (its other rate, 2.5 MS/s, is too narrow)
+FREDD_GAIN_ELEMENTS: "LNA=10,MIX=8,VGA=10" # or FREDD_GAIN for one overall figure
+FREDD_PROBE: "457925000,452925000,457950000,452950000"
+```
+
+- If the Airspy shares a USB controller with other busy SDRs, add `bitpack=true` to the input
+  (`soapy:driver=airspy,bitpack=true`): it sends 12-bit packed samples, a quarter less USB traffic.
+- An SDR on another machine works through SoapyRemote
+  (`soapy:driver=remote,remote=tcp://192.0.2.20:55132,remote:driver=airspy,remote:prot=tcp`). Plan for the
+  network load: about 190 Mbit/s at 6 MS/s and 320 Mbit/s at 10 MS/s with 16-bit samples, half that with
+  `remote:format=CS8`. A local SDR is simpler.
+
+**One RTL-SDR per channel.** `docker-compose.example.yml` runs `fredd-eot` (EOT plus the 457 MHz
 distributed-power channels), `fredd-hot` (HOT plus the 452 MHz ones) and `fredd-itc`, a placeholder for the
-220 MHz PTC radio that stays off until fredd can decode it. Each sets `FREDD_INPUT` to its dongle's serial
-number and `FREDD_NAME` to its role. Set `FREDD_ENABLED: "false"` to switch a dongle off without removing its
-service. With one wideband SDR (an Airspy at 6 MS/s) a single fredd with `FREDD_PROTOCOLS=eot,hot` does the
-same; the example file has that variant commented out.
+220 MHz PTC radio that stays off until fredd can decode it. Each service sets `FREDD_NAME` to its role and
+`FREDD_INPUT` to its dongle. An RTL-SDR at 960 kS/s–1.536 MS/s covers about 1 MHz, enough for one channel
+and its neighbours; the centre defaults to 200 kHz below the channel (or set `FREDD_CENTER`).
+
+- **Give each dongle a serial number with a letter in it** (`rtl_eeprom -d 0 -s FH-EOT`, then replug), and
+  use `FREDD_INPUT=rtlsdr:FH-EOT`. A purely numeric value such as `rtlsdr:01` is taken as the dongle's
+  position in the USB device list first (index 1), and only then as a serial, so it can open the wrong dongle.
+- `FREDD_PPM` takes whole numbers; TCXO dongles usually need `0`.
 
 fredhub:
 

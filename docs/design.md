@@ -160,5 +160,6 @@ included but runs only by hand until the project is published.
   speed, map with OpenStreetMap railway lines, per-frame RF level.
 - One fredd per dongle (0.7.0): `FREDD_NAME`, `FREDD_ENABLED`, probe-only fredd; compose example with EOT,
   HOT/DPU and a reserved ITC (220 MHz PTC) role that stays disabled until an ITC decoder exists.
+- Native Airspy and HydraSDR inputs (no SoapySDR layer): plan in [native-sdr.md](native-sdr.md).
 - Train positions: plan (Doppler along the track, PTC/ITC radio, defect detectors) and a signal survey
   in [positioning.md](positioning.md).

@@ -7,6 +7,11 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Added
+- README: "SDR setups" section (one wideband SDR vs one RTL-SDR per channel, bit packing, SoapyRemote
+  bandwidth, non-numeric RTL-SDR serial numbers).
+- docs/native-sdr.md: plan for native Airspy and HydraSDR inputs.
+
 ## 0.7.0 - 2026-12-07
 
 ### Added
