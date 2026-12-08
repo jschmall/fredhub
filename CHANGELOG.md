@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-07
+
 ### Changed
 - fredd: `rtlsdr:VALUE` now always selects the dongle whose serial number is exactly VALUE, also a numeric
   one such as `01` (rtl_sdr took a number below the device count as an index first). Use `rtlsdr:index=N` to
