@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-07
+
 ### Added
 - fredd: `FREDD_ENABLED=false` keeps the container running without opening the SDR; it still sends stats
   (`"enabled":false`) and keeps the healthcheck green. The hub shows such a decoder as "disabled" and
