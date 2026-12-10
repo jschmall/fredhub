@@ -136,6 +136,7 @@ fredhub:
 | `FREDHUB_TRACK_DISTANCE_M` | | distance to the track in metres for the speed estimate; by default the nearest main line from OpenStreetMap |
 | `FREDHUB_SPEED_UNITS` | `mph,kmh` | units shown: any of `mph`, `kmh`, `ms` |
 | `FREDHUB_TRACKS_RADIUS_M` | `25000` | search radius for railway lines |
+| `FREDHUB_INGEST_TOKEN` | | turns on `POST /api/ingest` for [ITC beacons](#itc-base-station-beacons) from receivers that can't reach UDP 5550 (send `Authorization: Bearer TOKEN`); off when empty |
 | `FREDHUB_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Overpass API server for railway lines |
 
 The hub receives frames on UDP port 5550 and serves the web UI, `/api/*`, `/metrics` and `/healthz` on port 8080.
@@ -246,12 +247,15 @@ about on the map and sends out a ring from it per beacon. fredd doesn't decode I
 
 ```json
 {"schema":1,"type":"itc","time":"2026-12-10T18:00:00.000Z","station":"my-station","freq_hz":220137500,
- "itc":{"kind":"beacon","base":"aa0001","lat":45.5,"lon":-100.25,"rx_channel":102,"local_channel":113,"util":5}}
+ "itc":{"kind":"beacon","base_id":"aa0001","lat":45.5,"lon":-100.25,"channel":102,"local_channel":113,
+        "util_raw":5,"rate_raw":1,"channels":[127,126]}}
 ```
 
-`base`, `lat` and `lon` are required. `scripts/itc-feed.py` makes these messages from the text log of
+`time`, `base_id` (six hex digits), `lat` and `lon` are required; `channel` is where it was heard. A beacon more than
+a minute old, or one sent twice, makes no ring. Send messages to UDP port 5550, or one per request to
+`POST /api/ingest` (needs `FREDHUB_INGEST_TOKEN`; takes ITC messages only). `scripts/itc-feed.py` makes these messages from the text log of
 [OpenITC](https://github.com/SarahRoseLives/OpenITC)'s `monitor`, each line prefixed with a UTC timestamp:
-`--follow` for a live log, else it replays one (`--speed 10` for ten times as fast).
+`--follow` for a live log, `--post URL` for HTTP, else it replays one (`--speed 10` for ten times as fast).
 
 ### Probe channels
 

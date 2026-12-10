@@ -7,10 +7,10 @@ mod trains;
 
 use anyhow::{Context, Result};
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::Parser;
 use db::Db;
@@ -84,6 +84,15 @@ struct Args {
     /// Radius around the station for railway lines, metres.
     #[arg(long, env = "FREDHUB_TRACKS_RADIUS_M", default_value_t = 25_000.0)]
     tracks_radius_m: f64,
+    /// Token for POST /api/ingest (`Authorization: Bearer TOKEN`), which takes ITC messages from
+    /// receivers that can't reach the UDP input. Empty: that path is off.
+    #[arg(
+        long,
+        env = "FREDHUB_INGEST_TOKEN",
+        default_value = "",
+        hide_env_values = true
+    )]
+    ingest_token: String,
     /// Probe the running hub's /healthz on --http and exit 0 if it answers (container healthcheck).
     #[arg(long)]
     healthcheck: bool,
@@ -113,6 +122,10 @@ struct AppState {
     /// Latest stats message per decoder (keyed by station, else input), with receive time.
     decoders: Mutex<BTreeMap<String, (i64, Value)>>,
     cfg: Config,
+    /// Not in `Config`, which /api/config sends to browsers.
+    ingest_token: String,
+    /// Time of the newest ITC beacon per base and receive channel, to spot repeats.
+    itc_last: Mutex<BTreeMap<(String, i64), i64>>,
     tracks: Arc<Mutex<Option<tracks::Tracks>>>,
 }
 
@@ -225,6 +238,8 @@ async fn main() -> Result<()> {
         rejected: AtomicU64::new(0),
         decoders: Mutex::new(BTreeMap::new()),
         cfg: cfg.clone(),
+        ingest_token: args.ingest_token.trim().to_owned(),
+        itc_last: Mutex::default(),
         tracks: Arc::new(Mutex::new(None)),
     });
     if let (true, Some(lat), Some(lon)) = (cfg.map, cfg.lat, cfg.lon) {
@@ -309,6 +324,10 @@ async fn main() -> Result<()> {
         .route("/api/dpu", get(api_dpu))
         .route("/api/dpu/{id}", get(api_dpu_train))
         .route("/api/itc", get(api_itc))
+        .route(
+            "/api/ingest",
+            post(api_ingest).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
         .route("/api/decoders", get(api_decoders))
         .route("/api/live", get(api_live))
         .route("/metrics", get(metrics))
@@ -386,15 +405,8 @@ async fn ingest(sock: UdpSocket, st: St) {
                     }
                 }
                 Some(Incoming::ItcBeacon(msg)) => {
-                    let res = st.db.lock().unwrap().insert_itc_beacon(now, &msg);
-                    match res {
-                        Ok(base) => {
-                            st.received.fetch_add(1, Ordering::Relaxed);
-                            let out =
-                                serde_json::json!({"kind": "itc", "ts_ms": now, "base": base});
-                            let _ = st.live.send(out.to_string());
-                        }
-                        Err(e) => eprintln!("fredhub: db insert failed: {e}"),
+                    if let Err(e) = itc_beacon(&st, now, &msg) {
+                        eprintln!("fredhub: db insert failed: {e}");
                     }
                 }
                 Some(Incoming::Stats(msg)) => {
@@ -409,6 +421,69 @@ async fn ingest(sock: UdpSocket, st: St) {
             }
         }
     }
+}
+
+/// A beacon heard longer ago than this is recorded but sends out no ring on the map.
+const ITC_PING_MAX_AGE_MS: i64 = 60_000;
+
+/// The time a message says it was sent.
+fn msg_time_ms(msg: &Value) -> Option<i64> {
+    let t = chrono::DateTime::parse_from_rfc3339(msg["time"].as_str()?).ok()?;
+    Some(t.timestamp_millis())
+}
+
+/// Record one valid ITC beacon and push it to the browsers. A repeat (not newer than the last one
+/// from that base on that channel) is ignored.
+fn itc_beacon(st: &AppState, now: i64, msg: &Value) -> Result<()> {
+    // a sender's clock that runs ahead must not make later beacons look old
+    let sent = msg_time_ms(msg).unwrap_or(now).min(now);
+    let key = (
+        msg["itc"]["base_id"].as_str().unwrap_or("").to_owned(),
+        msg["itc"]["channel"].as_i64().unwrap_or(0),
+    );
+    let mut last = st.itc_last.lock().unwrap();
+    if last.get(&key).is_some_and(|&t| t >= sent) {
+        return Ok(());
+    }
+    let base = st.db.lock().unwrap().insert_itc_beacon(sent, msg)?;
+    last.insert(key, sent);
+    st.received.fetch_add(1, Ordering::Relaxed);
+    let ping = now - sent < ITC_PING_MAX_AGE_MS;
+    let out = serde_json::json!({"kind": "itc", "ts_ms": sent, "ping": ping, "base": base});
+    let _ = st.live.send(out.to_string());
+    Ok(())
+}
+
+/// Take one ITC message over HTTP. Off without a token; nothing but ITC, so a receiver that holds
+/// the token can't feed in trains.
+async fn api_ingest(State(st): State<St>, headers: HeaderMap, body: String) -> StatusCode {
+    if st.ingest_token.is_empty() {
+        return StatusCode::NOT_FOUND;
+    }
+    let given = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if !same_secret(given.as_bytes(), st.ingest_token.as_bytes()) {
+        return StatusCode::UNAUTHORIZED;
+    }
+    let Some(Incoming::ItcBeacon(msg)) = parse(&body) else {
+        st.rejected.fetch_add(1, Ordering::Relaxed);
+        return StatusCode::BAD_REQUEST;
+    };
+    match itc_beacon(&st, chrono::Utc::now().timestamp_millis(), &msg) {
+        Ok(()) => StatusCode::NO_CONTENT,
+        Err(e) => {
+            eprintln!("fredhub: db insert failed: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
+}
+
+/// Compare without stopping at the first difference.
+fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 enum Incoming {
@@ -443,12 +518,14 @@ fn decoder_key(msg: &Value) -> String {
     key
 }
 
-/// An ITC beacon the map can use: a plain base id and a real position.
+/// An ITC beacon the map can use: a base id (24 bits, lower-case hex) and a real position.
 fn valid_itc_beacon(b: &Value) -> bool {
     let within = |k: &str, max: f64| b[k].as_f64().is_some_and(|x| x.abs() <= max);
     b["kind"] == "beacon"
-        && b["base"].as_str().is_some_and(|s| {
-            (1..=16).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric())
+        && b["base_id"].as_str().is_some_and(|s| {
+            s.len() == 6
+                && s.bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
         })
         && within("lat", 90.0)
         && within("lon", 180.0)
@@ -478,7 +555,9 @@ fn parse(line: &str) -> Option<Incoming> {
         {
             Some(Incoming::Dpu(v))
         }
-        "itc" if valid_itc_beacon(&v["itc"]) => Some(Incoming::ItcBeacon(v)),
+        "itc" if valid_itc_beacon(&v["itc"]) && msg_time_ms(&v).is_some() => {
+            Some(Incoming::ItcBeacon(v))
+        }
         "stats" if v["uptime_s"].is_u64() => Some(Incoming::Stats(v)),
         _ => None,
     }
@@ -1024,21 +1103,101 @@ mod tests {
             parse(r#"{"schema":1,"type":"dpu","freq_hz":457925000,"dpu":{"role":"lead"}}"#)
                 .is_none()
         );
-        let itc = |b: &str| parse(&format!(r#"{{"schema":1,"type":"itc","itc":{b}}}"#));
+        let itc = |b: &str| {
+            parse(&format!(
+                r#"{{"schema":1,"type":"itc","time":"2026-12-10T18:00:00Z","itc":{b}}}"#
+            ))
+        };
         assert!(matches!(
-            itc(r#"{"kind":"beacon","base":"aa0001","lat":45.5,"lon":-100.25}"#),
+            itc(r#"{"kind":"beacon","base_id":"aa0001","lat":45.5,"lon":-100.25}"#),
             Some(super::Incoming::ItcBeacon(_))
         ));
         for bad in [
-            r#"{"kind":"ack","base":"aa0001","lat":45.5,"lon":-100.25}"#,
-            r#"{"kind":"beacon","base":"aa0001"}"#,
-            r#"{"kind":"beacon","base":"aa0001","lat":95.0,"lon":-100.25}"#,
-            r#"{"kind":"beacon","base":"aa0001","lat":0.0,"lon":0.0}"#,
-            r#"{"kind":"beacon","base":"<b>","lat":45.5,"lon":-100.25}"#,
+            r#"{"kind":"ack","base_id":"aa0001","lat":45.5,"lon":-100.25}"#,
+            r#"{"kind":"beacon","base_id":"aa0001"}"#,
+            r#"{"kind":"beacon","base_id":"aa0001","lat":95.0,"lon":-100.25}"#,
+            r#"{"kind":"beacon","base_id":"aa0001","lat":0.0,"lon":0.0}"#,
+            r#"{"kind":"beacon","base_id":"<b>","lat":45.5,"lon":-100.25}"#,
         ] {
             assert!(itc(bad).is_none(), "{bad}");
         }
+        for time in ["", r#""time":"18:00","#] {
+            let line = format!(
+                r#"{{"schema":1,"type":"itc",{time}"itc":{{"kind":"beacon","base_id":"aa0001","lat":45.5,"lon":-100.25}}}}"#
+            );
+            assert!(parse(&line).is_none(), "{line}");
+        }
         assert!(parse("garbage").is_none());
+    }
+
+    fn state(token: &str) -> super::St {
+        let args = Args::parse_from(["fredhub"]);
+        std::sync::Arc::new(super::AppState {
+            db: super::Mutex::new(super::Db::open(":memory:", 120_000).unwrap()),
+            live: super::broadcast::channel(16).0,
+            received: Default::default(),
+            rejected: Default::default(),
+            decoders: Default::default(),
+            cfg: Config::from_args(&args).unwrap(),
+            ingest_token: token.into(),
+            itc_last: Default::default(),
+            tracks: Default::default(),
+        })
+    }
+
+    fn beacon(ms: i64, channel: i64) -> serde_json::Value {
+        let t = chrono::DateTime::from_timestamp_millis(ms).unwrap();
+        serde_json::json!({"schema":1,"type":"itc","time":t.to_rfc3339(),
+            "itc":{"kind":"beacon","base_id":"aa0001","lat":45.5,"lon":-100.25,"channel":channel}})
+    }
+
+    #[test]
+    fn itc_pings_once_and_only_when_recent() {
+        let st = state("");
+        let mut rx = st.live.subscribe();
+        let now = 1_800_000_000_000;
+        let mut send = |sent: i64, ch: i64| {
+            super::itc_beacon(&st, now, &beacon(sent, ch)).unwrap();
+            rx.try_recv()
+                .ok()
+                .map(|s| serde_json::from_str::<serde_json::Value>(&s).unwrap()["ping"] == true)
+        };
+        assert_eq!(send(now - 3_600_000, 102), Some(false)); // backlog
+        assert_eq!(send(now - 2_000, 102), Some(true));
+        assert_eq!(send(now - 2_000, 102), None); // sent twice
+        assert_eq!(send(now - 2_000, 113), Some(true)); // the base's own channel
+        assert_eq!(send(now + 9_000, 102), Some(true)); // clock ahead: counts as now
+        let b = st.db.lock().unwrap().itc_bases().unwrap().remove(0);
+        assert_eq!((b.beacons, b.last_ms), (4, now));
+    }
+
+    #[tokio::test]
+    async fn ingest_needs_token_and_takes_itc_only() {
+        use super::{api_config, api_ingest, HeaderMap, State, StatusCode};
+        let post = |st: &super::St, auth: Option<&str>, body: String| {
+            let mut h = HeaderMap::new();
+            if let Some(a) = auth {
+                h.insert("authorization", a.parse().unwrap());
+            }
+            api_ingest(State(st.clone()), h, body)
+        };
+        let ok = || beacon(1_800_000_000_000, 102).to_string();
+        let off = state("");
+        assert_eq!(
+            post(&off, Some("Bearer "), ok()).await,
+            StatusCode::NOT_FOUND
+        );
+        let st = state("s3cret");
+        for auth in [None, Some("s3cret"), Some("Bearer "), Some("Bearer s3creT")] {
+            assert_eq!(post(&st, auth, ok()).await, StatusCode::UNAUTHORIZED);
+        }
+        let auth = Some("Bearer s3cret");
+        let eot = r#"{"schema":1,"type":"eot","eot":{"unit_addr":5}}"#;
+        assert_eq!(post(&st, auth, eot.into()).await, StatusCode::BAD_REQUEST);
+        assert!(st.db.lock().unwrap().itc_bases().unwrap().is_empty());
+        assert_eq!(post(&st, auth, ok()).await, StatusCode::NO_CONTENT);
+        assert_eq!(st.db.lock().unwrap().itc_bases().unwrap().len(), 1);
+        assert!(!api_config(State(st)).await.0.to_string().contains("s3cret"));
     }
 
     #[test]

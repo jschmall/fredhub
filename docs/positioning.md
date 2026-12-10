@@ -119,6 +119,9 @@ public repos), and the times of trains seen, for correlation against the hub's `
 4. Detector anchors, if the survey hears detectors in range.
 5. Hub fusion per train: GPS > detector > block occupancy > Doppler > RF level, each with its own uncertainty.
 
+Done so far: the hub shows ITC base stations on the map from beacons another receiver sends it (README, "ITC base
+station beacons"; JSON type `itc`).
+
 ## Ground rules
 
 - Receive only. Never transmit on railroad channels, never attempt to forge or replay messages.

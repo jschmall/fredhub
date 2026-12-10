@@ -67,12 +67,12 @@ CREATE TABLE IF NOT EXISTS dpu_messages (
 CREATE INDEX IF NOT EXISTS dpu_messages_ts ON dpu_messages(ts_ms);
 -- ITC (220 MHz PTC radio) base stations, one row each: their beacons carry their position.
 CREATE TABLE IF NOT EXISTS itc_bases (
-    base TEXT PRIMARY KEY,
+    base_id TEXT PRIMARY KEY,
     lat REAL NOT NULL,
     lon REAL NOT NULL,
     local_channel INTEGER,
-    util INTEGER,
-    rx_channel INTEGER,
+    util_raw INTEGER,
+    channel INTEGER,
     first_ms INTEGER NOT NULL,
     last_ms INTEGER NOT NULL,
     beacons INTEGER NOT NULL
@@ -140,29 +140,29 @@ pub struct DpuRow {
 /// An ITC base station: its position and latest beacon.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ItcBase {
-    pub base: String,
+    pub base_id: String,
     pub lat: f64,
     pub lon: f64,
     pub local_channel: Option<i64>,
-    pub util: Option<i64>,
+    pub util_raw: Option<i64>,
     /// Channel the latest beacon was heard on.
-    pub rx_channel: Option<i64>,
+    pub channel: Option<i64>,
     pub first_ms: i64,
     pub last_ms: i64,
     pub beacons: i64,
 }
 
 const ITC_COLS: &str =
-    "base, lat, lon, local_channel, util, rx_channel, first_ms, last_ms, beacons";
+    "base_id, lat, lon, local_channel, util_raw, channel, first_ms, last_ms, beacons";
 
 fn itc_row(r: &rusqlite::Row) -> rusqlite::Result<ItcBase> {
     Ok(ItcBase {
-        base: r.get(0)?,
+        base_id: r.get(0)?,
         lat: r.get(1)?,
         lon: r.get(2)?,
         local_channel: r.get(3)?,
-        util: r.get(4)?,
-        rx_channel: r.get(5)?,
+        util_raw: r.get(4)?,
+        channel: r.get(5)?,
         first_ms: r.get(6)?,
         last_ms: r.get(7)?,
         beacons: r.get(8)?,
@@ -398,25 +398,30 @@ impl Db {
         Ok(self.conn.last_insert_rowid())
     }
 
-    /// Record one ITC beacon (already validated): the base station as it now stands.
+    /// Record one ITC beacon (already validated), sent at `ts_ms`: the base station as it now
+    /// stands. A beacon older than the latest one counts but changes nothing else.
     pub fn insert_itc_beacon(&mut self, ts_ms: i64, msg: &Value) -> Result<ItcBase> {
         let b = &msg["itc"];
         Ok(self.conn.query_row(
             &format!(
                 "INSERT INTO itc_bases ({ITC_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1)
-                 ON CONFLICT(base) DO UPDATE SET lat = excluded.lat, lon = excluded.lon,
-                     local_channel = COALESCE(excluded.local_channel, local_channel),
-                     util = excluded.util, rx_channel = excluded.rx_channel,
+                 ON CONFLICT(base_id) DO UPDATE SET
+                     lat = IIF(excluded.last_ms >= last_ms, excluded.lat, lat),
+                     lon = IIF(excluded.last_ms >= last_ms, excluded.lon, lon),
+                     local_channel = IIF(excluded.last_ms >= last_ms, COALESCE(excluded.local_channel, local_channel), local_channel),
+                     util_raw = IIF(excluded.last_ms >= last_ms, excluded.util_raw, util_raw),
+                     channel = IIF(excluded.last_ms >= last_ms, excluded.channel, channel),
+                     first_ms = MIN(first_ms, excluded.first_ms),
                      last_ms = MAX(last_ms, excluded.last_ms), beacons = beacons + 1
                  RETURNING {ITC_COLS}"
             ),
             params![
-                b["base"].as_str(),
+                b["base_id"].as_str(),
                 b["lat"].as_f64(),
                 b["lon"].as_f64(),
                 b["local_channel"].as_i64(),
-                b["util"].as_i64(),
-                b["rx_channel"].as_i64(),
+                b["util_raw"].as_i64(),
+                b["channel"].as_i64(),
                 ts_ms
             ],
             itc_row,
@@ -425,9 +430,9 @@ impl Db {
 
     /// Every ITC base station heard.
     pub fn itc_bases(&self) -> Result<Vec<ItcBase>> {
-        let mut st = self
-            .conn
-            .prepare(&format!("SELECT {ITC_COLS} FROM itc_bases ORDER BY base"))?;
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {ITC_COLS} FROM itc_bases ORDER BY base_id"
+        ))?;
         let rows = st.query_map([], itc_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -872,14 +877,20 @@ mod tests {
     fn itc_beacons_update_one_row_per_base() {
         let mut db = Db::open(":memory:", 120_000).unwrap();
         let m = |base: &str, rx: i64, util: i64| {
-            json!({"schema":1,"type":"itc","itc":{"kind":"beacon","base":base,"lat":45.5,"lon":-100.25,
-                   "rx_channel":rx,"local_channel":113,"util":util}})
+            json!({"schema":1,"type":"itc","itc":{"kind":"beacon","base_id":base,"lat":45.5,"lon":-100.25,
+                   "channel":rx,"local_channel":113,"util_raw":util}})
         };
         db.insert_itc_beacon(1_000, &m("aa0001", 102, 5)).unwrap();
         db.insert_itc_beacon(1_500, &m("aa0002", 102, 5)).unwrap();
         let b = db.insert_itc_beacon(2_000, &m("aa0001", 113, 9)).unwrap();
         assert_eq!((b.first_ms, b.last_ms, b.beacons), (1_000, 2_000, 2));
-        assert_eq!((b.rx_channel, b.util), (Some(113), Some(9)));
+        assert_eq!((b.channel, b.util_raw), (Some(113), Some(9)));
+        // late arrival: counted, but the newer figures stay
+        let mut old = m("aa0001", 102, 1);
+        old["itc"]["lat"] = json!(44.0);
+        let b = db.insert_itc_beacon(900, &old).unwrap();
+        assert_eq!((b.first_ms, b.last_ms, b.beacons), (900, 2_000, 3));
+        assert_eq!((b.channel, b.util_raw), (Some(113), Some(9)));
         assert_eq!((b.lat, b.lon), (45.5, -100.25));
         let all = db.itc_bases().unwrap();
         assert_eq!(all.len(), 2);

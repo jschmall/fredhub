@@ -103,6 +103,7 @@ services:
       # FREDHUB_TRACK_DISTANCE_M: "600" # override the distance used for the speed estimate
       # FREDHUB_MAP_TILES: "esri"       # default map background: carto (needs a key), osm or esri
       # FREDHUB_CARTO_KEY: ""           # free key from carto.com/basemaps/apikey
+      # FREDHUB_INGEST_TOKEN: ""        # turns on POST /api/ingest (ITC beacons over HTTP)
       FREDHUB_SPEED_UNITS: "mph,kmh"
 
 volumes:

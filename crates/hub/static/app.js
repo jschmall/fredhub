@@ -428,16 +428,16 @@ async function initMap() {
 }
 
 // ITC beacons: a fixed symbol per base station; each captured beacon sends out one ring.
-const BEACON_STALE_MS = 10 * 60000;
+const BEACON_STALE_MS = 5 * 60000;
 const beacons = new Map();       // base id -> { marker, data }
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const BEACON_SVG = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle class="disc" cx="10" cy="10" r="9"/><circle class="dot" cx="10" cy="10" r="2"/><path d="M6.8 6.8a4.5 4.5 0 0 0 0 6.4M13.2 6.8a4.5 4.5 0 0 1 0 6.4"/></svg>';
 
 function beaconPopup(b) {
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-  return `<b>ITC base <span class="mono">${esc(b.base)}</span></b><dl class="kv beacon-kv">
+  return `<b>ITC base <span class="mono">${esc(b.base_id)}</span></b><dl class="kv beacon-kv">
     ${row("Last heard", `${ago(b.last_ms)} (${clock(b.last_ms)})`)}${row("Beacons", esc(b.beacons))}
-    ${row("Own channel", esc(b.local_channel ?? "—"))}${row("Heard on", esc(b.rx_channel ?? "—"))}${row("Utilisation", esc(b.util ?? "—"))}
+    ${row("Own channel", esc(b.local_channel ?? "—"))}${row("Heard on", esc(b.channel ?? "—"))}${row("Utilisation (raw)", esc(b.util_raw ?? "—"))}
     ${row("Position", `${num(b.lat, 5)}, ${num(b.lon, 5)}`)}</dl>`;
 }
 function dimStale(x) {
@@ -445,12 +445,12 @@ function dimStale(x) {
   if (el) el.classList.toggle("stale", Date.now() - x.data.last_ms > BEACON_STALE_MS);
 }
 function putBeacon(b) {
-  let x = beacons.get(b.base);
+  let x = beacons.get(b.base_id);
   if (!x) {
     const icon = L.divIcon({ className: "beacon", html: BEACON_SVG, iconSize: [20, 20] });
-    x = { data: b, marker: L.marker([b.lat, b.lon], { icon, title: `ITC base ${b.base}`, alt: `ITC base ${b.base}` }) };
+    x = { data: b, marker: L.marker([b.lat, b.lon], { icon, title: `ITC base ${b.base_id}`, alt: `ITC base ${b.base_id}` }) };
     x.marker.bindPopup(() => beaconPopup(x.data)).on("add", () => dimStale(x)).addTo(M.beacons);
-    beacons.set(b.base, x);
+    beacons.set(b.base_id, x);
     if (beacons.size === 1) addBeaconButton();
   } else if (b.last_ms >= x.data.last_ms) {
     if (b.lat !== x.data.lat || b.lon !== x.data.lon) x.marker.setLatLng([b.lat, b.lon]);
@@ -488,8 +488,12 @@ function addBeaconButton() {
 async function loadBeacons() {
   try { (await api("api/itc")).bases.forEach(putBeacon); } catch (_) {}
 }
-/** A beacon was just received. Before the map exists there is nothing to draw: it loads the list itself. */
-function onLiveBeacon(m) { if (M.map) ping(putBeacon(m.base)); }
+/** A beacon arrived (m.ping: it was sent just now). Before the map exists there is nothing to draw: it loads the list itself. */
+function onLiveBeacon(m) {
+  if (!M.map) return;
+  const x = putBeacon(m.base);
+  if (m.ping) ping(x);
+}
 setInterval(() => beacons.forEach(dimStale), 30000);
 
 /** Put the (single, long-lived) map into `slot` on the dashboard. */
