@@ -22,6 +22,8 @@
     --bg: #111418; --panel: #1a1f25; --text: #e6e9ed; --muted: #95a1ae; --line: #2a313a;
     --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --chart: #60a5fa;
 }
+:root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; }
+:root[data-dark="1"] { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .layout { display: flex; min-height: 100vh; }
@@ -96,6 +98,15 @@ table.bursts tbody.new tr.burst td { animation: flash 2s ease-out; }
 .seg button.cur { border-color: var(--accent); color: var(--accent); }
 section h2 .seg { float: right; font-weight: 400; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 12px; vertical-align: -1px; }
+.ts { position: relative; }
+.ts svg { display: block; touch-action: pan-y; }
+.ts svg:focus-visible { outline: 2px solid var(--accent); }
+.ts .tip { position: absolute; top: 8px; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 10px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.2); font-variant-numeric: tabular-nums; }
+.key { color: var(--muted); font-size: 12px; margin-right: 14px; white-space: nowrap; }
+.key i, .ts .tip i { display: inline-block; width: 14px; height: 2px; vertical-align: 4px; margin-right: 6px; }
+.mono { font-family: ui-monospace, monospace; font-size: 12px; }
+td.wrap { white-space: normal; min-width: 220px; }
 .notice { padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--warn); }
 </style>
 </head>
@@ -109,6 +120,7 @@ section h2 .seg { float: right; font-weight: 400; }
     <a href="#/trains" data-view="trains">Trains</a>
     <a href="#/eot" data-view="eot">EOT decodes</a>
     <a href="#/hot" data-view="hot">HOT decodes</a>
+    <a href="#/dpu" data-view="dpu">Distributed power</a>
     <a href="#/passes" data-view="passes">Passes</a>
     <a href="#/units" data-view="units">Units</a>
     <a href="#/decoders" data-view="decoders">Decoders <span class="cnt" id="dec-cnt"></span></a>

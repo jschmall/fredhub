@@ -11,9 +11,13 @@ The JSON message format has its own `schema` number, raised only when it changes
 - fredd: decodes distributed power (DPU) messages between the lead and remote locomotives of a train
   (1200 baud AFSK on 452.925, 452.950, 457.925 and 457.950 MHz). `FREDD_DPU` lists the channels; messages
   are sent as `"type":"dpu"`. Only messages whose checksums pass are sent, and a copy of one message
-  heard on a neighbouring channel is dropped. The hub does not show them yet.
+  heard on a neighbouring channel is dropped.
+- Hub: "Distributed power" page with one row per train (channel, lead and remote radio addresses, remote
+  throttle and brake pipe), and a page per train with throttle and pressure graphs and every message; "DPU in range" on
+  the dashboard; `/api/dpu`; `fredhub_frames{type="dpu"}`.
 
 ### Changed
+- Hub: the decoders' "BCH failed" column is now "Check failed" (it also counts DPU checksum failures).
 - fredd: a channel in both `FREDD_DPU` and `FREDD_PROBE` is decoded as DPU instead of probed.
 
 ## 0.8.1 - 2026-12-08

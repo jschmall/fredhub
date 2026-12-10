@@ -52,6 +52,19 @@ CREATE TABLE IF NOT EXISTS probe_frames (
     msg TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS probe_frames_ts ON probe_frames(ts_ms);
+-- Distributed power (DPU) messages.
+CREATE TABLE IF NOT EXISTS dpu_messages (
+    id INTEGER PRIMARY KEY,
+    ts_ms INTEGER NOT NULL,
+    station TEXT,
+    freq_hz INTEGER NOT NULL,
+    train_key TEXT NOT NULL,
+    addr TEXT NOT NULL,
+    role TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    msg TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dpu_messages_ts ON dpu_messages(ts_ms);
 ";
 
 /// Created after the migrations (it needs the `kind` column).
@@ -94,6 +107,24 @@ pub struct Pass {
     pub clean_frames: i64,
 }
 
+/// A stored DPU message.
+#[derive(Debug, Clone, Serialize)]
+pub struct DpuRow {
+    pub id: i64,
+    pub ts_ms: i64,
+    #[serde(skip)]
+    pub station: Option<String>,
+    #[serde(skip)]
+    pub freq_hz: i64,
+    #[serde(skip)]
+    pub train_key: String,
+    pub addr: String,
+    pub role: String,
+    pub kind: String,
+    /// The message as received from fredd.
+    pub msg: Value,
+}
+
 /// One frame of a unit, reduced to what train and speed analysis needs.
 #[derive(Debug, Clone, Serialize)]
 pub struct Point {
@@ -128,6 +159,7 @@ pub struct Totals {
     pub units: i64,
     pub last_frame_ms: Option<i64>,
     pub probe_frames: i64,
+    pub dpu_messages: i64,
 }
 
 fn pass_row(r: &rusqlite::Row) -> rusqlite::Result<Pass> {
@@ -302,6 +334,67 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Store one DPU message (already validated).
+    pub fn insert_dpu(&mut self, ts_ms: i64, msg: &Value) -> Result<i64> {
+        let d = &msg["dpu"];
+        self.conn.execute(
+            "INSERT INTO dpu_messages (ts_ms, station, freq_hz, train_key, addr, role, kind, msg)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                ts_ms,
+                msg["station"].as_str(),
+                msg["freq_hz"].as_i64(),
+                d["train_key"].as_str(),
+                d["addr"].as_str(),
+                d["role"].as_str(),
+                d["kind"].as_str(),
+                msg.to_string()
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    fn dpu_where(&self, clause: &str, p: impl rusqlite::Params) -> Result<Vec<DpuRow>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT id, ts_ms, station, freq_hz, train_key, addr, role, kind, msg FROM dpu_messages {clause} ORDER BY ts_ms, id"
+        ))?;
+        let rows = st.query_map(p, |r| {
+            Ok(DpuRow {
+                id: r.get(0)?,
+                ts_ms: r.get(1)?,
+                station: r.get(2)?,
+                freq_hz: r.get(3)?,
+                train_key: r.get(4)?,
+                addr: r.get(5)?,
+                role: r.get(6)?,
+                kind: r.get(7)?,
+                msg: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or(Value::Null),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// DPU messages since `from_ms`, oldest first.
+    pub fn dpu_since(&self, from_ms: i64) -> Result<Vec<DpuRow>> {
+        self.dpu_where("WHERE ts_ms >= ?1", params![from_ms])
+    }
+
+    /// The DPU train whose first message is `id`: its messages, oldest first (empty if unknown).
+    pub fn dpu_train(&self, id: i64, gap_ms: i64) -> Result<Vec<DpuRow>> {
+        let mut rows = self.dpu_where(
+            "WHERE EXISTS (SELECT 1 FROM dpu_messages f WHERE f.id = ?1
+               AND dpu_messages.freq_hz = f.freq_hz AND dpu_messages.train_key = f.train_key
+               AND dpu_messages.station IS f.station
+               AND (dpu_messages.ts_ms, dpu_messages.id) >= (f.ts_ms, f.id))",
+            params![id],
+        )?;
+        let end = rows
+            .windows(2)
+            .position(|w| w[1].ts_ms - w[0].ts_ms > gap_ms);
+        rows.truncate(end.map_or(rows.len(), |i| i + 1));
+        Ok(rows)
+    }
+
     fn frames_where(&self, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Frame>> {
         let mut st = self.conn.prepare(&format!(
             "SELECT id, ts_ms, unit_addr, pass_id, msg FROM frames {clause}"
@@ -428,9 +521,9 @@ impl Db {
             &format!("SELECT (SELECT COUNT(*) FROM frames WHERE kind = 'eot'), (SELECT COUNT(*) FROM frames WHERE kind = 'hot'),
                     (SELECT COUNT(*) FROM passes WHERE {CORROBORATED}), (SELECT COUNT(DISTINCT unit_addr) FROM passes WHERE {CORROBORATED}),
                     (SELECT MAX(ts_ms) FROM frames),
-                    (SELECT COUNT(*) FROM probe_frames)"),
+                    (SELECT COUNT(*) FROM probe_frames), (SELECT COUNT(*) FROM dpu_messages)"),
             [],
-            |r| Ok(Totals { frames: r.get(0)?, hot_frames: r.get(1)?, passes: r.get(2)?, units: r.get(3)?, last_frame_ms: r.get(4)?, probe_frames: r.get(5)? }),
+            |r| Ok(Totals { frames: r.get(0)?, hot_frames: r.get(1)?, passes: r.get(2)?, units: r.get(3)?, last_frame_ms: r.get(4)?, probe_frames: r.get(5)?, dpu_messages: r.get(6)? }),
         )?)
     }
 
@@ -473,6 +566,10 @@ impl Db {
         let n = tx.execute("DELETE FROM passes WHERE end_ms < ?1", params![cutoff_ms])?;
         tx.execute(
             "DELETE FROM probe_frames WHERE ts_ms < ?1",
+            params![cutoff_ms],
+        )?;
+        tx.execute(
+            "DELETE FROM dpu_messages WHERE ts_ms < ?1",
             params![cutoff_ms],
         )?;
         tx.commit()?;
@@ -687,6 +784,28 @@ mod tests {
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{path}{ext}"));
         }
+    }
+
+    #[test]
+    fn dpu_messages_by_train() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let m = |freq: i64, key: &str, role: &str| {
+            json!({"schema":1,"type":"dpu","station":"test","freq_hz":freq,
+                   "dpu":{"role":role,"kind":"poll","addr":"0102","train_key":key,"seq":1}})
+        };
+        let a = db.insert_dpu(1_000, &m(452_925_000, "55", "lead")).unwrap();
+        db.insert_dpu(1_500, &m(457_925_000, "55", "lead")).unwrap();
+        db.insert_dpu(2_000, &m(452_925_000, "55", "remote"))
+            .unwrap();
+        db.insert_dpu(9_000, &m(452_925_000, "55", "lead")).unwrap();
+        let t = db.dpu_train(a, 5_000).unwrap();
+        let got: Vec<_> = t.iter().map(|r| (r.ts_ms, r.role.as_str())).collect();
+        assert_eq!(got, [(1_000, "lead"), (2_000, "remote")]);
+        assert!(db.dpu_train(99, 5_000).unwrap().is_empty());
+        assert_eq!(db.dpu_since(1_500).unwrap().len(), 3);
+        assert_eq!(db.totals().unwrap().dpu_messages, 4);
+        db.prune(2_000).unwrap();
+        assert_eq!(db.totals().unwrap().dpu_messages, 2);
     }
 
     #[test]

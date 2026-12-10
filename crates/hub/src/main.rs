@@ -1,6 +1,7 @@
 //! fredhub: receive fredd JSON over UDP, store it, serve a web UI.
 
 mod db;
+mod dpu;
 mod tracks;
 mod trains;
 
@@ -305,6 +306,8 @@ async fn main() -> Result<()> {
         .route("/api/units/{addr}", get(api_unit))
         .route("/api/stats", get(api_stats))
         .route("/api/probe", get(api_probe))
+        .route("/api/dpu", get(api_dpu))
+        .route("/api/dpu/{id}", get(api_dpu_train))
         .route("/api/decoders", get(api_decoders))
         .route("/api/live", get(api_live))
         .route("/metrics", get(metrics))
@@ -370,6 +373,17 @@ async fn ingest(sock: UdpSocket, st: St) {
                         Err(e) => eprintln!("fredhub: db insert failed: {e}"),
                     }
                 }
+                Some(Incoming::Dpu(msg)) => {
+                    let res = st.db.lock().unwrap().insert_dpu(now, &msg);
+                    match res {
+                        Ok(_) => {
+                            st.received.fetch_add(1, Ordering::Relaxed);
+                            let out = serde_json::json!({"kind": "dpu", "ts_ms": now, "msg": msg});
+                            let _ = st.live.send(out.to_string());
+                        }
+                        Err(e) => eprintln!("fredhub: db insert failed: {e}"),
+                    }
+                }
                 Some(Incoming::Stats(msg)) => {
                     let key = decoder_key(&msg);
                     let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
@@ -389,6 +403,8 @@ enum Incoming {
     Frame(Value),
     /// A frame found on a fredd probe channel (survey of unknown traffic).
     Probe(Value),
+    /// A distributed power message.
+    Dpu(Value),
     Stats(Value),
 }
 
@@ -412,7 +428,7 @@ fn decoder_key(msg: &Value) -> String {
     key
 }
 
-/// Accept fredd schema 1 EOT, HOT, probe and stats messages only.
+/// Accept fredd schema 1 EOT, HOT, DPU, probe and stats messages only.
 fn parse(line: &str) -> Option<Incoming> {
     let v: Value = serde_json::from_str(line).ok()?;
     if v["schema"] != 1 {
@@ -426,6 +442,14 @@ fn parse(line: &str) -> Option<Incoming> {
                 && matches!(v["probe_as"].as_str(), Some(k @ ("eot" | "hot")) if v[k]["unit_addr"].is_u64()) =>
         {
             Some(Incoming::Probe(v))
+        }
+        "dpu"
+            if v["freq_hz"].is_u64()
+                && ["train_key", "addr", "role", "kind"]
+                    .iter()
+                    .all(|k| v["dpu"][k].is_string()) =>
+        {
+            Some(Incoming::Dpu(v))
         }
         "stats" if v["uptime_s"].is_u64() => Some(Incoming::Stats(v)),
         _ => None,
@@ -701,6 +725,28 @@ async fn api_probe(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Js
     Ok(Json(Value::Array(rows)))
 }
 
+/// Distributed power trains of the last hours, newest first.
+async fn api_dpu(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiResult<Json<Value>> {
+    let hours = q.hours.unwrap_or(24).clamp(1, 24 * 31);
+    let from = chrono::Utc::now().timestamp_millis() - hours * 3_600_000;
+    // a day more, so that a train already there at the start of the window is whole
+    let rows = st.db.lock().unwrap().dpu_since(from - 86_400_000)?;
+    let mut list = dpu::group(&rows, st.cfg.train_gap_ms);
+    list.retain(|t| t.end_ms >= from);
+    list.sort_by_key(|t| std::cmp::Reverse(t.end_ms));
+    Ok(Json(serde_json::json!({ "hours": hours, "trains": list })))
+}
+
+/// One DPU train (by the id of its first message) with all its messages, oldest first.
+async fn api_dpu_train(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
+    let gap = st.cfg.train_gap_ms;
+    let rows = st.db.lock().unwrap().dpu_train(id, gap)?;
+    let Some(train) = dpu::group(&rows, gap).into_iter().next() else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    Ok(Json(serde_json::json!({ "train": train, "messages": rows })).into_response())
+}
+
 async fn api_decoders(State(st): State<St>) -> Json<Value> {
     let d = st.decoders.lock().unwrap();
     Json(Value::Array(
@@ -734,7 +780,7 @@ async fn live(mut socket: WebSocket, mut rx: broadcast::Receiver<String>) {
 async fn metrics(State(st): State<St>) -> ApiResult<Response> {
     let t = st.db.lock().unwrap().totals()?;
     let body = format!(
-        "# HELP fredhub_messages_received_total EOT/HOT messages accepted since start.\n\
+        "# HELP fredhub_messages_received_total Messages accepted since start.\n\
          # TYPE fredhub_messages_received_total counter\n\
          fredhub_messages_received_total {}\n\
          # HELP fredhub_messages_rejected_total Datagrams that were not valid fredd messages.\n\
@@ -745,6 +791,7 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
          fredhub_frames{{type=\"eot\"}} {}\n\
          fredhub_frames{{type=\"hot\"}} {}\n\
          fredhub_frames{{type=\"probe\"}} {}\n\
+         fredhub_frames{{type=\"dpu\"}} {}\n\
          # HELP fredhub_passes Train passes stored in the database.\n\
          # TYPE fredhub_passes gauge\n\
          fredhub_passes {}\n\
@@ -759,6 +806,7 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
         t.frames,
         t.hot_frames,
         t.probe_frames,
+        t.dpu_messages,
         t.passes,
         t.units,
         t.last_frame_ms.map(|m| m as f64 / 1000.0).unwrap_or(0.0),
@@ -798,7 +846,7 @@ fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
         (
             "bch_failed",
             "fredhub_decoder_bch_failed",
-            "Frames that failed the BCH check since the decoder started.",
+            "Frames that failed the BCH or checksum check since the decoder started.",
         ),
         (
             "overflows",
@@ -930,6 +978,16 @@ mod tests {
         assert!(parse(r#"{"schema":1,"type":"probe","freq_hz":457925000,"probe_as":"hot","eot":{"unit_addr":5}}"#).is_none());
         assert!(
             parse(r#"{"schema":1,"type":"probe","probe_as":"eot","eot":{"unit_addr":5}}"#)
+                .is_none()
+        );
+        assert!(matches!(
+            parse(
+                r#"{"schema":1,"type":"dpu","freq_hz":457925000,"dpu":{"role":"lead","kind":"poll","addr":"0102","train_key":"55","seq":3}}"#
+            ),
+            Some(super::Incoming::Dpu(_))
+        ));
+        assert!(
+            parse(r#"{"schema":1,"type":"dpu","freq_hz":457925000,"dpu":{"role":"lead"}}"#)
                 .is_none()
         );
         assert!(parse("garbage").is_none());

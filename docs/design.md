@@ -170,6 +170,9 @@ the variance (residual < 35% of a drift-only line), the RMS residual is under 8 
 5 Hz. Per-burst offsets scatter by 3-6 Hz, so slow trains (under ~5 mph) are not measurable. d comes
 from `FREDHUB_TRACK_DISTANCE_M` or the nearest main line in OpenStreetMap.
 
+**Distributed power.** DPU messages are stored one by one; a DPU train is the messages on one channel with one
+`train_key` and gaps under `FREDHUB_TRAIN_GAP`, grouped at query time.
+
 **Tracks.** With a station position the hub asks Overpass for `railway=rail` ways within 25 km, caches
 them in `railways.json` next to the database, refreshes monthly and retries failed fetches after
 1, 2, 5, 15 min then hourly. Nearest line: flat projection around the station, point-to-segment distance;
@@ -190,8 +193,8 @@ included but runs only by hand until the project is published.
 - v2: HOT decoding (452.9375 MHz): done; field meanings beyond address and command still to confirm.
 - DPU: phase 0 (0.4.0) surveys 457.9250 / 452.9250 with probe channels and records transmissions.
   457.9250 carried only key-up splatter from EOT at the first site; 452.9250 carries a framed 1200-baud
-  FFSK protocol (no EOT/HOT sync) while trains are present. Phase 2: fredd decodes it (`--dpu`);
-  the hub does not show it yet.
+  FFSK protocol (no EOT/HOT sync) while trains are present. Phase 2 (0.9.0): fredd decodes it
+  (`--dpu`), the hub shows it; DPU trains are not matched to EOT trains yet.
 - Phase 1 (0.5.0): train view, idle and polling units, corroboration, transmitters per address, Doppler
   speed, map with OpenStreetMap railway lines, per-frame RF level.
 - One fredd per dongle (0.7.0): `FREDD_NAME`, `FREDD_ENABLED`, probe-only fredd; compose example with EOT,

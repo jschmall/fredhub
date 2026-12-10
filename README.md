@@ -144,7 +144,7 @@ The hub receives frames on UDP port 5550 and serves the web UI, `/api/*`, `/metr
 
 A sidebar leads to the **Dashboard** (summary tiles, the map, the last 24 hours of trains), **Trains**,
 **EOT decodes** and **HOT decodes** (every unit pass with its bursts and frames, including RF level and
-carrier offset), **Passes**, **Units** and **Decoders** (every figure each decoder reports, probe channels,
+carrier offset), **Distributed power** (trains with remote-controlled locomotives), **Passes**, **Units** and **Decoders** (every figure each decoder reports, probe channels,
 and a notice when a decoder goes silent). The theme follows the system or can be set to light or dark;
 the map follows it.
 

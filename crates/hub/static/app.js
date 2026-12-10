@@ -92,7 +92,7 @@ function decoderTable() {
   });
   const silent = [...decoders.values()].filter((d) => Date.now() - d.received_ms > 3 * 1000 * Math.max(5, d.stats.interval_s || 60));
   const notice = silent.map((d) => `<div class="notice">Decoder ${esc(d.key)} has not reported for ${dur(Date.now() - d.received_ms)}: no frames are being received from it.</div>`).join("");
-  return `${notice}<table><tr><th>Decoder</th><th>Status</th><th>Input</th><th title="seconds of signal per second">Realtime</th><th title="channel power over the last interval, dBFS">Power mean / peak</th><th>Syncs</th><th>Frames</th><th>BCH failed</th><th>Overflows</th><th title="SDR device closed and reopened after a lost stream">Reconnects</th><th>Uptime</th></tr>${rows.join("")}</table>`;
+  return `${notice}<table><tr><th>Decoder</th><th>Status</th><th>Input</th><th title="seconds of signal per second">Realtime</th><th title="channel power over the last interval, dBFS">Power mean / peak</th><th>Syncs</th><th>Frames</th><th title="failed the BCH (EOT, HOT) or checksum (DPU) check">Check failed</th><th>Overflows</th><th title="SDR device closed and reopened after a lost stream">Reconnects</th><th>Uptime</th></tr>${rows.join("")}</table>`;
 }
 
 function renderDecoders() {
@@ -294,7 +294,7 @@ async function viewDecoders() {
   $view.innerHTML = `
     <section><h2>Decoders <span class="muted">· fredd instances and channels reporting to this hub</span></h2><div id="decoders"></div></section>
     <div id="dec-detail"></div>
-    <section hidden><h2>Probe channels <span class="muted">· survey of other channels (e.g. DPU) · fields are shown as if the frame were EOT/HOT and may mean something else</span></h2><div id="sec-probe"></div></section>`;
+    <section hidden><h2>Probe channels <span class="muted">· survey of other channels · fields are shown as if the frame were EOT/HOT and may mean something else</span></h2><div id="sec-probe"></div></section>`;
   renderDecoders();
   probeRows = await api(`api/probe?limit=${PROBE_SHOW}`);
   renderProbes();
@@ -310,7 +310,7 @@ function decoderDetail() {
 // ---- dashboard ----
 const IN_RANGE_MS = 5 * 60_000;
 async function viewDashboard() {
-  const [stats, decs, tr] = await Promise.all([api("api/stats"), api("api/decoders"), api("api/trains?hours=24"), cfgReady]);
+  const [stats, decs, tr, dpu] = await Promise.all([api("api/stats"), api("api/decoders"), api("api/trains?hours=24"), api("api/dpu?hours=1"), cfgReady]);
   decs.forEach((d) => decoders.set(d.key, d));
   const t = stats.totals, now = Date.now();
   const near = tr.trains.filter((x) => now - x.end_ms < IN_RANGE_MS);
@@ -320,6 +320,7 @@ async function viewDashboard() {
     <div class="tiles">
       <div class="tile"><small>Decoders</small><b id="t-dec">${decoderSummary()}</b></div>
       <div class="tile"><small>In range now</small><b>${near.length ? near.map((x) => trainLink(x, x.unit_addr)).join(" ") : "—"}</b></div>
+      <div class="tile"><small>DPU in range</small><b id="t-dpu" style="font-size:16px" title="distributed power channels in use, MHz">${dpuTile(dpu.trains)}</b></div>
       <div class="tile"><small>Last train</small><b style="font-size:16px">${last ? `${trainLink(last, last.unit_addr)} · ${ago(last.end_ms)}${last.speed && last.speed.speed_ms ? ` · ${speedText(last.speed.speed_ms)}` : ""}` : "—"}</b></div>
       <div class="tile"><small>EOT frames</small><b id="t-frames">${t.frames}</b></div>
       <div class="tile"><small>HOT commands</small><b id="t-hot">${t.hot_frames ?? 0}</b></div>
@@ -444,7 +445,7 @@ function parkMap() {
   if ($mapbox.parentElement !== document.body) { document.body.appendChild($mapbox); $mapbox.classList.add("hidden"); }
 }
 
-// Probe channels (fredd --probe): survey of unknown traffic such as DPU, shown only when used.
+// Probe channels (fredd --probe): survey of unknown traffic, shown only when used.
 let probeRows = [];
 const PROBE_SHOW = 15;
 const hasProbes = () => probeRows.length || [...decoders.values()].some((d) => String(d.stats.channel || "").startsWith("probe-"));
@@ -642,6 +643,179 @@ async function viewPass(id) {
     <section><h2>Frames</h2><table>${frameHead}${d.frames.slice().reverse().map((f) => frameRow(f)).join("")}</table></section>`;
 }
 
+// ---- distributed power (DPU) ----
+let dpuHours = 24;
+let dpuAll = false;              // the open train's message list shows everything
+const DPU_SHOWN = 100;
+const ADDR_NOTE = "radio address, not a road number";
+const dpuWord = (v, raw) => v ? esc(String(v).replace("dynamic_setup", "dynamic set-up")) : raw == null ? "—" : `<span class="muted" title="code not known">0x${raw.toString(16).padStart(2, "0")}</span>`;
+const mhz = (hz) => (hz / 1e6).toFixed(3);
+const dpuUnits = (t, role) => t.units.filter((u) => u.role === role);
+const dpuInRange = (t) => Date.now() - t.end_ms < IN_RANGE_MS;
+const dpuLink = (t, text) => `<a href="#/dpu/${t.id}">${text}</a>`;
+const addrs = (units) => units.length ? units.map((u) => `<span class="mono" title="${ADDR_NOTE}">${esc(u.addr)}</span>`).join(", ") : `<span class="muted">not heard</span>`;
+/** The lead's newest command. */
+const dpuCommand = (t) => dpuUnits(t, "lead").filter((u) => u.state).sort((a, b) => b.state_ms - a.state_ms)[0]?.state;
+
+/** One line per remote (or one saying that none was heard). */
+const perRemote = (t, f) => { const r = dpuUnits(t, "remote"); return r.length ? r.map((u) => `<div>${f(u.state)}</div>`).join("") : `<span class="muted">not heard</span>`; };
+
+function dpuTable(list) {
+  if (!list.length) return `<div class="empty">No distributed power trains in this period (fredd needs <code>FREDD_DPU</code>).</div>`;
+  return `<table><tr><th>Last heard</th><th>In range</th><th>Channel</th><th title="${ADDR_NOTE}">Lead → remote (radio address)</th><th>Remote throttle</th><th>Remote brake pipe</th><th>Messages (lead / remote)</th></tr>
+    ${list.map((t) => {
+      const c = dpuCommand(t), count = (role) => dpuUnits(t, role).reduce((n, u) => n + u.messages, 0);
+      return `<tr><td>${dpuLink(t, ago(t.end_ms))}${dpuInRange(t) ? ' <span class="ok">● in range</span>' : ""}</td><td>${dur(t.end_ms - t.start_ms)}</td><td>${mhz(t.freq_hz)} MHz</td>
+        <td>${addrs(dpuUnits(t, "lead"))} → ${addrs(dpuUnits(t, "remote"))}</td>
+        <td>${perRemote(t, (s) => s ? dpuWord(s.throttle, s.throttle_raw) : "—")}${c ? ` <span class="muted">(commanded ${dpuWord(c.throttle, c.throttle_raw)})</span>` : ""}</td>
+        <td>${perRemote(t, (s) => s ? `${num(s.brake_pipe_psi, 1)} psi` : "—")}</td><td>${count("lead")} / ${count("remote")}</td></tr>`;
+    }).join("")}</table>`;
+}
+
+async function viewDpu() {
+  const d = await api(`api/dpu?hours=${dpuHours}`);
+  if (route !== "dpu" || currentArg()) return;
+  const seg = `<span class="seg">${[24, 72, 168].map((h) => `<button data-h="${h}" class="${h === dpuHours ? "cur" : ""}">${h < 48 ? `${h} h` : `${h / 24} d`}</button>`).join(" ")}</span>`;
+  $view.innerHTML = `<section><h2>Distributed power <span class="muted">· trains with remote-controlled locomotives · lead and remote share one channel</span>${seg}</h2>${dpuTable(d.trains)}</section>`;
+  $view.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => { dpuHours = +b.dataset.h; render(); }));
+}
+
+/** Lines over time. series: [{ name, color, step, under, points: [[ms, value]] }] (`under`: a wide line behind, as another
+ *  often has the same value); opts: { x0, x1, y0, y1, ticks, fmt, value, gap_ms, label }. */
+function tsChart(el, series, opts) {
+  series = series.filter((s) => s.points.length);
+  const all = series.flatMap((s) => s.points.map((p) => p[0])).sort((a, b) => a - b);
+  const { x0, x1 } = opts;
+  if (all.length < 2 || x0 >= x1) { el.innerHTML = `<div class="empty">Not enough messages for a graph.</div>`; return; }
+  const W = Math.max(300, el.clientWidth), H = 240, L = 64, R = 12, T = 10, B = 26;
+  const sx = (x) => L + ((x - x0) / (x1 - x0)) * (W - L - R);
+  const sy = (y) => T + (1 - (y - opts.y0) / (opts.y1 - opts.y0)) * (H - T - B);
+  const grid = opts.ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${sy(v) + 4}" text-anchor="end">${esc(opts.fmt(v))}</text>`).join("");
+  const path = (s) => s.points.map((p, i) => {
+    const prev = s.points[i - 1], x = sx(p[0]).toFixed(1), y = sy(p[1]).toFixed(1);
+    if (!prev || p[0] - prev[0] > opts.gap_ms) return `M${x} ${y}h0`;
+    return s.step ? `H${x}V${y}` : `L${x} ${y}`;
+  }).join("");
+  el.className = "ts";
+  el.innerHTML = `<div style="margin-bottom:6px">${series.map((s) => `<span class="key"><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" tabindex="0" aria-label="${esc(opts.label)}; arrow keys move the readout">${grid}
+      <line class="cross" y1="${T}" y2="${H - B}" stroke="var(--muted)" visibility="hidden"/>
+      ${[...series].sort((a, b) => !!b.under - !!a.under).map((s) => `<path d="${path(s)}" fill="none" stroke="${s.color}" stroke-width="${s.under ? 7 : 2}" opacity="${s.under ? 0.4 : 1}" stroke-linecap="round" stroke-linejoin="round"/>`).join("")}
+      <text x="${L}" y="${H - 6}">${clock(x0)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${clock(x1)}</text></svg><div class="tip" hidden></div>`;
+  const svg = el.querySelector("svg"), cross = el.querySelector(".cross"), tip = el.querySelector(".tip");
+  const times = [...new Set(all)];
+  let cur = -1;
+  const show = (i) => {
+    cur = Math.max(0, Math.min(times.length - 1, i));
+    const t = times[cur], px = sx(t);
+    cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+    tip.innerHTML = `<div class="muted">${clock(t)}</div>` + series.map((s) => {
+      // newest value up to this time, if recent enough
+      const p = s.points.filter((q) => q[0] <= t).pop();
+      return `<div><i style="background:${s.color}"></i><b>${p && t - p[0] <= opts.gap_ms ? esc(opts.value ? opts.value(p[1]) : opts.fmt(p[1])) : "—"}</b> <span class="muted">${esc(s.name)}</span></div>`;
+    }).join("");
+    tip.hidden = false;
+    const x = (px / W) * el.clientWidth;
+    if (px < W / 2) { tip.style.left = `${x + 12}px`; tip.style.right = "auto"; } else { tip.style.left = "auto"; tip.style.right = `${el.clientWidth - x + 12}px`; }
+  };
+  const hide = () => { cur = -1; tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
+  svg.addEventListener("pointermove", (e) => {
+    const box = svg.getBoundingClientRect(), t = x0 + (((e.clientX - box.left) / box.width) * W - L) / (W - L - R) * (x1 - x0);
+    let best = 0;
+    times.forEach((v, i) => { if (Math.abs(v - t) < Math.abs(times[best] - t)) best = i; });
+    show(best);
+  });
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("focus", () => { if (cur < 0 && svg.matches(":focus-visible")) show(times.length - 1); });
+  svg.addEventListener("blur", hide);
+  svg.addEventListener("keydown", (e) => {
+    const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (d) { e.preventDefault(); show(cur < 0 ? times.length - 1 : cur + d); }
+  });
+}
+
+/** Throttle as a chart level: 1-8 power, 0 idle, -1 dynamic brake, -2 off. */
+const LEVELS = { off: -2, dynamic: -1, idle: 0 };
+const level = (t) => t == null ? null : t in LEVELS ? LEVELS[t] : /^N[1-8]$/.test(t) ? +t[1] : null;
+const levelName = (v) => ({ "-2": "off", "-1": "dynamic", 0: "idle" }[v] ?? `N${v}`);
+
+function dpuMessageRow(m) {
+  const d = m.msg.dpu || {}, hx = (v) => (v == null ? "—" : `0x${v.toString(16).padStart(2, "0")}`);
+  let text = "", raw = "";
+  if (d.command) {
+    const c = d.command;
+    text = `throttle ${dpuWord(c.throttle, c.throttle_raw)} · lead mode ${dpuWord(c.lead_mode, c.lead_mode_raw)} · automatic brake ${c.auto_brake_psi ? `${num(c.auto_brake_psi, 1)} psi reduction` : "released"}`;
+    raw = `throttle ${hx(c.throttle_raw)} · lead dynamic ${hx(c.lead_dynamic_raw)} · independent ${hx(c.independent_raw)}`;
+  } else if (d.status) {
+    const s = d.status;
+    text = `throttle ${dpuWord(s.throttle, s.throttle_raw)} · ${dpuWord(s.mode, s.mode_raw)} · brake pipe ${num(s.brake_pipe_psi, 1)} · equalizing ${num(s.equalizing_psi, 1)} · cylinder ${num(s.brake_cylinder_psi, 1)} · main reservoir ${num(s.main_reservoir_psi, 0)} psi`;
+    raw = `throttle ${hx(s.throttle_raw)} · flow ${num(s.flow_raw)} · tractive ${num(s.tractive_raw)}`;
+  }
+  return `<tr><td>${clock(m.ts_ms)}</td><td>${esc(m.role)} <span class="mono" title="${ADDR_NOTE}">${esc(m.addr)}</span></td><td>${esc(m.kind)}${m.msg.corrected ? ` <span class="muted">· ${m.msg.corrected} repaired</span>` : ""}</td>
+    <td class="wrap">${text}</td><td class="muted wrap">${raw}</td><td class="muted">${m.msg.rf_dbfs == null ? "" : `${num(m.msg.rf_dbfs, 1)} dBFS`}${m.msg.freq_offset_hz == null ? "" : ` · ${num(m.msg.freq_offset_hz, 0)} Hz`}</td><td class="mono muted">${esc(m.msg.raw)}</td></tr>`;
+}
+
+async function viewDpuTrain(id) {
+  const d = await api(`api/dpu/${encodeURIComponent(id)}`);
+  if (route !== "dpu" || currentArg() !== id) return;
+  const t = d.train, c = dpuCommand(t), leads = dpuUnits(t, "lead"), remotes = dpuUnits(t, "remote");
+  const list = d.messages.slice().reverse(), shown = dpuAll ? list : list.slice(0, DPU_SHOWN);
+  const tile = (name, v, small) => `<div class="tile"><small>${name}</small><b${small ? ' style="font-size:16px"' : ""}>${v}</b></div>`;
+  $view.innerHTML = `
+    <div class="tiles">
+      ${tile(dpuInRange(t) ? 'Last heard <span class="ok">● in range</span>' : "Last heard", ago(t.end_ms), true)}
+      ${tile("First heard", time(t.start_ms), true)}${tile("In range", dur(t.end_ms - t.start_ms), true)}${tile("Channel", `${mhz(t.freq_hz)} MHz`, true)}
+      ${tile("Lead mode", c ? dpuWord(c.lead_mode, c.lead_mode_raw) : "—", true)}
+      ${tile("Commanded throttle", c ? dpuWord(c.throttle, c.throttle_raw) : "—", true)}
+      ${tile("Automatic brake", !c ? "—" : c.auto_brake_psi ? `${num(c.auto_brake_psi, 1)} psi reduction` : "released", true)}
+    </div>
+    <section><h2>Locomotives <span class="muted">· ${ADDR_NOTE}${remotes.length > 1 ? " · more than one remote: decoding of this is untested" : ""}</span></h2>
+      <table><tr><th>Role</th><th>Radio address</th><th>Last heard</th><th>Messages</th><th>Throttle</th><th>Mode</th><th>Brake pipe</th><th>Equalizing reservoir</th><th>Brake cylinder</th><th>Main reservoir</th></tr>
+      ${t.units.map((u) => {
+        const s = u.role === "remote" ? u.state : null;
+        const psi = (v, n = 1) => `<td>${s ? `${num(v, n)} psi` : "—"}</td>`;
+        return `<tr><td>${esc(u.role)}</td><td class="mono">${esc(u.addr)}</td><td>${ago(u.last_ms)}</td><td>${u.messages}</td><td>${s ? dpuWord(s.throttle, s.throttle_raw) : "—"}</td><td>${s ? dpuWord(s.mode, s.mode_raw) : u.role === "lead" && u.state ? dpuWord(u.state.lead_mode, u.state.lead_mode_raw) : "—"}</td>
+          ${psi(s?.brake_pipe_psi)}${psi(s?.equalizing_psi)}${psi(s?.brake_cylinder_psi)}${psi(s?.main_reservoir_psi, 0)}</tr>`;
+      }).join("")}
+      ${leads.length ? "" : `<tr><td>lead</td><td colspan="9" class="muted">not heard</td></tr>`}${remotes.length ? "" : `<tr><td>remote</td><td colspan="9" class="muted">not heard</td></tr>`}</table></section>
+    <section><h2>Remote throttle <span class="muted">· commanded by the lead, and in effect on the remote</span></h2><div class="chart"><div id="dpu-throttle"></div></div></section>
+    ${remotes.map((u, i) => `<section><h2>Pressures, remote <span class="mono">${esc(u.addr)}</span> <span class="muted">· psi</span></h2><div class="chart"><div id="dpu-psi-${i}"></div></div></section>`).join("")}
+    <section><h2>Messages <span class="muted">· newest first · raw values have no verified meaning or unit</span></h2>
+      <table><tr><th>Time</th><th>From</th><th>Kind</th><th>Content</th><th>Raw values</th><th>Signal</th><th>Message</th></tr>${shown.map(dpuMessageRow).join("")}</table>
+      ${shown.length < list.length ? `<div class="pager"><button id="dpu-all">Show all ${list.length} messages</button></div>` : ""}</section>`;
+  document.getElementById("dpu-all")?.addEventListener("click", () => { dpuAll = true; render(); });
+  const x0 = t.start_ms, x1 = t.end_ms, gap_ms = 5 * 60_000;     // longer silence breaks a line
+  const points = (pick) => d.messages.map((m) => [m.ts_ms, pick(m)]).filter((p) => p[1] != null);
+  const of = (u, f) => points((m) => m.role === "remote" && m.addr === u.addr && m.msg.dpu.status ? f(m.msg.dpu.status) : null);
+  // at most four lines: the command and three remotes
+  const thr = [{ name: "commanded", color: "var(--s1)", step: true, under: true, points: points((m) => m.msg.dpu.command ? level(m.msg.dpu.command.throttle) : null) },
+    ...remotes.slice(0, 3).map((u, i) => ({ name: `remote ${u.addr}`, color: `var(--s${i + 2})`, step: true, points: of(u, (s) => level(s.throttle)) }))];
+  tsChart(document.getElementById("dpu-throttle"), thr, { y0: -2, y1: 8, ticks: [-2, -1, 0, 2, 4, 6, 8], fmt: levelName, gap_ms, x0, x1, label: "Remote throttle over time" });
+  remotes.forEach((u, i) => tsChart(document.getElementById(`dpu-psi-${i}`), [
+    { name: "brake pipe", color: "var(--s1)", points: of(u, (s) => s.brake_pipe_psi) },
+    { name: "equalizing reservoir", color: "var(--s2)", under: true, points: of(u, (s) => s.equalizing_psi) },
+    { name: "brake cylinder", color: "var(--s3)", points: of(u, (s) => s.brake_cylinder_psi) },
+    { name: "main reservoir", color: "var(--s4)", points: of(u, (s) => s.main_reservoir_psi) },
+  ], { y0: 0, y1: 150, ticks: [0, 50, 100, 150], fmt: (v) => num(v, 1), value: (v) => `${num(v, 1)} psi`, gap_ms, x0, x1, label: `Pressures of remote ${u.addr} over time` }));
+}
+
+const dpuTile = (trains) => { const near = trains.filter(dpuInRange); return near.length ? near.map((t) => dpuLink(t, mhz(t.freq_hz))).join(" ") : "—"; };
+let dpuTimer = null;
+/** A DPU message arrived: refresh what shows it, at most every 2 s. */
+function onLiveDpu() {
+  if (dpuTimer || (route !== "dpu" && route !== "dashboard")) return;
+  dpuTimer = setTimeout(async () => {
+    dpuTimer = null;
+    try {
+      // not while someone is reading a graph
+      if (route === "dpu" && !document.querySelector(".ts .tip:not([hidden])")) await (currentArg() ? viewDpuTrain(currentArg()) : viewDpu());
+      else if (route === "dashboard") { const d = await api("api/dpu?hours=1"), el = document.getElementById("t-dpu"); if (el) el.innerHTML = dpuTile(d.trains); }
+    } catch (_) {}
+  }, 2000);
+}
+
+const currentArg = () => location.hash.split("/")[2] || "";
+
 const NAV_OF = { unit: "units", pass: "passes", train: "trains" };
 async function render() {
   const h = location.hash.replace(/^#\/?/, "");
@@ -658,6 +832,7 @@ async function render() {
     else if (route === "train") await viewTrain(arg, arg2);
     else if (route === "eot" || route === "hot") await viewDecodes(route);
     else if (route === "decoders") await viewDecoders();
+    else if (route === "dpu") await (arg ? viewDpuTrain(arg) : viewDpu());
     else if (route === "units") await viewUnits();
     else if (route === "unit") await viewUnit(arg);
     else if (route === "pass") await viewPass(arg);
@@ -696,13 +871,14 @@ function connect() {
     try {
       const m = JSON.parse(ev.data);
       if (m.kind === "decoder") { decoders.set(m.key, m); renderDecoders(); if (route === "decoders") renderProbes(); }
+      else if (m.kind === "dpu") onLiveDpu();
       else if (m.kind === "probe") { probeRows.unshift({ ...m.msg, ts_ms: m.ts_ms }); probeRows.length = Math.min(probeRows.length, PROBE_SHOW); if (route === "decoders") renderProbes(); }
       else onLiveFrame(m);
     } catch (_) {}
   };
 }
 
-window.addEventListener("hashchange", render);
+window.addEventListener("hashchange", () => { dpuAll = false; render(); });
 
 api("api/stats").then((s) => { document.getElementById("ver").textContent = s.version ? `v${s.version}` : ""; }).catch(() => {});
 setInterval(renderDecoders, 10000);
