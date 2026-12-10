@@ -4,16 +4,22 @@
 //! - [`bch`]: the BCH(63,45) code protecting each frame
 //! - [`eot`]: EOT frame layout and fields
 //! - [`hot`]: HOT frame layout and fields
+//! - [`dpu`]: distributed power (DPU) messages
+//! - [`dpu_decoder`]: audio in, DPU messages out
 //! - [`decoder`]: audio in, frames out
 //! - [`iq`]: IQ -> FM-demodulated channel audio
 
 pub mod bch;
 pub mod decoder;
+pub mod dpu;
+pub mod dpu_decoder;
 pub mod eot;
 pub mod ffsk;
 pub mod hot;
 pub mod iq;
 
 pub use decoder::{Config, Decoded, Decoder, Frame, Protocol, Stats};
+pub use dpu::DpuFrame;
+pub use dpu_decoder::{DpuDecoded, DpuDecoder};
 pub use eot::EotFrame;
 pub use hot::HotFrame;

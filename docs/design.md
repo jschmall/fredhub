@@ -12,10 +12,10 @@ that stores and shows it. Before this project the only open decoders were small 
 |---|---|---|---|
 | EOT (end-of-train, "FRED") | rear -> head | 457.9375 MHz | decoded |
 | HOT (head-of-train) | head -> rear | 452.9375 MHz | decoded (layout to be confirmed on more captures) |
-| DPU (Locotrol) | | 457.925 MHz | out of scope (proprietary) |
+| DPU (distributed power, Locotrol) | lead <-> remote | 452.925, 452.950, 457.925, 457.950 MHz | decoded (one remote per train heard so far) |
 | ATCS | | 896/935 MHz | possible later phase |
 
-All three of EOT/HOT/DPU are narrowband FM carrying 1200 baud FFSK (mark 1200 Hz = 1, space 1800 Hz = 0).
+All are narrowband FM at 1200 baud. EOT and HOT: FFSK, mark 1200 Hz = 1, space 1800 Hz = 0. DPU: 1300 Hz = 1, 2100 Hz = 0.
 
 ## EOT frame
 
@@ -75,6 +75,41 @@ test, 2026-12-05) were status requests (`0x55`) with header `3`.
 The hub files a HOT command under the pass of the unit it addresses (or opens one), so a status
 request and the EOT reply show up in the same burst. Pass pressure figures come from EOT frames only.
 
+## DPU message
+
+Worked out from receive-only captures (six trains, about 1,600 messages with correct checksums). Sync, word format and tones match US
+patents 4582280 and 6401015. Lead and remotes of a train take turns on one channel.
+
+- Async words of 11 bits: start 0, 8 data bits LSB first, odd parity, stop 1; no gaps.
+- Message: `3B 16 LEN ... CRC CRC LRC`. LEN counts all bytes (12, 20, 23, 24 or 28 so far). CRC-16: polynomial
+  0x8005, initial value 0, MSB first, over all bytes before it, high byte first. LRC: XOR of all bytes = 0.
+- The carrier is up only ~12 ms before the first bit, with a steady 1300 Hz tone: there is no preamble.
+
+| Byte | Content |
+|---|---|
+| 3 | `43` lead, `C4` remote |
+| 4-5 | address of the transmitting unit (not a road number) |
+| 6 | same on the lead and remote of a train (`train_key`), meaning unknown |
+| 7 | bits 0-4: sequence number, echoed by the remote |
+| 8 | flags, unknown |
+
+| Message | Fields by byte |
+|---|---|
+| lead, 12 | poll, nothing else |
+| lead, 20 | 9 throttle for the remotes, 12 lead mode, 13 lead dynamic brake, 15 automatic brake, 16 independent brake |
+| lead, 23 | the same with three more bytes after byte 9 (perhaps throttles of further remote groups) |
+| remote, 24 / 28 | 9 throttle, 11 mode, 12 equalizing reservoir (psi x 2), 13 brake pipe (psi x 2), 14 brake cylinder (psi x 2), 15 main reservoir (psi), 16 flow, 17 tractive effort |
+
+Throttle: `8A` idle, `8B`-`92` notch 1-8, below `8A` dynamic brake, `0A` off; bit 5 is set for a moment on a change. Mode: `11`
+idle, `13` power, `15` dynamic set-up, `1D` dynamic. Automatic brake: `80` released, else psi reduction x 2. Unverified: flow
+and tractive effort units, lead dynamic brake, dynamic brake steps. Unknown: bytes 8 and 18 on.
+
+fredd (`dpu_decoder.rs`) makes a soft bit stream (band-pass, discriminator around 1700 Hz), finds the two sync words in it
+by correlation, which also gives the bit timing, and samples the rest from there. When the checksums fail it tries
+the two weakest bits of at most three words with bad parity, and accepts the result only if both checksums then pass. A strong
+signal is also decodable on the neighbouring channel, so identical messages on two channels within 0.5 s are
+sent once, the strongest.
+
 ## Components
 
 ### fredd (decoder)
@@ -96,8 +131,8 @@ request and the EOT reply show up in the same burst. Pass pressure figures come 
   out over a frame, so the mean of the audio over the frame's sync word and payload is the carrier offset.
   fredd reports it as `freq_offset_hz` (IQ inputs): SDR and transmitter frequency error, plus Doppler
   shift (±1.53 Hz per m/s at 458 MHz), which the hub can use to estimate train speed.
-- **Probe channels** (`--probe`): extra channels for surveying unknown traffic (first use: distributed power,
-  DPU, reported at 457.9250 and possibly 452.9250 MHz). A probe within reach of an existing `Front` shares
+- **DPU channels** (`--dpu`): decoded as described above.
+- **Probe channels** (`--probe`): extra channels for surveying unknown traffic. A probe within reach of an existing `Front` shares
   it, so it costs only a `Back`. Each probe runs EOT and HOT framers twice, on the bits as demodulated and
   on the complemented bits (mark and space tones swapped). Matches are sent as `"type":"probe"` with
   `probe_as` and `inverted`, and stored by the hub apart from passes. `--record-channels probe` records
@@ -155,7 +190,8 @@ included but runs only by hand until the project is published.
 - v2: HOT decoding (452.9375 MHz): done; field meanings beyond address and command still to confirm.
 - DPU: phase 0 (0.4.0) surveys 457.9250 / 452.9250 with probe channels and records transmissions.
   457.9250 carried only key-up splatter from EOT at the first site; 452.9250 carries a framed 1200-baud
-  FFSK protocol (no EOT/HOT sync) while trains are present: the decoding candidate for phase 2.
+  FFSK protocol (no EOT/HOT sync) while trains are present. Phase 2: fredd decodes it (`--dpu`);
+  the hub does not show it yet.
 - Phase 1 (0.5.0): train view, idle and polling units, corroboration, transmitters per address, Doppler
   speed, map with OpenStreetMap railway lines, per-frame RF level.
 - One fredd per dongle (0.7.0): `FREDD_NAME`, `FREDD_ENABLED`, probe-only fredd; compose example with EOT,

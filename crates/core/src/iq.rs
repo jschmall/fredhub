@@ -284,6 +284,15 @@ impl Back {
     }
 
     pub fn process(&mut self, mid: &[C32], audio: &mut Vec<f32>) {
+        self.process_with(mid, audio, |_| {});
+    }
+
+    /// Like [`Back::process`], also appending the channel power of each audio sample.
+    pub fn process_power(&mut self, mid: &[C32], audio: &mut Vec<f32>, power: &mut Vec<f32>) {
+        self.process_with(mid, audio, |p| power.push(p as f32));
+    }
+
+    fn process_with(&mut self, mid: &[C32], audio: &mut Vec<f32>, mut power: impl FnMut(f64)) {
         let n = self.taps.len();
         for &s in mid {
             let s = match &mut self.mixer {
@@ -312,6 +321,7 @@ impl Back {
             }
             let y = C32 { re, im };
             let p = (y.re * y.re + y.im * y.im) as f64;
+            power(p);
             self.pow_sum += p;
             self.pow_n += 1;
             self.pow_ema += (p - self.pow_ema) * self.pow_alpha;

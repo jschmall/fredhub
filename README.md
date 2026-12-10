@@ -48,7 +48,7 @@ fredd is configured with environment variables (or the matching command-line opt
 | `FREDD_INPUT` | `rtlsdr:index=0` | where the signal comes from (examples below) |
 | `FREDD_OUTPUT` | `json:stdout` | where frames go: `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `json:stdout` (comma-separated) |
 | `FREDD_STATION` | | your station name, shown in the hub |
-| `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot`; empty for a dongle that only listens to `FREDD_PROBE` channels |
+| `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot`; empty for a dongle that only listens to `FREDD_DPU` or `FREDD_PROBE` channels |
 | `FREDD_NAME` | | name of this fredd (its dongle's role, e.g. `eot`, `hot-dpu`), shown in the hub |
 | `FREDD_ENABLED` | `true` | `false`: don't open the SDR; the container keeps running and shows as disabled in the hub |
 | `FREDD_SAMPLE_RATE` | `960000` | SDR sample rate; use `6000000` for `eot,hot` on an Airspy |
@@ -59,9 +59,10 @@ fredd is configured with environment variables (or the matching command-line opt
 | `FREDD_CENTER` | automatic | SDR centre frequency, Hz |
 | `FREDD_WATCHDOG_S` | `30` | exit (so the container restarts fredd) when the SDR stops answering for this long; `0` = off. A lost SoapyRemote stream is first reopened in-process (5, 10 … 60 s back-off, 10 tries) |
 | `FREDD_RECORD_DIR` | | save the audio of every transmission heard as WAV files |
-| `FREDD_RECORD_CHANNELS` | all | record only these channels, e.g. `probe` or `eot,probe` |
+| `FREDD_RECORD_CHANNELS` | all | record only these channels, e.g. `dpu` or `eot,probe` |
 | `FREDD_RECORD_MAX` | `200` | recordings kept per channel; the oldest are deleted |
-| `FREDD_PROBE` | | extra channels to survey, Hz, e.g. `457925000,452925000` (distributed power); see below |
+| `FREDD_DPU` | | distributed power (DPU) channels to decode, Hz: any of `452925000,452950000,457925000,457950000` within the dongle's range; see below |
+| `FREDD_PROBE` | | extra channels to survey for unknown traffic, Hz; see below |
 
 Input examples:
 
@@ -85,7 +86,7 @@ same hub, and they can be mixed (for example an Airspy for EOT and HOT plus an R
 | Hardware | Airspy Mini (6 MS/s) or Airspy R2 (10 MS/s) via SoapySDR | one dongle per role, about 1 MS/s each |
 | fredd services | one, `FREDD_PROTOCOLS=eot,hot` | one per dongle (`fredd-eot`, `fredd-hot`, ...) |
 | CPU | higher (6–10 MS/s in one process) | lower |
-| Distributed-power probes | all four channels in one fredd | split by band: 457 MHz on the EOT dongle, 452 MHz on the HOT dongle |
+| Distributed power (`FREDD_DPU`) | all four channels in one fredd | split by band: 457 MHz on the EOT dongle, 452 MHz on the HOT dongle |
 | Switching a role off | change `FREDD_PROTOCOLS` | `FREDD_ENABLED: "false"` on that service |
 
 **One wideband SDR.** HOT (452.9375 MHz) and EOT (457.9375 MHz) are 5 MHz apart, so the SDR must receive
@@ -97,7 +98,7 @@ FREDD_INPUT: "soapy:driver=airspy"         # add ,serial=<hex serial> with sever
 FREDD_PROTOCOLS: "eot,hot"
 FREDD_SAMPLE_RATE: "6000000"               # Airspy Mini; an Airspy R2 needs 10000000 (its other rate, 2.5 MS/s, is too narrow)
 FREDD_GAIN_ELEMENTS: "LNA=10,MIX=8,VGA=10" # or FREDD_GAIN for one overall figure
-FREDD_PROBE: "457925000,452925000,457950000,452950000"
+FREDD_DPU: "457925000,452925000,457950000,452950000"
 ```
 
 - If the Airspy shares a USB controller with other busy SDRs, add `bitpack=true` to the input
@@ -216,11 +217,32 @@ the error correction). Frames from an SDR carry `freq_offset_hz`: how far the ca
 frequency, i.e. SDR and transmitter frequency error plus Doppler shift (about 1.5 Hz per m/s), and
 `rf_dbfs`: the RF level of the channel during the frame, which unlike `level_dbfs` falls with distance.
 
+### Distributed power (DPU)
+
+Trains with remote-controlled locomotives in the middle or at the rear use 452.925, 452.950, 457.925 or 457.950 MHz;
+the lead and remote locomotives of one train share one channel. `FREDD_DPU` lists the channels to decode.
+
+```json
+{"schema":1,"type":"dpu","time":"2026-12-10T18:00:00.000Z","station":"my-station","freq_hz":457925000,
+ "rf_dbfs":-31.2,"freq_offset_hz":140.0,"corrected":0,"raw":"3b1618c4...","dpu":{"role":"remote","kind":"status",
+ "addr":"0304","train_key":"55","seq":5,"status":{"throttle":"N4","mode":"power","equalizing_psi":90.0,
+ "brake_pipe_psi":89.5,"brake_cylinder_psi":0.0,"main_reservoir_psi":125, ...}}}
+```
+
+| `kind` | From | Content |
+|---|---|---|
+| `poll` | lead | asks for a status, every ~20 s when nothing changes |
+| `command` | lead | throttle for the remotes (`throttle`), the lead's own mode (`lead_mode`), automatic brake reduction (`auto_brake_psi`) |
+| `status` | remote | throttle in effect, mode, brake pipe, equalizing reservoir, brake cylinder and main reservoir pressures |
+
+`addr` is a radio address, **not a road number**; `train_key` is the same for the lead and remote of one train. Values
+named `*_raw` have an unverified meaning or unit. `corrected` counts words repaired to make both checksums
+pass; a message that fails them is never sent. Only trains with one remote have been heard so far.
+
 ### Probe channels
 
 `FREDD_PROBE` adds channels that fredd listens to for anything with EOT or HOT framing, to find out what
-is sent there. The first use is distributed power (DPU, mid-train locomotives), on 452.9250/457.9250 and
-452.9500/457.9500 MHz next to HOT and EOT. Matches are sent as `"type":"probe"` with `probe_as` (`eot` or `hot`, the framing that
+is sent there. Matches are sent as `"type":"probe"` with `probe_as` (`eot` or `hot`, the framing that
 matched) and `inverted` (mark and space tones swapped). Their fields are decoded as if the frame were
 EOT or HOT and may mean something else. The hub lists them under "Probe channels" and at `/api/probe`.
 With `FREDD_RECORD_DIR` and `FREDD_RECORD_CHANNELS=probe`, fredd also saves each transmission heard on

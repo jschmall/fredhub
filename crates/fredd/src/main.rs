@@ -1,5 +1,6 @@
-//! fredd: decode railroad EOT/HOT telemetry and emit JSON lines.
+//! fredd: decode railroad EOT/HOT/DPU telemetry and emit JSON lines.
 
+mod dedupe;
 mod input;
 mod output;
 mod record;
@@ -10,7 +11,10 @@ mod watchdog;
 use anyhow::{Context, Result};
 use clap::Parser;
 use fredhub_core::iq::{Back, Front, C32, HZ_PER_UNIT};
-use fredhub_core::{Config, Decoded, Decoder, EotFrame, Frame, HotFrame, Protocol, Stats};
+use fredhub_core::{
+    Config, Decoded, Decoder, DpuDecoded, DpuDecoder, DpuFrame, EotFrame, Frame, HotFrame,
+    Protocol, Stats,
+};
 use input::{Block, Kind, Tuning};
 use output::Output;
 use serde::Serialize;
@@ -25,7 +29,7 @@ const SCHEMA: u32 = 1;
 #[command(
     name = "fredd",
     version,
-    about = "Decode railroad end-of-train (EOT) and head-of-train (HOT) telemetry to JSON"
+    about = "Decode railroad end-of-train (EOT), head-of-train (HOT) and distributed power (DPU) telemetry to JSON"
 )]
 struct Args {
     /// wav:PATH | stdin:RATE[:s16|f32] | udp:ADDR | rtltcp:HOST:PORT | rtlsdr[:SERIAL|:serial=S|:index=N]
@@ -43,8 +47,8 @@ struct Args {
     )]
     output: Vec<String>,
 
-    /// Protocols to decode: eot, hot, or both ("eot,hot"). May be empty when --probe is set
-    /// (a dongle that only surveys probe channels, e.g. DPU).
+    /// Protocols to decode: eot, hot, or both ("eot,hot"). May be empty when --dpu or
+    /// --probe is set (a dongle that only listens to those channels).
     #[arg(
         long,
         env = "FREDD_PROTOCOLS",
@@ -53,10 +57,15 @@ struct Args {
     )]
     protocols: Vec<String>,
 
-    /// Extra channels to survey (Hz, comma-separated), e.g. 457925000,452925000 for DPU.
+    /// Distributed power (DPU) channels to decode (Hz, comma-separated): 452925000, 452950000,
+    /// 457925000, 457950000. For an audio input give the one channel it carries. Empty = no DPU.
+    #[arg(long, env = "FREDD_DPU", value_delimiter = ',')]
+    dpu: Vec<String>,
+
+    /// Extra channels to survey for unknown traffic (Hz, comma-separated).
     /// Frames found there with EOT or HOT framing (also with mark/space swapped) are sent as
     /// `"type":"probe"`; with --record-dir their transmissions are recorded. IQ inputs only.
-    /// Empty = no probes.
+    /// Empty = no probes. A channel also in --dpu is decoded as DPU instead.
     #[arg(long, env = "FREDD_PROBE", value_delimiter = ',')]
     probe: Vec<String>,
 
@@ -123,8 +132,8 @@ struct Args {
     #[arg(long, env = "FREDD_RECORD_DIR")]
     record_dir: Option<std::path::PathBuf>,
 
-    /// Record only these channels (comma-separated names or prefixes: eot, hot, probe,
-    /// probe-457925000); empty = all channels.
+    /// Record only these channels (comma-separated names or prefixes: eot, hot, dpu,
+    /// probe, probe-457925000); empty = all channels.
     #[arg(long, env = "FREDD_RECORD_CHANNELS", value_delimiter = ',')]
     record_channels: Vec<String>,
 
@@ -175,6 +184,56 @@ fn parse_bool(s: &str) -> std::result::Result<bool, String> {
 }
 
 #[derive(Serialize)]
+struct DpuMessage {
+    schema: u32,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    time: String,
+    /// Seconds from the start of the input stream to the end of the message.
+    stream_offset_s: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    station: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    freq_hz: Option<u32>,
+    level_dbfs: f32,
+    /// As in [`Message`], measured over the message itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rf_dbfs: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    freq_offset_hz: Option<f32>,
+    /// Words repaired to make the checksums pass (0 = received clean).
+    corrected: u8,
+    /// The whole message, hex.
+    raw: String,
+    dpu: DpuFrame,
+}
+
+fn round1(v: f32) -> f32 {
+    (v * 10.0).round() / 10.0
+}
+
+impl DpuMessage {
+    fn new(d: &DpuDecoded, args: &Args, freq_hz: Option<u32>, rate: f64, iq: bool) -> Self {
+        DpuMessage {
+            schema: SCHEMA,
+            kind: "dpu",
+            time: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            stream_offset_s: (d.end_sample as f64 / rate * 1000.0).round() / 1000.0,
+            station: args.station.clone(),
+            name: args.name.clone(),
+            freq_hz,
+            level_dbfs: round1(d.level_dbfs),
+            rf_dbfs: d.rf_dbfs.map(round1),
+            freq_offset_hz: iq.then(|| round1(d.audio_mean * HZ_PER_UNIT as f32)),
+            corrected: d.corrected,
+            raw: fredhub_core::dpu::hex(&d.bytes),
+            dpu: d.frame.clone(),
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct Message<'a> {
     schema: u32,
     #[serde(rename = "type")]
@@ -219,6 +278,7 @@ struct Chan {
     back: Option<(usize, Back)>,
     /// Decoders and whether each one complements the bits (mark/space swapped).
     decoders: Vec<(Decoder, bool)>,
+    dpu: Option<DpuDecoder>,
     probe: bool,
     audio_rate: f64,
     freq_hz: Option<u32>,
@@ -243,13 +303,65 @@ impl Chan {
         self.decoders
             .iter()
             .map(|(d, _)| d.stats())
+            .chain(self.dpu.as_ref().map(|d| d.stats()))
             .reduce(add_stats)
             .unwrap_or_default()
     }
+
+    /// Seconds of signal processed.
+    fn stream_s(&self) -> f64 {
+        self.stats().samples as f64 / self.audio_rate
+    }
 }
 
-/// Protocols to decode; an empty list is allowed only for a probe-only fredd.
-fn parse_protocols(list: &[String], has_probes: bool) -> Result<Vec<Protocol>> {
+/// Move the messages a DPU channel just decoded to the dedupe stage.
+fn hold_dpu(
+    held: &mut dedupe::Dedupe<DpuMessage>,
+    found: &mut Vec<DpuDecoded>,
+    channel: usize,
+    c: &Chan,
+    args: &Args,
+    dpu_freqs: &[u32],
+) {
+    for d in found.drain(..) {
+        // an audio input carries the one channel given in --dpu
+        let freq = c.freq_hz.or(dpu_freqs.first().copied());
+        held.push(dedupe::Held {
+            at_s: d.end_sample as f64 / c.audio_rate,
+            channel,
+            strength: d.rf_dbfs.unwrap_or(d.level_dbfs),
+            item: DpuMessage::new(&d, args, freq, c.audio_rate, c.back.is_some()),
+            bytes: d.bytes,
+        });
+    }
+}
+
+fn send_dpu(outputs: &[Output], messages: Vec<DpuMessage>) -> Result<()> {
+    for m in messages {
+        let line = serde_json::to_string(&m)?;
+        for o in outputs {
+            o.send(&line);
+        }
+    }
+    Ok(())
+}
+
+/// Comma-separated frequencies in Hz, without repeats.
+fn parse_freqs(what: &str, list: &[String]) -> Result<Vec<u32>> {
+    let mut out = Vec::new();
+    for s in list.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let f = s
+            .parse()
+            .with_context(|| format!("{what} '{s}' must be a frequency in Hz"))?;
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    }
+    Ok(out)
+}
+
+/// Protocols to decode; an empty list is allowed only for a fredd with DPU or probe channels.
+fn parse_protocols(list: &[String], has_others: bool) -> Result<Vec<Protocol>> {
     let mut out = Vec::new();
     for p in list
         .iter()
@@ -269,8 +381,8 @@ fn parse_protocols(list: &[String], has_probes: bool) -> Result<Vec<Protocol>> {
         }
     }
     anyhow::ensure!(
-        !out.is_empty() || has_probes,
-        "no protocol selected (set FREDD_PROTOCOLS, or FREDD_PROBE for a probe-only fredd)"
+        !out.is_empty() || has_others,
+        "no protocol selected (set FREDD_PROTOCOLS, FREDD_DPU or FREDD_PROBE)"
     );
     Ok(out)
 }
@@ -301,23 +413,16 @@ fn main() -> Result<()> {
     if !args.enabled {
         return run_disabled(&args, &outputs, &stop);
     }
-    let probes: Vec<u32> = args
-        .probe
-        .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| {
-            s.parse()
-                .with_context(|| format!("--probe '{s}' must be a frequency in Hz"))
-        })
-        .collect::<Result<_>>()?;
-    let protocols = parse_protocols(&args.protocols, !probes.is_empty())?;
+    let dpu = parse_freqs("--dpu", &args.dpu)?;
+    let mut probes = parse_freqs("--probe", &args.probe)?;
+    probes.retain(|f| !dpu.contains(f));
+    let protocols = parse_protocols(&args.protocols, !(probes.is_empty() && dpu.is_empty()))?;
     let freq_of = |p: Protocol| match p {
         Protocol::Eot => args.freq,
         Protocol::Hot => args.hot_freq,
     };
     let default_center = match protocols.as_slice() {
-        [] => probes[0] - 200_000,
+        [] => dpu.iter().chain(&probes).next().expect("a channel") - 200_000,
         [p] => freq_of(*p) - 200_000,
         _ => ((args.freq as u64 + args.hot_freq as u64) / 2) as u32,
     };
@@ -388,7 +493,7 @@ fn main() -> Result<()> {
     let mut chans: Vec<Chan> = match src.kind() {
         Kind::Audio { rate } => {
             anyhow::ensure!(
-                !protocols.is_empty(),
+                !(protocols.is_empty() && dpu.is_empty()),
                 "a probe-only fredd needs an IQ input (--probe works on IQ inputs only)"
             );
             if !probes.is_empty() {
@@ -397,12 +502,18 @@ fn main() -> Result<()> {
             let name = protocols
                 .iter()
                 .map(|&p| proto_name(p))
+                .chain((!dpu.is_empty()).then_some("dpu"))
                 .collect::<Vec<_>>()
                 .join("+");
             vec![Chan {
                 reporter: mk_reporter(&name, None, rate, true),
                 back: None,
-                decoders: vec![(Decoder::with_protocols(rate, cfg, &protocols), false)],
+                decoders: if protocols.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![(Decoder::with_protocols(rate, cfg, &protocols), false)]
+                },
+                dpu: (!dpu.is_empty()).then(|| DpuDecoder::new(rate)),
                 probe: false,
                 audio_rate: rate,
                 freq_hz: None,
@@ -460,14 +571,16 @@ fn main() -> Result<()> {
                     reporter: mk_reporter(proto_name(p), Some(freq), ar, i == 0),
                     back: Some((fronts.len() - 1, back)),
                     decoders: vec![(Decoder::with_protocols(ar, cfg, &[p]), false)],
+                    dpu: None,
                     probe: false,
                     audio_rate: ar,
                     freq_hz: Some(freq),
                     recorder: recorder(format!("{}-{}", proto_name(p), freq), ar),
                 });
             }
-            for &freq in &probes {
-                let offset = in_capture("probe", freq)?;
+            let extra = dpu.iter().map(|&f| ("dpu", f));
+            for (what, freq) in extra.chain(probes.iter().map(|&f| ("probe", f))) {
+                let offset = in_capture(what, freq)?;
                 // take it from a nearby channel's first stage if possible (cheap), else add one
                 let near = fronts
                     .iter()
@@ -490,7 +603,7 @@ fn main() -> Result<()> {
                 let back = Back::new(front.mid_rate, offset - front.offset_hz, 48_000.0);
                 let ar = back.audio_rate;
                 eprintln!(
-                    "fredd: probe channel {} Hz (offset {:+} Hz, {}), audio {:.0} Hz",
+                    "fredd: {what} channel {} Hz (offset {:+} Hz, {}), audio {:.0} Hz",
                     freq,
                     offset,
                     if near.is_some() {
@@ -501,26 +614,35 @@ fn main() -> Result<()> {
                     ar
                 );
                 let both = [Protocol::Eot, Protocol::Hot];
+                let is_dpu = what == "dpu";
+                let name = format!("{what}-{freq}");
                 v.push(Chan {
-                    reporter: mk_reporter(&format!("probe-{freq}"), Some(freq), ar, false),
+                    reporter: mk_reporter(&name, Some(freq), ar, v.is_empty()),
                     back: Some((fi, back)),
-                    decoders: vec![
-                        (Decoder::with_protocols(ar, cfg, &both), false),
-                        (
-                            Decoder::with_protocols(ar, cfg, &both).invert_bits(true),
-                            true,
-                        ),
-                    ],
-                    probe: true,
+                    dpu: is_dpu.then(|| DpuDecoder::new(ar)),
+                    decoders: if is_dpu {
+                        Vec::new()
+                    } else {
+                        vec![
+                            (Decoder::with_protocols(ar, cfg, &both), false),
+                            (
+                                Decoder::with_protocols(ar, cfg, &both).invert_bits(true),
+                                true,
+                            ),
+                        ]
+                    },
+                    probe: !is_dpu,
                     audio_rate: ar,
                     freq_hz: Some(freq),
-                    recorder: recorder(format!("probe-{freq}"), ar),
+                    recorder: recorder(name, ar),
                 });
             }
             v
         }
     };
-    let mut audio = Vec::new();
+    let (mut audio, mut power) = (Vec::new(), Vec::new());
+    let mut found_dpu: Vec<DpuDecoded> = Vec::new();
+    let mut held = dedupe::Dedupe::new();
     let mut found: Vec<Decoded> = Vec::new();
     let mut next_stats = Instant::now() + Duration::from_secs(args.stats_interval.max(1));
 
@@ -593,19 +715,25 @@ fn main() -> Result<()> {
                 f.process(iq, mid);
             }
         }
-        for c in &mut chans {
+        for (ci, c) in chans.iter_mut().enumerate() {
             let samples: &[f32] = match &block {
                 Block::Audio(a) => a,
                 Block::Iq(_) => {
                     audio.clear();
+                    power.clear();
                     let (fi, back) = c.back.as_mut().expect("IQ source has a channel");
-                    back.process(&fronts[*fi].1, &mut audio);
+                    back.process_power(&fronts[*fi].1, &mut audio, &mut power);
                     if let Some(r) = c.recorder.as_mut() {
                         r.push(&audio, back.power_now_dbfs());
                     }
                     &audio
                 }
             };
+            if let Some(dec) = &mut c.dpu {
+                let power = c.back.is_some().then_some(&power[..]);
+                dec.process(samples, power, &mut found_dpu);
+                hold_dpu(&mut held, &mut found_dpu, ci, c, &args, &dpu);
+            }
             for (dec, inv) in &mut c.decoders {
                 dec.process(samples, &mut found);
                 for d in found.drain(..) {
@@ -647,6 +775,10 @@ fn main() -> Result<()> {
                 }
             }
         }
+        // every channel has seen the stream up to here
+        if let Some(c) = chans.iter().find(|c| c.dpu.is_some()) {
+            send_dpu(&outputs, held.take(c.stream_s()))?;
+        }
         if args.stats_interval > 0 && Instant::now() >= next_stats {
             next_stats += Duration::from_secs(args.stats_interval);
             for c in &mut chans {
@@ -659,6 +791,13 @@ fn main() -> Result<()> {
             }
         }
     }
+    for (ci, c) in chans.iter_mut().enumerate() {
+        if let Some(dec) = &mut c.dpu {
+            dec.finish(&mut found_dpu);
+            hold_dpu(&mut held, &mut found_dpu, ci, c, &args, &dpu);
+        }
+    }
+    send_dpu(&outputs, held.take(f64::INFINITY))?;
     for c in &mut chans {
         let s = c.stats();
         c.reporter.report(s, None, false);

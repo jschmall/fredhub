@@ -7,6 +7,15 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Added
+- fredd: decodes distributed power (DPU) messages between the lead and remote locomotives of a train
+  (1200 baud AFSK on 452.925, 452.950, 457.925 and 457.950 MHz). `FREDD_DPU` lists the channels; messages
+  are sent as `"type":"dpu"`. Only messages whose checksums pass are sent, and a copy of one message
+  heard on a neighbouring channel is dropped. The hub does not show them yet.
+
+### Changed
+- fredd: a channel in both `FREDD_DPU` and `FREDD_PROBE` is decoded as DPU instead of probed.
+
 ## 0.8.1 - 2026-12-08
 
 ### Fixed
