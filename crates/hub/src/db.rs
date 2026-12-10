@@ -65,6 +65,18 @@ CREATE TABLE IF NOT EXISTS dpu_messages (
     msg TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS dpu_messages_ts ON dpu_messages(ts_ms);
+-- ITC (220 MHz PTC radio) base stations, one row each: their beacons carry their position.
+CREATE TABLE IF NOT EXISTS itc_bases (
+    base TEXT PRIMARY KEY,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    local_channel INTEGER,
+    util INTEGER,
+    rx_channel INTEGER,
+    first_ms INTEGER NOT NULL,
+    last_ms INTEGER NOT NULL,
+    beacons INTEGER NOT NULL
+);
 ";
 
 /// Created after the migrations (it needs the `kind` column).
@@ -123,6 +135,38 @@ pub struct DpuRow {
     pub kind: String,
     /// The message as received from fredd.
     pub msg: Value,
+}
+
+/// An ITC base station: its position and latest beacon.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ItcBase {
+    pub base: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub local_channel: Option<i64>,
+    pub util: Option<i64>,
+    /// Channel the latest beacon was heard on.
+    pub rx_channel: Option<i64>,
+    pub first_ms: i64,
+    pub last_ms: i64,
+    pub beacons: i64,
+}
+
+const ITC_COLS: &str =
+    "base, lat, lon, local_channel, util, rx_channel, first_ms, last_ms, beacons";
+
+fn itc_row(r: &rusqlite::Row) -> rusqlite::Result<ItcBase> {
+    Ok(ItcBase {
+        base: r.get(0)?,
+        lat: r.get(1)?,
+        lon: r.get(2)?,
+        local_channel: r.get(3)?,
+        util: r.get(4)?,
+        rx_channel: r.get(5)?,
+        first_ms: r.get(6)?,
+        last_ms: r.get(7)?,
+        beacons: r.get(8)?,
+    })
 }
 
 /// One frame of a unit, reduced to what train and speed analysis needs.
@@ -354,6 +398,40 @@ impl Db {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Record one ITC beacon (already validated): the base station as it now stands.
+    pub fn insert_itc_beacon(&mut self, ts_ms: i64, msg: &Value) -> Result<ItcBase> {
+        let b = &msg["itc"];
+        Ok(self.conn.query_row(
+            &format!(
+                "INSERT INTO itc_bases ({ITC_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1)
+                 ON CONFLICT(base) DO UPDATE SET lat = excluded.lat, lon = excluded.lon,
+                     local_channel = COALESCE(excluded.local_channel, local_channel),
+                     util = excluded.util, rx_channel = excluded.rx_channel,
+                     last_ms = MAX(last_ms, excluded.last_ms), beacons = beacons + 1
+                 RETURNING {ITC_COLS}"
+            ),
+            params![
+                b["base"].as_str(),
+                b["lat"].as_f64(),
+                b["lon"].as_f64(),
+                b["local_channel"].as_i64(),
+                b["util"].as_i64(),
+                b["rx_channel"].as_i64(),
+                ts_ms
+            ],
+            itc_row,
+        )?)
+    }
+
+    /// Every ITC base station heard.
+    pub fn itc_bases(&self) -> Result<Vec<ItcBase>> {
+        let mut st = self
+            .conn
+            .prepare(&format!("SELECT {ITC_COLS} FROM itc_bases ORDER BY base"))?;
+        let rows = st.query_map([], itc_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     fn dpu_where(&self, clause: &str, p: impl rusqlite::Params) -> Result<Vec<DpuRow>> {
         let mut st = self.conn.prepare(&format!(
             "SELECT id, ts_ms, station, freq_hz, train_key, addr, role, kind, msg FROM dpu_messages {clause} ORDER BY ts_ms, id"
@@ -572,6 +650,10 @@ impl Db {
             "DELETE FROM dpu_messages WHERE ts_ms < ?1",
             params![cutoff_ms],
         )?;
+        tx.execute(
+            "DELETE FROM itc_bases WHERE last_ms < ?1",
+            params![cutoff_ms],
+        )?;
         tx.commit()?;
         Ok(n)
     }
@@ -784,6 +866,26 @@ mod tests {
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{path}{ext}"));
         }
+    }
+
+    #[test]
+    fn itc_beacons_update_one_row_per_base() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let m = |base: &str, rx: i64, util: i64| {
+            json!({"schema":1,"type":"itc","itc":{"kind":"beacon","base":base,"lat":45.5,"lon":-100.25,
+                   "rx_channel":rx,"local_channel":113,"util":util}})
+        };
+        db.insert_itc_beacon(1_000, &m("aa0001", 102, 5)).unwrap();
+        db.insert_itc_beacon(1_500, &m("aa0002", 102, 5)).unwrap();
+        let b = db.insert_itc_beacon(2_000, &m("aa0001", 113, 9)).unwrap();
+        assert_eq!((b.first_ms, b.last_ms, b.beacons), (1_000, 2_000, 2));
+        assert_eq!((b.rx_channel, b.util), (Some(113), Some(9)));
+        assert_eq!((b.lat, b.lon), (45.5, -100.25));
+        let all = db.itc_bases().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0], b);
+        db.prune(1_800).unwrap();
+        assert_eq!(db.itc_bases().unwrap(), [b]);
     }
 
     #[test]

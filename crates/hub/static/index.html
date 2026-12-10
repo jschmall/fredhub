@@ -55,6 +55,20 @@ main { flex: 1; min-width: 0; max-width: 1280px; margin: 0 auto; padding: 16px; 
 .leaflet-container { font: inherit; background: var(--bg); }
 .tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
 :root[data-dark="1"] .orm-overlay { opacity: .75; }
+.beacon { color: #7c3aed; }
+:root[data-dark="1"] .beacon { color: #c4b5fd; }
+.beacon svg { position: relative; z-index: 1; display: block; width: 20px; height: 20px; }
+.beacon .disc, .beacon-fit .disc { fill: var(--panel); stroke: currentColor; stroke-width: 1.5; }
+.beacon .dot, .beacon-fit .dot { fill: currentColor; }
+.beacon path, .beacon-fit path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.beacon.stale svg { opacity: .45; }
+.beacon-fit svg { width: 18px; height: 18px; vertical-align: middle; color: #7c3aed; }
+.beacon .ring { position: absolute; left: 50%; top: 50%; width: 140px; height: 140px; margin: -70px 0 0 -70px; border-radius: 50%;
+  border: 2px solid currentColor; background: radial-gradient(circle, transparent 45%, color-mix(in srgb, currentColor 28%, transparent));
+  pointer-events: none; opacity: 0; animation: sonar 2.4s cubic-bezier(.15,.6,.4,1) forwards; }
+.beacon .ring.still { animation: none; width: 32px; height: 32px; margin: -16px 0 0 -16px; background: none; opacity: .9; }
+@keyframes sonar { from { transform: scale(.12); opacity: .95; } 70% { opacity: .4; } to { transform: scale(1); opacity: 0; } }
+dl.kv.beacon-kv { padding: 6px 0 0; }
 .mapnote { padding: 6px 2px 0; font-size: 12px; color: var(--muted); }
 dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; padding: 10px 14px; font-variant-numeric: tabular-nums; }
 dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }

@@ -401,12 +401,14 @@ async function initMap() {
     attribution: '<a href="https://www.openrailwaymap.org/">OpenRailwayMap</a> (CC-BY-SA)',
   }).addTo(map);
   const lines = L.layerGroup().addTo(map);
-  L.control.layers(bases, { OpenRailwayMap: orm, "Nearby lines (OSM data)": lines }).addTo(map);
+  M.beacons = L.layerGroup().addTo(map);
+  L.control.layers(bases, { OpenRailwayMap: orm, "Nearby lines (OSM data)": lines, "ITC beacons": M.beacons }).addTo(map);
   map.on("baselayerchange", (e) => {
     const k = baseKinds().find((x) => M.groups[x] === e.layer);
     if (k) { M.kind = k; localStorage.setItem("fredhub-tiles", k); }
   });
   L.circleMarker([cfg.lat, cfg.lon], { radius: 7, color: "#c2410c", weight: 2, fillOpacity: 0.9 }).addTo(map).bindTooltip("Station");
+  loadBeacons();
   let t;
   try { t = await api("api/tracks"); } catch (_) { M.note = "Railway lines not fetched yet (the hub retries after a few minutes, then hourly)."; return; }
   for (const l of t.lines) {
@@ -424,6 +426,71 @@ async function initMap() {
   const src = (cfg.track_distance_source || "").replace(/_/g, " ");
   M.note = `${parts.join(" · ") || "no railway line within the search radius"} · speed estimate uses ${cfg.track_distance_m == null ? "no distance" : `${km(cfg.track_distance_m)} (${esc(src)})`} · ${t.lines.length} lines within ${t.radius_m / 1000} km`;
 }
+
+// ITC beacons: a fixed symbol per base station; each captured beacon sends out one ring.
+const BEACON_STALE_MS = 10 * 60000;
+const beacons = new Map();       // base id -> { marker, data }
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const BEACON_SVG = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle class="disc" cx="10" cy="10" r="9"/><circle class="dot" cx="10" cy="10" r="2"/><path d="M6.8 6.8a4.5 4.5 0 0 0 0 6.4M13.2 6.8a4.5 4.5 0 0 1 0 6.4"/></svg>';
+
+function beaconPopup(b) {
+  const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  return `<b>ITC base <span class="mono">${esc(b.base)}</span></b><dl class="kv beacon-kv">
+    ${row("Last heard", `${ago(b.last_ms)} (${clock(b.last_ms)})`)}${row("Beacons", esc(b.beacons))}
+    ${row("Own channel", esc(b.local_channel ?? "—"))}${row("Heard on", esc(b.rx_channel ?? "—"))}${row("Utilisation", esc(b.util ?? "—"))}
+    ${row("Position", `${num(b.lat, 5)}, ${num(b.lon, 5)}`)}</dl>`;
+}
+function dimStale(x) {
+  const el = x.marker.getElement();
+  if (el) el.classList.toggle("stale", Date.now() - x.data.last_ms > BEACON_STALE_MS);
+}
+function putBeacon(b) {
+  let x = beacons.get(b.base);
+  if (!x) {
+    const icon = L.divIcon({ className: "beacon", html: BEACON_SVG, iconSize: [20, 20] });
+    x = { data: b, marker: L.marker([b.lat, b.lon], { icon, title: `ITC base ${b.base}`, alt: `ITC base ${b.base}` }) };
+    x.marker.bindPopup(() => beaconPopup(x.data)).on("add", () => dimStale(x)).addTo(M.beacons);
+    beacons.set(b.base, x);
+    if (beacons.size === 1) addBeaconButton();
+  } else if (b.last_ms >= x.data.last_ms) {
+    if (b.lat !== x.data.lat || b.lon !== x.data.lon) x.marker.setLatLng([b.lat, b.lon]);
+    x.data = b;
+    if (x.marker.isPopupOpen()) x.marker.getPopup().update();
+  }
+  dimStale(x);
+  return x;
+}
+function ping(x) {
+  const el = x.marker.getElement();
+  // not drawn: no ring (animations would pile up and all play when the map comes back)
+  if (!el || !el.offsetParent || document.hidden) return;
+  const ring = document.createElement("i");
+  ring.className = reducedMotion.matches ? "ring still" : "ring";
+  el.appendChild(ring);
+  setTimeout(() => ring.remove(), 2600);
+}
+function addBeaconButton() {
+  const c = L.control({ position: "topleft" });
+  c.onAdd = () => {
+    const div = L.DomUtil.create("div", "leaflet-bar"), a = L.DomUtil.create("a", "beacon-fit", div);
+    a.href = "#"; a.title = "Show all ITC beacons"; a.setAttribute("role", "button"); a.setAttribute("aria-label", a.title);
+    a.innerHTML = BEACON_SVG;
+    L.DomEvent.disableClickPropagation(div);
+    L.DomEvent.on(a, "click", (e) => {
+      L.DomEvent.preventDefault(e);
+      M.beacons.addTo(M.map);
+      M.map.fitBounds([[cfg.lat, cfg.lon], ...[...beacons.values()].map((x) => x.marker.getLatLng())], { padding: [40, 40] });
+    });
+    return div;
+  };
+  c.addTo(M.map);
+}
+async function loadBeacons() {
+  try { (await api("api/itc")).bases.forEach(putBeacon); } catch (_) {}
+}
+/** A beacon was just received. Before the map exists there is nothing to draw: it loads the list itself. */
+function onLiveBeacon(m) { if (M.map) ping(putBeacon(m.base)); }
+setInterval(() => beacons.forEach(dimStale), 30000);
 
 /** Put the (single, long-lived) map into `slot` on the dashboard. */
 async function showMap(slot) {
@@ -865,13 +932,14 @@ document.getElementById("menu").addEventListener("click", () => document.getElem
 
 function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${location.pathname.replace(/[^/]*$/, "")}api/live`);
-  ws.onopen = () => { $conn.className = "up"; $conn.textContent = "live"; };
+  ws.onopen = () => { $conn.className = "up"; $conn.textContent = "live"; if (M.map) loadBeacons(); };
   ws.onclose = () => { $conn.className = "down"; $conn.textContent = "offline"; setTimeout(connect, 3000); };
   ws.onmessage = (ev) => {
     try {
       const m = JSON.parse(ev.data);
       if (m.kind === "decoder") { decoders.set(m.key, m); renderDecoders(); if (route === "decoders") renderProbes(); }
       else if (m.kind === "dpu") onLiveDpu();
+      else if (m.kind === "itc") onLiveBeacon(m);
       else if (m.kind === "probe") { probeRows.unshift({ ...m.msg, ts_ms: m.ts_ms }); probeRows.length = Math.min(probeRows.length, PROBE_SHOW); if (route === "decoders") renderProbes(); }
       else onLiveFrame(m);
     } catch (_) {}

@@ -308,6 +308,7 @@ async fn main() -> Result<()> {
         .route("/api/probe", get(api_probe))
         .route("/api/dpu", get(api_dpu))
         .route("/api/dpu/{id}", get(api_dpu_train))
+        .route("/api/itc", get(api_itc))
         .route("/api/decoders", get(api_decoders))
         .route("/api/live", get(api_live))
         .route("/metrics", get(metrics))
@@ -384,6 +385,18 @@ async fn ingest(sock: UdpSocket, st: St) {
                         Err(e) => eprintln!("fredhub: db insert failed: {e}"),
                     }
                 }
+                Some(Incoming::ItcBeacon(msg)) => {
+                    let res = st.db.lock().unwrap().insert_itc_beacon(now, &msg);
+                    match res {
+                        Ok(base) => {
+                            st.received.fetch_add(1, Ordering::Relaxed);
+                            let out =
+                                serde_json::json!({"kind": "itc", "ts_ms": now, "base": base});
+                            let _ = st.live.send(out.to_string());
+                        }
+                        Err(e) => eprintln!("fredhub: db insert failed: {e}"),
+                    }
+                }
                 Some(Incoming::Stats(msg)) => {
                     let key = decoder_key(&msg);
                     let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
@@ -405,6 +418,8 @@ enum Incoming {
     Probe(Value),
     /// A distributed power message.
     Dpu(Value),
+    /// A beacon from an ITC base station, with its position.
+    ItcBeacon(Value),
     Stats(Value),
 }
 
@@ -428,7 +443,19 @@ fn decoder_key(msg: &Value) -> String {
     key
 }
 
-/// Accept fredd schema 1 EOT, HOT, DPU, probe and stats messages only.
+/// An ITC beacon the map can use: a plain base id and a real position.
+fn valid_itc_beacon(b: &Value) -> bool {
+    let within = |k: &str, max: f64| b[k].as_f64().is_some_and(|x| x.abs() <= max);
+    b["kind"] == "beacon"
+        && b["base"].as_str().is_some_and(|s| {
+            (1..=16).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric())
+        })
+        && within("lat", 90.0)
+        && within("lon", 180.0)
+        && (b["lat"].as_f64(), b["lon"].as_f64()) != (Some(0.0), Some(0.0))
+}
+
+/// Accept schema 1 EOT, HOT, DPU, ITC beacon, probe and stats messages only.
 fn parse(line: &str) -> Option<Incoming> {
     let v: Value = serde_json::from_str(line).ok()?;
     if v["schema"] != 1 {
@@ -451,6 +478,7 @@ fn parse(line: &str) -> Option<Incoming> {
         {
             Some(Incoming::Dpu(v))
         }
+        "itc" if valid_itc_beacon(&v["itc"]) => Some(Incoming::ItcBeacon(v)),
         "stats" if v["uptime_s"].is_u64() => Some(Incoming::Stats(v)),
         _ => None,
     }
@@ -747,6 +775,12 @@ async fn api_dpu_train(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<R
     Ok(Json(serde_json::json!({ "train": train, "messages": rows })).into_response())
 }
 
+/// ITC base stations heard, with their positions.
+async fn api_itc(State(st): State<St>) -> ApiResult<Json<Value>> {
+    let bases = st.db.lock().unwrap().itc_bases()?;
+    Ok(Json(serde_json::json!({ "bases": bases })))
+}
+
 async fn api_decoders(State(st): State<St>) -> Json<Value> {
     let d = st.decoders.lock().unwrap();
     Json(Value::Array(
@@ -990,6 +1024,20 @@ mod tests {
             parse(r#"{"schema":1,"type":"dpu","freq_hz":457925000,"dpu":{"role":"lead"}}"#)
                 .is_none()
         );
+        let itc = |b: &str| parse(&format!(r#"{{"schema":1,"type":"itc","itc":{b}}}"#));
+        assert!(matches!(
+            itc(r#"{"kind":"beacon","base":"aa0001","lat":45.5,"lon":-100.25}"#),
+            Some(super::Incoming::ItcBeacon(_))
+        ));
+        for bad in [
+            r#"{"kind":"ack","base":"aa0001","lat":45.5,"lon":-100.25}"#,
+            r#"{"kind":"beacon","base":"aa0001"}"#,
+            r#"{"kind":"beacon","base":"aa0001","lat":95.0,"lon":-100.25}"#,
+            r#"{"kind":"beacon","base":"aa0001","lat":0.0,"lon":0.0}"#,
+            r#"{"kind":"beacon","base":"<b>","lat":45.5,"lon":-100.25}"#,
+        ] {
+            assert!(itc(bad).is_none(), "{bad}");
+        }
         assert!(parse("garbage").is_none());
     }
 

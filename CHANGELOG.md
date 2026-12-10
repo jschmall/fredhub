@@ -7,6 +7,11 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Added
+- Hub: ITC (220 MHz PTC radio) base stations on the dashboard map. Each has a fixed symbol that sends out a ring
+  when one of its beacons is received; `"type":"itc"` messages on the UDP input, `/api/itc`.
+- `scripts/itc-feed.py` sends the beacons in an OpenITC monitor log to the hub, live or as a replay.
+
 ## 0.9.0 - 2026-12-10
 
 ### Added

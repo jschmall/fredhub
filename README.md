@@ -239,6 +239,20 @@ the lead and remote locomotives of one train share one channel. `FREDD_DPU` list
 named `*_raw` have an unverified meaning or unit. `corrected` counts words repaired to make both checksums
 pass; a message that fails them is never sent. Only trains with one remote have been heard so far.
 
+### ITC base station beacons
+
+Base stations of the 220 MHz PTC radio network (ITC) broadcast their own position. The hub shows each one it is told
+about on the map and sends out a ring from it per beacon. fredd doesn't decode ITC; another receiver sends the hub:
+
+```json
+{"schema":1,"type":"itc","time":"2026-12-10T18:00:00.000Z","station":"my-station","freq_hz":220137500,
+ "itc":{"kind":"beacon","base":"aa0001","lat":45.5,"lon":-100.25,"rx_channel":102,"local_channel":113,"util":5}}
+```
+
+`base`, `lat` and `lon` are required. `scripts/itc-feed.py` makes these messages from the text log of
+[OpenITC](https://github.com/SarahRoseLives/OpenITC)'s `monitor`, each line prefixed with a UTC timestamp:
+`--follow` for a live log, else it replays one (`--speed 10` for ten times as fast).
+
 ### Probe channels
 
 `FREDD_PROBE` adds channels that fredd listens to for anything with EOT or HOT framing, to find out what
