@@ -122,6 +122,31 @@ public repos), and the times of trains seen, for correlation against the hub's `
 Done so far: the hub shows ITC base stations on the map from beacons another receiver sends it (README, "ITC base
 station beacons"; JSON type `itc`).
 
+### ITC beacons: from an outside receiver to fredd
+
+**Now (0.9.x): the hub does not decode ITC.** Another receiver does (OpenITC's `monitor`), and `scripts/itc-feed.py`
+follows its log and posts one `itc` message per beacon to the hub's `POST /api/ingest`. The hub checks each message,
+keeps one row per base station (`itc_bases`), and pushes it to open pages. It stores no beacon history.
+
+- `/api/ingest` is off until `FREDHUB_INGEST_TOKEN` is set. It answers 204 (accepted, or a repeat that is ignored),
+  400 (not a valid ITC message), 401 (wrong token) or 404 (off). It takes only `itc` messages, so whoever holds the token cannot feed in trains.
+- The feeder drops what it can't send; an old beacon has no use. If it stops, the symbols stay and dim after 5 minutes.
+
+**Planned (0.10.0): fredd decodes ITC itself**, and the outside receiver and the token are no longer needed:
+
+1. A clean-room ITC decoder in `crates/core` from the facts above (sync, header, Viterbi, RS, CRC-16, link type 0x02);
+   no OpenITC code (GPL).
+2. fredd accepts `FREDD_PROTOCOLS=itc` (today it refuses) and channelises the 25 kHz channels it needs: the common
+   channel and the local channels the bases announce.
+3. It sends the same `itc` message as now, through `FREDD_OUTPUT` to the hub's UDP input. **The hub already accepts it
+   there**: no hub, database or map change.
+4. Check against the feeder: run both for a day and compare beacons per base and channel. The hub treats the two as
+   repeats only when packet times match exactly, so expect double rings and counts during that day.
+5. Switch over: enable fredd-itc, stop the feeder, clear `FREDHUB_INGEST_TOKEN` (which turns `/api/ingest` off).
+   The stored base stations carry over.
+
+Until then, when the outside receiver stops, nothing new is heard, but the known base stations stay on the map.
+
 ## Ground rules
 
 - Receive only. Never transmit on railroad channels, never attempt to forge or replay messages.
