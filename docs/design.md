@@ -202,3 +202,4 @@ included but runs only by hand until the project is published.
 - Native Airspy and HydraSDR inputs (no SoapySDR layer): plan in [native-sdr.md](native-sdr.md).
 - Train positions: plan (Doppler along the track, PTC/ITC radio, defect detectors) and a signal survey
   in [positioning.md](positioning.md).
+- ITC wayside signals per railroad: what is known, to-dos and how to help in [itc-railroads.md](itc-railroads.md).
