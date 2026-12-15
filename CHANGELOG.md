@@ -5,7 +5,7 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
-## Unreleased
+## 0.9.2 - 2026-12-15
 
 ### Fixed
 - Hub: no more impossible train speeds (one real pass showed 100.7 mph instead of about 34). The Doppler fit no longer
