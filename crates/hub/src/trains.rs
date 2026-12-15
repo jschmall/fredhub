@@ -247,6 +247,12 @@ pub enum NoSpeed {
 /// Minutes of bursts on each side of closest approach used by the fit.
 const FIT_WINDOW_MS: i64 = 15 * 60_000;
 const MIN_SIDE: usize = 3;
+/// Fastest speed searched, m/s (about 100 mph). A best fit at this limit is no estimate.
+const V_MAX: f64 = 45.0;
+/// Longest gap between bursts across closest approach, s. The unit is nearest and loudest
+/// there; a longer silence means its bursts were lost or taken for another transmitter, and
+/// the step across the gap is not a Doppler curve.
+const MAX_GAP_S: f64 = 240.0;
 
 /// Fit the Doppler curve of a train passing on a straight track `d` metres away:
 /// offset(t) = c0 + c1 (t - t0) - (f v / c) x / sqrt(d^2 + x^2), x = v (t - t0)
@@ -278,12 +284,17 @@ pub fn speed(bursts: &[Burst], track_distance_m: Option<f64>) -> Result<Speed, N
         let sel: Vec<usize> = (0..t.len()).filter(|&i| (t[i] - t0).abs() <= w).collect();
         let before = sel.iter().filter(|&&i| t[i] < t0).count();
         let after = sel.len() - before;
-        if before >= MIN_SIDE && after >= MIN_SIDE {
+        let gap = t.iter().find(|&&x| x >= t0).unwrap_or(&f64::INFINITY)
+            - t.iter()
+                .rev()
+                .find(|&&x| x < t0)
+                .unwrap_or(&f64::NEG_INFINITY);
+        if before >= MIN_SIDE && after >= MIN_SIDE && gap <= MAX_GAP_S {
             let ts: Vec<f64> = sel.iter().map(|&i| t[i] - t0).collect();
             let ys: Vec<f64> = sel.iter().map(|&i| y[i]).collect();
             let sse0 = line_sse(&ts, &ys);
             let mut v = 2.0;
-            while v <= 45.0 {
+            while v <= V_MAX {
                 let a = HZ_PER_MS * v;
                 // need the plateaus on both sides: bursts well past the transition
                 let tw = 1.5 * d / v;
@@ -325,7 +336,12 @@ pub fn speed(bursts: &[Burst], track_distance_m: Option<f64>) -> Result<Speed, N
     }
     let (_, s) = best.ok_or(NoSpeed::NoClearPass)?;
     // a pass is clear when the step explains most of the variation and the rest is noise-sized
-    if s.ratio > 0.35 || s.rms_hz > 8.0 || HZ_PER_MS * s.speed_ms < 5.0 {
+    // (a best fit at the fastest speed searched means the step is too big for a passing train)
+    if s.ratio > 0.35
+        || s.rms_hz > 8.0
+        || HZ_PER_MS * s.speed_ms < 5.0
+        || s.speed_ms >= V_MAX - 0.25
+    {
         return Err(NoSpeed::NoClearPass);
     }
     let r = |x: f64| (x * 10.0).round() / 10.0;
@@ -487,6 +503,27 @@ mod tests {
             assert!((s.speed_ms - v).abs() <= 1.5, "v={v}: {s:?}");
             assert!((s.closest_ms / 1000 - 3600).abs() <= 60, "v={v}: {s:?}");
         }
+    }
+
+    /// A real pass (2026-12, about 15 m/s by wayside times) gave 100 mph: the main transmitter's
+    /// bursts were missing for 6 minutes around closest approach and its offset was about 120 Hz
+    /// lower afterwards. A step that big, across a gap, is not a speed.
+    #[test]
+    fn no_speed_across_a_gap_at_closest_approach() {
+        let mut rng = Lcg(7);
+        let b: Vec<Burst> = (0..40)
+            .map(|k| 7.0 + 58.0 * k as f64)
+            .filter(|&t| !(1_190.0..1_530.0).contains(&t))
+            .map(|t| Burst {
+                ts_ms: (t * 1000.0) as i64,
+                frames: 8,
+                offset_hz: if t < 1_200.0 { -624.0 } else { -745.0 } + 3.0 * rng.gauss(),
+                rf_dbfs: Some(-40.0 + 12.0 * (-((t - 1_180.0) / 300.0).powi(2)).exp()),
+                pressure: Some(88),
+                motion: true,
+            })
+            .collect();
+        assert_eq!(speed(&b, Some(720.0)).unwrap_err(), NoSpeed::NoClearPass);
     }
 
     #[test]

@@ -5,6 +5,13 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Fixed
+- Hub: no more impossible train speeds (one real pass showed 100.7 mph instead of about 34). The Doppler fit no longer
+  fits across a gap of more than 4 minutes in the EOT's bursts at closest approach, and a best fit at the fastest
+  speed searched (45 m/s, about 100 mph) now gives no speed ("no clear pass") instead of that limit.
+
 ## 0.9.1 - 2026-12-10
 
 ### Added
