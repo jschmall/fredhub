@@ -8,6 +8,7 @@
 //! - [`dpu_decoder`]: audio in, DPU messages out
 //! - [`decoder`]: audio in, frames out
 //! - [`iq`]: IQ -> FM-demodulated channel audio
+//! - [`itc`]: ITC (220 MHz PTC radio) receiver: pi/4-DQPSK, FEC, link-layer messages
 
 pub mod bch;
 pub mod decoder;
@@ -17,6 +18,7 @@ pub mod eot;
 pub mod ffsk;
 pub mod hot;
 pub mod iq;
+pub mod itc;
 
 pub use decoder::{Config, Decoded, Decoder, Frame, Protocol, Stats};
 pub use dpu::DpuFrame;

@@ -1,0 +1,209 @@
+//! Packet framing after the 64-bit sync: the 24-bit header and the RS-protected body.
+//!
+//! Header word V (24 bits, first decoded bit = bit 23): length 9 | mode 4 | type 8 | CRC-3.
+//! Body: L = header length bytes (payload + CRC-16/ARC, low byte first), cut into
+//! B = L/12 + 1 RS(16,12) codewords (the last one shortened; when L is a multiple of 12 it
+//! holds no data), sent byte-interleaved: written row by row into rows of 16, read column
+//! by column. On air: E = L + 4B bytes, bits MSB first, no scrambling.
+
+use super::crc::{crc16_arc, crc3_append, crc3_rem};
+use super::rs;
+
+pub const SYNC: u64 = 0xf337_eeb6_3766_0672;
+pub const SYNC_BITS: usize = 64;
+pub const HEADER_CODED_BITS: usize = 48;
+pub const MAX_LEN: usize = 192;
+/// The only mode value seen in valid packets (it does not tell the data rate).
+pub const MODE: u8 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Header {
+    pub len: u16,
+    pub mode: u8,
+    pub ty: u8,
+}
+
+/// The 24-bit header word for a header (with its CRC-3).
+pub fn header_word(h: Header) -> u32 {
+    crc3_append((h.len as u32) << 12 | (h.mode as u32 & 0xf) << 8 | h.ty as u32)
+}
+
+/// Parse and check a decoded header word: CRC-3, length <= 192, mode 1, type != 0 and a type
+/// high nibble of 0, 3, 5 or 7.
+pub fn parse_header(v: u32) -> Option<Header> {
+    if crc3_rem(v) != 0 {
+        return None;
+    }
+    let h = Header {
+        len: (v >> 15 & 0x1ff) as u16,
+        mode: (v >> 11 & 0xf) as u8,
+        ty: (v >> 3 & 0xff) as u8,
+    };
+    let ok = h.len as usize <= MAX_LEN
+        && h.len >= 2
+        && h.mode == MODE
+        && h.ty != 0
+        && matches!(h.ty >> 4, 0 | 3 | 5 | 7);
+    ok.then_some(h)
+}
+
+pub fn blocks(len: usize) -> usize {
+    len / 12 + 1
+}
+
+/// Body bytes on air for a header length.
+pub fn air_bytes(len: usize) -> usize {
+    len + 4 * blocks(len)
+}
+
+/// Linear (codeword-stream) position of each air byte, in air order.
+fn air_order(len: usize) -> impl Iterator<Item = usize> {
+    let e = air_bytes(len);
+    let rows = blocks(len);
+    (0..16).flat_map(move |c| (0..rows).map(move |r| c + 16 * r).filter(move |&p| p < e))
+}
+
+/// Encode L body bytes (payload + CRC) to E air bytes.
+pub fn encode_body(data: &[u8]) -> Vec<u8> {
+    let len = data.len();
+    let mut lin = Vec::with_capacity(air_bytes(len));
+    for chunk in (0..blocks(len)).map(|b| &data[(12 * b).min(len)..(12 * b + 12).min(len)]) {
+        let mut d = [0u8; rs::K];
+        d[..chunk.len()].copy_from_slice(chunk);
+        lin.extend_from_slice(chunk);
+        lin.extend_from_slice(&rs::encode(&d));
+    }
+    air_order(len).map(|p| lin[p]).collect()
+}
+
+/// Result of decoding a body.
+#[derive(Debug, Clone)]
+pub struct Body {
+    /// L bytes after RS (payload + CRC); kept even when the CRC fails.
+    pub data: Vec<u8>,
+    /// Corrected bytes per RS block, -1 = uncorrectable.
+    pub rs: Vec<i8>,
+    pub crc_ok: bool,
+}
+
+/// De-interleave, RS-correct and CRC-check E air bytes for header length `len`.
+pub fn decode_body(air: &[u8], len: usize) -> Body {
+    decode_body_soft(air, None, len)
+}
+
+/// As [`decode_body`], with a reliability per air byte (higher = more reliable). A block that
+/// fails errors-only decoding is retried with its 2 least reliable bytes as erasures (which
+/// still corrects 1 more error); the CRC-16 is the final check.
+pub fn decode_body_soft(air: &[u8], reliability: Option<&[f32]>, len: usize) -> Body {
+    let e = air_bytes(len);
+    assert_eq!(air.len(), e);
+    let mut lin = vec![0u8; e];
+    let mut rel = vec![0f32; e];
+    for (i, (&b, p)) in air.iter().zip(air_order(len)).enumerate() {
+        lin[p] = b;
+        rel[p] = reliability.map_or(0.0, |r| r[i]);
+    }
+    let nb = blocks(len);
+    let mut data = Vec::with_capacity(12 * nb);
+    let mut fixes = Vec::with_capacity(nb);
+    let mut all_ok = true;
+    for b in 0..nb {
+        let start = 16 * b;
+        let nd = if b + 1 < nb { 12 } else { len - 12 * (nb - 1) };
+        let mut cw = [0u8; rs::N];
+        cw[..nd].copy_from_slice(&lin[start..start + nd]);
+        cw[rs::K..].copy_from_slice(&lin[start + nd..start + nd + 4]);
+        let mut res = rs::decode(&mut cw, nd..rs::K);
+        if res.is_none() && reliability.is_some() {
+            // codeword index -> linear position (padding is not sent)
+            let lin_pos = |i: usize| {
+                if i < nd {
+                    Some(start + i)
+                } else if i >= rs::K {
+                    Some(start + nd + i - rs::K)
+                } else {
+                    None
+                }
+            };
+            let mut idx: Vec<usize> = (0..rs::N).filter(|&i| lin_pos(i).is_some()).collect();
+            idx.sort_by(|&a, &b| rel[lin_pos(a).unwrap()].total_cmp(&rel[lin_pos(b).unwrap()]));
+            // 2 erasures keep one byte of redundancy beyond the CRC; 4 would accept any block.
+            let mut try_cw = cw;
+            if let Some(n) = rs::decode_erasures(&mut try_cw, &idx[..2], nd..rs::K) {
+                cw = try_cw;
+                res = Some(n);
+            }
+        }
+        match res {
+            Some(n) => fixes.push(n as i8),
+            None => {
+                fixes.push(-1);
+                all_ok = false;
+            }
+        }
+        data.extend_from_slice(&cw[..nd]);
+    }
+    let crc_ok = all_ok && crc16_arc(&data) == 0;
+    Body {
+        data,
+        rs: fixes,
+        crc_ok,
+    }
+}
+
+/// Bytes of the link payload as the reference decoder defines it: L-2 (CRC removed) for types
+/// up to 0x05 and 0x70; L-6 for every other type, whose 4 bytes before the CRC are kept apart
+/// (for the wayside types they are the HMAC, per the docs; otherwise of unknown meaning).
+pub fn payload_len(ty: u8, len: usize) -> usize {
+    if ty <= 0x05 || ty == 0x70 {
+        len.saturating_sub(2)
+    } else {
+        len.saturating_sub(6)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_roundtrip_and_checks() {
+        let h = Header {
+            len: 27,
+            mode: 1,
+            ty: 2,
+        };
+        assert_eq!(parse_header(header_word(h)), Some(h));
+        assert_eq!(parse_header(header_word(h) ^ 1 << 10), None);
+        let bad_mode = Header { mode: 2, ..h };
+        assert_eq!(parse_header(header_word(bad_mode)), None);
+        let bad_type = Header { ty: 0x21, ..h };
+        assert_eq!(parse_header(header_word(bad_type)), None);
+    }
+
+    #[test]
+    fn body_roundtrip_all_lengths() {
+        for len in 2..=MAX_LEN {
+            let mut d: Vec<u8> = (0..len - 2).map(|i| (i * 7 + len) as u8).collect();
+            let c = crc16_arc(&d);
+            d.extend(c.to_le_bytes());
+            let mut air = encode_body(&d);
+            assert_eq!(air.len(), air_bytes(len));
+            // two errors in each block's worth of air bytes still decode
+            air[0] ^= 0xff;
+            if air.len() > 40 {
+                air[39] ^= 0x10;
+            }
+            let b = decode_body(&air, len);
+            assert!(b.crc_ok, "len {len}");
+            assert_eq!(b.data, d);
+        }
+    }
+
+    #[test]
+    fn multiple_of_twelve_has_an_extra_block() {
+        assert_eq!(blocks(24), 3);
+        assert_eq!(air_bytes(24), 36);
+        assert_eq!(blocks(23), 2);
+    }
+}
