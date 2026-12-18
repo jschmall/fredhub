@@ -3,4 +3,5 @@
 pub mod conv;
 pub mod crc;
 pub mod frame;
+pub mod link;
 pub mod rs;
