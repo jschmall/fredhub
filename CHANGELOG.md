@@ -5,6 +5,13 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Added
+- Core: ITC (220 MHz PTC radio) receiver for one 25 kHz channel: π/4-DQPSK at half and full rate, tail-biting
+  header decoder, RS(16,12) with erasures, CRC-16, and typed link messages (beacon, wayside status, unicast
+  with locomotive addresses, and others as raw bytes). Not used by fredd yet. Protocol notes: `docs/itc.md`.
+
 ## 0.9.2 - 2026-12-15
 
 ### Fixed
