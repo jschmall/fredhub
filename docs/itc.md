@@ -1,0 +1,85 @@
+# ITC (220 MHz PTC radio): protocol notes for the receiver
+
+Clean-room description of what `crates/core/src/itc/` implements. Sources: the public FRA report *PTC
+Communications: Cybersecurity Technology Review and Concept of Operations* (DOT/FRA/ORD-23/39), the FRA-hosted
+ITC radio specifications, patent US10160466B1 (wayside message body), our own analysis of receive-only test
+recordings, and protocol facts others reverse-engineered. OpenITC (GPL-2.0) was used as an analysis tool only. No code from
+it, or from any analysis script derived from it, is in this repository. Receive only (see `positioning.md`,
+Ground rules).
+
+Confidence labels follow the analysis: **confirmed** (every message agrees, or a document states it),
+**probable** (strong evidence, not proved), **inferred** (our reading), **unknown**. The parser in `link.rs`
+tags every field with one of these.
+
+## Physical layer (confirmed)
+
+- 25 kHz channels, centre = 217.5875 MHz + n × 25 kHz. Channel 102 (220.1375 MHz) is the common channel.
+- π/4-DQPSK. Half rate (HR) 8 ksym/s = 16 kbps; full rate (FR) 16 ksym/s = 32 kbps. The whole packet (sync,
+  header, body) is at its own rate, and nothing in the packet says which: the receiver demodulates both rates.
+- Phase advance from one symbol to the next → dibit, first bit first: +π/4 `00`, +3π/4 `01`, −π/4 `10`,
+  −3π/4 `11`. No scrambling. Bits pack MSB first into bytes.
+- Pulse shape: **unknown**. The receiver uses a plain low-pass channel filter (6 kHz HR, 11 kHz FR at
+  48 kS/s, chosen on the test recordings) and picks the best of 12 sample phases per symbol.
+- Sync: 64 bits `f337eeb637660672`, MSB first, up to 6 bit errors accepted. No preamble needed.
+
+## Header (confirmed)
+
+48 coded bits right after the sync: a K=7 rate-1/2 convolutional code, **tail-biting**. Register bit 0 = current
+input, bit k = input k steps earlier. Outputs: parity(register & 0x6d) first, then parity(register & 0x4f)
+(octal 133 and 171). The encoder starts in the state of the last 6 info bits, so a decoder that assumes start
+state 0 loses most headers. The receiver runs a soft-decision Viterbi from each of the 64 start states, keeps the
+paths that end in the same state, and takes the best.
+
+24 info bits, first decoded bit = bit 23 of V: length (9) | mode (4) | type (8) | check (3). The check is a CRC-3,
+polynomial x³+x+1, init 0, over the whole word (remainder 0 = valid). The receiver also requires length ≤ 192,
+mode = 1 (the only value seen in valid packets), type ≠ 0 and a type high nibble of 0, 3, 5 or 7.
+
+## Body (confirmed)
+
+- L = header length = payload bytes + CRC. B = ⌊L/12⌋ + 1 RS codewords (when L is a multiple of 12, the last
+  codeword holds no data). On air: E = L + 4B bytes.
+- RS(16,12) over GF(2⁸), polynomial 0x11d, α = 2, generator roots α⁰..α³ (fcr 0). Systematic: 12 data bytes then
+  4 parity; byte 0 is the highest-degree coefficient. The last codeword is shortened: zeros fill the data
+  bytes it does not carry.
+- Interleaving is on bytes: write the codeword stream row by row into rows of 16, read column by column (skipping
+  positions past E).
+- CRC-16/ARC (0x8005 reflected, init 0, no final XOR) over the L bytes, CRC last, low byte first.
+- The receiver retries a block that fails errors-only decoding with its 2 least reliable bytes as erasures.
+  It does not go further: 4 erasures would accept any block and leave only the CRC.
+
+Payload: L − 2 bytes for types 0x01–0x05 and 0x70. For the other types, the 4 bytes before the CRC are kept
+apart as `tail` (the HMAC for the wayside types; unknown for the others), leaving L − 6 bytes.
+
+## Link types
+
+| Type | Name | What is parsed | Confidence |
+|---|---|---|---|
+| 0x01 | QSTAT | radio IDs found by prefix (48 base, 49 UP loco, 83 Amtrak loco, 4c21 UP wayside radio), with offsets | IDs confirmed; field positions not documented |
+| 0x02 | beacon | `88` tag, base ID 3, lat and lon (int32 BE / 600000), local channel, rate, util, list byte, channel list, rest | position, channels confirmed; util, list byte probable; rest unknown. Type 0x02 without the `88` tag: raw |
+| 0x03 | ACK | radio IDs as for QSTAT | probable |
+| 0x04 | ACQ | radio IDs as for QSTAT | probable |
+| 0x05 | CNTL | radio IDs as for QSTAT | IDs confirmed |
+| 0x06 | TIME | radio ID 3, then yy mm dd hh mm ss (UTC) | probable (matches receive time) |
+| 0x31–0x38 | wayside status | WIU address (40 bits = 12 decimal digits `7 RRR LLL GGG SS`), TTL 1, vital message type 6, version 5, time mod 16 (4), sequence 8, device status | layout confirmed; signal code names inferred |
+| 0x70 | unicast | radio header `src 3 dst 3 seq 1 frag 1 len 1`; on first packets (frag 0) the network header `src 3 dst 3 seq 2 ?? 2 len 2`, then `$HS,` handshake (`03 id 03 len address`) or `18 00 00 ?? ?? ?? ??`, destination address NUL, source address NUL, EMP header (`04 | type 2 | version 1 | flags 1 | length 3 | number 4 | Unix time 4`) | headers probable; addresses and EMP layout confirmed; frag meaning unknown |
+| others | | raw bytes only | unknown |
+
+Wayside device status: an MSB-first bit stream, each field read lowest bit first. Switches come first (2 bits,
+received `01` normal, `10` reverse, `00` in transit, `11` error), then signals (5 bits). 2 status bytes = 2
+signals; 3 bytes = 1 switch + 3 signals. Other layouts exist and depend on the site: use
+`link::decode_status` with the right counts. Signal codes are railroad-specific, and no document names them.
+The readings in `link::signal_reading` were inferred from train passages: 15 stop, 14 restricting, 30 dark,
+8 approach, 6 middle aspect, 3 clear, 9/11/12 diverging.
+
+ITC addresses in 0x70 payloads are ASCII: `l.<rr>.<rr>+<number>[.<app>]` locomotive, `w.<rr>.<line+group>.<device>.<app>`
+wayside, `b.<rr>.<app>` back office, `c.<...>.log.gz` a file name. A locomotive address is credited to the end of
+the radio header that is not a base (48xxxx). The payload is never cut short: addresses start after about byte 28.
+
+## Tests
+
+- Unit tests (no data needed): CRC check values, RS with errors and erasures, tail-biting Viterbi, interleaver round
+  trips for every length, link parsing from made-up payloads, and modulate → receive round trips at both rates.
+- `crates/core/tests/itc_fixtures.rs` decodes private test recordings (not in this repository) and compares the
+  results with a reference decoder. Set `FREDHUB_ITC_FIXTURES` (and optionally `FREDHUB_ITC_ADDRESSES`). With the
+  container: `FREDHUB_DOCKER_ARGS="-v /path/to/fixtures:/itc:ro -e FREDHUB_ITC_FIXTURES=/itc" scripts/cargo.sh test --release -p fredhub-core --test itc_fixtures -- --nocapture`.
+- `crates/core/examples/itc_sigmf.rs`: decode SigMF files (ci16_le, 48 kS/s, one channel) to JSON lines.
