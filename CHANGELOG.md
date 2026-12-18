@@ -10,7 +10,20 @@ The JSON message format has its own `schema` number, raised only when it changes
 ### Added
 - Core: ITC (220 MHz PTC radio) receiver for one 25 kHz channel: π/4-DQPSK at half and full rate, tail-biting
   header decoder, RS(16,12) with erasures, CRC-16, and typed link messages (beacon, wayside status, unicast
-  with locomotive addresses, and others as raw bytes). Not used by fredd yet. Protocol notes: `docs/itc.md`.
+  with locomotive addresses, and others as raw bytes). Protocol notes: `docs/itc.md`.
+- fredd: `FREDD_PROTOCOLS=itc` decodes ITC live from one wideband IQ input (default: 2.4 MS/s at 221.05625 MHz,
+  nine channels from 220.1125 to 221.7625 MHz, `FREDD_ITC_CHANNELS`). Each channel has its own mixer and two-stage
+  decimating filter to 48 kS/s, and a power gate (`FREDD_ITC_GATE`, on by default) that decodes only while the
+  channel carries a signal. Every packet with a good CRC is sent as a new `itc_packet` message with the parsed fields
+  and their confidence; beacons are also sent as the `itc` message that 0.9.x hubs read. The stats message adds
+  `itc_packets`, `itc_crc_fail`, `itc_gate_duty`, `itc_channels` and `itc_offset_hz` (mean carrier offset of the
+  beacons: the SDR's remaining frequency error).
+- fredd: RTL-SDR inputs (`rtlsdr:`, `rtltcp:`) are read in their own thread. Samples lost before fredd read them
+  (USB overflows, which rtl_sdr does not report) are now counted in `overflows`, and ITC packet times come from
+  the arrival time of their samples.
+- Hub: `itc_packet` messages on the UDP input. Every packet is stored in the new table `itc_packets` (with the IDs it
+  names in `itc_packet_ids`), deleted after `FREDHUB_ITC_RETENTION_DAYS` (default 90). Beacons update the base
+  stations, including bases not seen before. `/api/stats` counts the stored packets per link type (`itc_packets`).
 
 ## 0.9.2 - 2026-12-15
 

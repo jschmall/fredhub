@@ -27,6 +27,11 @@ pub trait Source: Send {
     fn is_live(&self) -> bool {
         false
     }
+    /// Wall-clock time at which the last block's final sample arrived, when the source knows
+    /// it better than "now" (a reader thread stamps blocks as they come off the device).
+    fn block_time(&self) -> Option<std::time::SystemTime> {
+        None
+    }
 }
 
 /// Tuning used by IQ sources.
@@ -60,12 +65,17 @@ pub fn open(
         }
         "udp" => Box::new(UdpAudio::bind(if arg.is_empty() { "0.0.0.0:5555" } else { arg }, udp_rate)?),
         "iqfile" => {
-            // iqfile:PATH  (cu8, rate from --sample-rate)
-            let f = std::fs::File::open(arg).with_context(|| format!("open {arg}"))?;
-            Box::new(Cu8Reader { reader: Box::new(BufReader::new(f)), rate: tuning.sample_rate as f64, name: format!("iqfile {arg}"), live: false, _child: None })
+            // iqfile:PATH[:cu8|cs16]  (rate from --sample-rate)
+            let (path, fmt) = match arg.rsplit_once(':') {
+                Some((p, "cs16")) => (p, IqFormat::Cs16),
+                Some((p, "cu8")) => (p, IqFormat::Cu8),
+                _ => (arg, IqFormat::Cu8),
+            };
+            let f = std::fs::File::open(path).with_context(|| format!("open {path}"))?;
+            Box::new(Cu8Reader { reader: Box::new(BufReader::new(f)), rate: tuning.sample_rate as f64, name: format!("iqfile {arg}"), live: false, _child: None, fmt })
         }
-        "rtltcp" => Box::new(rtltcp(if arg.is_empty() { "127.0.0.1:1234" } else { arg }, tuning)?),
-        "rtlsdr" => Box::new(rtl_sdr(arg, tuning)?),
+        "rtltcp" => Box::new(Threaded::new(rtltcp(if arg.is_empty() { "127.0.0.1:1234" } else { arg }, tuning)?, overflows)),
+        "rtlsdr" => Box::new(Threaded::new(rtl_sdr(arg, tuning)?, overflows)),
         "soapy" => Box::new(crate::soapy::SoapySource::open(arg, tuning, overflows)?),
         _ => bail!("unknown input '{spec}' (wav:PATH, stdin:RATE[:s16|f32], udp:ADDR, rtltcp:HOST:PORT, rtlsdr[:SERIAL|:index=N], soapy:ARGS, iqfile:PATH)"),
     })
@@ -242,7 +252,15 @@ impl Source for UdpAudio {
 }
 
 /// Unsigned 8-bit IQ from a reader (file, rtl_tcp socket, rtl_sdr stdout).
+/// Sample format of an IQ file: unsigned 8-bit (RTL-SDR) or signed 16-bit little-endian.
+#[derive(Clone, Copy, PartialEq)]
+enum IqFormat {
+    Cu8,
+    Cs16,
+}
+
 struct Cu8Reader {
+    fmt: IqFormat,
     reader: Box<dyn Read + Send>,
     rate: f64,
     name: String,
@@ -261,7 +279,17 @@ impl Source for Cu8Reader {
             return Ok(None);
         }
         let mut out = Vec::with_capacity(n / 2);
-        cu8_to_c32(&buf[..n], &mut out);
+        match self.fmt {
+            IqFormat::Cu8 => cu8_to_c32(&buf[..n], &mut out),
+            IqFormat::Cs16 => {
+                let n = n - n % 4;
+                let s = |b: &[u8]| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0;
+                out.extend(buf[..n].chunks_exact(4).map(|b| C32 {
+                    re: s(&b[..2]),
+                    im: s(&b[2..]),
+                }));
+            }
+        }
         Ok(Some(Block::Iq(out)))
     }
     fn describe(&self) -> String {
@@ -301,6 +329,7 @@ fn rtltcp(addr: &str, t: &Tuning) -> Result<Cu8Reader> {
         name: format!("rtl_tcp {addr}"),
         live: true,
         _child: None,
+        fmt: IqFormat::Cu8,
     })
 }
 
@@ -345,5 +374,211 @@ fn rtl_sdr(device: &str, t: &Tuning) -> Result<Cu8Reader> {
         name: format!("rtl_sdr index {index} (serial {serial})"),
         live: true,
         _child: Some(ChildGuard(child)),
+        fmt: IqFormat::Cu8,
     })
+}
+
+/// Detects samples lost before they reached fredd (USB buffer overruns: librtlsdr drops data
+/// when its reader falls behind, and rtl_sdr does not report it). Over each second it takes the
+/// smallest lag of the sample clock behind the wall clock; jitter and backlogs come and go, but
+/// lost samples leave the lag higher for good.
+pub struct GapDetector {
+    rate: f64,
+    start: Option<std::time::Instant>,
+    samples: u64,
+    window_end: Option<std::time::Instant>,
+    window_min: f64,
+    base: Option<f64>,
+    windows: u32,
+}
+
+/// A lasting rise of the lag above this counts as one overflow.
+const GAP_S: f64 = 0.1;
+/// Lag the baseline may follow upwards per window without an overflow (clock drift).
+const DRIFT_S: f64 = 1e-4;
+/// Windows to see before trusting the baseline (start-up bursts).
+const GAP_WARMUP: u32 = 2;
+
+impl GapDetector {
+    pub fn new(rate: f64) -> Self {
+        GapDetector {
+            rate,
+            start: None,
+            samples: 0,
+            window_end: None,
+            window_min: f64::MAX,
+            base: None,
+            windows: 0,
+        }
+    }
+
+    /// Note `n` samples that arrived at `now`; returns the seconds lost if a gap was found.
+    pub fn on_block(&mut self, n: usize, now: std::time::Instant) -> Option<f64> {
+        let start = *self.start.get_or_insert(now);
+        self.samples += n as u64;
+        let lag = now.duration_since(start).as_secs_f64() - self.samples as f64 / self.rate;
+        self.window_min = self.window_min.min(lag);
+        let end = *self
+            .window_end
+            .get_or_insert(now + std::time::Duration::from_secs(1));
+        if now < end {
+            return None;
+        }
+        let m = std::mem::replace(&mut self.window_min, f64::MAX);
+        self.window_end = Some(now + std::time::Duration::from_secs(1));
+        self.windows += 1;
+        if self.windows <= GAP_WARMUP {
+            self.base = Some(self.base.map_or(m, |b: f64| b.min(m)));
+            return None;
+        }
+        let b = self.base.unwrap_or(m);
+        if m > b + GAP_S {
+            self.base = Some(m);
+            return Some(m - b);
+        }
+        self.base = Some(if m < b { m } else { b + (m - b).min(DRIFT_S) });
+        None
+    }
+}
+
+/// Reads a live cu8 source in its own thread, so the device is drained while fredd decodes,
+/// stamps each block with its arrival time and counts lost samples as overflows.
+struct Threaded {
+    rx: std::sync::mpsc::Receiver<Result<(Vec<C32>, std::time::SystemTime)>>,
+    rate: f64,
+    name: String,
+    last_time: Option<std::time::SystemTime>,
+    _guard: Option<ChildGuard>,
+}
+
+/// Blocks waiting in the queue: about 1.8 s at 2.4 MS/s with 64 Ki-sample blocks.
+const QUEUE_BLOCKS: usize = 64;
+
+impl Threaded {
+    fn new(mut src: Cu8Reader, overflows: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        let (tx, rx) = std::sync::mpsc::sync_channel(QUEUE_BLOCKS);
+        let rate = src.rate;
+        let name = src.name.clone();
+        let guard = src._child.take();
+        let mut reader = src.reader;
+        std::thread::Builder::new()
+            .name("fredd-reader".into())
+            .spawn(move || {
+                let mut gaps = GapDetector::new(rate);
+                let mut buf = vec![0u8; 1 << 17];
+                // log the first loss, then at most one line a minute
+                let (mut quiet_until, mut held, mut held_s) = (None::<std::time::Instant>, 0u32, 0.0f64);
+                loop {
+                    let r = read_full(&mut reader, &mut buf);
+                    let (now, wall) = (std::time::Instant::now(), std::time::SystemTime::now());
+                    let msg = match r {
+                        Ok(n) if n >= 2 => {
+                            let mut out = Vec::with_capacity(n / 2);
+                            cu8_to_c32(&buf[..n], &mut out);
+                            if let Some(lost) = gaps.on_block(out.len(), now) {
+                                overflows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                held += 1;
+                                held_s += lost;
+                            }
+                            if held > 0 && quiet_until.map_or(true, |t| now >= t) {
+                                eprintln!("fredd: samples lost before fredd read them (USB overflow): {held} time(s), about {held_s:.2} s");
+                                (held, held_s) = (0, 0.0);
+                                quiet_until = Some(now + std::time::Duration::from_secs(60));
+                            }
+                            Ok((out, wall))
+                        }
+                        Ok(_) => break,
+                        Err(e) => Err(e),
+                    };
+                    let stop = msg.is_err();
+                    if tx.send(msg).is_err() || stop {
+                        break;
+                    }
+                }
+            })
+            .expect("spawn reader thread");
+        Threaded {
+            rx,
+            rate,
+            name,
+            last_time: None,
+            _guard: guard,
+        }
+    }
+}
+
+impl Source for Threaded {
+    fn kind(&self) -> Kind {
+        Kind::Iq { rate: self.rate }
+    }
+    fn next_block(&mut self) -> Result<Option<Block>> {
+        match self.rx.recv() {
+            Ok(Ok((v, t))) => {
+                self.last_time = Some(t);
+                Ok(Some(Block::Iq(v)))
+            }
+            Ok(Err(e)) => Err(e),
+            Err(_) => Ok(None),
+        }
+    }
+    fn describe(&self) -> String {
+        format!("{} ({} S/s)", self.name, self.rate)
+    }
+    fn is_live(&self) -> bool {
+        true
+    }
+    fn block_time(&self) -> Option<std::time::SystemTime> {
+        self.last_time
+    }
+}
+
+#[cfg(test)]
+mod gap_tests {
+    use super::GapDetector;
+    use std::time::{Duration, Instant};
+
+    /// Blocks of 65536 samples at 2.4 MS/s with jitter; `drop_at` loses blocks there.
+    fn run(drop_at: &[usize], stall_at: Option<usize>) -> (usize, f64) {
+        let rate = 2_400_000.0;
+        let mut g = GapDetector::new(rate);
+        let t0 = Instant::now();
+        let (mut found, mut lost) = (0, 0.0);
+        let per = 65_536.0 / rate;
+        let mut delivered = 0usize;
+        for i in 0..2000usize {
+            // the block's arrival: on time plus up to 15 ms jitter
+            let mut at = (i + 1) as f64 * per + ((i * 7919) % 15) as f64 * 1e-3;
+            // a 0.5 s stall: blocks queue up and arrive together, none lost
+            if let Some(s) = stall_at {
+                if (s..s + 18).contains(&i) {
+                    at = (s + 18) as f64 * per;
+                }
+            }
+            if drop_at.contains(&i) {
+                continue;
+            }
+            delivered += 1;
+            if let Some(l) = g.on_block(65_536, t0 + Duration::from_secs_f64(at)) {
+                found += 1;
+                lost += l;
+            }
+        }
+        let _ = delivered;
+        (found, lost)
+    }
+
+    #[test]
+    fn steady_stream_and_stalls_are_not_overflows() {
+        assert_eq!(run(&[], None).0, 0);
+        assert_eq!(run(&[], Some(500)).0, 0);
+    }
+
+    #[test]
+    fn lost_blocks_are_counted_once_per_gap() {
+        let (n, lost) = run(&(600..610).collect::<Vec<_>>(), None);
+        assert_eq!(n, 1);
+        assert!((lost - 10.0 * 65_536.0 / 2.4e6).abs() < 0.03, "{lost}");
+        let (n, _) = run(&[100, 101, 102, 103, 900, 901, 902, 903, 904], None);
+        assert_eq!(n, 2);
+    }
 }

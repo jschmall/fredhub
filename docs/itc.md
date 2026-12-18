@@ -75,6 +75,27 @@ ITC addresses in 0x70 payloads are ASCII: `l.<rr>.<rr>+<number>[.<app>]` locomot
 wayside, `b.<rr>.<app>` back office, `c.<...>.log.gz` a file name. A locomotive address is credited to the end of
 the radio header that is not a base (48xxxx). The payload is never cut short: addresses start after about byte 28.
 
+## fredd
+
+`FREDD_PROTOCOLS=itc` runs `itc::wideband::ItcBank` on one IQ input. Defaults: 2.4 MS/s, centre 221.05625 MHz, and the
+nine channels 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.7625, 221.1125 and 221.7625 MHz
+(`FREDD_ITC_CHANNELS`). The sample rate must be a multiple of 48 kS/s.
+
+- **Channelizer**, per channel: a mixer (an exact table of the local oscillator: offsets on the 6.25 kHz grid repeat
+  every 384 samples at 2.4 MS/s), a Kaiser FIR that decimates by 10 (flat to 14.5 kHz, 70 dB down from 225.5 kHz), then
+  one that decimates by 5 to 48 kS/s (flat to 10.5 kHz, 70 dB down from 14.5 kHz, about -6 dB at 12.5 kHz, like the
+  filter of the test recordings).
+- **Gate** (`FREDD_ITC_GATE`, on by default): each 10 ms the channel power is compared with a noise floor that falls
+  quickly and rises slowly while the gate is closed. The gate opens 10 dB over the floor, decodes from 0.3 s before
+  that, and closes after 0.5 s below 6 dB over the floor. Each opening gets a fresh receiver. A gate open for 60 s
+  raises a floor that lies below every frame of that time.
+- **Times**: the sample index of the sync start, converted to wall-clock time from the arrival time of the samples
+  (RTL-SDR inputs are read in their own thread, which stamps each block).
+- **Frequency error**: each packet carries the carrier offset measured over its sync word. Base stations are
+  GPS-locked, so the mean over the last 64 beacons (`itc_offset_hz` in the stats) is the SDR's error left after
+  `FREDD_PPM` (1 ppm = 221 Hz). fredd does not correct it.
+- **Output**: every packet with a good CRC as `itc_packet` (see the README), beacons also as `itc`.
+
 ## Tests
 
 - Unit tests (no data needed): CRC check values, RS with errors and erasures, tail-biting Viterbi, interleaver round
@@ -83,3 +104,16 @@ the radio header that is not a base (48xxxx). The payload is never cut short: ad
   results with a reference decoder. Set `FREDHUB_ITC_FIXTURES` (and optionally `FREDHUB_ITC_ADDRESSES`). With the
   container: `FREDHUB_DOCKER_ARGS="-v /path/to/fixtures:/itc:ro -e FREDHUB_ITC_FIXTURES=/itc" scripts/cargo.sh test --release -p fredhub-core --test itc_fixtures -- --nocapture`.
 - `crates/core/examples/itc_sigmf.rs`: decode SigMF files (ci16_le, 48 kS/s, one channel) to JSON lines.
+- `crates/fredd/tests/itc_wideband.rs` builds a 2.4 MS/s capture from the same recordings (each channel's bursts
+  upsampled, mixed to their offset from 221.05625 MHz, 1 s of noise between them, the nine channels at the same time),
+  streams it through a FIFO into the fredd binary (`iqfile:PATH:cs16`) and compares fredd's `itc_packet` messages
+  with the receiver's packets on the 48 kS/s files: at least 99.5% must match, at most 0.5% may be extra.
+  Same variables as above; `FREDHUB_ITC_GATES=true,false` runs both gate settings and prints fredd's CPU use.
+  The default 16-bit samples test fredd alone: 8-bit IQ made from these recordings loses weak packets that a real
+  capture keeps (their noise is inside their channel and below one 8-bit step, see the comments in the test);
+  `FREDHUB_ITC_FORMAT=cu8` shows that case.
+
+Measured on the development machine (Xeon E3-1275 v3, one core = 100%), 2.4 MS/s, nine channels: 20.6% of one core
+on noise only (gates closed: the channelizer), 32.2% on the synthetic capture with the gate (open 67% of the time;
+real channels are quieter) and 37.4% without it. Of 4,743 packets, fredd found 4,738 with or without the gate, plus
+8 the 48 kS/s decode missed; packet times agree within 0.1 ms.

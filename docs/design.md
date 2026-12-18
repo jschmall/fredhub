@@ -204,3 +204,5 @@ included but runs only by hand until the project is published.
   in [positioning.md](positioning.md).
 - ITC wayside signals per railroad: what is known, to-dos and how to help in [itc-railroads.md](itc-railroads.md).
 - ITC receiver in `crates/core` (PHY, FEC, link messages): [itc.md](itc.md).
+- ITC in fredd and the hub (0.10.0): one RTL at 2.4 MS/s for nine channels, `itc_packet` messages, stored in
+  `itc_packets` with their own retention. Storage design, API and pages for the packets come next.

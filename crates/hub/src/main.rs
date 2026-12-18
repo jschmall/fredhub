@@ -40,6 +40,9 @@ struct Args {
     /// Delete passes older than this many days (0 = keep forever).
     #[arg(long, env = "FREDHUB_RETENTION_DAYS", default_value_t = 365)]
     retention_days: i64,
+    /// Delete ITC packets older than this many days (0 = keep forever).
+    #[arg(long, env = "FREDHUB_ITC_RETENTION_DAYS", default_value_t = 90)]
+    itc_retention_days: i64,
     /// Minutes between passes of one unit that still count as the same train.
     #[arg(long, env = "FREDHUB_TRAIN_GAP", default_value_t = 15)]
     train_gap: i64,
@@ -264,6 +267,9 @@ async fn main() -> Result<()> {
     if args.retention_days > 0 {
         tokio::spawn(prune_loop(state.clone(), args.retention_days));
     }
+    if args.itc_retention_days > 0 {
+        tokio::spawn(prune_itc_loop(state.clone(), args.itc_retention_days));
+    }
 
     let app = Router::new()
         .route(
@@ -404,6 +410,11 @@ async fn ingest(sock: UdpSocket, st: St) {
                         Err(e) => eprintln!("fredhub: db insert failed: {e}"),
                     }
                 }
+                Some(Incoming::ItcPacket(msg)) => {
+                    if let Err(e) = itc_packet(&st, now, &msg) {
+                        eprintln!("fredhub: db insert failed: {e}");
+                    }
+                }
                 Some(Incoming::ItcBeacon(msg)) => {
                     if let Err(e) = itc_beacon(&st, now, &msg) {
                         eprintln!("fredhub: db insert failed: {e}");
@@ -454,6 +465,51 @@ fn itc_beacon(st: &AppState, now: i64, msg: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Store one ITC packet from fredd; a beacon also updates its base station, as an `itc`
+/// message would (fredd sends both, the repeat is ignored).
+fn itc_packet(st: &AppState, now: i64, msg: &Value) -> Result<()> {
+    let sent = msg_time_ms(msg).unwrap_or(now);
+    st.db.lock().unwrap().insert_itc_packet(now, sent, msg)?;
+    st.received.fetch_add(1, Ordering::Relaxed);
+    if let Some(b) = itc_packet_beacon(msg) {
+        itc_beacon(st, now, &b)?;
+    }
+    Ok(())
+}
+
+/// The `itc` beacon message equivalent to an `itc_packet` that holds a beacon with a position.
+fn itc_packet_beacon(msg: &Value) -> Option<Value> {
+    let f = &msg["fields"];
+    if f["kind"] != "beacon" {
+        return None;
+    }
+    let hz = msg["channel_hz"].as_i64()?;
+    let mut itc = serde_json::json!({
+        "kind": "beacon",
+        "base_id": f["base_id"]["v"],
+        "lat": f["lat"]["v"],
+        "lon": f["lon"]["v"],
+        "channel": (hz - 217_587_500) / 25_000,
+    });
+    for (to, from) in [
+        ("local_channel", "local_channel"),
+        ("util_raw", "util"),
+        ("rate_raw", "rate"),
+        ("channels", "channels"),
+    ] {
+        if !f[from]["v"].is_null() {
+            itc[to] = f[from]["v"].clone();
+        }
+    }
+    if !valid_itc_beacon(&itc) {
+        return None;
+    }
+    Some(serde_json::json!({
+        "schema": 1, "type": "itc", "time": msg["time"], "freq_hz": hz,
+        "station": msg["station"], "name": msg["name"], "itc": itc,
+    }))
+}
+
 /// Take one ITC message over HTTP. Off without a token; nothing but ITC, so a receiver that holds
 /// the token can't feed in trains.
 async fn api_ingest(State(st): State<St>, headers: HeaderMap, body: String) -> StatusCode {
@@ -495,6 +551,8 @@ enum Incoming {
     Dpu(Value),
     /// A beacon from an ITC base station, with its position.
     ItcBeacon(Value),
+    /// Any ITC packet with a good CRC, decoded by fredd.
+    ItcPacket(Value),
     Stats(Value),
 }
 
@@ -532,7 +590,19 @@ fn valid_itc_beacon(b: &Value) -> bool {
         && (b["lat"].as_f64(), b["lon"].as_f64()) != (Some(0.0), Some(0.0))
 }
 
-/// Accept schema 1 EOT, HOT, DPU, ITC beacon, probe and stats messages only.
+/// An `itc_packet` worth storing: channel, mode, link type, length and payload hex.
+fn valid_itc_packet(v: &Value) -> bool {
+    v["channel_hz"].is_u64()
+        && matches!(v["mode"].as_str(), Some("HR" | "FR"))
+        && v["link_type"].as_u64().is_some_and(|t| t <= 255)
+        && v["len"].is_u64()
+        && v["payload"]
+            .as_str()
+            .is_some_and(|s| s.len() % 2 == 0 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        && msg_time_ms(v).is_some()
+}
+
+/// Accept schema 1 EOT, HOT, DPU, ITC beacon and packet, probe and stats messages only.
 fn parse(line: &str) -> Option<Incoming> {
     let v: Value = serde_json::from_str(line).ok()?;
     if v["schema"] != 1 {
@@ -558,6 +628,7 @@ fn parse(line: &str) -> Option<Incoming> {
         "itc" if valid_itc_beacon(&v["itc"]) && msg_time_ms(&v).is_some() => {
             Some(Incoming::ItcBeacon(v))
         }
+        "itc_packet" if valid_itc_packet(&v) => Some(Incoming::ItcPacket(v)),
         "stats" if v["uptime_s"].is_u64() => Some(Incoming::Stats(v)),
         _ => None,
     }
@@ -568,6 +639,16 @@ async fn prune_loop(st: St, days: i64) {
         let cutoff = chrono::Utc::now().timestamp_millis() - days * 86_400_000;
         if let Err(e) = st.db.lock().unwrap().prune(cutoff) {
             eprintln!("fredhub: prune failed: {e}");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+    }
+}
+
+async fn prune_itc_loop(st: St, days: i64) {
+    loop {
+        let cutoff = chrono::Utc::now().timestamp_millis() - days * 86_400_000;
+        if let Err(e) = st.db.lock().unwrap().prune_itc(cutoff) {
+            eprintln!("fredhub: ITC prune failed: {e}");
         }
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
     }
@@ -666,9 +747,17 @@ async fn api_unit(
 }
 
 async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
-    let t = st.db.lock().unwrap().totals()?;
+    let (t, itc) = {
+        let db = st.db.lock().unwrap();
+        (db.totals()?, db.itc_type_counts()?)
+    };
+    let by_type: serde_json::Map<String, Value> = itc
+        .iter()
+        .map(|&(ty, n)| (format!("{ty:#04x}"), n.into()))
+        .collect();
     Ok(Json(serde_json::json!({
         "totals": t,
+        "itc_packets": {"total": itc.iter().map(|x| x.1).sum::<i64>(), "by_type": by_type},
         "received": st.received.load(Ordering::Relaxed),
         "rejected": st.rejected.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
@@ -1198,6 +1287,55 @@ mod tests {
         assert_eq!(post(&st, auth, ok()).await, StatusCode::NO_CONTENT);
         assert_eq!(st.db.lock().unwrap().itc_bases().unwrap().len(), 1);
         assert!(!api_config(State(st)).await.0.to_string().contains("s3cret"));
+    }
+
+    #[test]
+    fn itc_packet_ingest_stores_and_updates_bases() {
+        let st = state("");
+        let line = |base: &str, t: &str| {
+            format!(
+                r#"{{"schema":1,"type":"itc_packet","time":"{t}","channel_hz":220137500,"mode":"HR","link_type":2,"len":27,
+                "payload":"88{base}00","tail":"","rs":[0,0,0],"level_dbfs":-40.1,"freq_offset_hz":12.5,
+                "fields":{{"kind":"beacon","base_id":{{"v":"{base}","c":"confirmed"}},"lat":{{"v":45.5,"c":"confirmed"}},
+                "lon":{{"v":-100.25,"c":"confirmed"}},"local_channel":{{"v":113,"c":"confirmed"}},"rate":{{"v":1,"c":"confirmed"}},
+                "util":{{"v":5,"c":"probable"}},"channels":{{"v":[101,102],"c":"confirmed"}}}}}}"#
+            )
+            .replace('\n', "")
+        };
+        let now = chrono::Utc::now();
+        let t1 = (now - chrono::Duration::seconds(5)).to_rfc3339();
+        let t2 = now.to_rfc3339();
+        // a base never seen before appears
+        for l in [line("480186", &t1), line("480186", &t2)] {
+            let Some(super::Incoming::ItcPacket(m)) = super::parse(&l) else {
+                panic!("rejected: {l}")
+            };
+            super::itc_packet(&st, now.timestamp_millis(), &m).unwrap();
+        }
+        // fredd also sends the old-style beacon for 0.9.x hubs: a repeat, ignored
+        let old =
+            super::itc_packet_beacon(&serde_json::from_str(&line("480186", &t2)).unwrap()).unwrap();
+        super::itc_beacon(&st, now.timestamp_millis(), &old).unwrap();
+        let bases = st.db.lock().unwrap().itc_bases().unwrap();
+        assert_eq!(bases.len(), 1);
+        assert_eq!(bases[0].base_id, "480186");
+        assert_eq!(bases[0].beacons, 2);
+        assert_eq!(bases[0].channel, Some(102));
+        assert_eq!(bases[0].local_channel, Some(113));
+        assert_eq!(st.db.lock().unwrap().itc_type_counts().unwrap(), [(2, 2)]);
+        // a non-beacon packet is stored; malformed ones are rejected
+        let q = format!(
+            r#"{{"schema":1,"type":"itc_packet","time":"{t2}","channel_hz":220137500,"mode":"FR","link_type":52,"len":20,"payload":"abcd"}}"#
+        );
+        assert!(super::parse(&q).is_some());
+        for bad in [
+            q.replace(r#""FR""#, r#""XX""#),
+            q.replace("abcd", "abc"),
+            q.replace(r#""link_type":52"#, r#""link_type":300"#),
+            q.replace(&format!(r#""time":"{t2}","#), ""),
+        ] {
+            assert!(super::parse(&bad).is_none(), "{bad}");
+        }
     }
 
     #[test]
