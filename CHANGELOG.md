@@ -5,7 +5,7 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
-## Unreleased
+## 0.10.2 - 2026-12-18
 
 ### Changed
 - Hub: ITC packets are stored compactly (typed columns and the payload bytes instead of the message JSON; the parsed
