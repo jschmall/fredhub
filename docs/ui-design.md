@@ -202,7 +202,14 @@ Purpose: find any train passage and compare them.
   locomotives, speed, length) · EOT (unit, brake pipe range, Doppler) · HOT (head end) · DPU (power).
   A record that is not at the station says so in the first column ("not at station").
 - Footer: count, ambiguous joins ("3 locomotive radios fit 2 trains"), pages.
-- Not live: the column group of that decoder is hidden (see the source rule for past rows: open question 1).
+- Not live: the column group of that decoder is hidden, unless a past row on the page recorded a value from it
+  (open question 1): then the group stays with its chip dashed, and the cells of the active rows ("now", "soon")
+  stay empty, as on Live. "Hidden now: the DPU column (decoder not live, nothing recorded on this page)" under
+  the table. The class chips of a down decoder (Polling, Idle EOT, DPU only) show only while they count records.
+- Built in 0.15.0 (Session 10): range Today / 24 h / 3 d / 7 d / Range… (from, to), order "At station" or "Last
+  heard", CSV of every record that passes the filters, pages of 100, "possible" on an EOT joined while the train
+  approached (`eot.join` presence_overlap) until its closest approach confirms it. Every record is listed,
+  also the tracks the Live page holds back (`hidden` of `/api/trains/active` is not used here).
 - Phone: each row becomes a two-column block (time + direction left, road number right, then the values with small
   labels); cells with no value are left out.
 
@@ -432,7 +439,7 @@ What changes in the code:
 
 Each item is small and lands in the release of the page that needs it. Backward compatible unless marked.
 
-- **A1. Time fields of `/api/trains`** (Session 5 flag). Today the top-level `start_ms`/`end_ms` are the **EOT
+- **A1. Time fields of `/api/trains`** (built in 0.15.0; fields in design.md, "Train model") (Session 5 flag). Today the top-level `start_ms`/`end_ms` are the **EOT
   presence** for a record with an EOT part and the **span** for others (seen in prod: an ITC record has
   `start_ms == span.start_ms`; a joined record has `start_ms` = EOT start, `end_ms` = EOT end, `span.end_ms` 5 h
   later). The list is also filtered on the stored `end_ms` and sorted by it, not by the head time.
@@ -449,7 +456,7 @@ Each item is small and lands in the release of the page that needs it. Backward 
   Optional topics: `/api/live?topics=itc_packet` adds every packet (Raw data only).
 - **A4. Faster model for open records**: update the open records on each wayside change and each EOT burst (or a
   10 s cycle for the last 2 h instead of the 1 min cycle of the last day). Measure the cost on the prod copy first.
-- **A5. Reasons for missing values**, like `speed.none` today: `speeds.wayside.none`, `length.none`,
+- **A5. Reasons for missing values** (the list's in 0.15.0, the Train page's in Session 11), like `speed.none` today: `speeds.wayside.none`, `length.none`,
   `at_station.none`, `eot.none` (for example `no_block_clearing_at_station`, `not_at_station`, `no_eot_presence_fits`,
   `ambiguous`).
 - **A6. `/api/config`**: `mode` (`full` / `table`), `sources.*.since_ms` (when it last changed state, for the
@@ -467,7 +474,7 @@ Each item is small and lands in the release of the page that needs it. Backward 
 - **A10. Equipment**: `/api/units` adds trains and last polling; `/api/dpu/units` only if DPU addresses are stable.
 - **A11. Wayside history in one call**: `GET /api/itc/waysides/history?line=&since=`: the changes of every wayside of
   a line (instead of 50 calls to `/api/itc/waysides/{wiu}`).
-- **A12. Record class and search**: a `class` field (`train`, `locos_only`, `polling`, `idle`, `dpu_only`) so the
+- **A12. Record class and search** (built in 0.15.0): a `class` field (`train`, `locos_only`, `polling`, `idle`, `dpu_only`) so the
   Trains filters need no client rules; `q=` search (road number, EOT unit, radio ID); counts per class in the
   response; `format=csv`.
 
@@ -484,7 +491,7 @@ links to "all trains" open the old list inside the new shell.
 | 7 | 0.12.0 | **Shell and foundations** (done): ES module split (old pages keep their content, in `js/legacy/`), `css/fredhub.css` tokens and shell, sidebar groups, phone tab bar + "More" sheet, source chips + mode + banner, theme, clock in the station's zone, router with all redirects, `fmt.js` (`fmtValue`, confidence, source chips, reasons), `sources.js` (the hide rule), `scripts/js-test.sh`, `scripts/ui-dev.sh`, headless smoke test of every route; Live = placeholder + the old map (full view only) | A6, `/api/trains/lookup` (old part links, record-id fallback), `FREDHUB_STATION_LABEL`, `FREDHUB_TIMEZONE` | `node --test` (fmt, router, redirects, hide rule); Rust tests for `/api/config` fields, lookup, embedded files; smoke of every old and new route; screenshots at 1366/390, light/dark |
 | 8 | 0.13.0 | **Live, table view**: cards and tables, train life states (approaching → passing → leaving → gone), live events, "Locomotives heard, not on a train", Earlier today | A2, A3, A4 | Rust: state machine on the replay (expected times), event emission; JS: event reducer; CPU of A4 on the prod copy; manual: watch one real train on the phone |
 | 9 | 0.14.0 | **Live, full view**: map restyle, train bands, line diagram (also in table view while ITC is live, open question 2) | A7 | Positions vs the replay's wayside times; full ↔ table switch when a source goes down (simulated stats gap); screenshots light/dark |
-| 10 | 0.15.0 | **Trains** list | A1, A5, A12 | Rust: sort/filters/since-until/class/CSV on a fixture DB and the replay DB; JS: row renderer for each source subset (16 combinations) and hidden columns; screenshots |
+| 10 | 0.15.0 | **Trains** list (done) | A1, A5, A12 | Rust: sort/filters/since-until/class/CSV on a fixture DB and the replay DB; JS: row renderer for each source subset (16 combinations) and hidden columns; screenshots |
 | 11 | 0.16.0 | **Train** page incl. time-and-position chart | A5 (the rest) | Replay test record (`replay_train`) rendered: chart points match `waysides[]`; every section hidden / shown per source subset; prod-copy check through `ui-dev.sh` |
 | 12 | 0.17.0 | **Equipment** (locomotives, EOT units; DPU units only if addresses prove stable) | A9, A10 | Rust: loco trains link; JS: binding history; screenshots |
 | 13 | 0.18.0 | **Waysides** (lanes, table, detail) | A11 | Rust: history call vs the per-WIU call; lanes match the change list; screenshots |

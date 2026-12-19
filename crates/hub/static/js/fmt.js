@@ -146,6 +146,11 @@ export const REASONS = {
   // Live page (0.14.0): approaching trains left off the map and "Passing now"
   too_far: "further out than the Live page shows",
   not_closing: "not getting closer: parked, working a yard, or signal drops that only look like a train",
+  // Trains list (0.15.0)
+  no_handover_near_head: "no locomotive handed over between bases near the time the head passed",
+  eot_joined_early: "EOT joined while the train approached: no Doppler pass yet",
+  not_moving: "the EOT did not move",
+  no_eot_frames: "only HOT commands heard, no EOT frames",
 };
 
 /** "—" in the faint colour; with a reason, a dotted underline and the reason on hover or tap. */

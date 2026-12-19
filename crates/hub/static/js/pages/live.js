@@ -5,7 +5,8 @@
 // question 2). The layout follows the live sources in place: a decoder that goes down switches
 // the page to the table view without a reload. Data: /api/trains/active, /api/trains?hours=24
 // and /api/itc/line at start and on each socket (re)connect, then `train`, `loco`, `wayside` and
-// frame events; a tick drops trains whose time is up when no event says so.
+// frame events; a tick drops trains whose time is up when no event says so. Earlier today is
+// loaded again every minute.
 
 import { api, onLive, onLiveState } from "../api.js";
 import { esc, num, LEGEND } from "../fmt.js";
@@ -32,6 +33,7 @@ let activeError = null; // why /api/trains/active failed, if it did
 let tickTimer = null;
 let refetchTimer = null;
 let lineTimer = null;
+let earlierTimer = null;
 let wsTimer = null;
 let line = null; // /api/itc/line
 let mapShown = false; // the map has been put in its slot (it stays there, hidden in table view)
@@ -46,8 +48,9 @@ function stop() {
   clearInterval(tickTimer);
   clearTimeout(refetchTimer);
   clearInterval(lineTimer);
+  clearInterval(earlierTimer);
   clearTimeout(wsTimer);
-  tickTimer = refetchTimer = lineTimer = wsTimer = null;
+  tickTimer = refetchTimer = lineTimer = earlierTimer = wsTimer = null;
 }
 
 async function loadLine() {
@@ -216,6 +219,13 @@ export async function renderLive(page) {
     if (first) { first = false; return; }
     if (up && onScreen()) { await load().catch(() => {}); draw(); }
   }));
+  // the records of earlier today change after the page loaded (the model's updates join parts
+  // and replace records): load them again every minute, so no replaced record lingers
+  earlierTimer = setInterval(async () => {
+    if (!onScreen()) return;
+    const t = await api("api/trains?hours=24").catch(() => null);
+    if (t?.trains && onScreen()) { earlier = t.trains; draw(); }
+  }, 60_000);
   // the line data changes only with an import; its wayside states come with the events
   lineTimer = setInterval(async () => { if (onScreen()) { await loadLine(); draw(); } }, 5 * 60_000);
   unsub.push(sources.subscribe(() => draw()));

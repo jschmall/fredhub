@@ -9,6 +9,7 @@ import { viewDecoders } from "./legacy/decoders.js";
 import { viewDpu, viewDpuTrain, resetDpuAll } from "./legacy/dpu.js";
 import { viewTrains, viewRecord, viewTrain, viewPasses, viewUnits, viewLocos, viewWaysides, viewUnit, viewPass } from "./legacy/trains.js";
 import { renderLive } from "./pages/live.js";
+import { renderTrains } from "./pages/trains.js";
 
 /** A card for a page that is not built yet. */
 export const placeholder = (title, ...lines) =>
@@ -50,9 +51,10 @@ export const PAGES = {
   live: { title: "Live", render: (p, q, el) => renderLive(el) },
   trains: {
     title: "Trains",
+    // the pages before 0.15.0 stay until Session 15: DPU trains, and the old list (?view=old)
     render: (p, q, el) => q.kind === "dpu"
       ? legacy("dpu", () => viewDpu())(p, q, el)
-      : legacy("trains", () => viewTrains())(p, q, el),
+      : q.view === "old" ? legacy("trains", () => viewTrains())(p, q, el) : renderTrains(el, q),
   },
   train: { title: "Train", render: (p, q, el) => train(p, q, el) },
   "train-lookup": { title: "Train", render: (p, q, el) => trainLookup(p, el) },

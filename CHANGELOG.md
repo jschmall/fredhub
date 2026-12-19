@@ -5,6 +5,45 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## 0.15.0 - 2026-12-19
+
+### Added
+- Web UI: the Trains list (`#/trains`): every record of the train model, newest first by its time at the
+  station (head at the station, else the EOT's closest approach, else first heard; "not at station" says so),
+  grouped by day, with "now" / "soon" on active records. Range Today / 24 h / 3 d / 7 d / Range… (from, to),
+  order "At station" or "Last heard", search (road number, EOT unit, radio ID), class chips with counts
+  (Trains, Locomotives only, Polling, Idle EOT, DPU only), direction, pages of 100, CSV export, and a footer
+  with the ambiguous joins. Column groups by decoder (ITC: direction, locomotives, speed, length; EOT: unit,
+  brake pipe, Doppler; HOT: head end; DPU: power). A decoder that is not live has its group left out unless a
+  past row on the page recorded a value from it (then its chip is dashed and the active rows' cells stay
+  empty). An EOT joined while its train approached is marked "possible" until its closest approach confirms
+  it. Every record is listed, also the tracks that the Live page holds back. The old list stays at
+  `#/trains?view=old` until the old pages go.
+- Hub: `/api/trains` list parameters (A1, A12): `since` / `until` (ms, records whose span overlaps the range),
+  `sort` (`anchor`, or `end` as before), `class`, `q`, `dir`, `offset` / `limit`, `format=csv`. The reply adds
+  `total`, `counts` per class, `ambiguous`, and on each row `class` (`train`, `locos_only`, `polling`, `idle`,
+  `dpu_only`) and more reasons in `none` for the empty cells (A5: `locos`, `direction`, `doppler`,
+  `brake_pipe`, `hot`, `dpu`). Without the new parameters the reply is unchanged.
+- Hub: `/api/stats` `train_model` adds per-run averages (`full_avg_ms`, `fast_avg_ms`), the last run's times
+  (`full_last_ms`, `fast_last_ms`) and the first full update's (`full_first_ms`); the totals stay.
+- Docs: the time fields of a record (A1): `span`, `anchor_ms` and `eot.start_ms` / `end_ms`; the top-level
+  `start_ms` / `end_ms` are the EOT presence (legacy, to go at 1.0).
+
+### Changed
+- Hub: a record's `locos` are in handover order (a locomotive visit without a handover last).
+- Hub: the anchor of a record whose EOT joined early no longer comes from that EOT's closest approach (it did
+  not fit the train); the presence times of such an EOT stay in `eot.start_ms` / `eot.end_ms`.
+- Web UI: Live loads "Earlier today" again every minute, so a record that the model replaced since the page
+  loaded no longer shows there.
+
+### Fixed
+- Hub: the fast update of the open records and the full update could build one train differently: other
+  waysides, record ids and locomotives (seen as "Last: …" naming one locomotive and the active card naming
+  others). The fast update reads 6 h of wayside changes, and a wayside quiet for longer had no earlier state
+  there, so its drop as the next train passed went unseen. Both updates now read each wayside's last state
+  before their data. A replay test runs the hub's update sequence on the 12-10 replay with quiet gaps of 7 h
+  and compares the stored records with a full update at every step.
+
 ## 0.14.0 - 2026-12-19
 
 ### Added

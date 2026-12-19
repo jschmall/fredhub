@@ -220,12 +220,44 @@ is the same.
 `/api/trains` returns the records; a record with an EOT part keeps the EOT presence's fields at the top level
 (`unit_addr`, `kind`, `start_ms`, `end_ms`, `transmitters`, `speed`, ...), so pre-0.11.0 clients work. New:
 `id`, `span`, `anchor_ms`, `sources`, `parts`, `notes`, `eot`, `at_station`, `direction`, `waysides`, `legs`,
-`line`, `locos`, `speeds`, `length`, `dpu`; `kind` is `itc` or `dpu` for records without EOT. While the model is
-first built, `model_ready` is false and the list is the EOT presences as before. `/api/trains/{id}` adds the
+`line`, `locos` (in handover order since 0.15.0; a visit without a handover last), `speeds`, `length`, `dpu`;
+`kind` is `itc` or `dpu` for records without EOT. While the model is first built, `model_ready` is false and the
+list is the EOT presences as before.
+
+*Time fields* (A1, 0.15.0): `span` (`start_ms`, `end_ms`) is the record's extent over all its parts, `anchor_ms`
+when the train was at the station (head at the station, else the EOT's closest approach, else the first evidence;
+never the closest approach of an EOT joined early), and `eot.start_ms` / `eot.end_ms` the EOT presence (also for an
+EOT joined early: `eot.join` = `presence_overlap`). The top-level `start_ms` / `end_ms` are the **EOT presence,
+legacy** (the span for records without EOT): new clients read `span`, `anchor_ms` and `eot`; the pair goes at 1.0.
+
+*The list* (A12, 0.15.0): with any of `since`, `until` (ms: records whose span overlaps [since, until]; `hours`
+otherwise), `sort` (`anchor`, the default, or `end`: the span's end, the order before 0.15.0), `class`
+(comma-separated), `q` (road number such as `4417` or `XR 4417`, three digits or more match part of a number;
+EOT unit; locomotive radio ID; case ignored), `dir` (`direction.value`), `offset`, `limit` (default 100, at most
+1000) or `format=csv`, the reply is one page: `trains`, `total` (records that pass every filter), `counts` (per
+class, after the search and the direction but before the class filter: the chips), `ambiguous` (records whose
+`notes` list a part that fit more than one train), `since_ms`, `until_ms`, `sort`, `offset`, `limit`. Each row
+adds `class`: `train` (a wayside track, or a moving train's EOT), `locos_only` (locomotive visits on no train),
+`polling` (HOT commands to an EOT not heard), `idle` (an EOT that never moved), `dpu_only`. Its `none` adds
+reasons for the list's other empty cells (A5): `locos` (`no_handover_near_head`, `ambiguous`), `direction`,
+`doppler` (`speed.none`, `eot_joined_early`, `not_moving`, `no_eot_frames`), `brake_pipe`, `hot`
+(`no_hot_command`), `dpu` (`no_dpu`). Class and reasons are worked out when the list is read, so older records
+have them too. `format=csv` returns every record that passes the filters as `text/csv` (columns in
+`train_list::CSV_HEADER`; times as ms and the anchor in UTC). Without these parameters the reply is as before.
+
+*Updates* (0.13.0, fixed in 0.15.0): the full update rebuilds the records anchored in the last day from the data
+of 36 h, every 5 minutes; the fast update the last 3 h from 6 h of data, within seconds of new evidence. Both read
+each wayside's last state before their data: a drop is a change from a proceed code, and a wayside quiet for
+longer than the fast update's 6 h had no state there, so its drop as the next train passed went unseen. The two
+updates then built different tracks for one train, with other record ids and locomotives (0.13.0 and 0.14.0). `/api/trains/{id}` adds the
 bursts, HOT frames and the locomotives' visits; `/api/trains/{unit}/{start_ms}` is unchanged.
 `/api/trains/lookup?part=&t=` gives `{id, anchor_ms}` of the record holding a part (`eot:{unit}:{start_ms}`,
 `dpu:{id}`, `visit:{id}`, ...), else the record whose anchor is nearest `t` (ms): old links and record ids that
 changed with the model version resolve through it.
+
+`/api/stats` `train_model` shows the cost: `full_runs`, `fast_runs`, the running totals `full_ms`, `fast_ms`
+since the start, per-run averages `full_avg_ms`, `fast_avg_ms`, the last run's `full_last_ms`, `fast_last_ms`, and
+`full_first_ms` (the first full update after a start, slower: the page cache is cold), and `refreshes`.
 
 **Live** (`/api/trains/active`, 0.13.0; positions 0.14.0). The open records with `state` (`approaching`,
 `passing`, `leaving`, `heard`), and for a wayside track `position`: the head at the last wayside it passed, moved

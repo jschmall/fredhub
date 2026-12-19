@@ -1229,3 +1229,201 @@ fn bench_build_day() {
         t0.elapsed().as_secs_f64() * 1000.0 / n as f64
     );
 }
+
+/// The replay's ITC packets as hub messages: (time, message).
+pub(crate) fn replay_packets(path: &str) -> Vec<(i64, Value)> {
+    let mut out = Vec::new();
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let r: Value = serde_json::from_str(line).unwrap();
+        let (Some(ty), Some(hex)) = (r["type"].as_u64(), r["payload"].as_str()) else {
+            continue;
+        };
+        if r["ok"] != true || ty > 255 {
+            continue;
+        }
+        let bytes: Vec<u8> = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        let fields =
+            serde_json::to_value(fredhub_core::itc::link::parse(ty as u8, &bytes)).unwrap();
+        let msg = json!({"schema": 1, "type": "itc_packet", "time": r["t"], "channel_hz": r["channel_hz"],
+                         "mode": r["mode"], "link_type": ty, "len": r["len"], "payload": hex, "tail": "",
+                         "rs": [0], "fields": fields});
+        let ts = chrono::DateTime::parse_from_rfc3339(r["t"].as_str().unwrap())
+            .unwrap()
+            .timestamp_millis();
+        out.push((ts, msg));
+    }
+    out
+}
+
+/// The locomotives of each record anchored in [from, to), by the record's first part:
+/// radio IDs in handover order.
+pub(crate) fn locos_by_record(recs: &[Value], from: i64, to: i64) -> BTreeMap<String, Vec<String>> {
+    recs.iter()
+        .filter(|r| (from..to).contains(&r["anchor_ms"].as_i64().unwrap_or(0)))
+        .filter_map(|r| {
+            let key = r["parts"][0].as_str()?.to_owned();
+            let mut l: Vec<(i64, String)> = r["locos"]
+                .as_array()?
+                .iter()
+                .map(|l| {
+                    (
+                        l["handover"]["ms"].as_i64().unwrap_or(i64::MAX),
+                        l["radio_id"].as_str().unwrap_or("").to_owned(),
+                    )
+                })
+                .collect();
+            l.sort();
+            Some((key, l.into_iter().map(|x| x.1).collect()))
+        })
+        .collect()
+}
+
+/// Session 9 saw a train named by one locomotive in "Earlier today" (records of the full
+/// update) and by three others on its active card (the fast update). The replay is fed to a
+/// hub database as it was heard, and the hub's update sequence runs on it (a full update every
+/// 5 minutes, fast ones in between). At every step the stored records that a fast update
+/// rewrites must have the locomotives, in handover order, that a full update would give them,
+/// and no part may be in two stored records.
+#[test]
+fn replay_full_and_fast_agree() {
+    let (Ok(path), Ok(wf), Ok(lf)) = (
+        std::env::var("FREDHUB_ITC_REPLAY"),
+        std::env::var("FREDHUB_WAYSIDES"),
+        std::env::var("FREDHUB_LINES"),
+    ) else {
+        eprintln!("SKIP: FREDHUB_ITC_REPLAY, FREDHUB_WAYSIDES or FREDHUB_LINES not set");
+        return;
+    };
+    let exp: Value = serde_json::from_str(
+        &std::fs::read_to_string(path.trim_end_matches(".jsonl").to_owned() + ".train.json")
+            .unwrap(),
+    )
+    .unwrap();
+    let station = Some((
+        exp["station"]["lat"].as_f64().unwrap(),
+        exp["station"]["lon"].as_f64().unwrap(),
+    ));
+    let mut d = Db::open(":memory:", 120_000).unwrap();
+    d.itc_model_prepare().unwrap();
+    d.import_waysides(&std::fs::read_to_string(wf).unwrap(), 1)
+        .unwrap();
+    d.import_lines(&std::fs::read_to_string(lf).unwrap(), 1)
+        .unwrap();
+    // the replay several times, each copy after a quiet gap longer than the fast update's
+    // look-back (as on prod, where a wayside can be quiet for hours): records far older than
+    // the fast window, and waysides whose last change before a train is 9 h old
+    let one = replay_packets(&path);
+    let len = one.last().unwrap().0 - one[0].0 + 7 * 3_600_000;
+    let copies: i64 = std::env::var("FREDHUB_REPLAY_COPIES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3);
+    let mut pk = Vec::new();
+    for c in 0..copies {
+        for (ts, m) in &one {
+            let mut m = m.clone();
+            let t = ts + c * len;
+            m["time"] = json!(chrono::DateTime::from_timestamp_millis(t)
+                .unwrap()
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+            pk.push((t, m));
+        }
+    }
+    let (first, last) = (pk[0].0, pk.last().unwrap().0);
+    let step_ms: i64 = std::env::var("FREDHUB_REPLAY_STEP_S")
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+        .map_or(60_000, |s| s * 1000);
+    let (gap, track_m) = (900_000, Some(720.0));
+    let db = std::sync::Mutex::new(d);
+    let mut next = 0;
+    let mut t = first + 60_000;
+    let mut last_full = i64::MIN / 2;
+    let (mut steps, mut with_locos, mut bad) = (0, 0, Vec::new());
+    let mut timing: BTreeMap<String, (u32, f64)> = BTreeMap::new();
+    while t <= last + 20 * 60_000 {
+        {
+            let mut d = db.lock().unwrap();
+            while next < pk.len() && pk[next].0 <= t {
+                let (ts, m) = &pk[next];
+                d.insert_itc_packet_model(*ts, *ts, m, true, 600_000, &mut Vec::new())
+                    .unwrap();
+                if let Some(b) = crate::itc_packet_beacon(m) {
+                    d.insert_itc_beacon(*ts, &b).unwrap();
+                }
+                next += 1;
+            }
+        }
+        // the hub's loop: a full update every 5 minutes, fast updates in between
+        let how = if t - last_full >= 5 * MIN {
+            last_full = t;
+            Update::Full
+        } else {
+            Update::Fast
+        };
+        let t0 = std::time::Instant::now();
+        update(&db, how, t, gap, track_m, station).unwrap();
+        let e = timing.entry(format!("{how:?}")).or_insert((0u32, 0f64));
+        (e.0, e.1) = (e.0 + 1, e.1 + t0.elapsed().as_secs_f64() * 1000.0);
+        let d = db.lock().unwrap();
+        // what a full update would say now, against what is stored: the records a fast update
+        // rewrites (anchored in its window)
+        let (from, to, _) = Update::Fast.window(t);
+        let (ffrom, fto, fmargin) = Update::Full.window(t);
+        let full_now = build(
+            &d.train_inputs(ffrom, fto, fmargin, gap, track_m, station)
+                .unwrap(),
+        );
+        let want = locos_by_record(&full_now, from, to);
+        let stored_recs = d.train_records(0, 1_000_000).unwrap();
+        let stored = locos_by_record(&stored_recs, from, to);
+        with_locos += stored
+            .iter()
+            .filter(|(k, l)| k.starts_with("track:") && !l.is_empty())
+            .count();
+        if stored != want {
+            bad.push(format!(
+                "{} after {how:?}: stored {stored:?}\n          full  {want:?}",
+                hm(t)
+            ));
+        }
+        // no part in two stored records (one train shown twice, with different locomotives)
+        let mut seen: BTreeMap<String, i64> = BTreeMap::new();
+        for r in &stored_recs {
+            for k in r["parts"].as_array().unwrap() {
+                let k = k.as_str().unwrap().to_owned();
+                if let Some(o) = seen.insert(k.clone(), r["id"].as_i64().unwrap()) {
+                    bad.push(format!(
+                        "{} after {how:?}: part {k} in records {o} and {}",
+                        hm(t),
+                        r["id"]
+                    ));
+                }
+            }
+        }
+        drop(d);
+        steps += 1;
+        // through a quiet gap in larger steps (the full updates still run every 5 minutes)
+        t += match pk.get(next) {
+            Some(p) if p.0 - t > 30 * MIN && t - pk[next - 1].0 > 30 * MIN => 5 * MIN,
+            _ => step_ms,
+        };
+    }
+    eprintln!(
+        "{steps} steps, {with_locos} stored track records with locomotives; {} problems",
+        bad.len()
+    );
+    for (k, (n, ms)) in &timing {
+        eprintln!("  {k} update: {n} runs, {:.1} ms per run", ms / *n as f64);
+    }
+    for b in bad.iter().take(12) {
+        eprintln!("  {b}");
+    }
+    assert!(
+        with_locos > 0,
+        "no locomotive joined a track: the test proves nothing"
+    );
+    assert!(bad.is_empty(), "{} problems", bad.len());
+}

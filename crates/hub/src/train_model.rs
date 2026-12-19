@@ -1180,7 +1180,10 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
             }
         }
     }
-    v["locos"] = Value::Array(locos);
+    // in handover order (the visit alone, without a handover, last): the first is shown large
+    let mut idx: Vec<usize> = (0..locos.len()).collect();
+    idx.sort_by_key(|&i| (locos[i]["handover"]["ms"].as_i64().unwrap_or(i64::MAX), i));
+    v["locos"] = Value::Array(idx.into_iter().map(|i| locos[i].clone()).collect());
     // the locomotive sources against the waysides (or against each other without waysides):
     // they disagree when at least half of them say the other way
     let base = dir_sources.first().map(|d| d["rising_groups"].clone());
@@ -1320,7 +1323,8 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
         .station
         .as_ref()
         .map(|s| s.head_ms)
-        .or(eot.and_then(|e| e.closest.map(|c| c.0)))
+        // an EOT joined early: its closest approach did not fit this train (not shown either)
+        .or(eot.and_then(|e| e.closest.filter(|_| !r.eot_early).map(|c| c.0)))
         .unwrap_or(start);
     v["span"] = json!({"start_ms": start, "end_ms": end});
     v["anchor_ms"] = anchor.into();
@@ -1675,28 +1679,46 @@ impl Db {
         }
         visits.sort_by_key(|v| v.start_ms);
         let waysides = self.model_waysides()?;
+        let change = |r: &rusqlite::Row| {
+            let d: String = r.get(2)?;
+            let dv: Value = serde_json::from_str(&d).unwrap_or_default();
+            Ok(Change {
+                wiu: r.get(0)?,
+                ts_ms: r.get(1)?,
+                signals: dv
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter(|x| x["device"] == "signal")
+                            .map(|x| x["code"].as_u64().unwrap_or(0) as u8)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+        };
+        // each wayside's state when the window opens: its last change before it. A drop is a
+        // change from proceed, so without it the first drop of a wayside that was quiet for
+        // longer than the margin goes unseen, and the fast update (6 h back) and the full one
+        // (36 h back) built different tracks of the same train (Session 9).
+        let mut changes = Vec::new();
+        {
+            let mut before = self.conn.prepare_cached(
+                "SELECT wiu, ts_ms, devices FROM itc_wayside_changes WHERE wiu = ?1 AND ts_ms < ?2
+                 ORDER BY ts_ms DESC, id DESC LIMIT 1",
+            )?;
+            for w in &waysides {
+                if let Some(c) = before.query_row(params![w.wiu, lo], change).optional()? {
+                    changes.push(c);
+                }
+            }
+        }
         let mut st = self.conn.prepare(
             "SELECT wiu, ts_ms, devices FROM itc_wayside_changes WHERE ts_ms BETWEEN ?1 AND ?2 ORDER BY ts_ms, id",
         )?;
-        let changes = st
-            .query_map(params![lo, hi], |r| {
-                let d: String = r.get(2)?;
-                let dv: Value = serde_json::from_str(&d).unwrap_or_default();
-                Ok(Change {
-                    wiu: r.get(0)?,
-                    ts_ms: r.get(1)?,
-                    signals: dv
-                        .as_array()
-                        .map(|a| {
-                            a.iter()
-                                .filter(|x| x["device"] == "signal")
-                                .map(|x| x["code"].as_u64().unwrap_or(0) as u8)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        changes.extend(
+            st.query_map(params![lo, hi], change)?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        );
         let bases = self
             .itc_bases()?
             .into_iter()
@@ -1922,7 +1944,48 @@ pub fn rebuild(
     track_m: Option<f64>,
     station: Option<(f64, f64)>,
 ) -> Result<usize> {
-    rebuild_window(db, from, to, 12 * 60 * MIN, gap_ms, track_m, station)
+    rebuild_window(db, from, to, FULL_MARGIN_MS, gap_ms, track_m, station)
+}
+
+/// The two ways the hub keeps the records current (`train_model_loop` in main.rs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Update {
+    /// The last day, every few minutes.
+    Full,
+    /// The open records, within seconds of new evidence (A4).
+    Fast,
+}
+
+/// The fast update rebuilds the records anchored from this long ago...
+pub const FAST_WINDOW_MS: i64 = 3 * 3_600_000;
+/// ...reading this much data before and after that window.
+pub const FAST_MARGIN_MS: i64 = 3 * 3_600_000;
+pub const FULL_WINDOW_MS: i64 = 24 * 3_600_000;
+pub const FULL_MARGIN_MS: i64 = 12 * 3_600_000;
+/// Both windows end this far after `now`.
+pub const AHEAD_MS: i64 = 3_600_000;
+
+impl Update {
+    /// (from, to, margin) of the update at `now`.
+    pub fn window(self, now: i64) -> (i64, i64, i64) {
+        match self {
+            Update::Full => (now - FULL_WINDOW_MS, now + AHEAD_MS, FULL_MARGIN_MS),
+            Update::Fast => (now - FAST_WINDOW_MS, now + AHEAD_MS, FAST_MARGIN_MS),
+        }
+    }
+}
+
+/// Run one update at `now`; returns the records stored.
+pub fn update(
+    db: &std::sync::Mutex<Db>,
+    how: Update,
+    now: i64,
+    gap_ms: i64,
+    track_m: Option<f64>,
+    station: Option<(f64, f64)>,
+) -> Result<usize> {
+    let (from, to, margin) = how.window(now);
+    rebuild_window(db, from, to, margin, gap_ms, track_m, station)
 }
 
 /// As [`rebuild`], reading the data `margin` before and after the window (12 h for the full

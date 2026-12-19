@@ -6,6 +6,7 @@ mod dpu;
 mod itc;
 mod itc_store;
 mod tracks;
+mod train_list;
 mod train_model;
 mod trains;
 
@@ -180,6 +181,8 @@ struct AppState {
     model_stats: Mutex<ModelStats>,
 }
 
+/// Train model update counts and times: running totals since the start (`*_ms`), the last
+/// run's time (`*_last_ms`) and the first full update's (slower: a cold page cache).
 #[derive(Debug, Default, Clone, serde::Serialize)]
 struct ModelStats {
     full_runs: u64,
@@ -187,6 +190,45 @@ struct ModelStats {
     fast_runs: u64,
     fast_ms: f64,
     refreshes: u64,
+    full_last_ms: Option<f64>,
+    fast_last_ms: Option<f64>,
+    full_first_ms: Option<f64>,
+}
+
+impl ModelStats {
+    fn add(&mut self, how: train_model::Update, ms: f64) {
+        match how {
+            train_model::Update::Full => {
+                self.full_runs += 1;
+                self.full_ms += ms;
+                self.full_last_ms = Some(ms);
+                self.full_first_ms.get_or_insert(ms);
+            }
+            train_model::Update::Fast => {
+                self.fast_runs += 1;
+                self.fast_ms += ms;
+                self.fast_last_ms = Some(ms);
+            }
+        }
+    }
+
+    /// The totals plus per-run averages (`full_avg_ms`, `fast_avg_ms`), rounded to 0.1 ms.
+    fn json(&self) -> Value {
+        let r = |x: f64| (x * 10.0).round() / 10.0;
+        let avg = |ms: f64, n: u64| (n > 0).then(|| r(ms / n as f64));
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        v["full_avg_ms"] = serde_json::json!(avg(self.full_ms, self.full_runs));
+        v["fast_avg_ms"] = serde_json::json!(avg(self.fast_ms, self.fast_runs));
+        for k in ["full_ms", "fast_ms"] {
+            v[k] = serde_json::json!(r(v[k].as_f64().unwrap_or(0.0)));
+        }
+        for k in ["full_last_ms", "fast_last_ms", "full_first_ms"] {
+            if let Some(x) = v[k].as_f64() {
+                v[k] = serde_json::json!(r(x));
+            }
+        }
+        v
+    }
 }
 
 /// Send one message to every live socket, counted by its `kind`.
@@ -947,7 +989,7 @@ async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
         "received": st.received.load(Ordering::Relaxed),
         "rejected": st.rejected.load(Ordering::Relaxed),
         "live_messages": *st.live_counts.lock().unwrap(),
-        "train_model": st.model_stats.lock().unwrap().clone(),
+        "train_model": st.model_stats.lock().unwrap().json(),
         "started_ms": st.started_ms,
         "version": env!("CARGO_PKG_VERSION"),
     })))
@@ -1188,6 +1230,38 @@ async fn api_tracks(State(st): State<St>) -> ApiResult<Response> {
 struct TrainsQuery {
     /// Look back this many hours (default 24, max 24*31).
     hours: Option<i64>,
+    /// Records whose span overlaps [since, until] (ms; instead of `hours`).
+    since: Option<i64>,
+    until: Option<i64>,
+    /// `anchor` (when the train was at the station) or `end` (the span's end; the default
+    /// without the 0.15.0 parameters).
+    sort: Option<String>,
+    /// Comma-separated record classes (train, locos_only, polling, idle, dpu_only).
+    class: Option<String>,
+    /// Road number, EOT unit or radio ID.
+    q: Option<String>,
+    /// Direction name (`direction.value`).
+    dir: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    /// `csv` for a CSV file of every record that passes the filters.
+    format: Option<String>,
+}
+
+impl TrainsQuery {
+    /// Whether any 0.15.0 list parameter is given (else the list is as before: no class, no
+    /// paging, sorted by the span's end).
+    fn is_list(&self) -> bool {
+        self.since.is_some()
+            || self.until.is_some()
+            || self.sort.is_some()
+            || self.class.is_some()
+            || self.q.is_some()
+            || self.dir.is_some()
+            || self.offset.is_some()
+            || self.limit.is_some()
+            || self.format.is_some()
+    }
 }
 
 fn train_json(
@@ -1233,16 +1307,55 @@ fn train_json(
 /// Trains of the last hours, newest first: the joined records of the train model (with the
 /// EOT presence's fields at the top level, as before 0.11.0), or the EOT presences alone while
 /// the model is first built (`model_ready` false).
-async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiResult<Json<Value>> {
+async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiResult<TrainsReply> {
     let hours = q.hours.unwrap_or(24).clamp(1, 24 * 31);
     let now = chrono::Utc::now().timestamp_millis();
     let (track_m, _) = track_distance(&st);
     let db = st.db.lock().unwrap();
+    if st.trains_ready.load(Ordering::Acquire) && q.is_list() {
+        let csv = q.format.as_deref() == Some("csv");
+        let lq = train_list::Query {
+            since: q.since.unwrap_or(now - hours * 3_600_000),
+            until: q.until.unwrap_or(i64::MAX),
+            sort: if q.sort.as_deref() == Some("end") {
+                train_list::Sort::End
+            } else {
+                train_list::Sort::Anchor
+            },
+            classes: q
+                .class
+                .as_deref()
+                .unwrap_or("")
+                .split(',')
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            q: q.q.clone().filter(|x| !x.trim().is_empty()),
+            dir: q.dir.clone(),
+            offset: if csv { 0 } else { q.offset.unwrap_or(0) },
+            limit: if csv {
+                100_000
+            } else {
+                q.limit.unwrap_or(100).clamp(1, 1000)
+            },
+        };
+        let list = db.train_list(&lq)?;
+        if csv {
+            return Ok(TrainsReply::Csv(train_list::csv(&list.trains)));
+        }
+        return Ok(TrainsReply::Json(Json(serde_json::json!({
+            "since_ms": lq.since, "until_ms": q.until, "sort": if lq.sort == train_list::Sort::End { "end" } else { "anchor" },
+            "track_distance_m": track_m, "model_ready": true, "trains": list.trains,
+            "counts": list.counts, "total": list.total, "ambiguous": list.ambiguous,
+            "offset": lq.offset, "limit": lq.limit,
+        }))));
+    }
     if st.trains_ready.load(Ordering::Acquire) {
         let list = db.train_records(now - hours * 3_600_000, 100_000)?;
-        return Ok(Json(serde_json::json!({
+        return Ok(TrainsReply::Json(Json(serde_json::json!({
             "hours": hours, "track_distance_m": track_m, "model_ready": true, "trains": list,
-        })));
+        }))));
     }
     // passes that started earlier but continue into the window are included whole
     let passes = db.passes_between(now - hours * 3_600_000, now)?;
@@ -1252,9 +1365,33 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
         .iter()
         .map(|t| train_json(&db, t, track_m, false))
         .collect::<Result<_>>()?;
-    Ok(Json(
+    Ok(TrainsReply::Json(Json(
         serde_json::json!({ "hours": hours, "track_distance_m": track_m, "model_ready": false, "trains": out }),
-    ))
+    )))
+}
+
+enum TrainsReply {
+    Json(Json<Value>),
+    Csv(String),
+}
+
+impl IntoResponse for TrainsReply {
+    fn into_response(self) -> Response {
+        match self {
+            TrainsReply::Json(j) => j.into_response(),
+            TrainsReply::Csv(s) => (
+                [
+                    (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        "attachment; filename=\"fredhub-trains.csv\"",
+                    ),
+                ],
+                s,
+            )
+                .into_response(),
+        }
+    }
 }
 
 /// One joined train, with the bursts and HOT frames of its EOT part and the base handovers of
@@ -1329,10 +1466,6 @@ async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResul
 const FULL_EVERY_MS: i64 = 5 * 60_000;
 /// Fast update of the open records: at most this often, after new evidence.
 const FAST_EVERY_MS: i64 = 5_000;
-/// The fast update rebuilds the records anchored from this long ago, reading this much data
-/// before the window.
-const FAST_WINDOW_MS: i64 = 3 * 3_600_000;
-const FAST_MARGIN_MS: i64 = 3 * 3_600_000;
 
 /// Build the train model from the stored data (all of it when the model version changed or
 /// the line data was imported), then keep it current: the open records within seconds of new
@@ -1389,31 +1522,37 @@ fn train_model_loop(st: St) {
         if now - last_full >= FULL_EVERY_MS {
             st.train_dirty.store(false, Ordering::Release);
             let t0 = std::time::Instant::now();
-            if let Err(e) =
-                train_model::rebuild(&st.db, now - DAY, now + 3_600_000, gap, track_m, station)
-            {
+            if let Err(e) = train_model::update(
+                &st.db,
+                train_model::Update::Full,
+                now,
+                gap,
+                track_m,
+                station,
+            ) {
                 eprintln!("fredhub: train model update failed: {e}");
             }
-            let mut m = st.model_stats.lock().unwrap();
-            m.full_runs += 1;
-            m.full_ms += t0.elapsed().as_secs_f64() * 1000.0;
+            st.model_stats.lock().unwrap().add(
+                train_model::Update::Full,
+                t0.elapsed().as_secs_f64() * 1000.0,
+            );
             (last_full, last_fast, ran) = (now, now, true);
         } else if now - last_fast >= FAST_EVERY_MS && st.train_dirty.swap(false, Ordering::AcqRel) {
             let t0 = std::time::Instant::now();
-            if let Err(e) = train_model::rebuild_window(
+            if let Err(e) = train_model::update(
                 &st.db,
-                now - FAST_WINDOW_MS,
-                now + 3_600_000,
-                FAST_MARGIN_MS,
+                train_model::Update::Fast,
+                now,
                 gap,
                 track_m,
                 station,
             ) {
                 eprintln!("fredhub: train model fast update failed: {e}");
             }
-            let mut m = st.model_stats.lock().unwrap();
-            m.fast_runs += 1;
-            m.fast_ms += t0.elapsed().as_secs_f64() * 1000.0;
+            st.model_stats.lock().unwrap().add(
+                train_model::Update::Fast,
+                t0.elapsed().as_secs_f64() * 1000.0,
+            );
             (last_fast, ran) = (now, true);
         }
         // states also change with time alone (approaching -> passing -> leaving -> gone)
@@ -2220,6 +2359,104 @@ mod tests {
         assert_eq!(v["hot"]["since_ms"], 900_000); // back with these stats
         let full = serde_json::json!({"eot": {"live": true}, "hot": {"live": true}, "itc": {"live": true}, "dpu": {"live": false}});
         assert_eq!(super::view_mode(&full), "full");
+    }
+
+    #[tokio::test]
+    async fn trains_list_parameters_and_csv() {
+        use axum::body::to_bytes;
+        use axum::http::header;
+        use axum::response::{IntoResponse, Response};
+        use serde_json::Value;
+        use std::sync::atomic::Ordering;
+        let st = state("");
+        let (_, recs) = crate::train_list::tests::fixture();
+        let t0 = crate::train_model::tests::T0;
+        st.db
+            .lock()
+            .unwrap()
+            .store_train_records(t0 - 86_400_000, t0 + 86_400_000, &recs)
+            .unwrap();
+        st.trains_ready.store(true, Ordering::Release);
+        let q = |s: &str| -> super::TrainsQuery {
+            serde_json::from_value(serde_json::from_str::<Value>(s).unwrap()).unwrap()
+        };
+        let body = |r: Response| async move {
+            let ct = r.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .to_owned();
+            (ct, to_bytes(r.into_body(), 1 << 20).await.unwrap().to_vec())
+        };
+        // the 0.15.0 list: classes, counts, paging
+        let r = super::api_trains(
+            super::State(st.clone()),
+            super::Query(q(&format!(
+                r#"{{"since": {}, "until": {}, "class": "train,idle", "limit": 2}}"#,
+                t0 - 3_600_000,
+                t0 + 86_400_000
+            ))),
+        )
+        .await
+        .ok()
+        .unwrap()
+        .into_response();
+        let (ct, b) = body(r).await;
+        assert!(ct.starts_with("application/json"));
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["total"], 3);
+        assert_eq!(v["trains"].as_array().unwrap().len(), 2);
+        assert_eq!(v["counts"]["dpu_only"], 1);
+        assert_eq!(v["sort"], "anchor");
+        assert_eq!(v["trains"][0]["class"], "idle");
+        // CSV of every record that passes the filters (no paging)
+        let r = super::api_trains(
+            super::State(st.clone()),
+            super::Query(q(&format!(
+                r#"{{"since": {}, "format": "csv", "limit": 1}}"#,
+                t0 - 3_600_000
+            ))),
+        )
+        .await
+        .ok()
+        .unwrap()
+        .into_response();
+        let (ct, b) = body(r).await;
+        assert!(ct.starts_with("text/csv"));
+        let text = String::from_utf8(b.to_vec()).unwrap();
+        assert_eq!(text.lines().count(), 7);
+        // without the new parameters: as before (no class, all records since `hours`)
+        let r = super::api_trains(super::State(st.clone()), super::Query(q("{}")))
+            .await
+            .ok()
+            .unwrap()
+            .into_response();
+        let v: Value = serde_json::from_slice(&body(r).await.1).unwrap();
+        assert!(v.get("counts").is_none());
+        assert!(v["trains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r.get("class").is_none()));
+    }
+
+    #[test]
+    fn model_stats_have_per_run_times() {
+        let mut m = super::ModelStats::default();
+        let v = m.json();
+        assert!(v["fast_avg_ms"].is_null() && v["full_last_ms"].is_null());
+        m.add(crate::train_model::Update::Full, 3200.0);
+        m.add(crate::train_model::Update::Full, 200.0);
+        for ms in [70.0, 76.0] {
+            m.add(crate::train_model::Update::Fast, ms);
+        }
+        let v = m.json();
+        assert_eq!(v["full_runs"], 2);
+        assert_eq!(v["full_ms"], 3400.0);
+        assert_eq!(v["full_avg_ms"], 1700.0);
+        assert_eq!(v["full_first_ms"], 3200.0);
+        assert_eq!(v["full_last_ms"], 200.0);
+        assert_eq!(v["fast_avg_ms"], 73.0);
+        assert_eq!(v["fast_last_ms"], 76.0);
     }
 
     #[tokio::test]
