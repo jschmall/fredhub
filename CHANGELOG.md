@@ -5,7 +5,7 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
-## Unreleased
+## 0.10.0 - 2026-12-18
 
 ### Added
 - Core: ITC (220 MHz PTC radio) receiver for one 25 kHz channel: π/4-DQPSK at half and full rate, tail-biting
