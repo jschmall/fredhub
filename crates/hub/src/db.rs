@@ -77,7 +77,67 @@ CREATE TABLE IF NOT EXISTS itc_bases (
     last_ms INTEGER NOT NULL,
     beacons INTEGER NOT NULL
 );
+-- Every ITC packet with a good CRC from fredd (append-only, pruned by FREDHUB_ITC_RETENTION_DAYS).
+CREATE TABLE IF NOT EXISTS itc_packets (
+    id INTEGER PRIMARY KEY,
+    ts_ms INTEGER NOT NULL,
+    rx_ms INTEGER NOT NULL,
+    station TEXT,
+    name TEXT,
+    channel_hz INTEGER NOT NULL,
+    mode TEXT NOT NULL,
+    link_type INTEGER NOT NULL,
+    len INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    tail TEXT,
+    level_dbfs REAL,
+    freq_offset_hz REAL,
+    msg TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS itc_packets_ts ON itc_packets(ts_ms);
+CREATE INDEX IF NOT EXISTS itc_packets_type ON itc_packets(link_type, ts_ms);
+-- Radio IDs (base, locomotive, wayside radio), WIU addresses and locomotive addresses named in
+-- each packet, for lookups by ID.
+CREATE TABLE IF NOT EXISTS itc_packet_ids (
+    packet_id INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS itc_packet_ids_id ON itc_packet_ids(id, ts_ms);
+CREATE INDEX IF NOT EXISTS itc_packet_ids_packet ON itc_packet_ids(packet_id);
 ";
+
+/// IDs named in an `itc_packet` message's parsed fields: radio IDs of every kind, the wayside
+/// (WIU) address and locomotive addresses. Without repeats, in the order found.
+pub fn itc_ids(msg: &Value) -> Vec<String> {
+    let f = &msg["fields"];
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |v: &Value| {
+        if let Some(s) = v.as_str().filter(|s| !s.is_empty()) {
+            if !out.iter().any(|x| x == s) {
+                out.push(s.to_string());
+            }
+        }
+    };
+    match f["kind"].as_str().unwrap_or("") {
+        "qstat" | "ack" | "acq" | "cntl" => {
+            for r in f["radios"]["v"].as_array().into_iter().flatten() {
+                add(&r["id"]);
+            }
+        }
+        "beacon" => add(&f["base_id"]["v"]),
+        "time" => add(&f["radio"]["v"]),
+        "wayside" => add(&f["address"]["v"]),
+        "unicast" => {
+            add(&f["src"]["v"]);
+            add(&f["dst"]["v"]);
+            add(&f["loco"]["v"]["radio"]);
+            add(&f["loco"]["v"]["address"]);
+        }
+        _ => {}
+    }
+    out
+}
 
 /// Created after the migrations (it needs the `kind` column).
 const INDEXES: &str = "
@@ -426,6 +486,64 @@ impl Db {
             ],
             itc_row,
         )?)
+    }
+
+    /// Store one `itc_packet` message (already validated), received at `rx_ms`. Returns its id.
+    pub fn insert_itc_packet(&mut self, rx_ms: i64, ts_ms: i64, msg: &Value) -> Result<i64> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO itc_packets (ts_ms, rx_ms, station, name, channel_hz, mode, link_type, len, payload, tail,
+                                      level_dbfs, freq_offset_hz, msg)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                ts_ms,
+                rx_ms,
+                msg["station"].as_str(),
+                msg["name"].as_str(),
+                msg["channel_hz"].as_i64(),
+                msg["mode"].as_str(),
+                msg["link_type"].as_i64(),
+                msg["len"].as_i64(),
+                msg["payload"].as_str(),
+                msg["tail"].as_str(),
+                msg["level_dbfs"].as_f64(),
+                msg["freq_offset_hz"].as_f64(),
+                msg.to_string()
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        for v in itc_ids(msg) {
+            tx.execute(
+                "INSERT INTO itc_packet_ids (packet_id, id, ts_ms) VALUES (?1, ?2, ?3)",
+                params![id, v, ts_ms],
+            )?;
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Stored ITC packets per link type, ascending type.
+    pub fn itc_type_counts(&self) -> Result<Vec<(i64, i64)>> {
+        let mut st = self.conn.prepare(
+            "SELECT link_type, COUNT(*) FROM itc_packets GROUP BY link_type ORDER BY link_type",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Delete ITC packets sent before `cutoff_ms`; returns how many.
+    pub fn prune_itc(&mut self, cutoff_ms: i64) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM itc_packet_ids WHERE ts_ms < ?1",
+            params![cutoff_ms],
+        )?;
+        let n = tx.execute(
+            "DELETE FROM itc_packets WHERE ts_ms < ?1",
+            params![cutoff_ms],
+        )?;
+        tx.commit()?;
+        Ok(n)
     }
 
     /// Every ITC base station heard.
@@ -871,6 +989,40 @@ mod tests {
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{path}{ext}"));
         }
+    }
+
+    #[test]
+    fn itc_packets_store_ids_and_prune() {
+        let mut db = Db::open(":memory:", 600_000).unwrap();
+        let qstat = json!({"schema":1,"type":"itc_packet","channel_hz":220137500,"mode":"HR","link_type":1,"len":11,
+            "payload":"4900014800020000","tail":"","fields":{"kind":"qstat","radios":{"v":[{"id":"490001","kind":"up_loco","offset":0},
+            {"id":"480002","kind":"base","offset":3}],"c":"confirmed"}}});
+        let uni = json!({"schema":1,"type":"itc_packet","channel_hz":220712500,"mode":"FR","link_type":0x70,"len":40,
+            "payload":"00","fields":{"kind":"unicast","src":{"v":"480002","c":"probable"},"dst":{"v":"490001","c":"probable"},
+            "loco":{"v":{"radio":"490001","railroad":"up","number":"1234","address":"l.up.up+1234"},"c":"confirmed"}}});
+        assert_eq!(itc_ids(&qstat), ["490001", "480002"]);
+        assert_eq!(itc_ids(&uni), ["480002", "490001", "l.up.up+1234"]);
+        db.insert_itc_packet(1_100, 1_000, &qstat).unwrap();
+        db.insert_itc_packet(2_100, 2_000, &uni).unwrap();
+        db.insert_itc_packet(3_100, 3_000, &qstat).unwrap();
+        assert_eq!(db.itc_type_counts().unwrap(), [(1, 2), (0x70, 1)]);
+        let ids = |db: &Db, id: &str| -> i64 {
+            db.conn
+                .query_row(
+                    "SELECT COUNT(*) FROM itc_packet_ids WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(ids(&db, "490001"), 3);
+        assert_eq!(db.prune_itc(2_500).unwrap(), 2);
+        assert_eq!(db.itc_type_counts().unwrap(), [(1, 1)]);
+        assert_eq!(ids(&db, "490001"), 1);
+        assert_eq!(ids(&db, "l.up.up+1234"), 0);
+        // the general prune leaves ITC packets alone (they have their own retention)
+        db.prune(10_000).unwrap();
+        assert_eq!(db.itc_type_counts().unwrap(), [(1, 1)]);
     }
 
     #[test]

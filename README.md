@@ -48,15 +48,17 @@ fredd is configured with environment variables (or the matching command-line opt
 | `FREDD_INPUT` | `rtlsdr:index=0` | where the signal comes from (examples below) |
 | `FREDD_OUTPUT` | `json:stdout` | where frames go: `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `json:stdout` (comma-separated) |
 | `FREDD_STATION` | | your station name, shown in the hub |
-| `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot`; empty for a dongle that only listens to `FREDD_DPU` or `FREDD_PROBE` channels |
+| `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot`; empty for a dongle that only listens to `FREDD_DPU` or `FREDD_PROBE` channels; `itc` (alone) for the 220 MHz PTC radio |
+| `FREDD_ITC_CHANNELS` | nine channels 220.1125–221.7625 MHz | ITC channels to decode, Hz (comma-separated) |
+| `FREDD_ITC_GATE` | `true` | ITC: decode a channel only while it carries a signal (saves CPU); `false` decodes every sample |
 | `FREDD_NAME` | | name of this fredd (its dongle's role, e.g. `eot`, `hot-dpu`), shown in the hub |
 | `FREDD_ENABLED` | `true` | `false`: don't open the SDR; the container keeps running and shows as disabled in the hub |
-| `FREDD_SAMPLE_RATE` | `960000` | SDR sample rate; use `6000000` for `eot,hot` on an Airspy |
+| `FREDD_SAMPLE_RATE` | `960000` (`2400000` for `itc`) | SDR sample rate; use `6000000` for `eot,hot` on an Airspy; for `itc` a multiple of 48000 |
 | `FREDD_GAIN` | `auto` | tuner gain in dB |
 | `FREDD_GAIN_ELEMENTS` | | per-stage gains for SoapySDR devices, e.g. `LNA=10,MIX=8,VGA=10` |
 | `FREDD_PPM` | `0` | frequency correction |
 | `FREDD_FREQ` / `FREDD_HOT_FREQ` | `457937500` / `452937500` | channel frequencies, Hz |
-| `FREDD_CENTER` | automatic | SDR centre frequency, Hz |
+| `FREDD_CENTER` | automatic (`221056250` for `itc`) | SDR centre frequency, Hz |
 | `FREDD_WATCHDOG_S` | `30` | exit (so the container restarts fredd) when the SDR stops answering for this long; `0` = off. A lost SoapyRemote stream is first reopened in-process (5, 10 … 60 s back-off, 10 tries) |
 | `FREDD_RECORD_DIR` | | save the audio of every transmission heard as WAV files |
 | `FREDD_RECORD_CHANNELS` | all | record only these channels, e.g. `dpu` or `eot,probe` |
@@ -109,8 +111,8 @@ FREDD_DPU: "457925000,452925000,457950000,452950000"
   `remote:format=CS8`. A local SDR is simpler.
 
 **One RTL-SDR per channel.** `docker-compose.example.yml` runs `fredd-eot` (EOT plus the 457 MHz
-distributed-power channels), `fredd-hot` (HOT plus the 452 MHz ones) and `fredd-itc`, a placeholder for the
-220 MHz PTC radio that stays off until fredd can decode it. Each service sets `FREDD_NAME` to its role and
+distributed-power channels), `fredd-hot` (HOT plus the 452 MHz ones) and `fredd-itc` (the 220 MHz PTC radio,
+one RTL-SDR at 2.4 MS/s for nine channels). Each service sets `FREDD_NAME` to its role and
 `FREDD_INPUT` to its dongle. An RTL-SDR at 960 kS/s–1.536 MS/s covers about 1 MHz, enough for one channel
 and its neighbours; the centre defaults to 200 kHz below the channel (or set `FREDD_CENTER`).
 
@@ -136,6 +138,7 @@ fredhub:
 | `FREDHUB_TRACK_DISTANCE_M` | | distance to the track in metres for the speed estimate; by default the nearest main line from OpenStreetMap |
 | `FREDHUB_SPEED_UNITS` | `mph,kmh` | units shown: any of `mph`, `kmh`, `ms` |
 | `FREDHUB_TRACKS_RADIUS_M` | `25000` | search radius for railway lines |
+| `FREDHUB_ITC_RETENTION_DAYS` | `90` | delete stored ITC packets older than this; `0` = keep forever |
 | `FREDHUB_INGEST_TOKEN` | | turns on `POST /api/ingest` for [ITC beacons](#itc-base-station-beacons) from receivers that can't reach UDP 5550 (send `Authorization: Bearer TOKEN`); off when empty |
 | `FREDHUB_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Overpass API server for railway lines |
 
@@ -243,7 +246,8 @@ pass; a message that fails them is never sent. Only trains with one remote have 
 ### ITC base station beacons
 
 Base stations of the 220 MHz PTC radio network (ITC) broadcast their own position. The hub shows each one it is told
-about on the map and sends out a ring from it per beacon. fredd doesn't decode ITC; another receiver sends the hub:
+about on the map and sends out a ring from it per beacon. fredd with `FREDD_PROTOCOLS=itc` sends one per beacon, and so
+can another receiver:
 
 ```json
 {"schema":1,"type":"itc","time":"2026-12-10T18:00:00.000Z","station":"my-station","freq_hz":220137500,
@@ -256,6 +260,27 @@ a minute old, or one sent twice, makes no ring. Send messages to UDP port 5550, 
 `POST /api/ingest` (needs `FREDHUB_INGEST_TOKEN`; takes ITC messages only). `scripts/itc-feed.py` makes these messages from the text log of
 [OpenITC](https://github.com/SarahRoseLives/OpenITC)'s `monitor`, each line prefixed with a UTC timestamp:
 `--follow` for a live log, `--post URL` for HTTP, else it replays one (`--speed 10` for ten times as fast).
+
+### ITC packets
+
+fredd sends every ITC packet with a good CRC as an `itc_packet` (and a beacon also as the `itc` message above, for
+hubs before 0.10.0). The hub stores them in the table `itc_packets` for `FREDHUB_ITC_RETENTION_DAYS` and counts
+them per link type in `/api/stats`; beacons update the base stations.
+
+```json
+{"schema":1,"type":"itc_packet","time":"2026-12-10T18:00:00.412Z","stream_offset_s":812.5021,"station":"my-station",
+ "name":"itc","channel_hz":220137500,"mode":"HR","link_type":2,"link_type_name":"beacon","len":27,
+ "payload":"88aa0001...","tail":"","rs":[0,1,0],"rs_corrected":1,"sync_errors":0,"header_errors":0,
+ "level_dbfs":-41.3,"freq_offset_hz":-12.4,
+ "fields":{"kind":"beacon","base_id":{"v":"aa0001","c":"confirmed"},"lat":{"v":45.5,"c":"confirmed"}, ...}}
+```
+
+`time` is the start of the sync word. `mode` is `HR` (16 kbps) or `FR` (32 kbps). `payload` and `tail` are hex (the
+tail is the 4 bytes before the CRC for types other than 0x01-0x05 and 0x70). `fields` is the parsed payload; every
+field carries its confidence (`confirmed`, `probable`, `inferred`, `unknown`, see [docs/itc.md](docs/itc.md)). The
+stats message of an ITC fredd adds `itc_packets`, `itc_crc_fail`, `itc_gate_duty`, `itc_channels` and
+`itc_offset_hz`, the mean carrier offset of the last 64 beacons (the base stations are GPS-locked, so this is the
+SDR's frequency error left after `FREDD_PPM`).
 
 ### Probe channels
 

@@ -51,16 +51,19 @@ services:
       # FREDD_RECORD_DIR: "/rec"
       # FREDD_RECORD_CHANNELS: "dpu"
 
-  # 220 MHz PTC radio (ITC): placeholder until fredd can decode it (docs/positioning.md)
+  # 220 MHz PTC radio (ITC): one RTL-SDR at 2.4 MS/s covers 220.1-222.0 MHz (docs/itc.md)
   fredd-itc:
     <<: *fredd
     container_name: fredd-itc
     environment:
       <<: *fredd-env
       FREDD_NAME: "itc"
-      FREDD_ENABLED: "false"             # "itc" is not implemented yet: leave this off
       FREDD_INPUT: "rtlsdr:00000103"
       FREDD_PROTOCOLS: "itc"
+      FREDD_SAMPLE_RATE: "2400000"       # the default for itc; must be a multiple of 48000
+      FREDD_CENTER: "221056250"          # the default for itc
+      # FREDD_ITC_CHANNELS: "220112500,220137500,220412500,220437500,220712500,220737500,220762500,221112500,221762500"
+      # FREDD_PPM: "5"                   # set your dongle's error; itc_offset_hz in the stats shows what is left
 
   # Alternative: one wideband SDR for both EOT and HOT (an Airspy at 6 MS/s spans 452.9375-457.9375).
   # Use this instead of fredd-eot and fredd-hot.

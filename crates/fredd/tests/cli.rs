@@ -439,19 +439,67 @@ fn disabled_reports_stats_without_opening_input() {
 }
 
 #[test]
-fn itc_protocol_not_implemented() {
+fn itc_stands_alone_and_needs_iq() {
+    let run = |protocols: &str, input: &str, extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+            .env("FREDD_PROTOCOLS", protocols)
+            .args(["--stats-interval", "0", "--watchdog-s", "0", "-i", input])
+            .args(extra)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let (ok, err) = run("itc,eot", "iqfile:/dev/null", &[]);
+    assert!(!ok && err.contains("fredd of its own"), "{err}");
+    let (ok, err) = run("itc", "iqfile:/dev/null", &["--dpu", "452925000"]);
+    assert!(!ok && err.contains("fredd of its own"), "{err}");
+    // 1.024 MS/s is not a multiple of 48 kS/s
+    let (ok, err) = run("itc", "iqfile:/dev/null", &["--sample-rate", "1024000"]);
+    assert!(!ok && err.contains("multiple of 48000"), "{err}");
+    let (ok, err) = run("itc", "iqfile:/dev/null", &["--itc-channels", "219000000"]);
+    assert!(!ok && err.contains("outside the capture"), "{err}");
+}
+
+#[test]
+fn itc_runs_on_a_cs16_file() {
+    // 0.5 s of quiet 16-bit IQ at 2.4 MS/s: no packets, one final stats line
+    let path = std::env::temp_dir().join(format!("fredd-itc-cli-{}.cs16", std::process::id()));
+    let mut x: u32 = 7;
+    let bytes: Vec<u8> = (0..2_400_000)
+        .flat_map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            ((x >> 24) as i16 - 128).to_le_bytes()
+        })
+        .collect();
+    std::fs::write(&path, bytes).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
         .env("FREDD_PROTOCOLS", "itc")
-        .args(["--stats-interval", "0", "-i", "wav:/nonexistent.wav"])
+        .env("FREDD_ITC_GATE", "false")
+        .args(["--stats-interval", "0", "--watchdog-s", "0"])
+        .args(["-i", &format!("iqfile:{}:cs16", path.display())])
         .output()
         .unwrap();
+    let _ = std::fs::remove_file(&path);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success());
-    assert!(
-        stderr.contains("ITC decoding is not implemented yet"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("FREDD_ENABLED=false"), "{stderr}");
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("9 channels"), "{stderr}");
+    let stats = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("fredd stats: "))
+        .expect("stats line");
+    let v: serde_json::Value = serde_json::from_str(stats).unwrap();
+    assert_eq!(v["channel"], "itc");
+    assert_eq!(v["itc_packets"], 0);
+    assert_eq!(v["itc_gate_duty"], 1.0);
+    assert_eq!(v["itc_channels"].as_array().unwrap().len(), 9);
+    assert!(v["itc_offset_hz"].is_null());
+    assert_eq!(v["audio_s"], 1.0); // 1.2 M samples = 0.5 s, rounded
+    assert!(String::from_utf8_lossy(&out.stdout).trim().is_empty());
 }
 
 #[test]

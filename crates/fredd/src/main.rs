@@ -2,6 +2,7 @@
 
 mod dedupe;
 mod input;
+mod itc;
 mod output;
 mod record;
 mod rtl_device;
@@ -33,7 +34,7 @@ const SCHEMA: u32 = 1;
 )]
 struct Args {
     /// wav:PATH | stdin:RATE[:s16|f32] | udp:ADDR | rtltcp:HOST:PORT | rtlsdr[:SERIAL|:serial=S|:index=N]
-    /// | soapy:ARGS | iqfile:PATH (cu8). rtlsdr:VALUE matches the serial number exactly (never an index).
+    /// | soapy:ARGS | iqfile:PATH[:cu8|cs16] (default cu8). rtlsdr:VALUE matches the serial number exactly (never an index).
     #[arg(short, long, env = "FREDD_INPUT", default_value = "rtlsdr:index=0")]
     input: String,
 
@@ -48,7 +49,8 @@ struct Args {
     output: Vec<String>,
 
     /// Protocols to decode: eot, hot, or both ("eot,hot"). May be empty when --dpu or
-    /// --probe is set (a dongle that only listens to those channels).
+    /// --probe is set (a dongle that only listens to those channels). "itc" (220 MHz PTC radio)
+    /// stands alone: one wideband IQ input, the channels of --itc-channels.
     #[arg(
         long,
         env = "FREDD_PROTOCOLS",
@@ -69,6 +71,20 @@ struct Args {
     #[arg(long, env = "FREDD_PROBE", value_delimiter = ',')]
     probe: Vec<String>,
 
+    /// ITC channels to decode (Hz, comma-separated). All must lie in the capture.
+    #[arg(
+        long,
+        env = "FREDD_ITC_CHANNELS",
+        value_delimiter = ',',
+        default_value = itc::DEFAULT_CHANNELS
+    )]
+    itc_channels: Vec<String>,
+
+    /// ITC: decode a channel only while its power is over the noise floor (10 dB to open, with
+    /// 0.3 s preroll and 0.5 s hang). Saves CPU on quiet channels; false decodes every sample.
+    #[arg(long, env = "FREDD_ITC_GATE", default_value = "true", value_parser = parse_bool, action = clap::ArgAction::Set)]
+    itc_gate: bool,
+
     /// EOT channel frequency in Hz.
     #[arg(long, env = "FREDD_FREQ", default_value_t = 457_937_500)]
     freq: u32,
@@ -78,13 +94,14 @@ struct Args {
     hot_freq: u32,
 
     /// SDR centre frequency in Hz (IQ inputs). Default: 200 kHz below --freq, or with HOT
-    /// enabled, midway between the two channels (needs ~6 MS/s for 457.9375 + 452.9375).
+    /// enabled, midway between the two channels (needs ~6 MS/s for 457.9375 + 452.9375);
+    /// for ITC 221056250.
     #[arg(long, env = "FREDD_CENTER")]
     center: Option<u32>,
 
-    /// SDR sample rate (IQ inputs).
-    #[arg(long, env = "FREDD_SAMPLE_RATE", default_value_t = 960_000)]
-    sample_rate: u32,
+    /// SDR sample rate (IQ inputs). Default 960000; for ITC 2400000 (a multiple of 48000).
+    #[arg(long, env = "FREDD_SAMPLE_RATE")]
+    sample_rate: Option<u32>,
 
     /// Tuner gain in dB, or "auto".
     #[arg(long, env = "FREDD_GAIN", default_value = "auto")]
@@ -360,6 +377,23 @@ fn parse_freqs(what: &str, list: &[String]) -> Result<Vec<u32>> {
     Ok(out)
 }
 
+/// True when the protocol list asks for ITC, which must stand alone.
+fn wants_itc(list: &[String], has_others: bool) -> Result<bool> {
+    let names: Vec<String> = list
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !names.iter().any(|p| p == "itc") {
+        return Ok(false);
+    }
+    anyhow::ensure!(
+        names.iter().all(|p| p == "itc") && !has_others,
+        "itc is decoded by a fredd of its own (one wideband RTL): no eot, hot, --dpu or --probe with it"
+    );
+    Ok(true)
+}
+
 /// Protocols to decode; an empty list is allowed only for a fredd with DPU or probe channels.
 fn parse_protocols(list: &[String], has_others: bool) -> Result<Vec<Protocol>> {
     let mut out = Vec::new();
@@ -371,10 +405,7 @@ fn parse_protocols(list: &[String], has_others: bool) -> Result<Vec<Protocol>> {
         let p = match p.as_str() {
             "eot" => Protocol::Eot,
             "hot" => Protocol::Hot,
-            "itc" => anyhow::bail!(
-                "ITC decoding is not implemented yet; set FREDD_ENABLED=false for this dongle"
-            ),
-            _ => anyhow::bail!("unknown protocol '{p}' (eot, hot)"),
+            _ => anyhow::bail!("unknown protocol '{p}' (eot, hot, itc)"),
         };
         if !out.contains(&p) {
             out.push(p);
@@ -416,19 +447,33 @@ fn main() -> Result<()> {
     let dpu = parse_freqs("--dpu", &args.dpu)?;
     let mut probes = parse_freqs("--probe", &args.probe)?;
     probes.retain(|f| !dpu.contains(f));
-    let protocols = parse_protocols(&args.protocols, !(probes.is_empty() && dpu.is_empty()))?;
+    let has_others = !(probes.is_empty() && dpu.is_empty());
+    let itc_on = wants_itc(&args.protocols, has_others)?;
+    let itc_channels = parse_freqs("--itc-channels", &args.itc_channels)?;
+    anyhow::ensure!(
+        !itc_on || !itc_channels.is_empty(),
+        "no ITC channel (set FREDD_ITC_CHANNELS)"
+    );
+    let protocols = if itc_on {
+        Vec::new()
+    } else {
+        parse_protocols(&args.protocols, has_others)?
+    };
     let freq_of = |p: Protocol| match p {
         Protocol::Eot => args.freq,
         Protocol::Hot => args.hot_freq,
     };
     let default_center = match protocols.as_slice() {
+        _ if itc_on => itc::DEFAULT_CENTER,
         [] => dpu.iter().chain(&probes).next().expect("a channel") - 200_000,
         [p] => freq_of(*p) - 200_000,
         _ => ((args.freq as u64 + args.hot_freq as u64) / 2) as u32,
     };
     let tuning = Tuning {
         center_hz: args.center.unwrap_or(default_center),
-        sample_rate: args.sample_rate,
+        sample_rate: args
+            .sample_rate
+            .unwrap_or(if itc_on { itc::DEFAULT_RATE } else { 960_000 }),
         gain_db: match args.gain.as_str() {
             "auto" | "" => None,
             g => Some(
@@ -490,7 +535,39 @@ fn main() -> Result<()> {
         },
     };
     let mut fronts: Vec<(Front, Vec<C32>)> = Vec::new();
+    let mut itc_run: Option<(itc::ItcRun, Reporter)> = None;
     let mut chans: Vec<Chan> = match src.kind() {
+        Kind::Audio { .. } if itc_on => {
+            anyhow::bail!("ITC needs an IQ input (rtlsdr, rtltcp, soapy, iqfile)")
+        }
+        Kind::Iq { rate } if itc_on => {
+            let run = itc::ItcRun::new(
+                rate,
+                tuning.center_hz,
+                &itc_channels,
+                args.itc_gate,
+                args.station.clone(),
+                args.name.clone(),
+                SCHEMA,
+            )?;
+            eprintln!(
+                "fredd: ITC: centre {} Hz, {} S/s, {} channels ({}), gate {}",
+                tuning.center_hz,
+                rate,
+                itc_channels.len(),
+                itc_channels
+                    .iter()
+                    .map(|f| format!("{:.4}", *f as f64 / 1e6))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                if args.itc_gate { "on" } else { "off" }
+            );
+            // realtime and audio_s count input samples
+            let mut rep = mk_reporter("itc", None, rate, true);
+            rep.center_hz = Some(tuning.center_hz);
+            itc_run = Some((run, rep));
+            Vec::new()
+        }
         Kind::Audio { rate } => {
             anyhow::ensure!(
                 !(protocols.is_empty() && dpu.is_empty()),
@@ -705,9 +782,16 @@ fn main() -> Result<()> {
             eprintln!("fredd: stopping");
             for c in &mut chans {
                 let s = c.stats();
-                c.reporter.report(s, None, false);
+                c.reporter.report(s, None, false, None);
+            }
+            if let Some((run, rep)) = &mut itc_run {
+                rep.report(run.core_stats(), None, false, Some(run.stats_extra()));
             }
             return Ok(());
+        }
+        if let (Some((run, _)), Block::Iq(iq)) = (&mut itc_run, &block) {
+            let t = src.block_time().unwrap_or_else(std::time::SystemTime::now);
+            run.process(iq, t, &outputs)?;
         }
         if let Block::Iq(iq) = &block {
             for (f, mid) in &mut fronts {
@@ -784,12 +868,22 @@ fn main() -> Result<()> {
             for c in &mut chans {
                 let power = c.back.as_mut().and_then(|(_, b)| b.take_power());
                 let s = c.stats();
-                let line = c.reporter.report(s, power, true);
+                let line = c.reporter.report(s, power, true, None);
+                for o in outputs.iter().filter(|o| o.is_network()) {
+                    o.send(&line);
+                }
+            }
+            if let Some((run, rep)) = &mut itc_run {
+                let line = rep.report(run.core_stats(), None, true, Some(run.stats_extra()));
                 for o in outputs.iter().filter(|o| o.is_network()) {
                     o.send(&line);
                 }
             }
         }
+    }
+    if let Some((run, rep)) = &mut itc_run {
+        run.finish(&outputs)?;
+        rep.report(run.core_stats(), None, false, Some(run.stats_extra()));
     }
     for (ci, c) in chans.iter_mut().enumerate() {
         if let Some(dec) = &mut c.dpu {
@@ -800,7 +894,7 @@ fn main() -> Result<()> {
     send_dpu(&outputs, held.take(f64::INFINITY))?;
     for c in &mut chans {
         let s = c.stats();
-        c.reporter.report(s, None, false);
+        c.reporter.report(s, None, false, None);
     }
     anyhow::ensure!(!src.is_live(), "input {} ended", src.describe());
     Ok(())
@@ -906,6 +1000,7 @@ impl Reporter {
         s: Stats,
         power: Option<fredhub_core::iq::PowerStats>,
         write_status: bool,
+        extra: Option<serde_json::Value>,
     ) -> String {
         let now = Instant::now();
         let interval = now.duration_since(self.last).as_secs_f64().max(1e-3);
@@ -914,7 +1009,7 @@ impl Reporter {
         self.last = now;
         self.last_samples = s.samples;
         let r1 = |v: f32| (v as f64 * 10.0).round() / 10.0;
-        let msg = serde_json::json!({
+        let mut msg = serde_json::json!({
             "schema": SCHEMA,
             "type": "stats",
             "time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
@@ -936,6 +1031,9 @@ impl Reporter {
             "power_mean_dbfs": power.map(|p| r1(p.mean_dbfs)),
             "power_peak_dbfs": power.map(|p| r1(p.peak_dbfs)),
         });
+        if let (Some(serde_json::Value::Object(m)), Some(o)) = (extra, msg.as_object_mut()) {
+            o.extend(m);
+        }
         let line = msg.to_string();
         eprintln!("fredd stats: {line}");
         if let (true, Some(path)) = (write_status, &self.status_file) {

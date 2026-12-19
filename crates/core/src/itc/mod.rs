@@ -22,6 +22,7 @@ pub mod demod;
 pub mod frame;
 pub mod link;
 pub mod rs;
+pub mod wideband;
 
 use crate::iq::C32;
 use serde::Serialize;
