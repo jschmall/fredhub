@@ -38,7 +38,7 @@ struct PacketMessage<'a> {
     channel_hz: u64,
     /// "HR" (half rate, 16 kbps) or "FR" (full rate, 32 kbps).
     mode: Mode,
-    /// ITC link type (1 QSTAT, 2 beacon, 3 ACK, 4 ACQ, 5 CNTL, 6 TIME, 0x31-0x38 wayside, 0x70 unicast).
+    /// ITC link type (1 QSTAT, 2 beacon, 3 ACK, 4 ACQ, 5 CNTL, 6 TIME, 0x33/0x34 wayside, 0x70 unicast).
     link_type: u8,
     link_type_name: &'static str,
     /// Header length: payload + tail + CRC bytes.

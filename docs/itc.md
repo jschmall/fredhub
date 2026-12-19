@@ -60,16 +60,36 @@ apart as `tail` (the HMAC for the wayside types; unknown for the others), leavin
 | 0x04 | ACQ | radio IDs as for QSTAT | probable |
 | 0x05 | CNTL | radio IDs as for QSTAT | IDs confirmed |
 | 0x06 | TIME | radio ID 3, then yy mm dd hh mm ss (UTC) | probable (matches receive time) |
-| 0x31–0x38 | wayside status | WIU address (40 bits = 12 decimal digits `7 RRR LLL GGG SS`), TTL 1, vital message type 6, version 5, time mod 16 (4), sequence 8, device status | layout confirmed; signal code names inferred |
+| 0x07 | ? | raw bytes only (seen from one base, every 4 s, full rate, length 10: base ID 3 + 1 byte, then the 4-byte tail) | unknown |
+| 0x33, 0x34 | wayside status (0x33 always half rate, 0x34 always full rate, same body) | WIU address (40 bits = 12 decimal digits `7 RRR LLL GGG SS`), TTL 1, vital message type 6, version 5, time mod 16 (4), sequence 8, device status | layout confirmed; signal code names inferred |
 | 0x70 | unicast | radio header `src 3 dst 3 seq 1 frag 1 len 1`; on first packets (frag 0) the network header `src 3 dst 3 seq 2 ?? 2 len 2`, then `$HS,` handshake (`03 id 03 len address`) or `18 00 00 ?? ?? ?? ??`, destination address NUL, source address NUL, EMP header (`04 | type 2 | version 1 | flags 1 | length 3 | number 4 | Unix time 4`) | headers probable; addresses and EMP layout confirmed; frag meaning unknown |
 | others | | raw bytes only | unknown |
 
+Only 0x33 and 0x34 carry wayside status. A survey of our own decoder's output (1.5 h of live traffic, 30,413
+wayside packets; and the 1,109 wayside packets of the test recordings) found no other wayside type: the types
+0x30–0x32 and 0x35–0x38 in older notes were headers that the reference decoder misread, and the same packets decode
+as 0x33/0x34 here. Status lengths seen: 2, 3 and 4 bytes (link lengths 16, 17, 18).
+
 Wayside device status: an MSB-first bit stream, each field read lowest bit first. Switches come first (2 bits,
-received `01` normal, `10` reverse, `00` in transit, `11` error), then signals (5 bits). 2 status bytes = 2
-signals; 3 bytes = 1 switch + 3 signals. Other layouts exist and depend on the site: use
-`link::decode_status` with the right counts. Signal codes are railroad-specific, and no document names them.
-The readings in `link::signal_reading` were inferred from train passages: 15 stop, 14 restricting, 30 dark,
-8 approach, 6 middle aspect, 3 clear, 9/11/12 diverging.
+received `01` normal, `10` reverse, `00` in transit, `11` error), then signals (5 bits). How many of each is set per
+wayside (`link::Layout`):
+
+- On the line where it was confirmed, 2 status bytes = 2 signals and 3 bytes = 1 switch + 3 signals; one site there
+  sends 2 switches + 4 signals in 3 bytes, and one wayside on another line sends 4 bytes.
+- A layout **fits** a status when the status is the layout's bits rounded up to bytes, the bits after the last
+  device are zero and no switch reads `11`. `link::detect_layout` tries up to 4 switches and 8 signals against every
+  status of a wayside; of those that fit, the one whose codes are most often named in the railroad's table wins (then
+  the default for the length, then fewer devices). Detected layouts are **inferred**.
+- fredd's parser reads each packet alone (the length's default if it fits, else the detected one). The hub reads
+  every wayside again with its own layout: an imported override (confirmed or inferred, as the import file says;
+  `mismatch` when a status does not fit it), else one detected from all its stored statuses.
+
+Signal codes are railroad-specific and no public document names them. Each railroad's table is a data file in
+`crates/core/data/itc-codes/<number>-<name>.tsv` (`railroad`, `name`, then `code aspect status evidence` rows;
+status confirmed, inferred or unknown; see [itc-railroads.md](itc-railroads.md)). A code that is not in the table,
+is listed as unknown, or belongs to a railroad without a table has no name: it shows as its number. UP (802) is the
+only table so far, all inferred from train passages: 15 stop, 14 restricting, 30 dark, 8 approach, 6 middle aspect,
+3 clear, 9/11/12 diverging.
 
 ITC addresses in 0x70 payloads are ASCII: `l.<rr>.<rr>+<number>[.<app>]` locomotive, `w.<rr>.<line+group>.<device>.<app>`
 wayside, `b.<rr>.<app>` back office, `c.<...>.log.gz` a file name. A locomotive address is credited to the end of
@@ -121,11 +141,24 @@ version) is built from the stored packets at start-up, and live packets are appl
   Radio IDs are found by prefix, so a few are false (seen once or twice): the API hides visits with fewer than 3
   sightings by default.
 - **Waysides** (`itc_waysides`, `itc_wayside_changes`): one row per WIU address (railroad, line, group, SS from the
-  address; subdivision, name, milepost and position are empty until a later version fills them), with the latest
+  address; name, subdivision, milepost, position and a layout override from an import, below), with the latest
   device status and a history of changes (the first state too). A change is a status that differs from the last one,
   whatever the link type (0x33 and 0x34 carry the same status for one wayside). A message older than the current state
   (a late relay) does not change it. Devices keep the code (signals) or bits (switches). A signal also gets the
-  parser's name with its confidence (`inferred`), but never for an unknown code. The parser reads no holds, direction or
+  name from the railroad's code table with its status, but never for an unknown code. The history is read again
+  from its stored statuses when an import changes the layout, when a new status rules out the detected layout, and
+  when the code tables change (a fingerprint of the tables is kept in `itc_model`).
+- **Wayside import**: `fredhub --import-waysides FILE` or `POST /api/itc/waysides/import` (ingest token), a TSV keyed
+  by `wiu` (or `wiu_address`) with any of `name`, `subdivision`, `milepost` (a leading `~` is allowed), `lat`, `lon`,
+  `position_source`, `position_confidence`, `position_error_m`, `switches` + `signals` (both, or both empty to drop
+  the override) and `layout_status` (`confirmed` or `inferred`, default inferred). An empty cell clears the field, a
+  missing column leaves it. A wayside not heard yet gets a row; one heard but not in the file keeps empty fields.
+  Other columns (`notes`) and `#` lines are skipped. `scripts/wayside-positions.py` makes such a file from
+  mileposts: it fits milepost → position along one subdivision from the FRA Highway-Rail Crossing Inventory and the
+  OSM rail lines, and writes an error estimate per wayside. The file is site data: keep it out of the repository.
+- **Map**: each wayside with a position is a point on the map, coloured by its signals (proceed, restricting, stop,
+  dark, unknown, not heard), with a popup (name, milepost, devices, last change). Points are hidden while no ITC
+  decoder is live. The parser reads no holds, direction or
   speed, so none are stored.
 - **Raw packets** (`itc_packets`, 0.10.2): typed columns and blobs (payload, tail, RS corrections), with station and
   name in `itc_sources`, about 52 bytes a packet plus 19 for the index on (link type, time); 0.10.0/0.10.1 stored the
@@ -149,13 +182,14 @@ version) is built from the stored packets at start-up, and live packets are appl
 
 API (read-only, JSON): `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/visits?since=&until=&radio=&min_sightings=`,
 `/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=`, `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
-`type` is a number or a name such as `cntl`; next page: `before` = `next_before`; a search by `id` without `since`
+`type` is a number or a name such as `cntl`; `wayside` = 0x33 and 0x34; next page: `before` = `next_before`; a search by `id` without `since`
 looks at the last day). `/api/config` has `sources`: for
 `eot`, `hot`, `itc` and `dpu`, whether a decoder of that kind sent stats in the last 5 minutes.
 
 ## Tests
 
-- Unit tests (no data needed): CRC check values, RS with errors and erasures, tail-biting Viterbi, interleaver round
+- Unit tests (no data needed): code tables, layout fit and detection, wayside import, layout override and the
+  re-read of the history after a layout or code table change, CRC check values, RS with errors and erasures, tail-biting Viterbi, interleaver round
   trips for every length, link parsing from made-up payloads, and modulate → receive round trips at both rates.
 - `crates/core/tests/itc_fixtures.rs` decodes private test recordings (not in this repository) and compares the
   results with a reference decoder. Set `FREDHUB_ITC_FIXTURES` (and optionally `FREDHUB_ITC_ADDRESSES`). With the

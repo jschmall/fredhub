@@ -109,6 +109,11 @@ struct Args {
     /// last_utc) into the database, then exit.
     #[arg(long, value_name = "FILE")]
     import_locos: Option<String>,
+    /// Read a TSV of waysides (column wiu; optional name, subdivision, milepost, lat, lon,
+    /// position_source, position_confidence, position_error_m, switches, signals,
+    /// layout_status) into the database, then exit.
+    #[arg(long, value_name = "FILE")]
+    import_waysides: Option<String>,
     /// Probe the running hub's /healthz on --http and exit 0 if it answers (container healthcheck).
     #[arg(long)]
     healthcheck: bool,
@@ -257,6 +262,14 @@ async fn main() -> Result<()> {
         );
         return Ok(());
     }
+    if let Some(path) = &args.import_waysides {
+        let tsv = std::fs::read_to_string(path).with_context(|| format!("read {path}"))?;
+        let (ok, new, skip) = db.import_waysides(&tsv, chrono::Utc::now().timestamp_millis())?;
+        println!(
+            "fredhub: imported {path}: {ok} waysides ({new} not heard yet), {skip} rows skipped"
+        );
+        return Ok(());
+    }
     let itc_cursor = db.itc_model_prepare()?;
     let (live, _) = broadcast::channel(256);
     let state: St = Arc::new(AppState {
@@ -369,6 +382,10 @@ async fn main() -> Result<()> {
         .route(
             "/api/itc/locos/import",
             post(api_itc_import).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route(
+            "/api/itc/waysides/import",
+            post(api_itc_waysides_import).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
         .route("/api/itc/locos/{radio}", get(api_itc_loco))
         .route("/api/itc/visits", get(api_itc_visits))
@@ -704,6 +721,11 @@ fn cutoff_ms(now: i64, days: i64) -> i64 {
 }
 
 async fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
+    // the prune keeps wayside packets that the history points to: while the model is rebuilt,
+    // the history is not complete yet
+    while !st.itc_ready.load(Ordering::Acquire) {
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    }
     loop {
         let now = chrono::Utc::now().timestamp_millis();
         let cutoff = cutoff_ms(now, days);
@@ -1111,6 +1133,9 @@ fn parse_link_type(s: &str) -> Option<i64> {
     if let Ok(n) = s.parse() {
         return Some(n);
     }
+    if s == "wayside" {
+        return Some(crate::itc_store::ANY_WAYSIDE);
+    }
     (0..=255).find(|&t| itc::type_name(t) == s && s != "raw")
 }
 
@@ -1197,17 +1222,45 @@ async fn api_itc_packets(State(st): State<St>, Query(q): Query<ItcQuery>) -> Api
 }
 
 /// Seed the locomotive table from a TSV (as --import-locos). Needs the ingest token.
-async fn api_itc_import(State(st): State<St>, headers: HeaderMap, body: String) -> Response {
+/// `None` when the request carries the ingest token; else the answer to send.
+fn import_auth(st: &St, headers: &HeaderMap) -> Option<Response> {
     if st.ingest_token.is_empty() {
-        return StatusCode::NOT_FOUND.into_response();
+        return Some(StatusCode::NOT_FOUND.into_response());
     }
     let given = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
-    if !same_secret(given.as_bytes(), st.ingest_token.as_bytes()) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    (!same_secret(given.as_bytes(), st.ingest_token.as_bytes()))
+        .then(|| StatusCode::UNAUTHORIZED.into_response())
+}
+
+/// Wayside names, positions and layouts from a TSV (as --import-waysides). Needs the ingest token.
+async fn api_itc_waysides_import(
+    State(st): State<St>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    if let Some(r) = import_auth(&st, &headers) {
+        return r;
+    }
+    let r = st
+        .db
+        .lock()
+        .unwrap()
+        .import_waysides(&body, chrono::Utc::now().timestamp_millis());
+    match r {
+        Ok((ok, new, skip)) => {
+            Json(serde_json::json!({"imported": ok, "new": new, "skipped": skip})).into_response()
+        }
+        Err(e) => bad_request(&e.to_string()),
+    }
+}
+
+async fn api_itc_import(State(st): State<St>, headers: HeaderMap, body: String) -> Response {
+    if let Some(r) = import_auth(&st, &headers) {
+        return r;
     }
     let r = st
         .db

@@ -402,13 +402,16 @@ async function initMap() {
   }).addTo(map);
   const lines = L.layerGroup().addTo(map);
   M.beacons = L.layerGroup().addTo(map);
-  L.control.layers(bases, { OpenRailwayMap: orm, "Nearby lines (OSM data)": lines, "ITC beacons": M.beacons }).addTo(map);
+  M.waysides = L.layerGroup().addTo(map);
+  L.control.layers(bases, { OpenRailwayMap: orm, "Nearby lines (OSM data)": lines, "ITC beacons": M.beacons, "ITC waysides": M.waysides }).addTo(map);
   map.on("baselayerchange", (e) => {
     const k = baseKinds().find((x) => M.groups[x] === e.layer);
     if (k) { M.kind = k; localStorage.setItem("fredhub-tiles", k); }
   });
   L.circleMarker([cfg.lat, cfg.lon], { radius: 7, color: "#c2410c", weight: 2, fillOpacity: 0.9 }).addTo(map).bindTooltip("Station");
   loadBeacons();
+  loadWaysides();
+  setInterval(loadWaysides, 30000);
   let t;
   try { t = await api("api/tracks"); } catch (_) { M.note = "Railway lines not fetched yet (the hub retries after a few minutes, then hourly)."; return; }
   for (const l of t.lines) {
@@ -495,6 +498,57 @@ function onLiveBeacon(m) {
   if (m.ping) ping(x);
 }
 setInterval(() => beacons.forEach(dimStale), 30000);
+
+// ITC waysides: a point per wayside with an imported position, coloured by its current state.
+// Hidden while no ITC decoder is live (the state would be old).
+const WS_STATES = {
+  proceed: ["#16a34a", "a signal shows a proceed aspect"],
+  restricting: ["#d97706", "a signal at restricting"],
+  stop: ["#dc2626", "signals at stop"],
+  dark: ["#64748b", "signals dark"],
+  unknown: ["#a855f7", "codes without a name, or layout unknown"],
+  none: ["#94a3b8", "not heard yet"],
+};
+function wsState(w) {
+  if (!w.status) return "none";
+  const a = (w.devices || []).filter((d) => d.device === "signal").map((d) => d.aspect || "");
+  if (!a.length) return "unknown";
+  if (a.some((x) => ["clear", "approach", "middle", "diverging"].includes(x))) return "proceed";
+  if (a.includes("restricting")) return "restricting";
+  if (a.includes("stop")) return "stop";
+  if (a.every((x) => x === "dark")) return "dark";
+  return "unknown";
+}
+function wsDevice(d) {
+  if (d.device === "switch") return `Switch: ${esc((d.state || String(d.bits)).replace("_", " "))}`;
+  return `Signal: ${d.aspect ? `${esc(d.aspect)} <span class="muted">(${d.code}, ${esc(d.c || "")})</span>` : `code ${d.code} <span class="muted">(unknown)</span>`}`;
+}
+function wsPopup(w) {
+  const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  const sw = (w.devices || []).filter((d) => d.device === "switch"), sig = (w.devices || []).filter((d) => d.device === "signal");
+  const devs = [...sw.map((d, i) => `${i + 1}. ${wsDevice(d)}`), ...sig.map((d, i) => `${i + 1}. ${wsDevice(d)}`)];
+  const layout = w.layout ? `${w.layout.switches} switch${w.layout.switches === 1 ? "" : "es"}, ${w.layout.signals} signals (${esc(w.layout_c || "")})` : esc(w.layout_c || "—");
+  return `<b>${esc(w.name || "Wayside")}</b> <span class="mono muted">${esc(w.wiu)}</span><dl class="kv beacon-kv">
+    ${row("Milepost", w.milepost != null ? `${esc(w.milepost)}${w.subdivision ? ` · ${esc(w.subdivision)}` : ""}` : "—")}
+    ${row("Position", `±${w.position_error_m != null ? Math.round(w.position_error_m) : "?"} m${w.position_confidence ? ` · ${esc(w.position_confidence)}` : ""}`)}
+    ${row("Layout", layout)}
+    ${row("Devices", devs.join("<br>") || esc(w.status || "—"))}
+    ${row("Last change", w.since_ms ? `${ago(w.since_ms)} (${clock(w.since_ms)})` : "—")}
+    ${row("Last heard", w.last_ms ? `${ago(w.last_ms)} (${clock(w.last_ms)})` : "never")}</dl>`;
+}
+async function loadWaysides() {
+  if (!M.map) return;
+  let c, w;
+  try { [c, w] = await Promise.all([api("api/config"), api("api/itc/waysides")]); } catch (_) { return; }
+  M.waysides.clearLayers();
+  if (!c.sources?.itc?.live) return;
+  for (const x of w.waysides) {
+    if (x.lat == null || x.lon == null) continue;
+    const st = wsState(x), [color, what] = WS_STATES[st];
+    L.circleMarker([x.lat, x.lon], { radius: 6, color: "#111827", weight: 1, fillColor: color, fillOpacity: st === "none" ? 0.3 : 0.95 })
+      .bindTooltip(`${esc(x.name || x.wiu)} · ${what}`).bindPopup(() => wsPopup(x)).addTo(M.waysides);
+  }
+}
 
 /** Put the (single, long-lived) map into `slot` on the dashboard. */
 async function showMap(slot) {
@@ -687,9 +741,9 @@ async function viewLocos() {
 async function viewWaysides() {
   const { waysides } = await api("api/itc/waysides");
   const dev = (d) => d.device === "switch" ? `SW ${esc(d.state ?? d.bits)}` : `S ${d.code}${d.aspect ? ` <span class="muted">${esc(d.aspect)}?</span>` : ""}`;
-  $view.innerHTML = `<section><h2>Waysides (ITC) · ${waysides.length}</h2>${waysides.length ? `<table><tr><th>WIU address</th><th>Line</th><th>Group</th><th>Devices now</th><th>Since</th><th>Last heard</th><th>Changes</th><th>Messages</th></tr>
-    ${waysides.map((w) => `<tr><td>${esc(w.wiu)}</td><td>${w.line ?? ""}</td><td>${w.group ?? ""}</td><td>${(w.devices || []).map(dev).join(" · ") || esc(w.status || "")}</td><td>${w.since_ms ? time(w.since_ms) : ""}</td><td>${w.last_ms ? ago(w.last_ms) : ""}</td><td>${w.changes}</td><td>${w.messages}</td></tr>`).join("")}</table>
-    <p class="muted">Signal names marked ? are inferred; codes without a name are unknown.</p>` : `<div class="empty">No wayside heard yet.</div>`}</section>`;
+  $view.innerHTML = `<section><h2>Waysides (ITC) · ${waysides.length}</h2>${waysides.length ? `<table><tr><th>WIU address</th><th>Name</th><th>Milepost</th><th>Line</th><th>Group</th><th>Layout</th><th>Devices now</th><th>Since</th><th>Last heard</th><th>Changes</th><th>Messages</th></tr>
+    ${waysides.map((w) => `<tr><td>${esc(w.wiu)}</td><td>${esc(w.name || "")}</td><td>${w.milepost ?? ""}</td><td>${w.line ?? ""}</td><td>${w.group ?? ""}</td><td>${w.layout ? `${w.layout.switches}+${w.layout.signals} <span class="muted">${esc(w.layout_c || "")}</span>` : esc(w.layout_c || "")}</td><td>${(w.devices || []).map(dev).join(" · ") || esc(w.status || "")}</td><td>${w.since_ms ? time(w.since_ms) : ""}</td><td>${w.last_ms ? ago(w.last_ms) : ""}</td><td>${w.changes}</td><td>${w.messages}</td></tr>`).join("")}</table>
+    <p class="muted">Signal names marked ? are inferred (per-railroad code tables); codes without a name are unknown. Layout: switches+signals, confirmed (import file), inferred (detected) or mismatch (a status does not fit the imported layout).</p>` : `<div class="empty">No wayside heard yet.</div>`}</section>`;
 }
 
 async function viewUnit(addr) {

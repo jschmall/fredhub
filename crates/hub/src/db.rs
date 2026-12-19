@@ -272,6 +272,13 @@ impl Db {
             ("frames", "rf_dbfs", "REAL"),
             ("frames", "bch_corrected", "INTEGER NOT NULL DEFAULT 0"),
             ("passes", "clean_frames", "INTEGER NOT NULL DEFAULT 0"),
+            ("itc_waysides", "position_source", "TEXT"),
+            ("itc_waysides", "position_confidence", "TEXT"),
+            ("itc_waysides", "position_error_m", "REAL"),
+            ("itc_waysides", "imported_ms", "INTEGER"),
+            ("itc_waysides", "layout", "TEXT"),
+            ("itc_waysides", "layout_override", "TEXT"),
+            ("itc_waysides", "layout_override_c", "TEXT"),
         ] {
             let has: bool = conn
                 .prepare(&format!(
