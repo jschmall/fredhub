@@ -135,6 +135,14 @@ export const REASONS = {
   ambiguous: "more than one candidate; not joined",
   not_heard: "not heard",
   not_measured: "not measured here",
+  // Live page (0.13.0): from the train model and the active-train state
+  not_heard_yet: "not heard yet",
+  measured_at_station: "measured when the train clears the blocks at the station",
+  no_wayside_speed: "no wayside speed: too few waysides heard near the station",
+  too_few_waysides: "too few waysides with a milepost around the station",
+  no_station_on_line: "the station is not on this line (or no line data)",
+  no_hot_command: "no HOT command heard for this EOT unit",
+  no_dpu: "no DPU messages for this train",
 };
 
 /** "—" in the faint colour; with a reason, a dotted underline and the reason on hover or tap. */

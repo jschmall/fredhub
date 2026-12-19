@@ -33,6 +33,8 @@ async function render() {
   setActive(r.nav);
   setTitle(P.title);
   $page.className = "";
+  delete $page.dataset.page;
+  document.getElementById("page-right").innerHTML = "";
   try {
     await P.render(r.params, r.query, $page);
   } catch (e) {
@@ -73,7 +75,8 @@ onLive((m) => {
   } else if (m.kind === "dpu") onLiveDpu();
   else if (m.kind === "itc") onLiveBeacon(m);
   else if (m.kind === "probe") { onLiveProbe(m); if (current?.page === "decoders") renderProbes(); }
-  else onLiveFrame(m); // EOT and HOT frames
+  else if (m.msg?.type === "eot" || m.msg?.type === "hot") onLiveFrame(m); // EOT and HOT frames
+  // train, wayside and loco messages: the pages that use them subscribe themselves
 });
 onLiveState((up) => { renderConn(up); if (up) loadConfig(); });
 

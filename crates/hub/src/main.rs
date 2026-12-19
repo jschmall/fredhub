@@ -1,5 +1,6 @@
 //! fredhub: receive fredd JSON over UDP, store it, serve a web UI.
 
+mod active;
 mod db;
 mod dpu;
 mod itc;
@@ -167,6 +168,35 @@ struct AppState {
     /// Per source (eot, hot, itc, dpu): live or not, and since when (/api/config `since_ms`).
     source_since: Mutex<BTreeMap<String, (bool, i64)>>,
     started_ms: i64,
+    /// New evidence (a frame, DPU, a wayside change, a locomotive event) since the last fast
+    /// update of the open train records.
+    train_dirty: AtomicBool,
+    /// The active trains as last sent: id -> (fingerprint, train), for the `train` messages.
+    active: Mutex<BTreeMap<i64, (String, Value)>>,
+    /// Every stored ITC packet, for sockets that asked for the `itc_packet` topic.
+    packets: broadcast::Sender<String>,
+    /// Live messages sent, by kind; train model update counts and time (`/api/stats`).
+    live_counts: Mutex<BTreeMap<String, u64>>,
+    model_stats: Mutex<ModelStats>,
+}
+
+#[derive(Debug, Default, Clone, serde::Serialize)]
+struct ModelStats {
+    full_runs: u64,
+    full_ms: f64,
+    fast_runs: u64,
+    fast_ms: f64,
+    refreshes: u64,
+}
+
+/// Send one message to every live socket, counted by its `kind`.
+fn publish(st: &AppState, kind: &str, text: String) {
+    *st.live_counts
+        .lock()
+        .unwrap()
+        .entry(kind.to_owned())
+        .or_default() += 1;
+    let _ = st.live.send(text);
 }
 
 /// Hub settings the API and the train view use.
@@ -326,6 +356,11 @@ async fn main() -> Result<()> {
         trains_ready: AtomicBool::new(false),
         source_since: Mutex::new(BTreeMap::new()),
         started_ms: chrono::Utc::now().timestamp_millis(),
+        train_dirty: AtomicBool::new(true),
+        active: Mutex::new(BTreeMap::new()),
+        packets: broadcast::channel(1024).0,
+        live_counts: Mutex::default(),
+        model_stats: Mutex::default(),
     });
     {
         let st = state.clone();
@@ -379,6 +414,7 @@ async fn main() -> Result<()> {
         .route("/api/tracks", get(api_tracks))
         .route("/api/trains", get(api_trains))
         .route("/api/trains/lookup", get(api_train_lookup))
+        .route("/api/trains/active", get(api_trains_active))
         .route("/api/trains/{id}", get(api_train_record))
         .route("/api/trains/{unit}/{start_ms}", get(api_train))
         .route("/api/frames", get(api_frames))
@@ -461,9 +497,12 @@ async fn ingest(sock: UdpSocket, st: St) {
                     match res {
                         Ok(frame) => {
                             st.received.fetch_add(1, Ordering::Relaxed);
-                            let _ = st
-                                .live
-                                .send(serde_json::to_string(&frame).unwrap_or_default());
+                            st.train_dirty.store(true, Ordering::Release);
+                            publish(
+                                &st,
+                                "frame",
+                                serde_json::to_string(&frame).unwrap_or_default(),
+                            );
                         }
                         Err(e) => eprintln!("fredhub: db insert failed: {e}"),
                     }
@@ -475,7 +514,7 @@ async fn ingest(sock: UdpSocket, st: St) {
                             st.received.fetch_add(1, Ordering::Relaxed);
                             let out =
                                 serde_json::json!({"kind": "probe", "ts_ms": now, "msg": msg});
-                            let _ = st.live.send(out.to_string());
+                            publish(&st, "probe", out.to_string());
                         }
                         Err(e) => eprintln!("fredhub: db insert failed: {e}"),
                     }
@@ -485,14 +524,15 @@ async fn ingest(sock: UdpSocket, st: St) {
                     match res {
                         Ok(_) => {
                             st.received.fetch_add(1, Ordering::Relaxed);
+                            st.train_dirty.store(true, Ordering::Release);
                             let out = serde_json::json!({"kind": "dpu", "ts_ms": now, "msg": msg});
-                            let _ = st.live.send(out.to_string());
+                            publish(&st, "dpu", out.to_string());
                         }
                         Err(e) => eprintln!("fredhub: db insert failed: {e}"),
                     }
                 }
-                Some(Incoming::ItcPacket(msg)) => {
-                    if let Err(e) = itc_packet(&st, now, &msg) {
+                Some(Incoming::ItcPacket(mut msg)) => {
+                    if let Err(e) = itc_packet(&st, now, &mut msg) {
                         eprintln!("fredhub: db insert failed: {e}");
                     }
                 }
@@ -506,7 +546,7 @@ async fn ingest(sock: UdpSocket, st: St) {
                     let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
                     st.decoders.lock().unwrap().insert(key, (now, msg));
                     source_state(&st, now);
-                    let _ = st.live.send(out.to_string());
+                    publish(&st, "decoder", out.to_string());
                 }
                 None => {
                     st.rejected.fetch_add(1, Ordering::Relaxed);
@@ -543,21 +583,49 @@ fn itc_beacon(st: &AppState, now: i64, msg: &Value) -> Result<()> {
     st.received.fetch_add(1, Ordering::Relaxed);
     let ping = now - sent < ITC_PING_MAX_AGE_MS;
     let out = serde_json::json!({"kind": "itc", "ts_ms": sent, "ping": ping, "base": base});
-    let _ = st.live.send(out.to_string());
+    publish(st, "itc", out.to_string());
     Ok(())
 }
 
 /// Store one ITC packet from fredd; a beacon also updates its base station, as an `itc`
-/// message would (fredd sends both, the repeat is ignored).
-fn itc_packet(st: &AppState, now: i64, msg: &Value) -> Result<()> {
+/// message would (fredd sends both, the repeat is ignored). A packet without `fields` (a
+/// replay of raw packets) gets them parsed here, as fredd would. Model changes go out as
+/// `wayside` and `loco` messages; the packet itself only to sockets with the `itc_packet`
+/// topic.
+fn itc_packet(st: &AppState, now: i64, msg: &mut Value) -> Result<()> {
     let sent = msg_time_ms(msg).unwrap_or(now);
+    if msg["fields"].is_null() {
+        let hex = msg["payload"].as_str().unwrap_or("");
+        let bytes: Vec<u8> = (0..hex.len() / 2)
+            .filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
+            .collect();
+        msg["fields"] = itc_store::parse_fields(msg["link_type"].as_i64().unwrap_or(0), &bytes);
+    }
+    let mut events = Vec::new();
     {
         let mut db = st.db.lock().unwrap();
         // read under the lock: the catch-up job sets it under the same lock
         let ready = st.itc_ready.load(Ordering::Acquire);
-        db.insert_itc_packet_model(now, sent, msg, ready, st.itc_gap_ms)?;
+        db.insert_itc_packet_model(now, sent, msg, ready, st.itc_gap_ms, &mut events)?;
     }
     st.received.fetch_add(1, Ordering::Relaxed);
+    if !events.is_empty() {
+        st.train_dirty.store(true, Ordering::Release);
+    }
+    for e in events {
+        let kind = e["kind"].as_str().unwrap_or("").to_owned();
+        publish(st, &kind, e.to_string());
+    }
+    if st.packets.receiver_count() > 0 {
+        let out =
+            serde_json::json!({"kind": "itc_packet", "rx_ms": now, "ts_ms": sent, "msg": msg});
+        *st.live_counts
+            .lock()
+            .unwrap()
+            .entry("itc_packet".into())
+            .or_default() += 1;
+        let _ = st.packets.send(out.to_string());
+    }
     if let Some(b) = itc_packet_beacon(msg) {
         itc_beacon(st, now, &b)?;
     }
@@ -877,6 +945,9 @@ async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
         "itc_packets": {"total": itc.iter().map(|x| x.1).sum::<i64>(), "by_type": by_type},
         "received": st.received.load(Ordering::Relaxed),
         "rejected": st.rejected.load(Ordering::Relaxed),
+        "live_messages": *st.live_counts.lock().unwrap(),
+        "train_model": st.model_stats.lock().unwrap().clone(),
+        "started_ms": st.started_ms,
         "version": env!("CARGO_PKG_VERSION"),
     })))
 }
@@ -1253,8 +1324,19 @@ async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResul
     Ok(Json(r).into_response())
 }
 
+/// Full rebuilds of the last day (records that close late, ids, joins across hours).
+const FULL_EVERY_MS: i64 = 5 * 60_000;
+/// Fast update of the open records: at most this often, after new evidence.
+const FAST_EVERY_MS: i64 = 5_000;
+/// The fast update rebuilds the records anchored from this long ago, reading this much data
+/// before the window.
+const FAST_WINDOW_MS: i64 = 3 * 3_600_000;
+const FAST_MARGIN_MS: i64 = 3 * 3_600_000;
+
 /// Build the train model from the stored data (all of it when the model version changed or
-/// the line data was imported), then the last day again every minute.
+/// the line data was imported), then keep it current: the open records within seconds of new
+/// evidence (A4), the last day every [`FULL_EVERY_MS`]. Each update sends the `train` live
+/// messages for the active trains that changed.
 fn train_model_loop(st: St) {
     const DAY: i64 = 86_400_000;
     while !st.itc_ready.load(Ordering::Acquire) {
@@ -1262,6 +1344,8 @@ fn train_model_loop(st: St) {
     }
     let station = st.cfg.lat.zip(st.cfg.lon);
     let gap = st.cfg.train_gap_ms;
+    // 0, not i64::MIN: `now - i64::MIN` overflows (wraps in release, so nothing would ever run)
+    let (mut last_full, mut last_fast, mut last_refresh) = (0i64, 0i64, 0i64);
     loop {
         let now = chrono::Utc::now().timestamp_millis();
         let (track_m, _) = track_distance(&st);
@@ -1300,13 +1384,78 @@ fn train_model_loop(st: St) {
             }
             st.trains_ready.store(true, Ordering::Release);
         }
-        if let Err(e) =
-            train_model::rebuild(&st.db, now - DAY, now + 3_600_000, gap, track_m, station)
-        {
-            eprintln!("fredhub: train model update failed: {e}");
+        let mut ran = false;
+        if now - last_full >= FULL_EVERY_MS {
+            st.train_dirty.store(false, Ordering::Release);
+            let t0 = std::time::Instant::now();
+            if let Err(e) =
+                train_model::rebuild(&st.db, now - DAY, now + 3_600_000, gap, track_m, station)
+            {
+                eprintln!("fredhub: train model update failed: {e}");
+            }
+            let mut m = st.model_stats.lock().unwrap();
+            m.full_runs += 1;
+            m.full_ms += t0.elapsed().as_secs_f64() * 1000.0;
+            (last_full, last_fast, ran) = (now, now, true);
+        } else if now - last_fast >= FAST_EVERY_MS && st.train_dirty.swap(false, Ordering::AcqRel) {
+            let t0 = std::time::Instant::now();
+            if let Err(e) = train_model::rebuild_window(
+                &st.db,
+                now - FAST_WINDOW_MS,
+                now + 3_600_000,
+                FAST_MARGIN_MS,
+                gap,
+                track_m,
+                station,
+            ) {
+                eprintln!("fredhub: train model fast update failed: {e}");
+            }
+            let mut m = st.model_stats.lock().unwrap();
+            m.fast_runs += 1;
+            m.fast_ms += t0.elapsed().as_secs_f64() * 1000.0;
+            (last_fast, ran) = (now, true);
         }
-        std::thread::sleep(std::time::Duration::from_secs(60));
+        // states also change with time alone (approaching -> passing -> leaving -> gone)
+        let has_active = !st.active.lock().unwrap().is_empty();
+        if ran || (has_active && now - last_refresh >= FAST_EVERY_MS) {
+            refresh_active(&st, now, station);
+            last_refresh = now;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
     }
+}
+
+/// Work out the active trains again and send a `train` message for each that is new,
+/// changed or gone.
+fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
+    let trains = match st.db.lock().unwrap().live_now(now, station) {
+        Ok((t, _)) => t,
+        Err(e) => {
+            eprintln!("fredhub: active trains failed: {e}");
+            return;
+        }
+    };
+    let events = active::diff(&mut st.active.lock().unwrap(), &trains);
+    st.model_stats.lock().unwrap().refreshes += 1;
+    for e in events {
+        publish(st, "train", e.to_string());
+    }
+}
+
+/// Trains approaching, passing and just passed, with state, position and ETA, and the
+/// locomotives heard that are on no train (A2).
+async fn api_trains_active(State(st): State<St>) -> ApiResult<Json<Value>> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let station = st.cfg.lat.zip(st.cfg.lon);
+    let (trains, locos) = st.db.lock().unwrap().live_now(now, station)?;
+    Ok(Json(serde_json::json!({
+        "now_ms": now,
+        "model_ready": st.trains_ready.load(Ordering::Acquire),
+        "trains": trains,
+        "locos": locos,
+        "active_ms": active::ACTIVE_MS,
+        "leave_ms": active::LEAVE_MS,
+    })))
 }
 
 /// One train with its bursts, for the detail view.
@@ -1594,15 +1743,47 @@ async fn api_decoders(State(st): State<St>) -> Json<Value> {
     ))
 }
 
-async fn api_live(State(st): State<St>, ws: WebSocketUpgrade) -> Response {
-    let rx = st.live.subscribe();
-    ws.on_upgrade(move |socket| live(socket, rx))
+#[derive(Deserialize)]
+struct LiveQuery {
+    /// Extra topics, comma-separated: `itc_packet` (every stored ITC packet, ~15 a second).
+    topics: Option<String>,
 }
 
-async fn live(mut socket: WebSocket, mut rx: broadcast::Receiver<String>) {
+async fn api_live(
+    State(st): State<St>,
+    Query(q): Query<LiveQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let rx = st.live.subscribe();
+    let packets = q
+        .topics
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .any(|t| t.trim() == "itc_packet")
+        .then(|| st.packets.subscribe());
+    ws.on_upgrade(move |socket| live(socket, rx, packets))
+}
+
+async fn live(
+    mut socket: WebSocket,
+    mut rx: broadcast::Receiver<String>,
+    mut packets: Option<broadcast::Receiver<String>>,
+) {
     loop {
+        let pk = async {
+            match packets.as_mut() {
+                Some(p) => p.recv().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             msg = rx.recv() => match msg {
+                Ok(text) => if socket.send(WsMessage::Text(text.into())).await.is_err() { break },
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            },
+            msg = pk => match msg {
                 Ok(text) => if socket.send(WsMessage::Text(text.into())).await.is_err() { break },
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => break,
@@ -1876,6 +2057,11 @@ mod tests {
             trains_ready: std::sync::atomic::AtomicBool::new(false),
             source_since: Default::default(),
             started_ms: 1_000,
+            train_dirty: Default::default(),
+            active: Default::default(),
+            packets: super::broadcast::channel(16).0,
+            live_counts: Default::default(),
+            model_stats: Default::default(),
         })
     }
 
@@ -1952,10 +2138,10 @@ mod tests {
         let t2 = now.to_rfc3339();
         // a base never seen before appears
         for l in [line("48a0b1", &t1), line("48a0b1", &t2)] {
-            let Some(super::Incoming::ItcPacket(m)) = super::parse(&l) else {
+            let Some(super::Incoming::ItcPacket(mut m)) = super::parse(&l) else {
                 panic!("rejected: {l}")
             };
-            super::itc_packet(&st, now.timestamp_millis(), &m).unwrap();
+            super::itc_packet(&st, now.timestamp_millis(), &mut m).unwrap();
         }
         // fredd also sends the old-style beacon for 0.9.x hubs: a repeat, ignored
         let old =

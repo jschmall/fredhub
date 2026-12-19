@@ -129,7 +129,18 @@ impl Line {
             .fold(mp, |x, d| x - d)
     }
 
-    fn dir_name(&self, rising: bool) -> &str {
+    /// The milepost as signed on the line, from a continuous one (inverse of [`Line::cont`]).
+    pub fn uncont(&self, c: f64) -> f64 {
+        // the last equation whose ahead side lies at or before c: the mileposts run on from it
+        self.equations
+            .iter()
+            .map(|&(_, ahead)| (self.cont(ahead), ahead))
+            .filter(|&(ca, _)| ca <= c)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(c, |(ca, ahead)| ahead + (c - ca))
+    }
+
+    pub fn dir_name(&self, rising: bool) -> &str {
         if rising {
             &self.rising
         } else {
@@ -208,6 +219,32 @@ pub struct Inputs {
     pub lines: Vec<Line>,
     /// Station position (lat, lon).
     pub station: Option<(f64, f64)>,
+}
+
+impl Inputs {
+    /// What the hub had heard at `now`: for replays and tests that step through time.
+    #[cfg(test)]
+    pub fn until(&self, now: i64) -> Inputs {
+        let mut i = self.clone();
+        i.changes.retain(|c| c.ts_ms <= now);
+        i.eot.retain(|e| e.train.start_ms <= now);
+        for e in &mut i.eot {
+            e.train.end_ms = e.train.end_ms.min(now);
+            if e.closest.is_some_and(|c| c.0 > now) {
+                e.closest = None;
+            }
+        }
+        i.dpu.retain(|d| d.start_ms <= now);
+        for d in &mut i.dpu {
+            d.end_ms = d.end_ms.min(now);
+        }
+        i.visits.retain(|v| v.start_ms <= now);
+        for v in &mut i.visits {
+            v.end_ms = v.end_ms.min(now);
+            v.bases.retain(|b| b.start_ms <= now);
+        }
+        i
+    }
 }
 
 // ---------------------------------------------------------------- geometry
@@ -1145,7 +1182,43 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
             }
         }
     }
+    // why a value is missing although its decoder supplies it (codes in js/fmt.js REASONS)
+    let mut none = json!({});
+    if let Some(t) = track {
+        if r.station.is_none() {
+            none["at_station"] = json!(if st.is_some_and(|s| s.line == t.line) {
+                "not_at_station"
+            } else {
+                "no_station_on_line"
+            });
+        }
+        if wspeed.is_none() {
+            none["speed_wayside"] = json!(if r.station.is_none() {
+                "not_at_station"
+            } else {
+                "too_few_waysides"
+            });
+        }
+        if length.get("block").is_none() {
+            none["length"] = json!(if wspeed.is_none() {
+                "no_wayside_speed"
+            } else {
+                "no_block_clearing_at_station"
+            });
+        }
+        if eot.is_none() {
+            let amb = notes
+                .iter()
+                .any(|n| n.starts_with("EOT ") && n.ends_with("not joined"));
+            none["eot"] = json!(if amb {
+                "ambiguous"
+            } else {
+                "no_eot_presence_fits"
+            });
+        }
+    }
     v["length"] = length;
+    v["none"] = none;
 
     let (start, end) = span.unwrap_or((0, 0));
     if eot.is_none() {
@@ -1671,14 +1744,27 @@ pub fn rebuild(
     track_m: Option<f64>,
     station: Option<(f64, f64)>,
 ) -> Result<usize> {
-    const MARGIN: i64 = 12 * 60 * MIN;
+    rebuild_window(db, from, to, 12 * 60 * MIN, gap_ms, track_m, station)
+}
+
+/// As [`rebuild`], reading the data `margin` before and after the window (12 h for the full
+/// builds; the fast update of the open records reads less).
+pub fn rebuild_window(
+    db: &std::sync::Mutex<Db>,
+    from: i64,
+    to: i64,
+    margin: i64,
+    gap_ms: i64,
+    track_m: Option<f64>,
+    station: Option<(f64, f64)>,
+) -> Result<usize> {
     let inp = db
         .lock()
         .unwrap()
-        .train_inputs(from, to, MARGIN, gap_ms, track_m, station)?;
+        .train_inputs(from, to, margin, gap_ms, track_m, station)?;
     let recs = build(&inp);
     db.lock().unwrap().store_train_records(from, to, &recs)
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

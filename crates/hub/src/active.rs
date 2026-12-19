@@ -1,0 +1,455 @@
+//! Active trains for the Live page (`GET /api/trains/active`, `train` live messages).
+//!
+//! A train is active from its first evidence (a wayside drop, an EOT frame, a DPU message, a
+//! locomotive handover joined to it) until a few minutes after its rear has cleared the
+//! station, or until nothing new has been heard of it for [`ACTIVE_MS`]. Its state:
+//!
+//! - `approaching`: a wayside track moving toward the station, head not past it yet; with the
+//!   distance and the ETA (from the wayside speed) and their errors.
+//! - `passing`: the head has passed the station, the rear has not.
+//! - `leaving`: the rear has passed (EOT closest approach, else head time + length / speed,
+//!   else [`CLEAR_DEFAULT_MS`] after the head).
+//! - `heard`: no position (EOT or DPU alone, before a closest approach is known).
+//!
+//! The head position is the last wayside the head passed, moved on at the wayside speed for
+//! at most [`EXTRAPOLATE_MI`] and never past the next wayside of the line (whose drop would
+//! have been heard). Pure functions: the hub passes the stored records, the line data and the
+//! time.
+
+use crate::train_model::{station_on_line, Inputs, Line, StationOnLine, Wayside};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+
+const MIN: i64 = 60_000;
+/// Nothing new heard of a train for this long: it has gone.
+pub const ACTIVE_MS: i64 = 10 * MIN;
+/// A train stays on the Live page this long after its rear cleared the station.
+pub const LEAVE_MS: i64 = 5 * MIN;
+/// Rear at the station after the head when neither the EOT nor the length says.
+pub const CLEAR_DEFAULT_MS: i64 = 3 * MIN;
+/// The head is moved on from the last wayside at most this far.
+pub const EXTRAPOLATE_MI: f64 = 3.0;
+/// Milepost error of one wayside (intermediate signals are rough).
+const MP_ERR_MI: f64 = 0.2;
+/// The least error of an ETA: this share of the time left plus a constant (seconds).
+pub const ETA_MIN_ERROR_FRAC: f64 = 0.5;
+pub const ETA_MIN_ERROR_S: f64 = 30.0;
+/// A locomotive heard this recently, on no train, is listed.
+pub const LOCO_RECENT_MS: i64 = 15 * MIN;
+/// A visit longer than this without a handover looks parked.
+const PARKED_MS: i64 = 60 * MIN;
+
+/// The line data the positions need: lines, waysides with mileposts, the station.
+pub struct Geo {
+    pub lines: Vec<Line>,
+    pub waysides: Vec<Wayside>,
+    pub station: Option<StationOnLine>,
+}
+
+impl Geo {
+    pub fn new(lines: Vec<Line>, waysides: Vec<Wayside>, station: Option<(f64, f64)>) -> Geo {
+        let inp = Inputs {
+            lines,
+            waysides,
+            station,
+            ..Default::default()
+        };
+        let st = station_on_line(&inp);
+        Geo {
+            lines: inp.lines,
+            waysides: inp.waysides,
+            station: st,
+        }
+    }
+
+    fn line_of(&self, r: &Value) -> Option<usize> {
+        let (rr, ln) = (r["line"]["railroad"].as_i64()?, r["line"]["line"].as_i64()?);
+        self.lines
+            .iter()
+            .position(|l| l.railroad == rr && l.line == ln)
+    }
+
+    /// (continuous milepost, lat, lon) of the line's waysides with a milepost, in order.
+    fn points(&self, li: usize) -> Vec<(f64, Option<(f64, f64)>)> {
+        let l = &self.lines[li];
+        let mut v: Vec<(f64, Option<(f64, f64)>)> = self
+            .waysides
+            .iter()
+            .filter(|w| w.railroad == l.railroad && w.line == l.line)
+            .filter_map(|w| Some((l.cont(w.milepost?), w.lat.zip(w.lon))))
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
+    }
+}
+
+/// Linear position between the waysides with a position on either side (clamped at the ends).
+fn lat_lon(pts: &[(f64, Option<(f64, f64)>)], c: f64) -> Option<(f64, f64)> {
+    let p: Vec<(f64, (f64, f64))> = pts
+        .iter()
+        .filter_map(|(m, ll)| Some((*m, (*ll)?)))
+        .collect();
+    let first = p.first()?;
+    if c <= first.0 {
+        return Some(first.1);
+    }
+    for w in p.windows(2) {
+        let ((m1, (a1, o1)), (m2, (a2, o2))) = (w[0], w[1]);
+        if c <= m2 {
+            let f = if m2 > m1 { (c - m1) / (m2 - m1) } else { 0.0 };
+            return Some((a1 + f * (a2 - a1), o1 + f * (o2 - o1)));
+        }
+    }
+    Some(p.last()?.1)
+}
+
+/// Newest evidence of a train: wayside drops and clears, the EOT presence, DPU, handovers.
+/// (A locomotive's visit as a whole is not: radios are heard long after the train.)
+pub fn last_ms(r: &Value) -> i64 {
+    let mut t: Vec<i64> = Vec::new();
+    for w in r["waysides"].as_array().into_iter().flatten() {
+        t.extend(w["head_ms"].as_i64());
+        t.extend(w["clear_ms"].as_i64());
+    }
+    t.extend(r["eot"]["end_ms"].as_i64());
+    t.extend(r["dpu"]["end_ms"].as_i64());
+    for l in r["locos"].as_array().into_iter().flatten() {
+        t.extend(l["handover"]["ms"].as_i64());
+    }
+    t.into_iter()
+        .max()
+        .or(r["span"]["end_ms"].as_i64())
+        .unwrap_or(0)
+}
+
+/// A record made only of locomotive visits (no waysides, EOT or DPU): not a train.
+pub fn locos_only(r: &Value) -> bool {
+    r["parts"].as_array().is_some_and(|p| {
+        !p.is_empty()
+            && p.iter()
+                .all(|k| k.as_str().is_some_and(|k| k.starts_with("visit:")))
+    })
+}
+
+/// Whether a record is a train for the Live page (HOT polling and idle EOTs are not).
+fn is_train(r: &Value) -> bool {
+    if locos_only(r) {
+        return false;
+    }
+    let has_track = r["waysides"].as_array().is_some_and(|w| !w.is_empty());
+    has_track || r["dpu"].is_object() || r["eot"]["kind"] == "train"
+}
+
+/// Wayside speed (mph, error): at the station, else the last legs of the track.
+fn speed(r: &Value) -> Option<(f64, f64)> {
+    let w = &r["speeds"]["wayside"];
+    if let (Some(v), Some(e)) = (w["mph"].as_f64(), w["error_mph"].as_f64()) {
+        return Some((v, e));
+    }
+    let legs = r["legs"].as_array()?;
+    let last: Vec<&Value> = legs.iter().rev().take(3).collect();
+    let (mut mi, mut s, mut e) = (0.0, 0.0, 0.0);
+    for l in &last {
+        let (m, sec) = (l["miles"].as_f64()?, l["seconds"].as_f64()?);
+        mi += m;
+        s += sec;
+        e += l["error_mph"].as_f64().unwrap_or(0.0) * m;
+    }
+    (mi > 0.0 && s > 0.0).then(|| (mi / s * 3600.0, e / mi))
+}
+
+fn r1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+fn r2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+/// The active form of one record at `now`, or None when it is not (or no longer) active.
+pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
+    if !is_train(r) {
+        return None;
+    }
+    let last = last_ms(r);
+    if now - last >= ACTIVE_MS {
+        return None;
+    }
+    let mut out = r.clone();
+    let mut ws: Vec<&Value> = r["waysides"].as_array().into_iter().flatten().collect();
+    ws.sort_by_key(|w| w["head_ms"].as_i64().unwrap_or(0));
+    let li = geo.line_of(r);
+    let head_at = r["at_station"]["head_ms"].as_i64();
+    let spd = speed(r);
+    let closest = r["eot"]["closest"]["ms"].as_i64();
+    let mut state = "heard";
+    let mut head_ms: Option<i64> = None;
+    let mut clear_ms: Option<i64> = None;
+
+    // position along the line from the wayside track
+    let line = li.map(|i| &geo.lines[i]);
+    let pts = li.map(|i| geo.points(i)).unwrap_or_default();
+    let mps: Vec<(f64, &Value)> = match line {
+        Some(l) => ws
+            .iter()
+            .filter_map(|w| Some((l.cont(w["milepost"].as_f64()?), *w)))
+            .collect(),
+        None => Vec::new(),
+    };
+    let dir = match (mps.first(), mps.last()) {
+        (Some(a), Some(b)) if (b.0 - a.0).abs() > 1e-6 => Some((b.0 - a.0).signum()),
+        _ => None,
+    };
+    if let (Some(l), Some(d), Some(&(c0, lw))) = (line, dir, mps.last()) {
+        let t0 = lw["head_ms"].as_i64().unwrap_or(now);
+        let dt_h = ((now - t0).max(0) as f64) / 3_600_000.0;
+        // the next wayside of the line ahead of the head
+        let next = pts
+            .iter()
+            .map(|p| p.0)
+            .filter(|m| (m - c0) * d > 0.05)
+            .map(|m| (m - c0).abs())
+            .fold(f64::INFINITY, f64::min);
+        let cap = EXTRAPOLATE_MI.min(next);
+        let (adv, err) = match spd {
+            Some((v, e)) => {
+                let adv = (v * dt_h).min(cap);
+                (adv, MP_ERR_MI + (e * dt_h).min(adv))
+            }
+            None => (0.0, MP_ERR_MI),
+        };
+        let pos = c0 + d * adv;
+        let ll = lat_lon(&pts, pos);
+        out["position"] = json!({
+            "milepost": r2(l.uncont(pos)), "mp_cont": r2(pos), "error_mi": r2(err),
+            "lat": ll.map(|x| x.0), "lon": ll.map(|x| x.1), "ms": now,
+            "method": if adv > 0.05 { "extrapolated" } else { "last_wayside" },
+            "wiu": lw["wiu"], "wayside_name": lw["name"], "wayside_milepost": lw["milepost"],
+            "wayside_ms": t0, "rising_mileposts": d > 0.0,
+            "source": "itc", "confidence": "estimated",
+        });
+        if let Some(len) = r["length"]["block"]["miles"].as_f64() {
+            let rear = pos - d * len;
+            let e = r["length"]["block"]["error_miles"].as_f64().unwrap_or(0.0);
+            out["rear_position"] = json!({"milepost": r2(l.uncont(rear)), "mp_cont": r2(rear),
+                "error_mi": r2(err + e), "source": "itc", "confidence": "estimated"});
+        }
+        if let Some(s) = geo.station.filter(|s| Some(s.line) == li) {
+            let dist = (s.mp - pos) * d;
+            let passed = head_at.is_some_and(|h| h <= now) || (head_at.is_none() && dist <= 0.0);
+            if !passed {
+                state = "approaching";
+                out["distance_mi"] = json!(r1(dist.max(0.0)));
+                let eta = match (head_at, spd) {
+                    (Some(h), _) => Some((
+                        (h - now) as f64 / 1000.0,
+                        r["at_station"]["error_s"].as_f64().unwrap_or(0.0),
+                    )),
+                    (None, Some((v, e))) if v > 1.0 => {
+                        let t = dist.max(0.0) / v * 3600.0;
+                        let et = ((t * e / v).powi(2) + (err / v * 3600.0).powi(2)).sqrt();
+                        Some((t, et))
+                    }
+                    _ => None,
+                };
+                if let Some((t, e)) = eta {
+                    // trains change speed near a station: the fit's error alone was 2-3 times
+                    // too small in the 12-10 replay (a train slowing from 45 to 34 mph)
+                    let e = e.max(ETA_MIN_ERROR_FRAC * t.max(0.0) + ETA_MIN_ERROR_S);
+                    out["eta_s"] = json!(t.max(0.0).round());
+                    out["eta_error_s"] = json!(e.round());
+                    out["eta_ms"] = json!(now + (t.max(0.0) * 1000.0) as i64);
+                }
+            } else {
+                head_ms = head_at.or(Some(t0));
+            }
+        } else {
+            // no station on this line: it is passing somewhere in range
+            state = "passing";
+            head_ms = head_at;
+        }
+    } else if let Some(h) = head_at {
+        if h <= now {
+            head_ms = Some(h);
+        } else {
+            state = "approaching";
+        }
+    }
+
+    if let Some(h) = head_ms {
+        let rear = closest.filter(|c| *c >= h - MIN).or_else(|| {
+            let len = r["length"]["block"]["miles"].as_f64()?;
+            let (v, _) = spd.filter(|s| s.0 > 1.0)?;
+            Some(h + (len / v * 3_600_000.0) as i64)
+        });
+        let c = rear.unwrap_or(h + CLEAR_DEFAULT_MS);
+        clear_ms = Some(c);
+        state = if now < c { "passing" } else { "leaving" };
+    } else if state == "heard" {
+        // EOT alone: its closest approach is the rear at the station
+        if let Some(c) = closest.filter(|c| *c <= now) {
+            clear_ms = Some(c);
+            state = "leaving";
+        }
+    }
+    if clear_ms.is_some_and(|c| now >= c + LEAVE_MS) {
+        return None;
+    }
+    // what is not measured yet, while the train is still on its way
+    if state == "approaching" || state == "passing" {
+        if r["length"]["block"].is_null() && !ws.is_empty() {
+            out["none"]["length"] = json!("measured_at_station");
+        }
+        if r["eot"].is_null() {
+            out["none"]["eot"] = json!("not_heard_yet");
+        }
+    }
+    out["state"] = json!(state);
+    out["head_ms"] = json!(head_ms);
+    out["clear_ms"] = json!(clear_ms);
+    out["leave_ms"] = json!(clear_ms.map(|c| c + LEAVE_MS));
+    out["last_ms"] = json!(last);
+    Some(out)
+}
+
+/// Every active train at `now`, the newest evidence first.
+pub fn active(recs: &[Value], geo: &Geo, now: i64) -> Vec<Value> {
+    let mut v: Vec<Value> = recs.iter().filter_map(|r| activate(r, geo, now)).collect();
+    v.sort_by_key(|r| std::cmp::Reverse(r["last_ms"].as_i64().unwrap_or(0)));
+    v
+}
+
+/// An open locomotive visit (from `itc_visits`).
+#[derive(Debug, Clone)]
+pub struct OpenVisit {
+    pub id: i64,
+    pub radio_id: String,
+    pub railroad: Option<String>,
+    pub number: Option<String>,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub base: Option<String>,
+    pub bases: i64,
+}
+
+/// "Locomotives heard, not on a train": visits heard in the last [`LOCO_RECENT_MS`] that no
+/// train record (one with waysides, an EOT or DPU) holds.
+pub fn loose_locos(visits: &[OpenVisit], recs: &[Value], now: i64) -> Vec<Value> {
+    let on_train: HashSet<String> = recs
+        .iter()
+        .filter(|r| !locos_only(r))
+        .flat_map(|r| r["parts"].as_array().cloned().unwrap_or_default())
+        .filter_map(|k| k.as_str().map(str::to_owned))
+        .collect();
+    let mut out: Vec<Value> = visits
+        .iter()
+        .filter(|v| {
+            now - v.end_ms < LOCO_RECENT_MS && !on_train.contains(&format!("visit:{}", v.id))
+        })
+        .map(|v| {
+            let rec = recs.iter().find(|r| {
+                r["parts"].as_array().is_some_and(|p| {
+                    p.iter()
+                        .any(|k| k.as_str() == Some(&format!("visit:{}", v.id)))
+                })
+            });
+            json!({"radio_id": v.radio_id, "railroad": v.railroad, "number": v.number,
+                "base": v.base, "visit_id": v.id, "start_ms": v.start_ms, "last_ms": v.end_ms,
+                "parked": v.end_ms - v.start_ms > PARKED_MS && v.bases <= 1,
+                "record_id": rec.and_then(|r| r["id"].as_i64())})
+        })
+        .collect();
+    out.sort_by_key(|v| std::cmp::Reverse(v["last_ms"].as_i64().unwrap_or(0)));
+    out
+}
+
+/// What makes an active train worth a `train` update: the record, its state, and the ETA and
+/// distance in coarse steps (the position moves on by itself between updates).
+fn fingerprint(a: &Value) -> String {
+    let mut r = a.clone();
+    for k in [
+        "position",
+        "rear_position",
+        "eta_s",
+        "eta_ms",
+        "eta_error_s",
+        "distance_mi",
+    ] {
+        if let Value::Object(m) = &mut r {
+            m.remove(k);
+        }
+    }
+    let eta = a["eta_s"].as_f64().map(|t| (t / 30.0).round() as i64);
+    let dist = a["distance_mi"].as_f64().map(|d| (d * 5.0).round() as i64);
+    format!("{r}|{eta:?}|{dist:?}|{}", a["position"]["wiu"])
+}
+
+/// The `train` live messages between the last active set (id -> (fingerprint, train)) and
+/// this one: `new`, `update` (changed), `leave` (gone, with the last form of the train).
+pub fn diff(prev: &mut BTreeMap<i64, (String, Value)>, cur: &[Value]) -> Vec<Value> {
+    let mut ev = Vec::new();
+    let mut next: BTreeMap<i64, (String, Value)> = BTreeMap::new();
+    for a in cur {
+        let Some(id) = a["id"].as_i64() else { continue };
+        let fp = fingerprint(a);
+        match prev.get(&id) {
+            None => ev.push(json!({"kind": "train", "event": "new", "id": id, "record": a})),
+            Some((old, _)) if *old != fp => {
+                ev.push(json!({"kind": "train", "event": "update", "id": id, "record": a}))
+            }
+            _ => {}
+        }
+        next.insert(id, (fp, a.clone()));
+    }
+    for (id, (_, last)) in prev.iter() {
+        if !next.contains_key(id) {
+            ev.push(json!({"kind": "train", "event": "leave", "id": id, "record": last}));
+        }
+    }
+    *prev = next;
+    ev
+}
+
+impl crate::db::Db {
+    /// Locomotive visits heard since `since`, with the road number bound to the radio and the
+    /// serving base.
+    pub fn open_visits(&self, since: i64) -> anyhow::Result<Vec<OpenVisit>> {
+        let mut st = self.conn.prepare(
+            "SELECT v.id, v.radio_id, v.start_ms, v.end_ms, v.base_id,
+               (SELECT COUNT(*) FROM itc_visit_bases b WHERE b.visit_id = v.id),
+               (SELECT railroad FROM itc_locos l WHERE l.radio_id = v.radio_id ORDER BY last_ms DESC LIMIT 1),
+               (SELECT number FROM itc_locos l WHERE l.radio_id = v.radio_id ORDER BY last_ms DESC LIMIT 1)
+             FROM itc_visits v WHERE v.end_ms >= ?1 ORDER BY v.end_ms DESC LIMIT 500",
+        )?;
+        let v = st
+            .query_map([since], |r| {
+                Ok(OpenVisit {
+                    id: r.get(0)?,
+                    radio_id: r.get(1)?,
+                    start_ms: r.get(2)?,
+                    end_ms: r.get(3)?,
+                    base: r.get(4)?,
+                    bases: r.get(5)?,
+                    railroad: r.get(6)?,
+                    number: r.get(7)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    /// The Live page's data at `now`: active trains and locomotives on no train.
+    pub fn live_now(
+        &self,
+        now: i64,
+        station: Option<(f64, f64)>,
+    ) -> anyhow::Result<(Vec<Value>, Vec<Value>)> {
+        let recs = self.train_records(now - 12 * 3_600_000, 2_000)?;
+        let geo = Geo::new(self.itc_lines()?, self.model_waysides()?, station);
+        let trains = active(&recs, &geo, now);
+        let visits = self.open_visits(now - LOCO_RECENT_MS)?;
+        Ok((trains, loose_locos(&visits, &recs, now)))
+    }
+}
+
+#[cfg(test)]
+mod tests;

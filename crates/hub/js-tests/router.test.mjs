@@ -10,7 +10,7 @@ const OLD = [
   ["#/live", "#/", "live"],
   ["#/map", "#/", "live"],
   ["#/trains", "#/trains", "trains"],
-  ["#/train/65914/1797651730636", "#/train/65914/1797651730636", "train-lookup"],
+  ["#/train/13579/1800000000000", "#/train/13579/1800000000000", "train-lookup"],
   ["#/record/297", "#/train/297", "train"],
   ["#/eot", "#/raw/eot", "raw"],
   ["#/hot", "#/raw/hot", "raw"],
@@ -19,7 +19,7 @@ const OLD = [
   ["#/passes", "#/raw/eot?by=pass", "raw"],
   ["#/pass/1932", "#/raw/eot?pass=1932", "raw"],
   ["#/units", "#/equipment/eot", "equipment"],
-  ["#/unit/65914", "#/eot/65914", "eot-unit"],
+  ["#/unit/13579", "#/eot/13579", "eot-unit"],
   ["#/locos", "#/equipment/locos", "equipment"],
   ["#/waysides", "#/waysides", "waysides"],
   ["#/decoders", "#/decoders", "decoders"],
@@ -40,7 +40,7 @@ test("new routes resolve without a redirect", () => {
     "#/": ["live", {}], "#/trains?kind=dpu": ["trains", {}], "#/train/12?t=1797640125460": ["train", { id: "12" }],
     "#/equipment/locos": ["equipment", { tab: "locos" }], "#/equipment/eot": ["equipment", { tab: "eot" }],
     "#/equipment/dpu": ["equipment", { tab: "dpu" }], "#/loco/49129c": ["loco", { radio: "49129c" }],
-    "#/eot/65914": ["eot-unit", { addr: "65914" }], "#/waysides": ["waysides", {}], "#/wayside/780233507203": ["wayside", { wiu: "780233507203" }],
+    "#/eot/13579": ["eot-unit", { addr: "13579" }], "#/waysides": ["waysides", {}], "#/wayside/780299901203": ["wayside", { wiu: "780299901203" }],
     "#/itc": ["itc", {}], "#/decoders": ["decoders", {}],
     "#/raw/eot": ["raw", { kind: "eot" }], "#/raw/hot": ["raw", { kind: "hot" }], "#/raw/dpu": ["raw", { kind: "dpu" }],
     "#/raw/itc": ["raw", { kind: "itc" }], "#/raw/probe": ["raw", { kind: "probe" }],
@@ -64,8 +64,8 @@ test("redirects keep what the old link pointed at", () => {
 });
 
 test("old links to part of a record ask the hub which record holds it", () => {
-  const eot = resolve("#/train/65914/1797651730636");
-  assert.deepEqual([eot.params.part, eot.params.t, eot.params.fallback], ["eot:65914:1797651730636", 1797651730636, null]);
+  const eot = resolve("#/train/13579/1800000000000");
+  assert.deepEqual([eot.params.part, eot.params.t, eot.params.fallback], ["eot:13579:1800000000000", 1800000000000, null]);
   const dpu = resolve("#/dpu/12915");
   assert.deepEqual([dpu.params.part, dpu.params.fallback], ["dpu:12915", "#/raw/dpu?train=12915"]);
 });

@@ -5,6 +5,29 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Added
+- Web UI: the Live page (`#/`), table view: "Passing now" lists the active trains (state approaching /
+  passing / leaving with the ETA at the station and its error, road numbers in handover order, direction,
+  wayside speed with its error and a ≠ mark when the Doppler speed disagrees, length, EOT unit with brake pipe
+  and motion, head-end link, DPU, waysides passed); in full view the same trains show as cards (the map and
+  the line diagram around them come with the full view). "Locomotives heard, not on a train" and "Earlier
+  today" (linking to the train page). Fields of a decoder that is not live are left out ("Hidden now: ...");
+  a value the decoder did not measure shows "—" with the reason. Updates in place from the live socket.
+- Hub: `GET /api/trains/active`: trains approaching, passing and just passed (state, position at the last
+  wayside and milepost, direction, speed, ETA at the station with its error, locomotives, EOT/HOT/DPU,
+  sources, reasons for missing values) and the locomotives heard on no train. A train is active from its
+  first evidence and leaves 5 minutes after it clears.
+- Hub: live socket messages `train` (new / update / leave), `wayside` (state change) and `loco` (sighting,
+  binding); `/api/live?topics=itc_packet` also sends every stored ITC packet (off by default).
+- Hub: `/api/stats` adds `live_messages` (sent, by kind), `train_model` (update counts and time) and `started_ms`.
+- Development: `scripts/itc-replay.py` replays a decoded ITC log into a hub at its own pace, for the Live page.
+
+### Changed
+- Hub: open train records update within about 5 s of new evidence (a frame, a DPU message, a wayside or
+  locomotive change); the full rebuild of the last day runs every 5 minutes instead of every minute.
+
 ## 0.12.0 - 2026-12-18
 
 ### Added

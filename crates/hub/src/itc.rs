@@ -393,7 +393,14 @@ impl Db {
         let mut cur = cursor;
         for raw in &rows {
             // the fields are parsed again from the payload, as fredd made them
-            apply(&tx, raw.id, raw.ts_ms, &raw.message(), gap_ms)?;
+            apply(
+                &tx,
+                raw.id,
+                raw.ts_ms,
+                &raw.message(),
+                gap_ms,
+                &mut Vec::new(),
+            )?;
             cur = raw.id;
         }
         tx.execute(
@@ -412,11 +419,12 @@ impl Db {
         msg: &Value,
         apply_now: bool,
         gap_ms: i64,
+        events: &mut Vec<Value>,
     ) -> Result<i64> {
         let id = self.insert_itc_packet(rx_ms, ts_ms, msg)?;
         if apply_now {
             let tx = self.conn.transaction()?;
-            apply(&tx, id, ts_ms, msg, gap_ms)?;
+            apply(&tx, id, ts_ms, msg, gap_ms, events)?;
             tx.execute("UPDATE itc_model SET value = ?1 WHERE key = 'cursor'", [id])?;
             tx.commit()?;
         }
@@ -729,8 +737,17 @@ pub fn fredhub_loco_address(text: &str) -> Option<(String, String)> {
     (!rr.is_empty() && rr == rr2 && !number.is_empty()).then(|| (rr.to_string(), number))
 }
 
-/// Apply one stored packet to the model.
-pub fn apply(tx: &Transaction, packet_id: i64, ts: i64, msg: &Value, gap_ms: i64) -> Result<()> {
+/// Apply one stored packet to the model. What changed for the Live page goes to `events`
+/// (live socket messages): `wayside` on a state change, `loco` on a visit start, a base
+/// handover or a radio's first number.
+pub fn apply(
+    tx: &Transaction,
+    packet_id: i64,
+    ts: i64,
+    msg: &Value,
+    gap_ms: i64,
+    events: &mut Vec<Value>,
+) -> Result<()> {
     let f = &msg["fields"];
     let link_type = msg["link_type"].as_i64().unwrap_or(0);
     let hz = msg["channel_hz"].as_i64().unwrap_or(0);
@@ -738,7 +755,7 @@ pub fn apply(tx: &Transaction, packet_id: i64, ts: i64, msg: &Value, gap_ms: i64
         if let Some(l) = f["loco"]["v"].as_object() {
             let s = |k: &str| l.get(k).and_then(Value::as_str).unwrap_or("");
             if s("radio").len() == 6 && !s("railroad").is_empty() && !s("number").is_empty() {
-                bind_loco(
+                let b = bind_loco(
                     tx,
                     s("radio"),
                     s("railroad"),
@@ -748,6 +765,9 @@ pub fn apply(tx: &Transaction, packet_id: i64, ts: i64, msg: &Value, gap_ms: i64
                     1,
                     "live",
                 )?;
+                if !matches!(b, Bind::Extended) {
+                    events.push(loco_event(tx, "binding", s("radio"), None, None, ts)?);
+                }
             }
         }
     }
@@ -784,13 +804,57 @@ pub fn apply(tx: &Transaction, packet_id: i64, ts: i64, msg: &Value, gap_ms: i64
                 .prepare_cached("SELECT 1 FROM itc_locos WHERE radio_id = ?1")?
                 .exists([&radio])?;
         if bound {
-            visit(tx, &radio, base.as_deref(), ts, link_type, gap_ms)?;
+            if let Some((what, vid)) = visit(tx, &radio, base.as_deref(), ts, link_type, gap_ms)? {
+                events.push(loco_event(
+                    tx,
+                    what,
+                    &radio,
+                    base.as_deref(),
+                    Some(vid),
+                    ts,
+                )?);
+            }
         }
     }
     if f["kind"] == "wayside" {
-        wayside(tx, packet_id, ts, link_type, f)?;
+        if let Some(e) = wayside(tx, packet_id, ts, link_type, f)? {
+            events.push(e);
+        }
     }
     Ok(())
+}
+
+/// A `loco` live message: what happened (`visit`, `handover`, `binding`), the radio, its
+/// road number when bound, the serving base and the visit.
+fn loco_event(
+    tx: &Transaction,
+    what: &str,
+    radio: &str,
+    base: Option<&str>,
+    visit_id: Option<i64>,
+    ts: i64,
+) -> Result<Value> {
+    let num: Option<(String, String)> = tx
+        .prepare_cached(
+            "SELECT railroad, number FROM itc_locos WHERE radio_id = ?1 ORDER BY last_ms DESC LIMIT 1",
+        )?
+        .query_row([radio], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let (visit_id, base) = match visit_id {
+        Some(v) => (Some(v), base.map(str::to_owned)),
+        None => tx
+            .prepare_cached(
+                "SELECT id, base_id FROM itc_visits WHERE radio_id = ?1 ORDER BY end_ms DESC LIMIT 1",
+            )?
+            .query_row([radio], |r| Ok((Some(r.get(0)?), r.get(1)?)))
+            .optional()?
+            .unwrap_or((None, None)),
+    };
+    Ok(
+        json!({"kind": "loco", "event": what, "ms": ts, "radio_id": radio,
+        "railroad": num.as_ref().map(|n| n.0.clone()), "number": num.map(|n| n.1),
+        "base": base, "visit_id": visit_id}),
+    )
 }
 
 /// Add one sighting of a locomotive radio to its visit and base handover.
@@ -801,7 +865,7 @@ fn visit(
     ts: i64,
     link_type: i64,
     gap_ms: i64,
-) -> Result<()> {
+) -> Result<Option<(&'static str, i64)>> {
     type V = (
         i64,
         i64,
@@ -834,18 +898,18 @@ fn visit(
             "INSERT INTO itc_visits (radio_id, start_ms, end_ms, sightings, base_id) VALUES (?1, ?2, ?2, 1, ?3)",
         )?
         .execute(params![radio, ts, base])?;
+        let id = tx.last_insert_rowid();
         if let Some(b) = base {
-            let id = tx.last_insert_rowid();
             new_segment(tx, id, b, ts, link_type)?;
         }
-        return Ok(());
+        return Ok(Some(("visit", id)));
     };
     tx.prepare_cached(
         "UPDATE itc_visits SET start_ms = MIN(start_ms, ?2), end_ms = MAX(end_ms, ?2), sightings = sightings + 1
          WHERE id = ?1",
     )?
     .execute(params![id, ts])?;
-    let Some(b) = base else { return Ok(()) };
+    let Some(b) = base else { return Ok(None) };
     let set = |serving: Option<&str>, cand: Option<&str>, n: i64, at: Option<i64>| -> Result<()> {
         tx.prepare_cached(
             "UPDATE itc_visits SET base_id = ?2, cand_base = ?3, cand_n = ?4, cand_ms = ?5 WHERE id = ?1",
@@ -867,10 +931,12 @@ fn visit(
         None => {
             new_segment(tx, id, b, ts, link_type)?;
             set(Some(b), None, 0, None)?;
+            return Ok(Some(("handover", id)));
         }
         Some(_) if is_strong(link_type) => {
             new_segment(tx, id, b, ts, link_type)?;
             set(Some(b), None, 0, None)?;
+            return Ok(Some(("handover", id)));
         }
         Some(s) => {
             let (n, at) = if cand.as_deref() == Some(b) {
@@ -886,12 +952,13 @@ fn visit(
                 )?
                 .execute(params![id, ts, n])?;
                 set(Some(b), None, 0, None)?;
+                return Ok(Some(("handover", id)));
             } else {
                 set(Some(s), Some(b), n, Some(at))?;
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 fn new_segment(tx: &Transaction, visit: i64, base: &str, ts: i64, via: i64) -> Result<()> {
@@ -1026,9 +1093,16 @@ pub fn redecode_wayside(tx: &Transaction, wiu: &str) -> Result<()> {
 
 /// Update a wayside's latest state; record a change when its device status differs. The hub
 /// reads the devices itself, with the wayside's own layout (see [`choose_layout`]).
-fn wayside(tx: &Transaction, packet_id: i64, ts: i64, link_type: i64, f: &Value) -> Result<()> {
+/// Apply a wayside status; a change returns the `wayside` live message.
+fn wayside(
+    tx: &Transaction,
+    packet_id: i64,
+    ts: i64,
+    link_type: i64,
+    f: &Value,
+) -> Result<Option<Value>> {
     let Some(wiu) = f["address"]["v"].as_str() else {
-        return Ok(());
+        return Ok(None);
     };
     let status = f["status"]["v"].as_str().unwrap_or("").to_owned();
     let n = |k: &str| f[k]["v"].as_i64();
@@ -1056,7 +1130,7 @@ fn wayside(tx: &Transaction, packet_id: i64, ts: i64, link_type: i64, f: &Value)
     .execute(params![wiu, ts])?;
     // an older message than the state we hold (a late relay) does not change it
     if since.is_some_and(|s| ts < s) || old_status.as_deref() == Some(status.as_str()) {
-        return Ok(());
+        return Ok(None);
     }
     let (layout, layout_c) = choose_layout(tx, wiu, rr, Some(&status))?;
     let devices = devices_of(&status, layout, rr);
@@ -1091,7 +1165,10 @@ fn wayside(tx: &Transaction, packet_id: i64, ts: i64, link_type: i64, f: &Value)
     if old_layout.is_some() && old_layout != layout.map(layout_text) {
         redecode_wayside(tx, wiu)?;
     }
-    Ok(())
+    Ok(Some(
+        json!({"kind": "wayside", "wiu": wiu, "ms": ts, "status": status,
+        "devices": devices, "changed": changed, "layout_confidence": layout_c}),
+    ))
 }
 
 /// One row of a wayside import: `None` = column absent (leave as is), `Some(None)` = empty
@@ -1290,7 +1367,7 @@ mod tests {
     }
 
     fn feed(d: &mut Db, ts: i64, ty: i64, f: Value) {
-        d.insert_itc_packet_model(ts, ts, &pkt(ts, ty, f), true, GAP)
+        d.insert_itc_packet_model(ts, ts, &pkt(ts, ty, f), true, GAP, &mut Vec::new())
             .unwrap();
     }
 
@@ -1519,6 +1596,72 @@ mod tests {
         d.prune_itc_model(10_000).unwrap();
         let w = d.itc_wayside("780299901203", None, 10).unwrap().unwrap();
         assert!(w["history"].as_array().unwrap().is_empty() && w["status"] == b.as_str());
+    }
+
+    #[test]
+    fn model_changes_make_live_events() {
+        let mut d = db();
+        let mut ev = Vec::new();
+        let mut put = |d: &mut Db, ts: i64, ty: i64, f: Value| -> Vec<Value> {
+            ev.clear();
+            d.insert_itc_packet_model(ts, ts, &pkt(ts, ty, f), true, GAP, &mut ev)
+                .unwrap();
+            ev.clone()
+        };
+        let a = status(&[1], &[15, 3, 15]);
+        let b = status(&[2], &[15, 21, 15]);
+        // the first status and each change: a wayside event; a repeat: none
+        let e = put(&mut d, 1_000, 0x34, wsm(&a));
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert_eq!(
+            (
+                e[0]["kind"].as_str(),
+                e[0]["wiu"].as_str(),
+                e[0]["ms"].as_i64()
+            ),
+            (Some("wayside"), Some("780299901203"), Some(1_000))
+        );
+        assert!(put(&mut d, 2_000, 0x34, wsm(&a)).is_empty());
+        let e = put(&mut d, 3_000, 0x33, wsm(&b));
+        assert_eq!(e[0]["changed"][0]["to_name"], "reverse");
+        assert_eq!(e[0]["devices"].as_array().unwrap().len(), 4);
+        // a locomotive: visit start, its first number, a handover; plain sightings say nothing
+        let m = 60_000;
+        let e = put(&mut d, m, 5, radios("cntl", "48aa01", "49aaaa"));
+        assert_eq!(
+            (
+                e[0]["kind"].as_str(),
+                e[0]["event"].as_str(),
+                e[0]["base"].as_str()
+            ),
+            (Some("loco"), Some("visit"), Some("48aa01"))
+        );
+        assert!(e[0]["number"].is_null());
+        assert!(put(&mut d, 2 * m, 5, radios("cntl", "48aa01", "49aaaa")).is_empty());
+        let e = put(
+            &mut d,
+            3 * m,
+            0x0e,
+            unicast("48aa01", "49aaaa", Some(("49aaaa", "4417"))),
+        );
+        let bind = e
+            .iter()
+            .find(|x| x["event"] == "binding")
+            .expect("binding event");
+        assert_eq!(
+            (bind["number"].as_str(), bind["railroad"].as_str()),
+            (Some("4417"), Some("xx"))
+        );
+        assert!(bind["visit_id"].is_i64(), "{bind}");
+        let e = put(&mut d, 4 * m, 4, radios("acq", "48aa02", "49aaaa"));
+        assert_eq!(
+            (
+                e[0]["event"].as_str(),
+                e[0]["base"].as_str(),
+                e[0]["number"].as_str()
+            ),
+            (Some("handover"), Some("48aa02"), Some("4417"))
+        );
     }
 
     #[test]

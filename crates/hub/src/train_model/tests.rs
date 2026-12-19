@@ -1,16 +1,16 @@
 use super::*;
 
 // A made-up line of a railroad with a code table (802 = UP: 3 clear, 8 approach, 15 stop).
-const RR: i64 = 802;
-const LN: i64 = 999;
-const T0: i64 = 1_800_000_000_000;
-const LON: f64 = -122.0;
+pub(crate) const RR: i64 = 802;
+pub(crate) const LN: i64 = 999;
+pub(crate) const T0: i64 = 1_800_000_000_000;
+pub(crate) const LON: f64 = -122.0;
 
-fn lat_of(cont_mp: f64) -> f64 {
+pub(crate) fn lat_of(cont_mp: f64) -> f64 {
     40.0 + (cont_mp - 100.0) * M_PER_MILE / 111_320.0
 }
 
-fn line(equations: Vec<(f64, f64)>) -> Line {
+pub(crate) fn line(equations: Vec<(f64, f64)>) -> Line {
     Line {
         railroad: RR,
         line: LN,
@@ -23,7 +23,7 @@ fn line(equations: Vec<(f64, f64)>) -> Line {
 }
 
 /// Waysides at groups 10..=20, 2 miles apart from milepost 100 (continuous), with positions.
-fn waysides(l: &Line) -> Vec<Wayside> {
+pub(crate) fn waysides(l: &Line) -> Vec<Wayside> {
     (10..=20)
         .map(|g| {
             let cont = 100.0 + 2.0 * (g - 10) as f64;
@@ -49,7 +49,7 @@ fn waysides(l: &Line) -> Vec<Wayside> {
         .collect()
 }
 
-fn inputs(equations: Vec<(f64, f64)>) -> Inputs {
+pub(crate) fn inputs(equations: Vec<(f64, f64)>) -> Inputs {
     let l = line(equations);
     let ws = waysides(&l);
     // every wayside starts with both signals clear, an hour before
@@ -91,7 +91,7 @@ fn inputs(equations: Vec<(f64, f64)>) -> Inputs {
 /// A train passing every wayside at `mph`; its head is at continuous milepost 107 at `t_station`.
 /// The signal behind it drops to stop, and returns to approach `clear_s` after the head passes
 /// the next wayside.
-fn run(inp: &mut Inputs, rising: bool, mph: f64, t_station: i64, clear_s: i64) {
+pub(crate) fn run(inp: &mut Inputs, rising: bool, mph: f64, t_station: i64, clear_s: i64) {
     let sig = if rising { 1 } else { 0 };
     let l = inp.lines[0].clone();
     let at = |w: &Wayside| {
@@ -126,7 +126,7 @@ fn run(inp: &mut Inputs, rising: bool, mph: f64, t_station: i64, clear_s: i64) {
     }
 }
 
-fn eot(unit: i64, closest: i64) -> Eot {
+pub(crate) fn eot(unit: i64, closest: i64) -> Eot {
     Eot {
         train: trains::Train {
             unit_addr: unit,
@@ -148,7 +148,7 @@ fn eot(unit: i64, closest: i64) -> Eot {
     }
 }
 
-fn visit(id: i64, radio: &str, number: &str, bases: &[(&str, i64)]) -> Visit {
+pub(crate) fn visit(id: i64, radio: &str, number: &str, bases: &[(&str, i64)]) -> Visit {
     Visit {
         id,
         radio_id: radio.into(),
@@ -622,6 +622,89 @@ fn replay_train() {
         (v - want).abs() <= 6.0,
         "wayside speed {v} mph, train file {want}"
     );
+    // the Live page's life of this train: every 30 s, the active trains from what had been
+    // heard by then (A2). It must appear, approach with an ETA near the real head time, pass,
+    // leave and be gone.
+    let geo = crate::active::Geo::new(inp.lines.clone(), inp.waysides.clone(), Some(station));
+    // followed by its wayside track: the EOT and the locomotives join it only near the station
+    let track = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p.as_str().is_some_and(|p| p.starts_with("track:")))
+        .cloned()
+        .expect("the record has a wayside track");
+    let ours = |a: &Value| a["parts"].as_array().is_some_and(|p| p.contains(&track));
+    let (mut states, mut etas) = (Vec::<String>::new(), Vec::new());
+    let mut t = mid - 30 * 60_000;
+    while t < mid + 40 * 60_000 {
+        let recs: Vec<Value> = build(&inp.until(t))
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut r)| {
+                r["id"] = json!(i);
+                r
+            })
+            .collect();
+        let all_a = crate::active::active(&recs, &geo, t);
+        if std::env::var("FREDHUB_ACTIVE_DEBUG").is_ok() {
+            for a in &all_a {
+                eprintln!(
+                    "ACT {} id={} kind={} state={} unit={} ws={} locos={} parts={}",
+                    hm(t),
+                    a["id"],
+                    a["kind"],
+                    a["state"],
+                    a["unit_addr"],
+                    a["waysides"].as_array().map_or(0, |w| w.len()),
+                    a["locos"].as_array().map_or(0, |w| w.len()),
+                    a["parts"]
+                );
+            }
+        }
+        let s = all_a
+            .into_iter()
+            .find(|a| ours(a))
+            .map_or("gone".to_owned(), |a| {
+                if let (Some(eta), Some(err)) = (a["eta_s"].as_f64(), a["eta_error_s"].as_f64()) {
+                    etas.push((t, eta, err));
+                }
+                a["state"].as_str().unwrap_or("").to_owned()
+            });
+        if states.last() != Some(&s) {
+            eprintln!("  {} {s}", hm(t));
+            states.push(s);
+        }
+        t += 30_000;
+    }
+    let pos = |s: &str| states.iter().position(|x| x == s);
+    let (ap, pa, le) = (pos("approaching"), pos("passing"), pos("leaving"));
+    assert!(
+        ap.is_some() && ap < pa && pa < le,
+        "states in order: {states:?}"
+    );
+    assert_eq!(
+        states.last().map(String::as_str),
+        Some("gone"),
+        "{states:?}"
+    );
+    // the ETA made in the last 10 minutes before the head: within its error (+1 min) of it
+    for (t, eta, err) in &etas {
+        eprintln!(
+            "  ETA at {}: {:+.0} s from the head, error ±{err} s",
+            hm(*t),
+            (t + (*eta as i64) * 1000 - head) as f64 / 1000.0
+        );
+    }
+    for (t, eta, err) in etas.iter().filter(|x| x.0 >= mid - 10 * 60_000) {
+        let off = (t + (*eta as i64) * 1000 - head) as f64 / 1000.0;
+        assert!(
+            off.abs() <= err + 60.0,
+            "ETA at {}: {off:+.0} s from the head, error ±{err} s",
+            hm(*t)
+        );
+    }
+    assert!(!etas.is_empty(), "an ETA while approaching");
 }
 
 #[test]
@@ -741,6 +824,111 @@ fn prod_copy() {
     eprintln!(
         "prod copy: {n} records in {:.2} s",
         t0.elapsed().as_secs_f64()
+    );
+    // cost of keeping the model current (A4): the full last-day rebuild against the fast
+    // update of the last 3 h, at the end of the data and across it, and the active trains
+    let end = hi - 3_600_000;
+    let time = |f: &dyn Fn(i64)| {
+        let mut ms = Vec::new();
+        for k in 0..6 {
+            let now = end - k * 3_600_000;
+            let t = std::time::Instant::now();
+            f(now);
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        ms.sort_by(f64::total_cmp);
+        (ms[ms.len() / 2], ms[ms.len() - 1])
+    };
+    let st2 = Some((st[0], st[1]));
+    let full = time(&|now| {
+        rebuild(
+            &db,
+            now - 86_400_000,
+            now + 3_600_000,
+            900_000,
+            Some(720.0),
+            st2,
+        )
+        .unwrap();
+    });
+    let fast = time(&|now| {
+        rebuild_window(
+            &db,
+            now - 3 * 3_600_000,
+            now + 3_600_000,
+            3 * 3_600_000,
+            900_000,
+            Some(720.0),
+            st2,
+        )
+        .unwrap();
+    });
+    let live = time(&|now| {
+        db.lock().unwrap().live_now(now, st2).unwrap();
+    });
+    eprintln!(
+        "prod copy cost (median / max ms): full day {:.0} / {:.0}, fast 3 h {:.0} / {:.0}, active list {:.1} / {:.1}",
+        full.0, full.1, fast.0, fast.1, live.0, live.1
+    );
+    // the active trains over the data, every 30 s, each from the records built with what
+    // had been heard by then: how many at once, and how many train messages
+    let mut prev = std::collections::BTreeMap::new();
+    let (mut n_ev, mut n_max, mut steps) = (0usize, 0usize, 0usize);
+    let all = db
+        .lock()
+        .unwrap()
+        .train_inputs(lo, end, 0, 900_000, Some(720.0), st2)
+        .unwrap();
+    let geo = crate::active::Geo::new(all.lines.clone(), all.waysides.clone(), st2);
+    let mut t = lo + 6 * 3_600_000;
+    while t < end {
+        let recs: Vec<Value> = build(&all.until(t))
+            .into_iter()
+            .map(|mut r| {
+                // ids as the store would keep them: by the first part
+                r["id"] = json!(r["parts"][0].as_str().map(|k| k.len() as i64 * 1_000_003
+                    + k.bytes()
+                        .fold(0i64, |h, b| h.wrapping_mul(31).wrapping_add(b as i64))));
+                r
+            })
+            .collect();
+        let a = crate::active::active(&recs, &geo, t);
+        if a.len() > n_max && std::env::var("FREDHUB_PRODCOPY_DEBUG").is_ok() {
+            for x in &a {
+                eprintln!(
+                    "  t={} kind={} state={} src={} ws={} last={}s clear={:?}",
+                    hm(t),
+                    x["kind"],
+                    x["state"],
+                    x["sources"],
+                    x["waysides"].as_array().map_or(0, |w| w.len()),
+                    (t - x["last_ms"].as_i64().unwrap()) / 1000,
+                    x["clear_ms"].as_i64().map(hm)
+                );
+            }
+        }
+        n_max = n_max.max(a.len());
+        n_ev += crate::active::diff(&mut prev, &a).len();
+        steps += 1;
+        t += 30_000;
+    }
+    let (w, v): (i64, i64) = {
+        let d = db.lock().unwrap();
+        (
+            d.conn
+                .query_row("SELECT COUNT(*) FROM itc_wayside_changes", [], |r| r.get(0))
+                .unwrap(),
+            d.conn
+                .query_row("SELECT COUNT(*) FROM itc_visit_bases", [], |r| r.get(0))
+                .unwrap(),
+        )
+    };
+    let hours = (end - lo - 6 * 3_600_000) as f64 / 3_600_000.0;
+    eprintln!(
+        "prod copy events: {:.1} h, at most {n_max} active trains, {n_ev} train messages ({:.1}/h) over {steps} steps; \
+         {w} wayside changes, {v} visit segments in the data",
+        hours,
+        n_ev as f64 / hours
     );
     let recs = db.lock().unwrap().train_records(0, 1000).unwrap();
     for r in recs.iter().rev() {
