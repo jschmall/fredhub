@@ -1,7 +1,7 @@
 # ITC wayside signals: what we know per railroad
 
 ITC (the 220 MHz PTC radio) is the same on every railroad that uses it, but the meaning of a wayside's signal codes is not.
-fredhub does not decode wayside status yet. This page lists what is needed to support each railroad and how to help.
+fredhub reads wayside status with a code table per railroad. This page lists what is needed to support each railroad and how to help.
 
 ## What is common and what is not
 
@@ -37,13 +37,20 @@ ITCMon ships code tables for some railroads, but its author says they were guess
 - [ ] **ACSES and E-ATC** (Northeast Corridor, some commuter lines): different systems, out of scope. Note which lines use
   them so nobody expects data there.
 
+To add a railroad: copy `802-up.tsv`, set its number and name, list only codes with evidence (confirmed or
+inferred) or seen with no known meaning (unknown), and add the file to `codes::BUILTIN`. Never fill a table from
+ITCMon files (licence unknown) or from guesses.
+
 A railroad is **done** when every common code has a name backed by the evidence below, on two different lines.
 
 ## To do: software
 
-- [ ] Move layouts, code names and stop codes into one data file per railroad and line, instead of code.
-- [ ] Each code carries a status: confirmed, inferred or unknown. The hub shows it.
-- [ ] Detect a wayside's layout from its messages (the unused bits are always zero), and flag it when it does not fit.
+- [x] Code names in one data file per railroad (`crates/core/data/itc-codes/<number>-<name>.tsv`), not in code.
+  Layouts are per wayside (detected, or set in the hub's wayside import).
+- [x] Each code carries a status: confirmed, inferred or unknown. The hub shows it.
+- [x] Detect a wayside's layout from its messages (the unused bits are always zero), and flag it when it does not fit
+  the imported layout.
+- [ ] Stop codes per railroad (for train detection), in the same file.
 - [ ] Read ITCMon's wayside files (`wius/rrr/rrrddd.json`), so people can use what they already have. Check its licence first.
 - [ ] Learn wayside order and direction from train movements.
 

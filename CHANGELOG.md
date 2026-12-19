@@ -5,6 +5,32 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Added
+- Hub: waysides on the map: a point per wayside with a position, coloured by its signals, with a popup (name,
+  milepost, devices with aspect names, last change). Hidden while no ITC decoder is live.
+- Hub: `fredhub --import-waysides FILE` and `POST /api/itc/waysides/import` (ingest token): name, subdivision,
+  milepost, position (with source, confidence and error) and a device layout per WIU address, from a TSV.
+- `scripts/wayside-positions.py`: makes that file from mileposts, for any railroad and subdivision, from the FRA
+  Highway-Rail Crossing Inventory and OpenStreetMap rail lines, with an error estimate per wayside.
+- Core: signal code tables per railroad (`crates/core/data/itc-codes/`), each code confirmed, inferred or unknown.
+  UP is the first (all inferred). A code without a name shows as its number.
+- Core and hub: wayside device layouts are detected from the status bytes (unused bits zero, no switch in error),
+  or set per wayside in the import (confirmed or inferred; `mismatch` when a status does not fit). A site with
+  2 switches and 4 signals in 3 bytes, read before as 1 switch and 3 signals, now shows the right devices.
+- Waysides page: name, milepost and layout columns.
+
+### Changed
+- Core: only link types 0x33 (half rate) and 0x34 (full rate) are wayside status; 0x30-0x32 and 0x35-0x38 were
+  misread headers in older notes and are now raw. `/api/itc/packets?type=wayside` finds both types.
+- Hub: wayside history is read again when a layout or the code tables change; this version rebuilds the ITC model
+  from the stored packets once at start-up (model version 3).
+
+### Fixed
+- Hub: the raw packet prune waits until a model rebuild is finished, so it no longer deletes wayside packets the
+  rebuilt history still needs.
+
 ## 0.10.2 - 2026-12-18
 
 ### Changed

@@ -1237,7 +1237,11 @@ fn import_auth(st: &St, headers: &HeaderMap) -> Option<Response> {
 }
 
 /// Wayside names, positions and layouts from a TSV (as --import-waysides). Needs the ingest token.
-async fn api_itc_waysides_import(State(st): State<St>, headers: HeaderMap, body: String) -> Response {
+async fn api_itc_waysides_import(
+    State(st): State<St>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
     if let Some(r) = import_auth(&st, &headers) {
         return r;
     }

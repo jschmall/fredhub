@@ -22,10 +22,10 @@ allowed), optional `name`, `status`, `milepost_error_mi`, `switches`, `signals`,
 Output TSV: the hub's wayside import format (`fredhub --import-waysides FILE`), plus a report
 of every crossing on stderr or in `--report`.
 
-Example (UP Valley Subdivision, California = state 06):
-  scripts/wayside-positions.py --railroad UP --state 06 --subdivision 'valley' \
-      --osm-name 'Valley Subdivision' --equation 295.67=288.72 \
-      --subdivision-name 'UP Valley Sub' waysides.tsv -o waysides-import.tsv
+Example (made-up subdivision "Example", state code 99, one milepost equation):
+  scripts/wayside-positions.py --railroad UP --state 99 --subdivision 'example' \
+      --osm-name 'Example Subdivision' --equation 120.50=118.25 \
+      --subdivision-name 'UP Example Sub' waysides.tsv -o waysides-import.tsv
 
 Downloads are cached beside the output (`--cache DIR`). Only the standard library is used.
 """

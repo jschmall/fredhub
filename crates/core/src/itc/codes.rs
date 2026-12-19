@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// The tables built into the binary: (file name, text).
-pub const BUILTIN: &[(&str, &str)] = &[("802-up.tsv", include_str!("../../data/itc-codes/802-up.tsv"))];
+pub const BUILTIN: &[(&str, &str)] = &[(
+    "802-up.tsv",
+    include_str!("../../data/itc-codes/802-up.tsv"),
+)];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
@@ -81,7 +84,11 @@ impl Table {
                 "confirmed" => Status::Confirmed,
                 "inferred" => Status::Inferred,
                 "unknown" => Status::Unknown,
-                s => return Err(err(&format!("status {s:?}: confirmed, inferred or unknown"))),
+                s => {
+                    return Err(err(&format!(
+                        "status {s:?}: confirmed, inferred or unknown"
+                    )))
+                }
             };
             let aspect = f
                 .get(1)

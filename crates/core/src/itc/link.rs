@@ -419,7 +419,12 @@ pub fn detect_layout(railroad: u16, statuses: &[&[u8]]) -> Option<Layout> {
                 }
             }
             let score = hit as f64 / all as f64;
-            let key = (score, default_layout(len) == Some(l), usize::MAX - sw - sig, l);
+            let key = (
+                score,
+                default_layout(len) == Some(l),
+                usize::MAX - sw - sig,
+                l,
+            );
             let better = match &best {
                 None => true,
                 Some(b) => (key.0, key.1, key.2) > (b.0, b.1, b.2),
@@ -766,9 +771,15 @@ mod tests {
         assert_eq!(detect_layout(802, &[&s("5f7bde")]), Some(Layout::new(2, 4)));
         // the default wins over a spare trailing signal (1+4 also fits 5ef780)
         assert_eq!(detect_layout(802, &[&s("5ef780")]), Some(Layout::new(1, 3)));
-        assert_eq!(detect_layout(802, &[&s("7600"), &s("1080")]), Some(Layout::new(0, 2)));
+        assert_eq!(
+            detect_layout(802, &[&s("7600"), &s("1080")]),
+            Some(Layout::new(0, 2))
+        );
         // 4 bytes: 3 switches + 5 signals all at stop beats 6 signals with unnamed codes
-        assert_eq!(detect_layout(802, &[&s("57def7bc")]), Some(Layout::new(3, 5)));
+        assert_eq!(
+            detect_layout(802, &[&s("57def7bc")]),
+            Some(Layout::new(3, 5))
+        );
         // a switch in error does not fit
         assert!(!Layout::new(1, 3).fits(&s("fef780")));
         assert_eq!(detect_layout(802, &[&s("7600"), &s("5ef780")]), None);
@@ -789,7 +800,11 @@ mod tests {
         assert_eq!(signal_reading(802, 15).c, Confidence::Inferred);
         for (rr, code) in [(802, 1), (802, 0), (802, 31), (999, 15)] {
             let r = signal_reading(rr, code);
-            assert_eq!((r.v.as_str(), r.c), ("unknown", Confidence::Unknown), "{rr} {code}");
+            assert_eq!(
+                (r.v.as_str(), r.c),
+                ("unknown", Confidence::Unknown),
+                "{rr} {code}"
+            );
         }
     }
 

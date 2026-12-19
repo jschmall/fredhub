@@ -9,9 +9,9 @@
 
 use crate::db::Db;
 use anyhow::Result;
+use fredhub_core::itc::link::{self, detect_layout, Layout};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::Serialize;
-use fredhub_core::itc::link::{self, detect_layout, Layout};
 use serde_json::{json, Value};
 
 /// Bump to rebuild the derived tables (sightings, visits, wayside state and history) from the
@@ -929,7 +929,9 @@ fn choose_layout(
     extra: Option<&str>,
 ) -> Result<(Option<Layout>, &'static str)> {
     let (ovr, ovr_c): (Option<String>, Option<String>) = tx
-        .prepare_cached("SELECT layout_override, layout_override_c FROM itc_waysides WHERE wiu = ?1")?
+        .prepare_cached(
+            "SELECT layout_override, layout_override_c FROM itc_waysides WHERE wiu = ?1",
+        )?
         .query_row([wiu], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
         .unwrap_or((None, None));
@@ -986,15 +988,23 @@ pub fn redecode_wayside(tx: &Transaction, wiu: &str) -> Result<()> {
     let rr = wiu_railroad(wiu);
     let (layout, layout_c) = choose_layout(tx, wiu, rr, None)?;
     let rows: Vec<(i64, String)> = tx
-        .prepare_cached("SELECT id, status FROM itc_wayside_changes WHERE wiu = ?1 ORDER BY ts_ms, id")?
+        .prepare_cached(
+            "SELECT id, status FROM itc_wayside_changes WHERE wiu = ?1 ORDER BY ts_ms, id",
+        )?
         .query_map([wiu], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut prev: Option<Vec<Value>> = None;
     for (id, status) in &rows {
         let dev = devices_of(status, layout, rr);
         let changed = prev.as_ref().map_or(json!([]), |p| device_changes(p, &dev));
-        tx.prepare_cached("UPDATE itc_wayside_changes SET devices = ?2, changed = ?3 WHERE id = ?1")?
-            .execute(params![id, Value::Array(dev.clone()).to_string(), changed.to_string()])?;
+        tx.prepare_cached(
+            "UPDATE itc_wayside_changes SET devices = ?2, changed = ?3 WHERE id = ?1",
+        )?
+        .execute(params![
+            id,
+            Value::Array(dev.clone()).to_string(),
+            changed.to_string()
+        ])?;
         prev = Some(dev);
     }
     let status: Option<String> = tx
@@ -1034,7 +1044,9 @@ fn wayside(tx: &Transaction, packet_id: i64, ts: i64, link_type: i64, f: &Value)
         Option<i64>,
         Option<String>,
     ) = tx
-        .prepare_cached("SELECT status, devices, since_ms, layout FROM itc_waysides WHERE wiu = ?1")?
+        .prepare_cached(
+            "SELECT status, devices, since_ms, layout FROM itc_waysides WHERE wiu = ?1",
+        )?
         .query_row([wiu], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     tx.prepare_cached(
         "UPDATE itc_waysides SET first_ms = MIN(COALESCE(first_ms, ?2), ?2),
@@ -1106,7 +1118,12 @@ impl Db {
         let Some(cw) = col("wiu").or(col("wiu_address")) else {
             anyhow::bail!("the TSV needs the column wiu");
         };
-        let text = ["name", "subdivision", "position_source", "position_confidence"];
+        let text = [
+            "name",
+            "subdivision",
+            "position_source",
+            "position_confidence",
+        ];
         let real = ["milepost", "lat", "lon", "position_error_m"];
         let (csw, csig, cls) = (col("switches"), col("signals"), col("layout_status"));
         let tx = self.conn.transaction()?;
@@ -1114,7 +1131,8 @@ impl Db {
         'rows: for l in lines {
             let f: Vec<&str> = l.split('\t').collect();
             let wiu = f.get(cw).map(|s| s.trim()).unwrap_or("");
-            if wiu.len() != 12 || !wiu.starts_with('7') || !wiu.bytes().all(|b| b.is_ascii_digit()) {
+            if wiu.len() != 12 || !wiu.starts_with('7') || !wiu.bytes().all(|b| b.is_ascii_digit())
+            {
                 skip += 1;
                 continue;
             }
@@ -1140,22 +1158,27 @@ impl Db {
                 _ => true,
             });
             // layout: both counts, or both empty (clears the override), or both columns absent
-            let layout: Option<Option<Layout>> = match (cell(&f, csw).flatten(), cell(&f, csig).flatten()) {
-                (Some(a), Some(b)) => match (a.parse::<usize>(), b.parse::<usize>()) {
-                    (Ok(a), Ok(b)) if a <= 8 && (1..=12).contains(&b) => Some(Some(Layout::new(a, b))),
+            let layout: Option<Option<Layout>> =
+                match (cell(&f, csw).flatten(), cell(&f, csig).flatten()) {
+                    (Some(a), Some(b)) => match (a.parse::<usize>(), b.parse::<usize>()) {
+                        (Ok(a), Ok(b)) if a <= 8 && (1..=12).contains(&b) => {
+                            Some(Some(Layout::new(a, b)))
+                        }
+                        _ => {
+                            skip += 1;
+                            continue;
+                        }
+                    },
+                    (None, None) => (csw.is_some() || csig.is_some()).then_some(None),
                     _ => {
                         skip += 1;
                         continue;
                     }
-                },
-                (None, None) => (csw.is_some() || csig.is_some()).then_some(None),
-                _ => {
-                    skip += 1;
-                    continue;
-                }
-            };
+                };
             let status = match cell(&f, cls).flatten() {
-                None | Some("confirmed") | Some("inferred") => cell(&f, cls).flatten().unwrap_or("inferred"),
+                None | Some("confirmed") | Some("inferred") => {
+                    cell(&f, cls).flatten().unwrap_or("inferred")
+                }
                 Some(_) => {
                     skip += 1;
                     continue;
@@ -1175,12 +1198,18 @@ impl Db {
             new += inserted;
             for k in text {
                 if let Some(v) = cell(&f, col(k)) {
-                    tx.execute(&format!("UPDATE itc_waysides SET {k} = ?2 WHERE wiu = ?1"), params![wiu, v])?;
+                    tx.execute(
+                        &format!("UPDATE itc_waysides SET {k} = ?2 WHERE wiu = ?1"),
+                        params![wiu, v],
+                    )?;
                 }
             }
             for (k, v) in reals {
                 if let Some(v) = v {
-                    tx.execute(&format!("UPDATE itc_waysides SET {k} = ?2 WHERE wiu = ?1"), params![wiu, v])?;
+                    tx.execute(
+                        &format!("UPDATE itc_waysides SET {k} = ?2 WHERE wiu = ?1"),
+                        params![wiu, v],
+                    )?;
                 }
             }
             if let Some(l) = layout {
@@ -1198,7 +1227,10 @@ impl Db {
                     redecode_wayside(&tx, wiu)?;
                 }
             }
-            tx.execute("UPDATE itc_waysides SET imported_ms = ?2 WHERE wiu = ?1", params![wiu, now_ms])?;
+            tx.execute(
+                "UPDATE itc_waysides SET imported_ms = ?2 WHERE wiu = ?1",
+                params![wiu, now_ms],
+            )?;
             ok += 1;
         }
         tx.commit()?;
@@ -1501,10 +1533,17 @@ mod tests {
         assert_eq!(d.import_waysides(tsv, 5_000).unwrap(), (2, 1, 2));
         let w = d.itc_wayside("780299901203", None, 10).unwrap().unwrap();
         assert_eq!(
-            (w["name"].as_str(), w["subdivision"].as_str(), w["milepost"].as_f64()),
+            (
+                w["name"].as_str(),
+                w["subdivision"].as_str(),
+                w["milepost"].as_f64()
+            ),
             (Some("CP 12"), Some("Test Sub"), Some(101.5))
         );
-        assert_eq!((w["lat"].as_f64(), w["lon"].as_f64()), (Some(45.5), Some(-120.25)));
+        assert_eq!(
+            (w["lat"].as_f64(), w["lon"].as_f64()),
+            (Some(45.5), Some(-120.25))
+        );
         assert_eq!(w["position_source"], "fra-crossings+osm");
         assert_eq!(w["position_confidence"], "matched");
         assert_eq!(w["position_error_m"].as_f64(), Some(40.0));
@@ -1513,15 +1552,24 @@ mod tests {
         assert_eq!(w["messages"].as_i64(), Some(1));
         // a wayside not heard yet gets a row, with its address parts
         let n = d.itc_wayside("780299901303", None, 10).unwrap().unwrap();
-        assert_eq!((n["group"].as_i64(), n["messages"].as_i64()), (Some(13), Some(0)));
+        assert_eq!(
+            (n["group"].as_i64(), n["messages"].as_i64()),
+            (Some(13), Some(0))
+        );
         assert!(n["position_source"].is_null() && n["status"].is_null());
         // empty cells clear, absent columns keep
-        d.import_waysides("wiu\tname\tlat\n780299901203\t\t\n", 6_000).unwrap();
+        d.import_waysides("wiu\tname\tlat\n780299901203\t\t\n", 6_000)
+            .unwrap();
         let w = d.itc_wayside("780299901203", None, 10).unwrap().unwrap();
         assert!(w["name"].is_null() && w["lat"].is_null());
         assert_eq!(w["milepost"].as_f64(), Some(101.5));
         // a wayside heard live but not in a file keeps empty fields
-        feed(&mut d, 2_000, 0x34, wsm_at("780299909903", &status(&[], &[14, 3])));
+        feed(
+            &mut d,
+            2_000,
+            0x34,
+            wsm_at("780299909903", &status(&[], &[14, 3])),
+        );
         let x = d.itc_wayside("780299909903", None, 10).unwrap().unwrap();
         assert!(x["name"].is_null() && x["lat"].is_null() && x["milepost"].is_null());
         assert!(d.import_waysides("name\nx\n", 0).is_err());
@@ -1551,12 +1599,20 @@ mod tests {
         // the statuses do not fit 0+4 (unused bits set): flagged
         assert_eq!(w["layout_c"], "mismatch");
         let h = w["history"].as_array().unwrap();
-        assert!(h.iter().all(|c| c["devices"].as_array().unwrap().len() == 4));
+        assert!(h
+            .iter()
+            .all(|c| c["devices"].as_array().unwrap().len() == 4));
         // the right override: confirmed
         let tsv = format!("wiu\tswitches\tsignals\tlayout_status\n{wiu}\t2\t4\tconfirmed\n");
         d.import_waysides(&tsv, 4_000).unwrap();
         let w = d.itc_wayside(wiu, None, 10).unwrap().unwrap();
-        assert_eq!((w["layout_c"].as_str(), w["devices"].as_array().unwrap().len()), (Some("confirmed"), 6));
+        assert_eq!(
+            (
+                w["layout_c"].as_str(),
+                w["devices"].as_array().unwrap().len()
+            ),
+            (Some("confirmed"), 6)
+        );
         let h = w["history"].as_array().unwrap();
         assert_eq!(
             h[0]["changed"],
@@ -1564,12 +1620,17 @@ mod tests {
                    {"i": 4, "device": "signal", "from": 15, "to": 9, "from_name": "stop", "to_name": "diverging"}])
         );
         // both counts empty: the override is gone, detection again
-        d.import_waysides(&format!("wiu\tswitches\tsignals\n{wiu}\t\t\n"), 5_000).unwrap();
+        d.import_waysides(&format!("wiu\tswitches\tsignals\n{wiu}\t\t\n"), 5_000)
+            .unwrap();
         let w = d.itc_wayside(wiu, None, 10).unwrap().unwrap();
         assert!(w["layout_override"].is_null());
         assert_eq!(w["layout_c"], "inferred");
         // one count without the other is skipped
-        assert_eq!(d.import_waysides(&format!("wiu\tswitches\tsignals\n{wiu}\t1\t\n"), 0).unwrap(), (0, 0, 1));
+        assert_eq!(
+            d.import_waysides(&format!("wiu\tswitches\tsignals\n{wiu}\t1\t\n"), 0)
+                .unwrap(),
+            (0, 0, 1)
+        );
     }
 
     #[test]
@@ -1577,17 +1638,29 @@ mod tests {
         let mut d = db();
         let wiu = "780299906003";
         // 1+3 fits this status (and wins as the default for 3 bytes) ...
-        feed(&mut d, 1_000, 0x34, wsm_at(wiu, &status(&[1], &[15, 15, 15])));
+        feed(
+            &mut d,
+            1_000,
+            0x34,
+            wsm_at(wiu, &status(&[1], &[15, 15, 15])),
+        );
         let w = d.itc_wayside(wiu, None, 10).unwrap().unwrap();
         assert_eq!(w["layout"], json!({"switches": 1, "signals": 3}));
         // ... until a status sets bits past the third signal; no layout fits both (2+4 would
         // read the first status's second switch as 11): unknown, the history read again
-        feed(&mut d, 2_000, 0x34, wsm_at(wiu, &status(&[1, 1], &[15, 15, 15, 15])));
+        feed(
+            &mut d,
+            2_000,
+            0x34,
+            wsm_at(wiu, &status(&[1, 1], &[15, 15, 15, 15])),
+        );
         let w = d.itc_wayside(wiu, None, 10).unwrap().unwrap();
         assert!(w["layout"].is_null());
         assert_eq!(w["layout_c"], "unknown");
         let h = w["history"].as_array().unwrap();
-        assert!(h.iter().all(|c| c["devices"].as_array().unwrap().is_empty()));
+        assert!(h
+            .iter()
+            .all(|c| c["devices"].as_array().unwrap().is_empty()));
     }
 
     #[test]
@@ -1614,7 +1687,10 @@ mod tests {
         );
         let h = w["history"].as_array().unwrap();
         assert_eq!(h[1]["devices"][0]["aspect"], "restricting");
-        assert_eq!(h[0]["changed"][0], json!({"i": 0, "device": "signal", "from": 14, "to": 1, "from_name": "restricting"}));
+        assert_eq!(
+            h[0]["changed"][0],
+            json!({"i": 0, "device": "signal", "from": 14, "to": 1, "from_name": "restricting"})
+        );
     }
 
     #[test]
