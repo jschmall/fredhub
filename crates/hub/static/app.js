@@ -673,6 +673,25 @@ async function viewUnits() {
     ${units.map((u) => `<tr><td><a href="#/unit/${u.unit_addr}">${u.unit_addr}</a></td><td>${time(u.first_ms)}</td><td>${ago(u.last_ms)}</td><td>${u.passes}</td><td>${u.frames}</td><td>${u.last_pressure ?? ""} psi</td></tr>`).join("")}</table>` : `<div class="empty">No units yet.</div>`}</section>`;
 }
 
+// ITC tables (plain for now: the train views are being redesigned)
+async function viewLocos() {
+  const [{ locos }, { visits }] = await Promise.all([api("api/itc/locos"), api("api/itc/visits?limit=50")]);
+  const name = (l) => l ? `${esc(l.railroad.toUpperCase())} ${esc(l.number)}` : "";
+  const hand = (v) => v.bases.map((b) => `${esc(b.base_id)} <span class="muted">${clock(b.start_ms)}</span>`).join(" → ");
+  $view.innerHTML = `<section><h2>Locomotives (ITC) · ${locos.length}</h2>${locos.length ? `<table><tr><th>Road number</th><th>Radio</th><th>First seen</th><th>Last seen</th><th>Visits</th><th>Sightings</th><th>Source</th></tr>
+    ${locos.map((l) => `<tr><td>${name(l)}</td><td>${esc(l.radio_id)}</td><td>${time(l.first_ms)}</td><td>${ago(Math.max(l.last_ms, l.last_sighting_ms || 0))}</td><td>${l.visits}</td><td>${l.sightings}</td><td>${esc(l.source)}</td></tr>`).join("")}</table>` : `<div class="empty">No locomotive heard yet.</div>`}</section>
+    <section><h2>Latest visits</h2>${visits.length ? `<table><tr><th>Locomotive</th><th>Radio</th><th>From</th><th>To</th><th>Sightings</th><th>Bases (handover)</th></tr>
+    ${visits.map((v) => `<tr><td>${name(v.loco)}</td><td>${esc(v.radio_id)}</td><td>${time(v.start_ms)}</td><td>${clock(v.end_ms)}</td><td>${v.sightings}</td><td>${hand(v)}</td></tr>`).join("")}</table>` : `<div class="empty">No visits yet.</div>`}</section>`;
+}
+
+async function viewWaysides() {
+  const { waysides } = await api("api/itc/waysides");
+  const dev = (d) => d.device === "switch" ? `SW ${esc(d.state ?? d.bits)}` : `S ${d.code}${d.aspect ? ` <span class="muted">${esc(d.aspect)}?</span>` : ""}`;
+  $view.innerHTML = `<section><h2>Waysides (ITC) · ${waysides.length}</h2>${waysides.length ? `<table><tr><th>WIU address</th><th>Line</th><th>Group</th><th>Devices now</th><th>Since</th><th>Last heard</th><th>Changes</th><th>Messages</th></tr>
+    ${waysides.map((w) => `<tr><td>${esc(w.wiu)}</td><td>${w.line ?? ""}</td><td>${w.group ?? ""}</td><td>${(w.devices || []).map(dev).join(" · ") || esc(w.status || "")}</td><td>${w.since_ms ? time(w.since_ms) : ""}</td><td>${w.last_ms ? ago(w.last_ms) : ""}</td><td>${w.changes}</td><td>${w.messages}</td></tr>`).join("")}</table>
+    <p class="muted">Signal names marked ? are inferred; codes without a name are unknown.</p>` : `<div class="empty">No wayside heard yet.</div>`}</section>`;
+}
+
 async function viewUnit(addr) {
   const u = await api(`api/units/${encodeURIComponent(addr)}`);
   $view.innerHTML = `<section><h2>Unit ${esc(addr)} · ${u.passes.length} passes</h2>${passTable(u.passes, false)}</section>`;
@@ -905,6 +924,8 @@ async function render() {
     else if (route === "decoders") await viewDecoders();
     else if (route === "dpu") await (arg ? viewDpuTrain(arg) : viewDpu());
     else if (route === "units") await viewUnits();
+    else if (route === "locos") await viewLocos();
+    else if (route === "waysides") await viewWaysides();
     else if (route === "unit") await viewUnit(arg);
     else if (route === "pass") await viewPass(arg);
     else { route = "dashboard"; await viewDashboard(); }

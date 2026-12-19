@@ -2,6 +2,7 @@
 
 mod db;
 mod dpu;
+mod itc;
 mod tracks;
 mod trains;
 
@@ -17,7 +18,7 @@ use db::Db;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::net::UdpSocket;
 use tokio::sync::broadcast;
@@ -96,6 +97,13 @@ struct Args {
         hide_env_values = true
     )]
     ingest_token: String,
+    /// ITC sightings of a locomotive closer together than this (minutes) are one visit.
+    #[arg(long, env = "FREDHUB_ITC_VISIT_GAP", default_value_t = 10)]
+    itc_visit_gap: i64,
+    /// Read a TSV of locomotive radio IDs (columns radio, address; optional packets, first_utc,
+    /// last_utc) into the database, then exit.
+    #[arg(long, value_name = "FILE")]
+    import_locos: Option<String>,
     /// Probe the running hub's /healthz on --http and exit 0 if it answers (container healthcheck).
     #[arg(long)]
     healthcheck: bool,
@@ -130,6 +138,9 @@ struct AppState {
     /// Time of the newest ITC beacon per base and receive channel, to spot repeats.
     itc_last: Mutex<BTreeMap<(String, i64), i64>>,
     tracks: Arc<Mutex<Option<tracks::Tracks>>>,
+    /// The ITC model has applied every stored packet: new ones are applied as they arrive.
+    itc_ready: AtomicBool,
+    itc_gap_ms: i64,
 }
 
 /// Hub settings the API and the train view use.
@@ -231,8 +242,17 @@ async fn main() -> Result<()> {
         return healthcheck(&args.http);
     }
     let cfg = Config::from_args(&args)?;
-    let db = Db::open(&args.db, args.pass_gap * 1000)
+    let mut db = Db::open(&args.db, args.pass_gap * 1000)
         .with_context(|| format!("open database {}", args.db))?;
+    if let Some(path) = &args.import_locos {
+        let tsv = std::fs::read_to_string(path).with_context(|| format!("read {path}"))?;
+        let (new, ext, skip) = db.import_locos(&tsv, chrono::Utc::now().timestamp_millis())?;
+        println!(
+            "fredhub: imported {path}: {new} new bindings, {ext} extended, {skip} rows skipped"
+        );
+        return Ok(());
+    }
+    let itc_cursor = db.itc_model_prepare()?;
     let (live, _) = broadcast::channel(256);
     let state: St = Arc::new(AppState {
         db: Mutex::new(db),
@@ -244,7 +264,13 @@ async fn main() -> Result<()> {
         ingest_token: args.ingest_token.trim().to_owned(),
         itc_last: Mutex::default(),
         tracks: Arc::new(Mutex::new(None)),
+        itc_ready: AtomicBool::new(false),
+        itc_gap_ms: args.itc_visit_gap.max(1) * 60_000,
     });
+    {
+        let st = state.clone();
+        tokio::task::spawn_blocking(move || itc_catch_up(st, itc_cursor));
+    }
     if let (true, Some(lat), Some(lon)) = (cfg.map, cfg.lat, cfg.lon) {
         let cache = std::path::Path::new(&args.db)
             .parent()
@@ -330,6 +356,16 @@ async fn main() -> Result<()> {
         .route("/api/dpu", get(api_dpu))
         .route("/api/dpu/{id}", get(api_dpu_train))
         .route("/api/itc", get(api_itc))
+        .route("/api/itc/locos", get(api_itc_locos))
+        .route(
+            "/api/itc/locos/import",
+            post(api_itc_import).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route("/api/itc/locos/{radio}", get(api_itc_loco))
+        .route("/api/itc/visits", get(api_itc_visits))
+        .route("/api/itc/waysides", get(api_itc_waysides))
+        .route("/api/itc/waysides/{wiu}", get(api_itc_wayside))
+        .route("/api/itc/packets", get(api_itc_packets))
         .route(
             "/api/ingest",
             post(api_ingest).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -469,7 +505,12 @@ fn itc_beacon(st: &AppState, now: i64, msg: &Value) -> Result<()> {
 /// message would (fredd sends both, the repeat is ignored).
 fn itc_packet(st: &AppState, now: i64, msg: &Value) -> Result<()> {
     let sent = msg_time_ms(msg).unwrap_or(now);
-    st.db.lock().unwrap().insert_itc_packet(now, sent, msg)?;
+    {
+        let mut db = st.db.lock().unwrap();
+        // read under the lock: the catch-up job sets it under the same lock
+        let ready = st.itc_ready.load(Ordering::Acquire);
+        db.insert_itc_packet_model(now, sent, msg, ready, st.itc_gap_ms)?;
+    }
     st.received.fetch_add(1, Ordering::Relaxed);
     if let Some(b) = itc_packet_beacon(msg) {
         itc_beacon(st, now, &b)?;
@@ -647,7 +688,12 @@ async fn prune_loop(st: St, days: i64) {
 async fn prune_itc_loop(st: St, days: i64) {
     loop {
         let cutoff = chrono::Utc::now().timestamp_millis() - days * 86_400_000;
-        if let Err(e) = st.db.lock().unwrap().prune_itc(cutoff) {
+        let r = {
+            let mut db = st.db.lock().unwrap();
+            db.prune_itc(cutoff)
+                .and_then(|_| db.prune_itc_model(cutoff))
+        };
+        if let Err(e) = r {
             eprintln!("fredhub: ITC prune failed: {e}");
         }
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
@@ -799,9 +845,43 @@ fn track_distance(st: &AppState) -> (Option<f64>, &'static str) {
     }
 }
 
+/// A decoder counts as live while its stats arrive at least this often.
+const SOURCE_LIVE_MS: i64 = 5 * 60_000;
+
+/// Which decoders (eot, hot, itc, dpu) sent stats in the last few minutes, from the `channel`
+/// of their stats messages. The UI shows only what the live decoders can supply.
+fn sources(decoders: &BTreeMap<String, (i64, Value)>, now: i64) -> Value {
+    let mut out = serde_json::Map::new();
+    for k in ["eot", "hot", "itc", "dpu"] {
+        out.insert(
+            k.into(),
+            serde_json::json!({"live": false, "last_ms": null}),
+        );
+    }
+    for (ms, v) in decoders.values() {
+        let Some(ch) = v["channel"].as_str() else {
+            continue;
+        };
+        let kind = if ch.starts_with("dpu-") { "dpu" } else { ch };
+        let Some(e) = out.get_mut(kind) else { continue };
+        let enabled = v["enabled"].as_bool() != Some(false);
+        if enabled && e["last_ms"].as_i64().map_or(true, |l| *ms > l) {
+            e["last_ms"] = (*ms).into();
+        }
+        if enabled && now - ms < SOURCE_LIVE_MS {
+            e["live"] = true.into();
+        }
+    }
+    Value::Object(out)
+}
+
 async fn api_config(State(st): State<St>) -> Json<Value> {
     let (d, src) = track_distance(&st);
     let mut v = serde_json::to_value(&st.cfg).unwrap_or_default();
+    let now = chrono::Utc::now().timestamp_millis();
+    v["sources"] = sources(&st.decoders.lock().unwrap(), now);
+    v["source_live_ms"] = SOURCE_LIVE_MS.into();
+    v["itc_visit_gap_ms"] = st.itc_gap_ms.into();
     v["track_distance_m"] = serde_json::json!(d);
     v["track_distance_source"] = serde_json::json!(src);
     Json(v)
@@ -947,6 +1027,175 @@ async fn api_dpu_train(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<R
 async fn api_itc(State(st): State<St>) -> ApiResult<Json<Value>> {
     let bases = st.db.lock().unwrap().itc_bases()?;
     Ok(Json(serde_json::json!({ "bases": bases })))
+}
+
+/// Apply the stored ITC packets the model has not seen (a database from 0.10.0, or a new model
+/// version), in batches so live packets get the lock in between, then switch to live updates.
+fn itc_catch_up(st: St, mut cursor: i64) {
+    let t0 = std::time::Instant::now();
+    let mut total = 0;
+    loop {
+        let mut db = st.db.lock().unwrap();
+        match db.itc_model_catch_up(cursor, 2000, st.itc_gap_ms) {
+            Ok((_, 0)) => {
+                st.itc_ready.store(true, Ordering::Release);
+                break;
+            }
+            Ok((c, n)) => {
+                cursor = c;
+                total += n;
+            }
+            Err(e) => {
+                eprintln!("fredhub: ITC model catch-up failed at packet {cursor}: {e}");
+                drop(db);
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+        }
+    }
+    if total > 0 {
+        eprintln!(
+            "fredhub: ITC model built from {total} stored packets in {:.1} s",
+            t0.elapsed().as_secs_f64()
+        );
+    }
+}
+
+#[derive(Deserialize)]
+struct ItcQuery {
+    limit: Option<i64>,
+    since: Option<i64>,
+    until: Option<i64>,
+    before: Option<i64>,
+    min_sightings: Option<i64>,
+    radio: Option<String>,
+    #[serde(rename = "type")]
+    link_type: Option<String>,
+    id: Option<String>,
+}
+impl ItcQuery {
+    fn limit(&self, default: i64) -> i64 {
+        self.limit.unwrap_or(default).clamp(1, 1000)
+    }
+}
+
+/// A link type given as a number (decimal or 0x hex) or a name (cntl, wayside, unicast, ...).
+fn parse_link_type(s: &str) -> Option<i64> {
+    let s = s.trim().to_ascii_lowercase();
+    if let Some(h) = s.strip_prefix("0x") {
+        return i64::from_str_radix(h, 16).ok();
+    }
+    if let Ok(n) = s.parse() {
+        return Some(n);
+    }
+    (0..=255).find(|&t| itc::type_name(t) == s && s != "raw")
+}
+
+fn bad_request(msg: &str) -> Response {
+    (StatusCode::BAD_REQUEST, msg.to_owned()).into_response()
+}
+
+/// Locomotives: every radio ID -> road number binding, newest first.
+async fn api_itc_locos(State(st): State<St>) -> ApiResult<Json<Value>> {
+    let locos = st.db.lock().unwrap().itc_locos()?;
+    Ok(Json(serde_json::json!({ "locos": locos })))
+}
+
+async fn api_itc_loco(
+    State(st): State<St>,
+    Path(radio): Path<String>,
+    Query(q): Query<ItcQuery>,
+) -> ApiResult<Response> {
+    let radio = radio.to_ascii_lowercase();
+    Ok(
+        match st.db.lock().unwrap().itc_loco(&radio, q.limit(100))? {
+            Some(v) => Json(v).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+    )
+}
+
+/// Locomotive visits with their base handover, newest first.
+async fn api_itc_visits(State(st): State<St>, Query(q): Query<ItcQuery>) -> ApiResult<Json<Value>> {
+    let radio = q.radio.as_deref().map(str::to_ascii_lowercase);
+    let visits = st.db.lock().unwrap().itc_visits(
+        radio.as_deref(),
+        q.since,
+        q.until,
+        q.min_sightings.unwrap_or(3),
+        q.limit(100),
+    )?;
+    Ok(Json(serde_json::json!({ "visits": visits })))
+}
+
+async fn api_itc_waysides(State(st): State<St>) -> ApiResult<Json<Value>> {
+    let w = st.db.lock().unwrap().itc_waysides()?;
+    Ok(Json(serde_json::json!({ "waysides": w })))
+}
+
+async fn api_itc_wayside(
+    State(st): State<St>,
+    Path(wiu): Path<String>,
+    Query(q): Query<ItcQuery>,
+) -> ApiResult<Response> {
+    Ok(
+        match st
+            .db
+            .lock()
+            .unwrap()
+            .itc_wayside(&wiu, q.since, q.limit(200))?
+        {
+            Some(v) => Json(v).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+    )
+}
+
+/// Stored packets, newest first. Next page: `before` = the last `id` of this one.
+async fn api_itc_packets(State(st): State<St>, Query(q): Query<ItcQuery>) -> ApiResult<Response> {
+    let ty = match q.link_type.as_deref().filter(|s| !s.is_empty()) {
+        Some(s) => match parse_link_type(s) {
+            Some(t) => Some(t),
+            None => return Ok(bad_request("type: a link type number or name")),
+        },
+        None => None,
+    };
+    let limit = q.limit(100);
+    let id = q.id.as_deref().map(str::to_ascii_lowercase);
+    let packets = st
+        .db
+        .lock()
+        .unwrap()
+        .itc_packets(ty, q.since, id.as_deref(), q.before, limit)?;
+    let next = (packets.len() as i64 == limit)
+        .then(|| packets.last().and_then(|p| p["id"].as_i64()))
+        .flatten();
+    Ok(Json(serde_json::json!({ "packets": packets, "next_before": next })).into_response())
+}
+
+/// Seed the locomotive table from a TSV (as --import-locos). Needs the ingest token.
+async fn api_itc_import(State(st): State<St>, headers: HeaderMap, body: String) -> Response {
+    if st.ingest_token.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let given = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if !same_secret(given.as_bytes(), st.ingest_token.as_bytes()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let r = st
+        .db
+        .lock()
+        .unwrap()
+        .import_locos(&body, chrono::Utc::now().timestamp_millis());
+    match r {
+        Ok((new, ext, skip)) => {
+            Json(serde_json::json!({"new": new, "extended": ext, "skipped": skip})).into_response()
+        }
+        Err(e) => bad_request(&e.to_string()),
+    }
 }
 
 async fn api_decoders(State(st): State<St>) -> Json<Value> {
@@ -1222,7 +1471,11 @@ mod tests {
     fn state(token: &str) -> super::St {
         let args = Args::parse_from(["fredhub"]);
         std::sync::Arc::new(super::AppState {
-            db: super::Mutex::new(super::Db::open(":memory:", 120_000).unwrap()),
+            db: super::Mutex::new({
+                let mut db = super::Db::open(":memory:", 120_000).unwrap();
+                db.itc_model_prepare().unwrap();
+                db
+            }),
             live: super::broadcast::channel(16).0,
             received: Default::default(),
             rejected: Default::default(),
@@ -1231,6 +1484,8 @@ mod tests {
             ingest_token: token.into(),
             itc_last: Default::default(),
             tracks: Default::default(),
+            itc_ready: std::sync::atomic::AtomicBool::new(true),
+            itc_gap_ms: 600_000,
         })
     }
 
@@ -1306,7 +1561,7 @@ mod tests {
         let t1 = (now - chrono::Duration::seconds(5)).to_rfc3339();
         let t2 = now.to_rfc3339();
         // a base never seen before appears
-        for l in [line("480186", &t1), line("480186", &t2)] {
+        for l in [line("48a0b1", &t1), line("48a0b1", &t2)] {
             let Some(super::Incoming::ItcPacket(m)) = super::parse(&l) else {
                 panic!("rejected: {l}")
             };
@@ -1314,11 +1569,11 @@ mod tests {
         }
         // fredd also sends the old-style beacon for 0.9.x hubs: a repeat, ignored
         let old =
-            super::itc_packet_beacon(&serde_json::from_str(&line("480186", &t2)).unwrap()).unwrap();
+            super::itc_packet_beacon(&serde_json::from_str(&line("48a0b1", &t2)).unwrap()).unwrap();
         super::itc_beacon(&st, now.timestamp_millis(), &old).unwrap();
         let bases = st.db.lock().unwrap().itc_bases().unwrap();
         assert_eq!(bases.len(), 1);
-        assert_eq!(bases[0].base_id, "480186");
+        assert_eq!(bases[0].base_id, "48a0b1");
         assert_eq!(bases[0].beacons, 2);
         assert_eq!(bases[0].channel, Some(102));
         assert_eq!(bases[0].local_channel, Some(113));
@@ -1336,6 +1591,25 @@ mod tests {
         ] {
             assert!(super::parse(&bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn sources_say_which_decoders_are_live() {
+        let mut d = super::BTreeMap::new();
+        let st =
+            |ch: &str, en: bool| serde_json::json!({"channel": ch, "enabled": en, "uptime_s": 1});
+        d.insert("a".into(), (1_000_000, st("eot", true)));
+        d.insert("b".into(), (1_000_000, st("dpu-457925000", true)));
+        d.insert("c".into(), (1_000_000, st("itc", false)));
+        d.insert("d".into(), (100_000, st("hot", true)));
+        let s = super::sources(&d, 1_000_000 + 60_000);
+        assert_eq!(s["eot"]["live"], true);
+        assert_eq!(s["dpu"]["live"], true);
+        assert_eq!(s["itc"]["live"], false); // FREDD_ENABLED=false
+        assert_eq!(
+            (s["hot"]["live"].as_bool(), s["hot"]["last_ms"].as_i64()),
+            (Some(false), Some(100_000))
+        );
     }
 
     #[test]

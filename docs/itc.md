@@ -81,10 +81,12 @@ the radio header that is not a base (48xxxx). The payload is never cut short: ad
 nine channels 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.7625, 221.1125 and 221.7625 MHz
 (`FREDD_ITC_CHANNELS`). The sample rate must be a multiple of 48 kS/s.
 
-- **Channelizer**, per channel: a mixer (an exact table of the local oscillator: offsets on the 6.25 kHz grid repeat
-  every 384 samples at 2.4 MS/s), a Kaiser FIR that decimates by 10 (flat to 14.5 kHz, 70 dB down from 225.5 kHz), then
-  one that decimates by 5 to 48 kS/s (flat to 10.5 kHz, 70 dB down from 14.5 kHz, about -6 dB at 12.5 kHz, like the
-  filter of the test recordings).
+- **Channelizer**: one overlap-save FFT channelizer for all channels (`wideband::FftBank`). Each block of input
+  (19,200 samples at 2.4 MS/s, 14,000 of them new) gets one forward FFT. For each channel, the 384 bins around its
+  offset are multiplied by the low-pass response, folded to 48 kS/s and inverse-transformed (384 points). The result
+  is the same as mixing the channel to 0 Hz, filtering it with a Kaiser FIR (flat to 11.5 kHz, 70 dB down from
+  13.5 kHz, about -6 dB at 12.5 kHz, like the filter of the test recordings) and keeping every 50th sample. Offsets
+  that are not on the 125 Hz bin grid are finished with a rotator at 48 kS/s.
 - **Gate** (`FREDD_ITC_GATE`, on by default): each 10 ms the channel power is compared with a noise floor that falls
   quickly and rises slowly while the gate is closed. The gate opens 10 dB over the floor, decodes from 0.3 s before
   that, and closes after 0.5 s below 6 dB over the floor. Each opening gets a fresh receiver. A gate open for 60 s
@@ -96,6 +98,41 @@ nine channels 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.76
   `FREDD_PPM` (1 ppm = 221 Hz). fredd does not correct it.
 - **Output**: every packet with a good CRC as `itc_packet` (see the README), beacons also as `itc`.
 
+## Hub: locomotives, visits and waysides
+
+The hub stores every packet (`itc_packets`) and builds a model from them (`crates/hub/src/itc.rs`). Each packet is
+applied once, in id order. A cursor in `itc_model` remembers the last one, so a database from 0.10.0 (or a new model
+version) is built from the stored packets at start-up, and live packets are applied as they arrive after that.
+
+- **Locomotives** (`itc_locos`): radio ID → railroad and road number, learned from the `l.<rr>.<rr>+<n>` addresses
+  in unicast packets (`fields.loco`), with first and last seen, packet count and source (`live`, `import`). Road
+  numbers are reused and radios move: a radio heard with a new number, or a number on a new radio, gets a new row and
+  a log line. Old rows keep their time range. A radio's name at a time is the binding that started last before it.
+  Seed: `fredhub --import-locos FILE` or `POST /api/itc/locos/import` (needs the ingest token), with a TSV that has the
+  columns `radio` and `address` (optional `packets`, `first_utc`, `last_utc`; `#` lines are skipped).
+- **Sightings** (`itc_sightings`): each radio that is not a base, named by a QSTAT, ACK, ACQ, CNTL or unicast packet,
+  with the base the packet names (the base end of a unicast), channel, link type and byte offset. Packets name one base.
+- **Visits** (`itc_visits`, `itc_visit_bases`): the sightings of one locomotive radio (prefix 49 or 83, or one with a
+  binding), no more than `FREDHUB_ITC_VISIT_GAP` minutes apart (default 10). The base handover is the sequence of
+  serving bases. An ACQ, ACK or unicast packet (registration traffic) moves the serving base at once. CNTL and QSTAT
+  move it only after 3 in a row from the new base, because a base still names a locomotive for a while after it left.
+  Radio IDs are found by prefix, so a few are false (seen once or twice): the API hides visits with fewer than 3
+  sightings by default.
+- **Waysides** (`itc_waysides`, `itc_wayside_changes`): one row per WIU address (railroad, line, group, SS from the
+  address; subdivision, name, milepost and position are empty until a later version fills them), with the latest
+  device status and a history of changes (the first state too). A change is a status that differs from the last one,
+  whatever the link type (0x33 and 0x34 carry the same status for one wayside). A message older than the current state
+  (a late relay) does not change it. Devices keep the code (signals) or bits (switches). A signal also gets the
+  parser's name with its confidence (`inferred`), but never for an unknown code. The parser reads no holds, direction or
+  speed, so none are stored.
+- **Retention**: sightings, visits and wayside history follow `FREDHUB_ITC_RETENTION_DAYS`. The locomotive and wayside
+  tables are kept.
+
+API (read-only, JSON): `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/visits?since=&until=&radio=&min_sightings=`,
+`/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=`, `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
+`type` is a number or a name such as `cntl`; next page: `before` = `next_before`). `/api/config` has `sources`: for
+`eot`, `hot`, `itc` and `dpu`, whether a decoder of that kind sent stats in the last 5 minutes.
+
 ## Tests
 
 - Unit tests (no data needed): CRC check values, RS with errors and erasures, tail-biting Viterbi, interleaver round
@@ -104,6 +141,9 @@ nine channels 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.76
   results with a reference decoder. Set `FREDHUB_ITC_FIXTURES` (and optionally `FREDHUB_ITC_ADDRESSES`). With the
   container: `FREDHUB_DOCKER_ARGS="-v /path/to/fixtures:/itc:ro -e FREDHUB_ITC_FIXTURES=/itc" scripts/cargo.sh test --release -p fredhub-core --test itc_fixtures -- --nocapture`.
 - `crates/core/examples/itc_sigmf.rs`: decode SigMF files (ci16_le, 48 kS/s, one channel) to JSON lines.
+- `crates/hub/src/itc.rs` `replay_decoded_rows`: set `FREDHUB_ITC_REPLAY` to a file of decoded rows (private). The test
+  turns them into `itc_packet` messages, stores them, builds the model as at start-up and checks one locomotive's
+  visit and base handover against `<file>.expect.json` beside it (real IDs stay out of the repository).
 - `crates/fredd/tests/itc_wideband.rs` builds a 2.4 MS/s capture from the same recordings (each channel's bursts
   upsampled, mixed to their offset from 221.05625 MHz, 1 s of noise between them, the nine channels at the same time),
   streams it through a FIFO into the fredd binary (`iqfile:PATH:cs16`) and compares fredd's `itc_packet` messages
@@ -113,7 +153,12 @@ nine channels 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.76
   capture keeps (their noise is inside their channel and below one 8-bit step, see the comments in the test);
   `FREDHUB_ITC_FORMAT=cu8` shows that case.
 
-Measured on the development machine (Xeon E3-1275 v3, one core = 100%), 2.4 MS/s, nine channels: 20.6% of one core
-on noise only (gates closed: the channelizer), 32.2% on the synthetic capture with the gate (open 67% of the time;
-real channels are quieter) and 37.4% without it. Of 4,743 packets, fredd found 4,738 with or without the gate, plus
-8 the 48 kS/s decode missed; packet times agree within 0.1 ms.
+Measured on the development machine (Xeon E3-1275 v3, one core = 100%), 2.4 MS/s, nine channels, fredd on the synthetic
+capture: 0.10.0 (a mixer and two FIR stages per channel) used 32.7% of one core with the gate (open 67% of the
+time; real channels are quieter) and 38.3% without; the FFT channelizer uses 19.7% and 25.3%. Of 4,743 packets, fredd
+finds 4,738 with or without the gate, plus 8 the 48 kS/s decode missed; packet times agree within 0.1 ms.
+Channel bank alone on noise (`cargo run --release -p fredhub-core --example itc_bank_bench`): 15.2% of one core in
+0.10.0, 2.3% now. The filter is padded with zeros to the group delay of the old two stages, so packet times are as
+before. (The test's capture is made with interpolators whose delay, added to that one, falls on the recordings' own
+48 kS/s sample instants; a different delay moves the samples by a fraction and changes which packets near the
+decoding threshold pass, both ways.)

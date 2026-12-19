@@ -145,7 +145,7 @@ CREATE INDEX IF NOT EXISTS frames_pass_kind ON frames(pass_id, kind, ts_ms);
 ";
 
 pub struct Db {
-    conn: Connection,
+    pub(crate) conn: Connection,
     /// Frames from one unit closer together than this belong to one pass.
     pub pass_gap_ms: i64,
 }
@@ -289,6 +289,7 @@ impl Db {
     pub fn open(path: &str, pass_gap_ms: i64) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(crate::itc::SCHEMA)?;
         // Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as they were).
         let mut added = Vec::new();
         for (table, col, def) in [

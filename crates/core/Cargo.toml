@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 serde = { workspace = true }
+rustfft = "6"
 
 [dev-dependencies]
 serde_json = { workspace = true }

@@ -5,6 +5,32 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Changed
+- fredd: the ITC channels share one overlap-save FFT channelizer (one forward FFT per block, then a small inverse
+  FFT per channel) instead of a mixer and two FIR stages each. Same filter response and packet times.
+  The channelizer alone uses about 1/6 of the CPU (nine channels at 2.4 MS/s, development machine: 15.2% → 2.3% of
+  one core); fredd on the synthetic test capture: 32.7% → 19.7% with the gate, with the same 4,738 of 4,743 packets.
+
+### Added
+- Hub: an ITC model built from the stored packets. Locomotives (`itc_locos`): radio ID → road number from the
+  locomotive addresses in unicast packets, one row per binding with its time range, never overwritten (a new
+  number or a new radio gets a new row and a log line). Sightings of every radio that QSTAT, ACK, ACQ, CNTL and unicast
+  packets name; visits per locomotive (`FREDHUB_ITC_VISIT_GAP`, default 10 minutes) with the base handover; waysides by
+  WIU address with their latest device status and a history of changes (unknown signal codes stay numbers). A
+  database from 0.10.0 is built from its stored packets at start-up. Sightings, visits and wayside history follow
+  `FREDHUB_ITC_RETENTION_DAYS`; the locomotive and wayside tables are kept.
+- Hub: `fredhub --import-locos FILE` and `POST /api/itc/locos/import` (ingest token) seed the locomotive table from a TSV
+  (`radio`, `address`, optional `packets`, `first_utc`, `last_utc`).
+- Hub API: `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/visits`, `/api/itc/waysides`,
+  `/api/itc/waysides/{wiu}`, `/api/itc/packets` (paged). `/api/config` gives `sources`: which decoders (eot, hot, itc,
+  dpu) sent stats in the last 5 minutes.
+- Hub UI: plain "Locomotives" and "Waysides" table pages.
+
+### Fixed
+- Hub tests use a made-up ITC base ID.
+
 ## 0.10.0 - 2026-12-18
 
 ### Added
