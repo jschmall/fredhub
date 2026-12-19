@@ -655,24 +655,30 @@ impl Db {
         else {
             return Ok(None);
         };
-        let mut st = self.conn.prepare(
-            "SELECT ts_ms, link_type, status, devices, changed, packet_id FROM itc_wayside_changes
-             WHERE wiu = ?1 AND ts_ms >= ?2 ORDER BY ts_ms DESC, id DESC LIMIT ?3",
-        )?;
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {CHANGE_COLS} FROM itc_wayside_changes
+             WHERE wiu = ?1 AND ts_ms >= ?2 ORDER BY ts_ms DESC, id DESC LIMIT ?3"
+        ))?;
         let changes: Vec<Value> = st
-            .query_map(params![wiu, since.unwrap_or(0), limit], |r| {
-                Ok(json!({
-                    "ts_ms": r.get::<_, i64>(0)?, "link_type": r.get::<_, i64>(1)?,
-                    "status": r.get::<_, String>(2)?,
-                    "devices": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or_default(),
-                    "changed": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or_default(),
-                    "packet_id": r.get::<_, Option<i64>>(5)?,
-                }))
-            })?
+            .query_map(params![wiu, since.unwrap_or(0), limit], change_json)?
             .collect::<rusqlite::Result<_>>()?;
         w["history"] = Value::Array(changes);
         Ok(Some(w))
     }
+}
+
+/// The columns of a wayside change, as `/api/itc/waysides/{wiu}` and the history (A11) give them.
+pub const CHANGE_COLS: &str = "ts_ms, link_type, status, devices, changed, packet_id";
+
+/// One row of [`CHANGE_COLS`] as JSON.
+pub fn change_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "ts_ms": r.get::<_, i64>(0)?, "link_type": r.get::<_, i64>(1)?,
+        "status": r.get::<_, String>(2)?,
+        "devices": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or_default(),
+        "changed": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or_default(),
+        "packet_id": r.get::<_, Option<i64>>(5)?,
+    }))
 }
 
 const WS_COLS: &str =
@@ -1331,12 +1337,12 @@ impl Db {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const GAP: i64 = 600_000;
 
-    fn db() -> Db {
+    pub(crate) fn db() -> Db {
         let mut d = Db::open(":memory:", 120_000).unwrap();
         d.itc_model_prepare().unwrap();
         d
@@ -1366,7 +1372,7 @@ mod tests {
         f
     }
 
-    fn feed(d: &mut Db, ts: i64, ty: i64, f: Value) {
+    pub(crate) fn feed(d: &mut Db, ts: i64, ty: i64, f: Value) {
         d.insert_itc_packet_model(ts, ts, &pkt(ts, ty, f), true, GAP, &mut Vec::new())
             .unwrap();
     }
@@ -1517,7 +1523,7 @@ mod tests {
         assert_eq!(d.itc_visits(None, None, None, 1, 10).unwrap().len(), 1);
     }
 
-    fn wsm_at(wiu: &str, status: &str) -> Value {
+    pub(crate) fn wsm_at(wiu: &str, status: &str) -> Value {
         let n = |r: std::ops::Range<usize>| wiu[r].parse::<i64>().unwrap();
         json!({"kind": "wayside", "address": {"v": wiu, "c": "confirmed"},
                "railroad": {"v": n(1..4), "c": "confirmed"}, "line": {"v": n(4..7), "c": "confirmed"},
@@ -1529,7 +1535,7 @@ mod tests {
     }
     /// Status bytes as sent: switch pairs (received order, 0b01 = normal), then 5-bit codes
     /// lowest bit first, MSB-first stream, zero padded.
-    fn status(switches: &[u8], codes: &[u8]) -> String {
+    pub(crate) fn status(switches: &[u8], codes: &[u8]) -> String {
         let mut bits = Vec::new();
         for s in switches {
             bits.extend([s >> 1 & 1, s & 1]);

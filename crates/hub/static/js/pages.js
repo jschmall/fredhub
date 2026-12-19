@@ -12,6 +12,7 @@ import { renderLive } from "./pages/live.js";
 import { renderTrains } from "./pages/trains.js";
 import { renderTrain } from "./pages/train.js";
 import { renderEquipment, renderUnitPage } from "./pages/equipment.js";
+import { renderWaysides, renderWaysidePage } from "./pages/waysides.js";
 
 /** A card for a page that is not built yet. */
 export const placeholder = (title, ...lines) =>
@@ -80,8 +81,12 @@ export const PAGES = {
     title: "EOT unit",
     render: (p, q, el) => (q.view === "old" ? legacy("unit", () => viewUnit(p.addr))(p, q, el) : renderUnitPage(el, "eot", p.addr)),
   },
-  waysides: { title: "Waysides", render: (p, q, el) => legacy("waysides", () => viewWaysides())(p, q, el) },
-  wayside: { title: "Wayside", render: (p, q, el) => legacy("waysides", () => viewWaysides())(p, q, el) },
+  waysides: {
+    title: "Waysides",
+    // the page before 0.18.0 stays at ?view=old until Session 15
+    render: (p, q, el) => (q.view === "old" ? legacy("waysides", () => viewWaysides())(p, q, el) : renderWaysides(el, q)),
+  },
+  wayside: { title: "Wayside", render: (p, q, el) => (p.wiu ? renderWaysidePage(el, p.wiu) : location.replace("#/waysides")) },
   itc: {
     title: "ITC network",
     render: async (p, q, el) => {

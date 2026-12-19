@@ -5,6 +5,35 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## 0.18.0 - 2026-12-19
+
+### Added
+- Web UI: the Waysides page (`#/waysides`): one lane per wayside of the line, highest milepost on top, coloured
+  by aspect over the range (30 min, 2 h, 12 h, 24 h; upper half the signals facing one way, lower half the other,
+  by the line data), with the station between the lanes and each train passing as a path through its heads (a
+  link to the Train page) and its block clears behind; a block clear that came long after the head is drawn
+  apart (◌, "not the rear": the signal stayed at stop for something else). Below, the table (milepost, name,
+  WIU address, signals and switches now, layout with ◇ when inferred and `mismatch`, last change, changes in
+  24 h; filters Heard 24 h, All, Changed now, Layout mismatch, No position; search by name, milepost or WIU) and
+  the selected wayside's detail: signals with their facing, aspect, code and confidence, switches, position and
+  its source, layout, last heard, the trains that passed (head, road number, EOT unit, direction, the signal's
+  aspects, block clear, late clears marked) and the change list of the last 24 h. A wayside named
+  "intermediate" in the waysides import is shown by its milepost; a filled-in name is shown as it is. A line
+  switch when waysides of more than one line are heard. ITC not live: the last known states, greyed, "ITC not
+  live since …", and no "Changed now" or "just now"; the trains' road number and EOT unit follow the group rule
+  of 0.15.0. A phone opens a wayside's own page (`#/wayside/{wiu}`). The page before 0.18.0 stays at
+  `#/waysides?view=old`.
+- Hub: `GET /api/itc/waysides/history?line=&since=&until=&wiu=&changes=` (A11): every wayside of a line in one
+  call: its changes (the same as `/api/itc/waysides/{wiu}`, in the same order), its aspect lanes (`segments`),
+  and the trains that passed it from the stored records (`passages`, `trains`) with late block clears flagged
+  (more than 3 times the train's median delay after the head, at least 10 min). Default: the station's line,
+  the last 2 h; at most 8 days. Fields in docs/design.md, "Wayside history".
+
+### Changed
+- Tests: the replay tests keep the replay's packets as text and build each message when it is inserted. Three
+  copies of the replay as parsed messages took about 2.9 GB, and with the other replay tests running at the same
+  time the hub's test run swapped on a 4 GB machine (126 to 260 s); it now takes about 16 s.
+
 ## 0.17.0 - 2026-12-19
 
 ### Added

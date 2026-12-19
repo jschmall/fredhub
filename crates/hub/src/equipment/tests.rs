@@ -404,8 +404,9 @@ fn replay_equipment() {
     d.import_lines(&std::fs::read_to_string(lf).unwrap(), 1)
         .unwrap();
     let pk = crate::train_model::tests::replay_packets(&path);
-    for (ts, m) in &pk {
-        d.insert_itc_packet_model(*ts, *ts, m, true, 600_000, &mut Vec::new())
+    for p in &pk {
+        let m = p.msg(0);
+        d.insert_itc_packet_model(p.ts, p.ts, &m, true, 600_000, &mut Vec::new())
             .unwrap();
     }
     let unit = exp["eot"]["unit_addr"].as_i64().unwrap();
@@ -416,7 +417,7 @@ fn replay_equipment() {
         t += 60_000;
     }
     d.insert(es + 30_000, hot_msg(unit)).unwrap();
-    let end = pk.last().unwrap().0 + 20 * MIN;
+    let end = pk.last().unwrap().ts + 20 * MIN;
     let db = std::sync::Mutex::new(d);
     crate::train_model::update(
         &db,

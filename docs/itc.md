@@ -186,8 +186,9 @@ version) is built from the stored packets at start-up, and live packets are appl
   time), the model rebuilt in 30 s more in the background; the file then has 104 MB.
 
 API (read-only, JSON): `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/visits?since=&until=&radio=&min_sightings=`,
-`/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=`, `/api/itc/line` (the station's line: waysides in milepost order
-with each signal's facing, see design.md), `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
+`/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=`, `/api/itc/waysides/history?line=&since=&until=&wiu=&changes=`
+(every wayside of a line with its changes, aspect lanes and the trains that passed, see design.md), `/api/itc/line` (the
+station's line: waysides in milepost order with each signal's facing, see design.md), `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
 `type` is a number or a name such as `cntl`; `wayside` = 0x33 and 0x34; next page: `before` = `next_before`; a search by `id` without `since`
 looks at the last day).
 

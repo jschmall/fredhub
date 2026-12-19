@@ -11,6 +11,7 @@ mod train_list;
 mod train_model;
 mod train_page;
 mod trains;
+mod waysides_page;
 
 use anyhow::{Context, Result};
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
@@ -489,6 +490,7 @@ async fn main() -> Result<()> {
         .route("/api/itc/visits", get(api_itc_visits))
         .route("/api/itc/line", get(api_itc_line))
         .route("/api/itc/waysides", get(api_itc_waysides))
+        .route("/api/itc/waysides/history", get(api_itc_wayside_history))
         .route("/api/itc/waysides/{wiu}", get(api_itc_wayside))
         .route("/api/itc/packets", get(api_itc_packets))
         .route(
@@ -1792,6 +1794,47 @@ async fn api_itc_waysides(State(st): State<St>) -> ApiResult<Json<Value>> {
     Ok(Json(serde_json::json!({ "waysides": w })))
 }
 
+#[derive(Deserialize)]
+struct WaysideHistoryQuery {
+    line: Option<String>,
+    wiu: Option<String>,
+    since: Option<i64>,
+    until: Option<i64>,
+    /// 0: leave out each wayside's change list (`before`, `history`): the lanes and trains only.
+    changes: Option<u8>,
+}
+
+/// A11: the changes of every wayside of a line in one call, with the lanes and the trains that
+/// passed (`waysides_page`). `since` defaults to 2 h before `until` (now); at most 8 days.
+async fn api_itc_wayside_history(
+    State(st): State<St>,
+    Query(q): Query<WaysideHistoryQuery>,
+) -> ApiResult<Response> {
+    let until = q
+        .until
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    let since = q
+        .since
+        .unwrap_or(until - waysides_page::DEFAULT_RANGE_MS)
+        .max(until - waysides_page::MAX_RANGE_MS);
+    if since > until {
+        return Ok(bad_request("since: before until"));
+    }
+    let station = st.cfg.lat.zip(st.cfg.lon);
+    let h = st.db.lock().unwrap().wayside_history(
+        q.line.as_deref(),
+        q.wiu.as_deref(),
+        station,
+        since,
+        until,
+        q.changes != Some(0),
+    )?;
+    Ok(match h {
+        Some(h) => Json(h).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
+}
+
 async fn api_itc_wayside(
     State(st): State<St>,
     Path(wiu): Path<String>,
@@ -2485,6 +2528,81 @@ mod tests {
 
     /// `/api/trains/{id}`: the list's class and reasons and the page's (A5) on the fixture day,
     /// 404 for an unknown id, and `/api/trains/lookup?id=` for an id that went away.
+    #[tokio::test]
+    async fn wayside_history_route() {
+        use super::{api_itc_wayside_history, Query, State, StatusCode, WaysideHistoryQuery};
+        use axum::body::to_bytes;
+        use axum::response::IntoResponse;
+        let st = state("");
+        let t0 = 1_700_000_000_000;
+        {
+            let mut db = st.db.lock().unwrap();
+            db.import_waysides(
+                "wiu\tname\tmilepost\n780299901203\tCP Test\t101.0\n780299901403\t\t102.0\n",
+                1,
+            )
+            .unwrap();
+            db.conn
+                .execute(
+                    "INSERT INTO itc_wayside_changes (wiu, ts_ms, link_type, status, devices, changed)
+                     VALUES ('780299901203', ?1, 52, '7380', '[{\"device\":\"signal\",\"code\":14}]', '[]')",
+                    [t0],
+                )
+                .unwrap();
+        }
+        let get =
+            |line: Option<&str>, wiu: Option<&str>, since: i64, until: i64, changes: Option<u8>| {
+                let q = WaysideHistoryQuery {
+                    line: line.map(Into::into),
+                    wiu: wiu.map(Into::into),
+                    since: Some(since),
+                    until: Some(until),
+                    changes,
+                };
+                let st = st.clone();
+                async move {
+                    let r = api_itc_wayside_history(State(st), Query(q))
+                        .await
+                        .into_response();
+                    let s = r.status();
+                    let body = to_bytes(r.into_body(), 1 << 24).await.unwrap();
+                    (s, serde_json::from_slice::<serde_json::Value>(&body).ok())
+                }
+            };
+        let (s, v) = get(None, None, t0 - 1000, t0 + 1000, None).await;
+        assert_eq!(s, StatusCode::OK);
+        let v = v.unwrap();
+        assert_eq!(v["line"]["key"], "802:999");
+        assert_eq!(v["waysides"].as_array().unwrap().len(), 2);
+        assert_eq!(v["waysides"][0]["history"][0]["devices"][0]["code"], 14);
+        let (_, v) = get(None, Some("780299901203"), t0 - 1000, t0 + 1000, Some(0)).await;
+        let v = v.unwrap();
+        assert_eq!(v["waysides"].as_array().unwrap().len(), 1);
+        assert!(v["waysides"][0].get("history").is_none());
+        assert_eq!(
+            v["waysides"][0]["segments"][1]["codes"],
+            serde_json::json!([14])
+        );
+        assert_eq!(
+            get(Some("802:1"), None, t0, t0 + 1, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(None, Some("x"), t0, t0 + 1, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(None, None, t0 + 1, t0, None).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        // at most 8 days
+        let (_, v) = get(None, None, 0, t0, Some(0)).await;
+        assert_eq!(
+            v.unwrap()["since_ms"],
+            t0 - crate::waysides_page::MAX_RANGE_MS
+        );
+    }
+
     #[tokio::test]
     async fn train_record_has_class_and_reasons() {
         use super::{api_train_lookup, api_train_record, Path, Query, State, StatusCode};

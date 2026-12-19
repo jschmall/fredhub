@@ -341,14 +341,15 @@ fn replay_list() {
     d.import_lines(&std::fs::read_to_string(lf).unwrap(), 1)
         .unwrap();
     let pk = crate::train_model::tests::replay_packets(&path);
-    for (ts, m) in &pk {
-        d.insert_itc_packet_model(*ts, *ts, m, true, 600_000, &mut Vec::new())
+    for p in &pk {
+        let m = p.msg(0);
+        d.insert_itc_packet_model(p.ts, p.ts, &m, true, 600_000, &mut Vec::new())
             .unwrap();
-        if let Some(b) = crate::itc_packet_beacon(m) {
-            d.insert_itc_beacon(*ts, &b).unwrap();
+        if let Some(b) = crate::itc_packet_beacon(&m) {
+            d.insert_itc_beacon(p.ts, &b).unwrap();
         }
     }
-    let end = pk.last().unwrap().0 + 20 * MIN;
+    let end = pk.last().unwrap().ts + 20 * MIN;
     let db = std::sync::Mutex::new(d);
     crate::train_model::update(
         &db,
@@ -361,7 +362,7 @@ fn replay_list() {
     .unwrap();
     let d = db.lock().unwrap();
     let mut q = all();
-    q.since = pk[0].0 - H;
+    q.since = pk[0].ts - H;
     q.until = end;
     let l = d.train_list(&q).unwrap();
     eprintln!(

@@ -487,8 +487,9 @@ Each item is small and lands in the release of the page that needs it. Backward 
   Not built (Session 12 decision): in the first 9 days of DPU data, few DPU trains a day were heard, most of the
   addresses only once, and an address heard again was a remote in two trains and the lead in a third, so an address
   cannot yet be shown to stay with one unit. The DPU tab says so; check again when weeks of data are kept.
-- **A11. Wayside history in one call**: `GET /api/itc/waysides/history?line=&since=`: the changes of every wayside of
-  a line (instead of 50 calls to `/api/itc/waysides/{wiu}`).
+- **A11. Wayside history in one call** (built in 0.18.0; fields in design.md, "Wayside history"):
+  `GET /api/itc/waysides/history?line=&since=`: the changes of every wayside of a line (instead of 50 calls to
+  `/api/itc/waysides/{wiu}`), with each wayside's aspect lanes and the trains that passed (late block clears flagged).
 - **A12. Record class and search** (built in 0.15.0): a `class` field (`train`, `locos_only`, `polling`, `idle`, `dpu_only`) so the
   Trains filters need no client rules; `q=` search (road number, EOT unit, radio ID); counts per class in the
   response; `format=csv`.
@@ -509,7 +510,7 @@ links to "all trains" open the old list inside the new shell.
 | 10 | 0.15.0 | **Trains** list (done) | A1, A5, A12 | Rust: sort/filters/since-until/class/CSV on a fixture DB and the replay DB; JS: row renderer for each source subset (16 combinations) and hidden columns; screenshots |
 | 11 | 0.16.0 | **Train** page incl. time-and-position chart (done) | A5 (the rest) | Replay test record (`replay_train`) rendered: chart points match `waysides[]`; every section hidden / shown per source subset; prod-copy check through `ui-dev.sh` |
 | 12 | 0.17.0 | **Equipment** (done: locomotives, EOT units; DPU units not listed, see A10) | A9, A10 | Rust: loco trains link; JS: binding history; screenshots |
-| 13 | 0.18.0 | **Waysides** (lanes, table, detail) | A11 | Rust: history call vs the per-WIU call; lanes match the change list; screenshots |
+| 13 | 0.18.0 | **Waysides** (done: lanes, table, detail) | A11 | Rust: history call vs the per-WIU call; lanes match the change list; screenshots |
 | 14 | 0.19.0 | **ITC network** | A8 | Rust: stats buckets from a fixture; channel stats kept across restarts; screenshots |
 | 15 | 0.20.0 | **Decoders and Raw data**; remove the old pages (`js/legacy/`, `css/legacy.css`) and dead code | `itc_packet` topic | Rust: topic filter; JS: tail throttle; final pass of every route, both themes, both widths; README screenshots renewed from the demo DB |
 
@@ -544,6 +545,23 @@ The Equipment page links visits to trains by radio and time; the records are as 
   the first byte (`49…` and `83…`, same last two bytes): one device under two address forms, or not a locomotive.
   Worth a look before a radio without a number joins a train.
 - 4 radios have more than one binding; the binding history shows them.
+
+### Notes from Session 13 (Waysides, a copy of prod's wayside data of about 22 h, 0.17.0)
+
+The Waysides page shows the records' passages as they are; the record spans and the join rules were not changed.
+
+- **Block clears at control points**: 336 of 550 passages were at waysides with a switch (control points). Their
+  signals rest at stop: they go back to a proceed code only when the next route is set, so 255 of the 258 passages
+  without a block clear are at control points, and the clears heard there are the next route, not the rear. Idea:
+  take block clears (length, rear, span end) from intermediate signals only, or from control points only when the
+  clear comes within the expected delay.
+- **Late block clears**: 50 of 292 clears (17 %) in 13 of 25 trains, 32 at control points (to stop) and 18 at
+  intermediates (to restricting); 18 min to 10.2 h after the head, median 71 min. 47 were in the middle of the
+  track, 3 at its first wayside, none at its last; 13 had another train's head pass the same wayside before the
+  clear (a following train). Span end: 2 of the 13 records end more than 30 min after their last head or normal
+  clear (up to 132 min). The page draws late clears apart (◌, "not the rear") in the lanes and in the detail.
+- **Waysides without a milepost**: 3 waysides of the line have no milepost and 2 waysides are on another line
+  (no line data): their lanes have no facing and are left out of the train paths.
 
 ## Open questions for the owner
 

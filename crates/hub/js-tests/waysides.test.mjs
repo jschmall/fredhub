@@ -1,0 +1,197 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as S from "../static/js/sources.js";
+import { setZone } from "../static/js/fmt.js";
+import * as W from "../static/js/waysides-model.js";
+
+// A made-up line (railroad 999, line 1): three waysides at MP 100, 101, 102 whose signal 1 faces
+// south and signal 2 north, one wayside heard on no milepost, and a northbound train.
+const NOW = 1_800_000_000_000;
+const MIN = 60_000;
+const H = 60 * MIN;
+setZone("UTC");
+
+const src = (live) => S.createStore(S.fromConfig({
+  now_ms: NOW, source_live_ms: 5 * MIN,
+  sources: Object.fromEntries(S.ALL.map((k) => [k, { live: live.includes(k), last_ms: live.includes(k) ? NOW - MIN : NOW - 3 * H }])),
+}, NOW));
+const subsets = (list) => list.reduce((a, s) => a.flatMap((x) => [x, [...x, s]]), [[]]);
+
+const T = NOW - 2 * H;
+const sig = (code, aspect) => ({ device: "signal", code, aspect, c: "inferred" });
+const seg = (a, b, rising, falling, codes = [3, 3]) => ({ start_ms: a, end_ms: b, heard: true, rising, falling, all: rising === "restricting" || falling === "restricting" ? "restricting" : rising, codes });
+const both = [{ n: 1, facing: "falling" }, { n: 2, facing: "rising" }];
+const head = (k) => T + H + k * 2 * MIN;
+const ways = [100, 101, 102].map((mp, k) => ({
+  wiu: `79990010${10 + 2 * k}03`, name: k === 1 ? "CP Test" : "intermediate", milepost: mp, mp_cont: mp, group: 10 + 2 * k,
+  signals: both, changes: 3, changes_24h: 7 + k,
+  segments: [seg(T, head(k), "clear", "clear"), seg(head(k), head(k) + 4 * MIN, "restricting", "clear", [3, 14]),
+    seg(head(k) + 4 * MIN, NOW, "clear", "clear")],
+}));
+const HIST = {
+  line: { key: "999:1", railroad: 999, line: 1, label: "Example Sub", rising: "north", falling: "south", line_data: true, station: true, station_mp_cont: 101.5 },
+  lines: [{ key: "999:1", label: "Example Sub", waysides: 4, line_data: true, station: true }, { key: "999:2", label: "line 2", waysides: 1, line_data: false }],
+  since_ms: T, until_ms: NOW,
+  waysides: [...ways, { wiu: "799900101603", name: null, milepost: null, mp_cont: null, signals: [], changes: 0, changes_24h: 0,
+    segments: [{ start_ms: T, end_ms: NOW, heard: false, rising: null, falling: null, all: null, codes: [] }] }],
+  passages: ways.map((w, k) => ({
+    record_id: 7, wiu: w.wiu, signal: 2, head_ms: head(k), clear_ms: k === 2 ? head(k) + 50 * MIN : head(k) + 4 * MIN,
+    clear_after_s: k === 2 ? 3000 : 240, late: k === 2, from: 3, to: 14, from_aspect: "clear", to_aspect: "restricting",
+  })),
+  trains: [{ id: 7, anchor_ms: head(1) + MIN, direction: "north", lead: { radio_id: "aa0001", number: "4417", railroad: "xr" }, locos: 2, unit_addr: 12345, sources: ["itc", "eot"], late_after_s: 720 }],
+};
+const LIST = [
+  ...ways.map((w, k) => ({ wiu: w.wiu, railroad: 999, line: 1, name: w.name, milepost: w.milepost, lat: 45 + k / 100, lon: -120,
+    last_ms: NOW - 5 * MIN, since_ms: k === 0 ? NOW - MIN : NOW - 3 * H, changes: 30,
+    devices: k === 1 ? [{ device: "switch", state: "normal" }, { device: "switch", state: "reverse" }, sig(15, "stop"), sig(22, null)] : [sig(3, "clear"), sig(14, "restricting")],
+    layout: { switches: k === 1 ? 2 : 0, signals: 2 }, layout_c: k === 1 ? "mismatch" : "inferred" })),
+  { wiu: "799900101603", railroad: 999, line: 1, name: null, milepost: null, lat: null, last_ms: NOW - 30 * H, since_ms: NOW - 30 * H, devices: [], layout: null },
+  { wiu: "799900202003", railroad: 999, line: 2, name: "Other", milepost: 50, last_ms: NOW, devices: [] },
+];
+
+test("labels: own names, generic intermediate signals by milepost, WIU parts", () => {
+  assert.deepEqual(W.label({ name: "CP Test", milepost: 101 }), { text: "CP Test", kind: null, own: true });
+  assert.deepEqual(W.label({ name: "intermediate", milepost: 216.5 }), { text: "MP 216.5", kind: "intermediate", own: false });
+  assert.deepEqual(W.label({ name: "Intermediate signal", milepost: 3 }), { text: "MP 3", kind: "intermediate", own: false });
+  assert.equal(W.label({ name: "", milepost: 12.34 }).text, "MP 12.3");
+  assert.equal(W.label({ name: null }).text, "no name");
+  assert.equal(W.wiuText("799900101203"), "7 999 001 012 03");
+  assert.equal(W.wiuText("x"), "x");
+});
+
+test("lanes: one per wayside, highest milepost on top, parts at the segments' times", () => {
+  const m = W.lanesModel(HIST, { now: NOW });
+  // highest milepost on top, the wayside without a milepost at the bottom
+  assert.deepEqual(m.lanes.map((l) => l.milepost), [102, 101, 100, null]);
+  for (const ln of m.lanes) {
+    const w = HIST.waysides.find((x) => x.wiu === ln.wiu);
+    if (!ln.split) {
+      assert.equal(ln.parts.length, w.segments.length);
+      assert.equal(ln.parts[0].cls, "none"); // not heard
+      continue;
+    }
+    // split lanes: two halves per segment, rising on top, the segment's classes
+    assert.equal(ln.parts.length, 2 * w.segments.length);
+    w.segments.forEach((s, i) => {
+      const [up, down] = [ln.parts[2 * i], ln.parts[2 * i + 1]];
+      assert.equal(up.x, m.sx(s.start_ms));
+      assert.equal(+(up.x + up.w).toFixed(1), m.sx(s.end_ms));
+      assert.deepEqual([up.side, up.cls, down.side, down.cls], ["rising", s.rising, "falling", s.falling]);
+      assert.ok(up.y < down.y);
+    });
+  }
+  // contiguous: each part starts where the one before ended
+  const ln = m.lanes[1];
+  for (let i = 2; i < ln.parts.length; i += 2) assert.equal(ln.parts[i].x, +(ln.parts[i - 2].x + ln.parts[i - 2].w).toFixed(1));
+  // the station between MP 102 and 101
+  assert.ok(m.station.y > m.lanes[0].top && m.station.y < m.lanes[1].top);
+  // without line data: no halves, the most restrictive of all signals
+  const one = W.lanesModel({ ...HIST, waysides: [{ ...ways[0], signals: [{ n: 1, facing: null }, { n: 2, facing: null }] }] }, { now: NOW });
+  assert.equal(one.lanes[0].split, false);
+  assert.deepEqual(one.lanes[0].parts.map((p) => p.cls), ["clear", "restricting", "clear"]);
+});
+
+test("train passages: heads joined into a path, late block clears drawn apart", () => {
+  const m = W.lanesModel(HIST, { now: NOW });
+  assert.equal(m.paths.length, 1);
+  const p = m.paths[0];
+  assert.equal(p.heads.length, 3);
+  assert.deepEqual(p.heads.map((h) => h.ms), [head(0), head(1), head(2)]);
+  // northbound: climbs (y falls) from MP 100 to 102; the north-facing signal: the upper half
+  assert.ok(p.heads[0].y > p.heads[2].y);
+  assert.equal(p.heads[1].y, +(m.lanes[1].top + 14 / 4).toFixed(1));
+  // a head at a wayside without a milepost: a dot, not on the path
+  const off = W.lanesModel({ ...HIST, passages: [...HIST.passages, { ...HIST.passages[0], wiu: "799900101603", head_ms: head(3) }] }, { now: NOW });
+  assert.deepEqual([off.paths[0].heads.length, off.paths[0].loose.length], [3, 1]);
+  assert.equal(p.clears.length, 2);
+  assert.deepEqual(p.late.map((q) => q.p.wiu), [ways[2].wiu]);
+  const svg = W.lanesSvg(m, { names: { rising: "north", falling: "south" } });
+  assert.equal((svg.match(/class="ln-late"/g) || []).length, 1);
+  assert.equal((svg.match(/class="ln-clr"/g) || []).length, 2);
+  assert.match(svg, /50m 0s after the head: the signal stayed at restricting for something else.*not the rear passing/);
+  assert.match(svg, /href="#\/train\/7\?t=/);
+  assert.match(svg, /XR 4417 · EOT 12345/);
+  const legend = W.lanesLegend(m);
+  assert.match(legend, /1 late block clear: hours after the head, not the rear/);
+  assert.match(legend, /upper half north-facing/);
+  // no now line when not asked (ITC not live)
+  assert.doesNotMatch(W.lanesSvg(m, { nowLine: false }), /ln-now/);
+  assert.match(W.lanesSvg(m, { nowLine: true }), /ln-now/);
+});
+
+test("table: the line's waysides by milepost, filters and cells", () => {
+  const rows = W.tableRows(LIST, HIST);
+  assert.deepEqual(rows.map((r) => r.milepost), [102, 101, 100, null]); // line 2 left out
+  assert.equal(rows[0].changes_24h, 9);
+  const v = W.view(src(S.ALL), HIST);
+  const f = (o) => W.filterRows(rows, o, NOW, v).map((r) => r.wiu);
+  assert.equal(f({ f: "24h" }).length, 3);
+  assert.equal(f({ f: "all" }).length, 4);
+  assert.deepEqual(f({ f: "now" }), [ways[0].wiu]);
+  assert.deepEqual(f({ f: "mismatch" }), [ways[1].wiu]);
+  assert.deepEqual(f({ f: "nopos" }), ["799900101603"]);
+  assert.deepEqual(f({ f: "all", q: "cp t" }), [ways[1].wiu]);
+  assert.deepEqual(f({ f: "all", q: "7 999 001 012" }), [ways[1].wiu]);
+  assert.deepEqual(f({ f: "all", q: "102" }), [ways[2].wiu]);
+  assert.deepEqual(W.filterCounts(rows), { mismatch: 1, nopos: 1 });
+  // "Changed now" needs ITC live
+  assert.equal(W.filterRows(rows, { f: "now" }, NOW, { now: false }).length, 4);
+  const html = W.tableHtml(rows, v, ways[1].wiu, NOW);
+  assert.match(html, /<tr class="row sel" data-wiu="799900101203">/);
+  assert.match(html, /<span class="sw" title="switch normal">N<\/span><span class="sw r"/);
+  assert.match(html, /2 sw \+ 2 sig <span class="dis"[^>]*>mismatch<\/span>/);
+  assert.match(html, /asp unknown.*22/); // code not in the table, shown as its number
+  assert.match(html, /<span class="muted">intermediate<\/span>/);
+  assert.match(html, /just now/);
+  assert.doesNotMatch(W.tableHtml(rows, { ...v, now: false, itcLive: false }, null, NOW), /just now/);
+  assert.match(W.tableHtml(rows, { ...v, itcLive: false }, null, NOW), /row stale/);
+});
+
+test("detail: signals with their facing, trains that passed with the late clear, changes", () => {
+  const v = W.view(src(S.ALL), HIST);
+  const w = LIST[2];
+  const h = { ...ways[2], history: [
+    { ts_ms: head(2) + 50 * MIN, devices: w.devices, changed: [{ device: "signal", i: 1, from: 14, from_name: "restricting", to: 8, to_name: "approach" }] },
+    { ts_ms: head(2), devices: w.devices, changed: [{ device: "signal", i: 1, from: 3, from_name: "clear", to: 14, to_name: "restricting" }] },
+    { ts_ms: T, devices: w.devices, changed: [] },
+  ] };
+  const html = W.detailHtml(w, h, HIST, v, { names: { rising: "north", falling: "south" }, now: NOW, rangeLabel: "last 24 h" });
+  assert.match(html, /signal 1<\/td><td>faces south/);
+  assert.match(html, /signal 2<\/td><td>faces north/);
+  assert.match(html, /MP 102<\/b> <span class="muted">intermediate/);
+  assert.match(html, /1 late block clear \(◌: hours after the head, not the rear\)/);
+  assert.match(html, /<span class="dis">late<\/span>/);
+  assert.match(html, /signal 2: clear → restricting/);
+  assert.match(html, /signal 2: restricting → approach/);
+  assert.match(html, /first state heard/);
+  assert.match(html, /href="#\/train\/7\?t=/);
+  assert.equal(W.passedTrains(HIST, ways[0].wiu)[0].late, false);
+  assert.match(W.detailHtml(null, null, HIST, v), /Pick a wayside/);
+});
+
+test("hidden groups for each of the 16 decoder subsets", () => {
+  const noUnit = { ...HIST, trains: HIST.trains.map((t) => ({ ...t, unit_addr: null })) };
+  const none = { ...HIST, passages: [], trains: [] };
+  for (const live of subsets(S.ALL)) {
+    const s = src(live);
+    const itc = live.includes("itc"), eot = live.includes("eot");
+    // recorded on a train: always shown, the chip dashed when not live
+    const v = W.view(s, HIST);
+    assert.deepEqual([v.road, v.eot], [{ live: itc }, { live: eot }], live.join());
+    assert.equal(v.now, itc);
+    assert.equal(W.notLiveText(v) == null, itc);
+    if (!itc) assert.match(W.notLiveText(v), /ITC not live since .*last known states/);
+    // no EOT unit recorded: the EOT group only while EOT is live
+    const v2 = W.view(s, noUnit);
+    assert.equal(v2.eot != null, eot);
+    assert.equal(v2.hidden.includes("eot"), !eot);
+    const ph = W.passedHtml(W.passedTrains(noUnit, ways[0].wiu), v2);
+    assert.equal(/EOT unit/.test(ph), eot);
+    assert.match(ph, /Train <span class="s itc/);
+    // no trains at all: the road number group follows ITC
+    const v3 = W.view(s, none);
+    assert.equal(v3.road != null, itc);
+    // the history itself never hides: lanes and table are drawn for every subset
+    assert.equal(W.lanesModel(HIST, { now: NOW }).lanes.length, 4);
+  }
+});

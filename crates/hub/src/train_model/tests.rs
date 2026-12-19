@@ -1356,29 +1356,62 @@ fn bench_build_day() {
     );
 }
 
-/// The replay's ITC packets as hub messages: (time, message).
-pub(crate) fn replay_packets(path: &str) -> Vec<(i64, Value)> {
+/// One ITC packet of the replay, kept small (the parsed message of every packet at once took
+/// hundreds of MB per test): the message is built when it is inserted.
+pub(crate) struct ReplayPacket {
+    pub ts: i64,
+    t: String,
+    ty: u8,
+    hex: String,
+    channel_hz: Value,
+    mode: Value,
+    len: Value,
+}
+
+impl ReplayPacket {
+    /// The hub message, `shift_ms` later than heard.
+    pub(crate) fn msg(&self, shift_ms: i64) -> Value {
+        let bytes: Vec<u8> = (0..self.hex.len() / 2)
+            .map(|i| u8::from_str_radix(&self.hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        let fields = serde_json::to_value(fredhub_core::itc::link::parse(self.ty, &bytes)).unwrap();
+        let time = if shift_ms == 0 {
+            json!(self.t)
+        } else {
+            json!(chrono::DateTime::from_timestamp_millis(self.ts + shift_ms)
+                .unwrap()
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        };
+        json!({"schema": 1, "type": "itc_packet", "time": time, "channel_hz": self.channel_hz,
+               "mode": self.mode, "link_type": self.ty, "len": self.len, "payload": self.hex, "tail": "",
+               "rs": [0], "fields": fields})
+    }
+}
+
+/// The replay's ITC packets, in the order heard.
+pub(crate) fn replay_packets(path: &str) -> Vec<ReplayPacket> {
     let mut out = Vec::new();
     for line in std::fs::read_to_string(path).unwrap().lines() {
-        let r: Value = serde_json::from_str(line).unwrap();
+        let mut r: Value = serde_json::from_str(line).unwrap();
         let (Some(ty), Some(hex)) = (r["type"].as_u64(), r["payload"].as_str()) else {
             continue;
         };
         if r["ok"] != true || ty > 255 {
             continue;
         }
-        let bytes: Vec<u8> = (0..hex.len() / 2)
-            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
-            .collect();
-        let fields =
-            serde_json::to_value(fredhub_core::itc::link::parse(ty as u8, &bytes)).unwrap();
-        let msg = json!({"schema": 1, "type": "itc_packet", "time": r["t"], "channel_hz": r["channel_hz"],
-                         "mode": r["mode"], "link_type": ty, "len": r["len"], "payload": hex, "tail": "",
-                         "rs": [0], "fields": fields});
-        let ts = chrono::DateTime::parse_from_rfc3339(r["t"].as_str().unwrap())
+        let t = r["t"].as_str().unwrap().to_owned();
+        let ts = chrono::DateTime::parse_from_rfc3339(&t)
             .unwrap()
             .timestamp_millis();
-        out.push((ts, msg));
+        out.push(ReplayPacket {
+            ts,
+            t,
+            ty: ty as u8,
+            hex: hex.to_owned(),
+            channel_hz: r["channel_hz"].take(),
+            mode: r["mode"].take(),
+            len: r["len"].take(),
+        });
     }
     out
 }
@@ -1441,20 +1474,16 @@ fn replay_full_and_fast_agree() {
     // look-back (as on prod, where a wayside can be quiet for hours): records far older than
     // the fast window, and waysides whose last change before a train is 9 h old
     let one = replay_packets(&path);
-    let len = one.last().unwrap().0 - one[0].0 + 7 * 3_600_000;
+    let len = one.last().unwrap().ts - one[0].ts + 7 * 3_600_000;
     let copies: i64 = std::env::var("FREDHUB_REPLAY_COPIES")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(3);
+    // (time, packet, shift): the message is built when inserted
     let mut pk = Vec::new();
     for c in 0..copies {
-        for (ts, m) in &one {
-            let mut m = m.clone();
-            let t = ts + c * len;
-            m["time"] = json!(chrono::DateTime::from_timestamp_millis(t)
-                .unwrap()
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-            pk.push((t, m));
+        for (i, p) in one.iter().enumerate() {
+            pk.push((p.ts + c * len, i, c * len));
         }
     }
     let (first, last) = (pk[0].0, pk.last().unwrap().0);
@@ -1473,11 +1502,12 @@ fn replay_full_and_fast_agree() {
         {
             let mut d = db.lock().unwrap();
             while next < pk.len() && pk[next].0 <= t {
-                let (ts, m) = &pk[next];
-                d.insert_itc_packet_model(*ts, *ts, m, true, 600_000, &mut Vec::new())
+                let (ts, i, shift) = pk[next];
+                let m = one[i].msg(shift);
+                d.insert_itc_packet_model(ts, ts, &m, true, 600_000, &mut Vec::new())
                     .unwrap();
-                if let Some(b) = crate::itc_packet_beacon(m) {
-                    d.insert_itc_beacon(*ts, &b).unwrap();
+                if let Some(b) = crate::itc_packet_beacon(&m) {
+                    d.insert_itc_beacon(ts, &b).unwrap();
                 }
                 next += 1;
             }

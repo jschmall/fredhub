@@ -306,6 +306,31 @@ milepost in continuous milepost order: `wiu`, `name`, `group`, `milepost`, `mp_c
 `aspect`, `c`; from the imported layout without codes while not heard), `switches`, `status`, `since_ms`,
 `last_ms`. Without a line: `line` null and `reason` (`no_line_data`, `no_station`, `no_wayside_positions`).
 
+**Wayside history** (`/api/itc/waysides/history`, A11, 0.18.0, `waysides_page.rs`): the Waysides page in one call.
+`line` (`railroad:line` or `line`; default the station's line, else the line with the most waysides), `since` and
+`until` (ms; default the 2 h before now; at most 8 days), `wiu` (that wayside alone), `changes=0` (leave out the
+change lists). Answer: `line` (`key`, `label` = the waysides' most common subdivision, `line_data`, `station`,
+`rising`, `falling`, `first_signal`, `station_mp_cont`), `lines` (every line with waysides, the station's first),
+`since_ms`, `until_ms`, `late_clear` (the rule's `factor` and `min_s`), and:
+- `waysides`, in continuous milepost order (no milepost last): `wiu`, `name`, `milepost`, `mp_cont`, `group`,
+  `last_ms`, `since_ms`, `changes` (in the range), `changes_24h` (the 24 h before `until`), `signals` (`n`, `facing`
+  by the line's `first_signal` rule; null without line data), `segments` (the lane: stretches with the same signal
+  codes, `start_ms`, `end_ms`, `heard`, `rising` / `falling` = the most restrictive aspect class of the signals
+  facing that way, `all`, `codes`; a change of switches only does not start one), and unless `changes=0` `before`
+  (the last change before the range) and `history` (the changes in the range, newest first, the same objects in
+  the same order as `/api/itc/waysides/{wiu}`);
+- `passages`, in head order: each stored record's wayside track passage at these waysides with the head or the block
+  clear in the range: `record_id`, `wiu`, `signal`, `head_ms`, `clear_ms`, `clear_after_s`, `late`, `from`, `to`,
+  `from_aspect`, `to_aspect`. A block clear is `late` when it came more than 3 times the median delay of the train's
+  block clears after the head, and at least 10 min (as on the Train page's chart): the signal behind stayed at stop
+  for something else, so it is not the rear. The records and the join rules are unchanged by it;
+- `trains`, one per record in `passages`: `id`, `anchor_ms`, `direction`, `lead` (`radio_id`, `number`,
+  `railroad`), `locos`, `unit_addr`, `sources`, `late_after_s`.
+
+No such line or wayside: 404; `since` after `until`: 400. Cost on a copy of prod's wayside data (in memory,
+0.18.0): a day (51 waysides, 2,153 changes, 550 passages) 17 ms with the change lists and 13 ms without, against
+22 ms for the 51 per-WIU calls; 7 days (15,071 changes, the day repeated) 94 ms and 82 ms.
+
 **Config for the browser** (`/api/config`, 0.12.0). Besides the hub settings: `sources` (`eot`, `hot`, `itc`, `dpu`:
 `live`, `last_ms`, `since_ms` = when it last became live or not live; a source is live while its stats are
 younger than `source_live_ms`, 5 min), `mode` (`full` while ITC, EOT and HOT are all live, else `table`),
