@@ -11,10 +11,16 @@
 //!   else [`CLEAR_DEFAULT_MS`] after the head).
 //! - `heard`: no position (EOT or DPU alone, before a closest approach is known).
 //!
-//! The head position is the last wayside the head passed, moved on at the wayside speed for
-//! at most [`EXTRAPOLATE_MI`] and never past the next wayside of the line (whose drop would
-//! have been heard). Pure functions: the hub passes the stored records, the line data and the
-//! time.
+//! The head position is the last wayside the head passed, moved on at the speed of the last
+//! [`FIT_WAYSIDES`] waysides for at most [`EXTRAPOLATE_MI`] and never past the next wayside of
+//! the line (whose drop would have been heard). The state and the line diagram use the same
+//! position: a train is `passing` as soon as its extrapolated head reaches the station.
+//!
+//! An approaching train further out than [`APPROACH_MAX_MI`], or one that has come less than
+//! [`HOLD_MIN_MI`] closer in [`HOLD_MS`] while more than [`HOLD_NEAR_MI`] out, is kept in the
+//! list with `hidden` and `none.position` set (`too_far`, `not_closing`): the Live page leaves
+//! it off the map, the line diagram and "Passing now", and says why. Pure functions: the hub
+//! passes the stored records, the line data and the time.
 
 use crate::train_model::{station_on_line, Inputs, Line, StationOnLine, Wayside};
 use serde_json::{json, Value};
@@ -31,6 +37,20 @@ pub const CLEAR_DEFAULT_MS: i64 = 3 * MIN;
 pub const EXTRAPOLATE_MI: f64 = 3.0;
 /// Milepost error of one wayside (intermediate signals are rough).
 const MP_ERR_MI: f64 = 0.2;
+/// Waysides (with a milepost) the position and ETA speed is fitted over: the last few only, so
+/// a train that slows down near the station gets a later ETA (the 12-10 train ran 55-60 mph
+/// 30 min out and 23-30 mph at the station).
+pub const FIT_WAYSIDES: usize = 3;
+/// The least error of an extrapolated position: this share of the distance moved on.
+pub const POS_ERR_FRAC: f64 = 0.5;
+/// Approaching trains further out than this are not shown (`too_far`).
+pub const APPROACH_MAX_MI: f64 = 15.0;
+/// An approaching train more than [`HOLD_NEAR_MI`] out that came less than [`HOLD_MIN_MI`]
+/// closer over the last [`HOLD_MS`] is not shown (`not_closing`): parked, working a yard, or
+/// signal drops that only look like a train.
+pub const HOLD_MS: i64 = 20 * MIN;
+pub const HOLD_MIN_MI: f64 = 1.0;
+pub const HOLD_NEAR_MI: f64 = 3.0;
 /// The least error of an ETA: this share of the time left plus a constant (seconds).
 pub const ETA_MIN_ERROR_FRAC: f64 = 0.5;
 pub const ETA_MIN_ERROR_S: f64 = 30.0;
@@ -158,11 +178,49 @@ fn speed(r: &Value) -> Option<(f64, f64)> {
     (mi > 0.0 && s > 0.0).then(|| (mi / s * 3600.0, e / mi))
 }
 
+/// Speed (mph, 1-sigma error) from the last [`FIT_WAYSIDES`] waysides of the track: `mps` is
+/// (continuous milepost, wayside) in head-time order.
+fn recent_speed(mps: &[(f64, &Value)]) -> Option<(f64, f64)> {
+    let k = mps.len().min(FIT_WAYSIDES);
+    if k < 2 {
+        return None;
+    }
+    let pts = &mps[mps.len() - k..];
+    let (a, b) = (&pts[0], &pts[k - 1]);
+    let miles = (b.0 - a.0).abs();
+    let s = (b.1["head_ms"].as_i64()? - a.1["head_ms"].as_i64()?) as f64 / 1000.0;
+    if miles < 0.1 || s <= 0.0 {
+        return None;
+    }
+    let v = miles / s * 3600.0;
+    // the same error model as the train model's legs: rough mileposts, 4 s per passage
+    let rel = (2.0 * MP_ERR_MI.powi(2) / (miles * miles) + 2.0 * 16.0 / (s * s)).sqrt();
+    Some((v, v * rel))
+}
+
 fn r1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 fn r2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
+}
+
+/// Why an approaching train is not shown, if it is not: too far out, or not getting closer.
+/// `mps`: the track's (continuous milepost, wayside) in head-time order; `d`: +1 rising.
+fn held(mps: &[(f64, &Value)], d: f64, station: f64, dist: f64, now: i64) -> Option<&'static str> {
+    if dist > APPROACH_MAX_MI {
+        return Some("too_far");
+    }
+    if dist <= HOLD_NEAR_MI {
+        return None;
+    }
+    // where the head was HOLD_MS ago: the last wayside passed by then
+    let then = mps
+        .iter()
+        .rev()
+        .find(|(_, w)| w["head_ms"].as_i64().is_some_and(|t| t <= now - HOLD_MS))?;
+    let was = (station - then.0) * d;
+    (was - dist < HOLD_MIN_MI).then_some("not_closing")
 }
 
 /// The active form of one record at `now`, or None when it is not (or no longer) active.
@@ -179,7 +237,9 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
     ws.sort_by_key(|w| w["head_ms"].as_i64().unwrap_or(0));
     let li = geo.line_of(r);
     let head_at = r["at_station"]["head_ms"].as_i64();
-    let spd = speed(r);
+    // a head time interpolated between two waysides is measured; an extrapolated one is not
+    // (the position below extrapolates with the newer speed)
+    let head_measured = head_at.filter(|_| r["at_station"]["method"] == "interpolated");
     let closest = r["eot"]["closest"]["ms"].as_i64();
     let mut state = "heard";
     let mut head_ms: Option<i64> = None;
@@ -199,6 +259,7 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
         (Some(a), Some(b)) if (b.0 - a.0).abs() > 1e-6 => Some((b.0 - a.0).signum()),
         _ => None,
     };
+    let spd = recent_speed(&mps).or_else(|| speed(r));
     if let (Some(l), Some(d), Some(&(c0, lw))) = (line, dir, mps.last()) {
         let t0 = lw["head_ms"].as_i64().unwrap_or(now);
         let dt_h = ((now - t0).max(0) as f64) / 3_600_000.0;
@@ -213,7 +274,9 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
         let (adv, err) = match spd {
             Some((v, e)) => {
                 let adv = (v * dt_h).min(cap);
-                (adv, MP_ERR_MI + (e * dt_h).min(adv))
+                // trains change speed between waysides: the fit's error alone was 2-3 times
+                // too small in the 12-10 replay, so at least half the distance moved on
+                (adv, MP_ERR_MI + (e * dt_h).max(POS_ERR_FRAC * adv).min(adv))
             }
             None => (0.0, MP_ERR_MI),
         };
@@ -235,11 +298,15 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
         }
         if let Some(s) = geo.station.filter(|s| Some(s.line) == li) {
             let dist = (s.mp - pos) * d;
-            let passed = head_at.is_some_and(|h| h <= now) || (head_at.is_none() && dist <= 0.0);
+            let passed = head_measured.is_some_and(|h| h <= now) || dist <= 0.0;
             if !passed {
                 state = "approaching";
                 out["distance_mi"] = json!(r1(dist.max(0.0)));
-                let eta = match (head_at, spd) {
+                if let Some(why) = held(&mps, d, s.mp, dist, now) {
+                    out["hidden"] = json!(why);
+                    out["none"]["position"] = json!(why);
+                }
+                let eta = match (head_measured, spd) {
                     (Some(h), _) => Some((
                         (h - now) as f64 / 1000.0,
                         r["at_station"]["error_s"].as_f64().unwrap_or(0.0),
@@ -260,7 +327,14 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
                     out["eta_ms"] = json!(now + (t.max(0.0) * 1000.0) as i64);
                 }
             } else {
-                head_ms = head_at.or(Some(t0));
+                // measured between two waysides, else when the extrapolated head reached it
+                let crossed = spd
+                    .filter(|v| v.0 > 1.0)
+                    .map(|(v, _)| t0 + (((s.mp - c0) * d).max(0.0) / v * 3_600_000.0) as i64);
+                head_ms = head_measured.or(crossed).or(head_at).or(Some(t0));
+                if head_measured.is_none() {
+                    out["head_method"] = json!("extrapolated");
+                }
             }
         } else {
             // no station on this line: it is passing somewhere in range
@@ -362,8 +436,8 @@ pub fn loose_locos(visits: &[OpenVisit], recs: &[Value], now: i64) -> Vec<Value>
     out
 }
 
-/// What makes an active train worth a `train` update: the record, its state, and the ETA and
-/// distance in coarse steps (the position moves on by itself between updates).
+/// What makes an active train worth a `train` update: the record, its state, and the ETA,
+/// distance and head position in coarse steps.
 fn fingerprint(a: &Value) -> String {
     let mut r = a.clone();
     for k in [
@@ -380,7 +454,11 @@ fn fingerprint(a: &Value) -> String {
     }
     let eta = a["eta_s"].as_f64().map(|t| (t / 30.0).round() as i64);
     let dist = a["distance_mi"].as_f64().map(|d| (d * 5.0).round() as i64);
-    format!("{r}|{eta:?}|{dist:?}|{}", a["position"]["wiu"])
+    // the map band and the line diagram bar move in quarter-mile steps
+    let pos = a["position"]["mp_cont"]
+        .as_f64()
+        .map(|m| (m * 4.0).round() as i64);
+    format!("{r}|{eta:?}|{dist:?}|{pos:?}|{}", a["position"]["wiu"])
 }
 
 /// The `train` live messages between the last active set (id -> (fingerprint, train)) and

@@ -573,6 +573,20 @@ fn replay_train() {
             hm(p.last().unwrap().drop_ms)
         );
     }
+    if std::env::var("FREDHUB_ACTIVE_DEBUG").is_ok() {
+        for t in &trk {
+            for p in &t.passages {
+                eprintln!(
+                    "  P {} g{} mp {:?} drop {} clear {:?}",
+                    if t.rising { "r" } else { "f" },
+                    p.group,
+                    p.mp.map(|m| (m * 100.0).round() / 100.0),
+                    hm(p.drop_ms),
+                    p.clear_ms.map(hm)
+                );
+            }
+        }
+    }
     let recs = build(&inp);
     let ours: Vec<&Value> = recs
         .iter()
@@ -635,6 +649,19 @@ fn replay_train() {
         .cloned()
         .expect("the record has a wayside track");
     let ours = |a: &Value| a["parts"].as_array().is_some_and(|p| p.contains(&track));
+    let active_at = |heard: i64, now: i64| -> Vec<Value> {
+        let recs: Vec<Value> = build(&inp.until(heard))
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut r)| {
+                r["id"] = json!(i);
+                r
+            })
+            .collect();
+        crate::active::active(&recs, &geo, now)
+    };
+    let e_start = ms(&e["start"]);
+    let mut split = Vec::new(); // times the EOT showed as a row of its own
     let (mut states, mut etas) = (Vec::<String>::new(), Vec::new());
     let mut t = mid - 30 * 60_000;
     while t < mid + 40 * 60_000 {
@@ -650,16 +677,31 @@ fn replay_train() {
         if std::env::var("FREDHUB_ACTIVE_DEBUG").is_ok() {
             for a in &all_a {
                 eprintln!(
-                    "ACT {} id={} kind={} state={} unit={} ws={} locos={} parts={}",
+                    "ACT {} id={} kind={} state={} hidden={} mi={} pos={} unit={} ws={} locos={} parts={}",
                     hm(t),
                     a["id"],
                     a["kind"],
                     a["state"],
+                    a["hidden"],
+                    a["distance_mi"],
+                    a["position"]["mp_cont"],
                     a["unit_addr"],
                     a["waysides"].as_array().map_or(0, |w| w.len()),
                     a["locos"].as_array().map_or(0, |w| w.len()),
                     a["parts"]
                 );
+            }
+        }
+        if t >= e_start + 60_000
+            && all_a
+                .iter()
+                .any(|a| a["unit_addr"] == e["unit_addr"] && !ours(a))
+        {
+            split.push(hm(t));
+        }
+        if let Some(a) = all_a.iter().find(|a| ours(a)) {
+            if t >= e_start + 60_000 && t < mid + 10 * 60_000 {
+                assert_eq!(a["unit_addr"], e["unit_addr"], "EOT joined at {}", hm(t));
             }
         }
         let s = all_a
@@ -705,6 +747,77 @@ fn replay_train() {
         );
     }
     assert!(!etas.is_empty(), "an ETA while approaching");
+    // early EOT join: one row from a minute after the EOT is first heard (0.13.0 showed the EOT
+    // "heard" and the track "approaching" as two rows until the closest approach, ~20 min)
+    assert!(split.is_empty(), "EOT as a row of its own at {split:?}");
+
+    // passing starts when the extrapolated head reaches the station: every 5 s around it.
+    // 0.13.0 waited for the model's head time from the last leg alone (22:19:29Z; the 30 s
+    // steps above showed it at 22:19:44Z).
+    let mut start = None;
+    let mut t = mid - 3 * 60_000;
+    while t < mid + 3 * 60_000 && start.is_none() {
+        if active_at(t, t)
+            .iter()
+            .any(|a| ours(a) && a["state"] == "passing")
+        {
+            start = Some(t);
+        }
+        t += 5_000;
+    }
+    let start = start.expect("passing within 3 min of the head");
+    eprintln!(
+        "  passing from {} (head at the station {}, 0.13.0 22:19:44Z)",
+        hm(start),
+        hm(head)
+    );
+    assert!(
+        start <= ms(&json!("2026-12-10T22:19:20Z")) && (start - head).abs() <= 45_000,
+        "passing from {}",
+        hm(start)
+    );
+
+    // positions against the replay's wayside times: a second before the head drops each
+    // wayside, the extrapolated head (from the earlier waysides only) is near that wayside
+    let line = &inp.lines[0];
+    let mut ws: Vec<&Value> = r["waysides"].as_array().unwrap().iter().collect();
+    ws.sort_by_key(|w| w["head_ms"].as_i64());
+    let mut offs = Vec::new();
+    for w in ws.iter().skip(3) {
+        let (Some(t), Some(mp)) = (w["head_ms"].as_i64(), w["milepost"].as_f64()) else {
+            continue;
+        };
+        if t < mid - 25 * 60_000 || t > mid + 5 * 60_000 {
+            continue;
+        }
+        let Some(a) = active_at(t - 1000, t - 1000).into_iter().find(|a| ours(a)) else {
+            continue;
+        };
+        let (pos, err) = (
+            a["position"]["mp_cont"].as_f64().unwrap(),
+            a["position"]["error_mi"].as_f64().unwrap(),
+        );
+        let d = if a["position"]["rising_mileposts"] == true {
+            1.0
+        } else {
+            -1.0
+        };
+        let off = (line.cont(mp) - pos) * d;
+        eprintln!(
+            "  {} wayside MP {mp}: head at {pos:.2} ({}), {off:+.2} mi behind, error ±{err}",
+            hm(t),
+            a["position"]["method"].as_str().unwrap_or("")
+        );
+        offs.push((off, err));
+    }
+    assert!(offs.len() >= 8, "{offs:?}");
+    // never ahead of a wayside not yet dropped; behind by at most its error and a quarter mile
+    for (off, err) in &offs {
+        assert!(*off >= -0.01 && *off <= err + 0.25, "{off} ±{err}");
+    }
+    let mut a: Vec<f64> = offs.iter().map(|o| o.0).collect();
+    a.sort_by(f64::total_cmp);
+    assert!(a[a.len() / 2] <= 0.3, "median {}", a[a.len() / 2]);
 }
 
 #[test]
@@ -961,4 +1074,158 @@ fn prod_copy() {
             r["notes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect::<Vec<_>>()
         );
     }
+}
+
+#[test]
+fn eot_joins_an_approaching_track_early() {
+    // northbound, head at the station at T0; its EOT heard from T0-8 min (head 5 mi out),
+    // closest approach 90 s after the head
+    let mut full = inputs(vec![]);
+    run(&mut full, true, 34.0, T0, 150);
+    let mut e = eot(5, T0 + 90_000);
+    e.train.start_ms = T0 - 8 * MIN;
+    full.eot.push(e);
+    // T0-5 min: the track approaches (3 waysides), no closest approach yet: one record
+    let recs = build(&full.until(T0 - 5 * MIN));
+    assert_eq!(recs.len(), 1, "{recs:#?}");
+    let r = &recs[0];
+    assert_eq!(r["unit_addr"], 5);
+    assert_eq!(r["eot"]["join"], "presence_overlap");
+    assert_eq!(r["eot"]["confidence"], "possible");
+    assert!(r["eot"]["closest"].is_null());
+    assert!(r["none"]["eot"].is_null());
+    // after the closest approach the join is confirmed by it, in the same record
+    let recs = build(&full.until(T0 + 10 * MIN));
+    assert_eq!(recs.len(), 1, "{recs:#?}");
+    assert_eq!(recs[0]["eot"]["join"], "closest_approach");
+    assert_eq!(recs[0]["eot"]["confidence"], "probable");
+    assert_eq!(recs[0]["parts"], r["parts"]);
+}
+
+#[test]
+fn no_early_join_while_two_trains_approach() {
+    // northbound head at the station at T0, southbound at T0+2 min: when the EOT is first heard
+    // (T0-8 min) both heads are 5-7 mi out on their sides. Either could own it.
+    let mut full = inputs(vec![]);
+    run(&mut full, true, 34.0, T0, 150);
+    run(&mut full, false, 40.0, T0 + 2 * MIN, 120);
+    let mut e = eot(7, T0 + 90_000);
+    e.train.start_ms = T0 - 8 * MIN;
+    full.eot.push(e);
+    let recs = build(&full.until(T0 - 4 * MIN));
+    let t = with_track(&recs);
+    assert_eq!(t.len(), 2, "{recs:#?}");
+    for r in &t {
+        assert!(r["unit_addr"].is_null(), "{r:#}");
+        assert_eq!(r["none"]["eot"], "ambiguous");
+    }
+    assert!(recs
+        .iter()
+        .any(|r| r["unit_addr"] == 7 && r["waysides"].is_null()));
+    // its closest approach decides: 90 s after the northbound's head
+    let recs = build(&full.until(T0 + 10 * MIN));
+    let nb = with_track(&recs)
+        .into_iter()
+        .find(|r| r["direction"]["value"] == "north")
+        .unwrap();
+    assert_eq!(nb["unit_addr"], 7);
+    assert_eq!(nb["eot"]["join"], "closest_approach");
+}
+
+#[test]
+fn a_parked_eot_does_not_join_early() {
+    let mut full = inputs(vec![]);
+    run(&mut full, true, 34.0, T0, 150);
+    let mut e = eot(9, T0 + 90_000);
+    e.train.start_ms = T0 - 8 * MIN;
+    e.train.moving_frames = 0;
+    full.eot.push(e);
+    let recs = build(&full.until(T0 - 5 * MIN));
+    assert_eq!(recs.len(), 2, "{recs:#?}");
+}
+
+/// A7 from a made-up line: three waysides imported out of milepost order (one without a
+/// position), the station between the first two.
+#[test]
+fn line_geometry_from_a_made_up_line() {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    db.itc_model_prepare().unwrap();
+    let st = Some((lat_of(103.0), LON + 0.001));
+    assert_eq!(db.line_geometry(st).unwrap()["reason"], "no_line_data");
+    db.import_lines(
+        "railroad\tline\trising\tfalling\tfirst_signal\tequations\tstatus\tevidence\n\
+         802\t999\tnorth\tsouth\tfalling\t104.0=110.0\tinferred\tmade up\n",
+        1,
+    )
+    .unwrap();
+    assert_eq!(db.line_geometry(None).unwrap()["reason"], "no_station");
+    assert_eq!(
+        db.line_geometry(st).unwrap()["reason"],
+        "no_wayside_positions"
+    );
+    // continuous 106 is signed 112 (past the equation 104 = 110)
+    let tsv = format!(
+        "wiu\tname\tmilepost\tlat\tlon\tposition_error_m\tswitches\tsignals\n\
+         780299901203\tCP Made Up\t112.0\t{}\t{LON}\t50\t1\t3\n\
+         780299901003\t\t100.0\t{}\t{LON}\t80\t0\t2\n\
+         780299901103\t\t102.5\t\t\t\t0\t2\n",
+        lat_of(106.0),
+        lat_of(100.0)
+    );
+    db.import_waysides(&tsv, 1).unwrap();
+    let g = db.line_geometry(st).unwrap();
+    assert_eq!(g["line"]["railroad"], 802);
+    assert_eq!(g["line"]["first_signal"], "falling");
+    assert_eq!(
+        g["line"]["equations"][0],
+        json!({"back": 104.0, "ahead": 110.0})
+    );
+    let s = &g["station"];
+    assert!((s["mp_cont"].as_f64().unwrap() - 103.0).abs() < 0.05, "{s}");
+    assert!(
+        (s["milepost"].as_f64().unwrap() - 103.0).abs() < 0.05,
+        "{s}"
+    );
+    let ws = g["waysides"].as_array().unwrap();
+    let mps: Vec<f64> = ws.iter().map(|w| w["mp_cont"].as_f64().unwrap()).collect();
+    assert_eq!(mps, vec![100.0, 102.5, 106.0]);
+    assert_eq!(ws[2]["milepost"], 112.0);
+    assert_eq!(ws[2]["name"], "CP Made Up");
+    assert!(ws[1]["lat"].is_null());
+    // not heard yet: the imported layout's signals, signal 1 facing falling, the others rising
+    let sig = ws[2]["signals"].as_array().unwrap();
+    assert_eq!(sig.len(), 3);
+    assert_eq!(sig[0]["facing"], "falling");
+    assert_eq!(sig[1]["facing"], "rising");
+    assert_eq!(sig[2]["facing"], "rising");
+    assert!(sig[0]["code"].is_null());
+    assert_eq!(g["approach_max_mi"], crate::active::APPROACH_MAX_MI);
+}
+
+/// Cost of `build` on a busy synthetic day: 48 trains, every 30 min, alternating directions,
+/// each with an EOT presence (half without a closest approach yet). Run with --ignored.
+#[test]
+#[ignore]
+fn bench_build_day() {
+    let mut inp = inputs(vec![]);
+    for k in 0..48 {
+        let t = T0 + k * 30 * MIN;
+        run(&mut inp, k % 2 == 0, 30.0 + (k % 5) as f64 * 5.0, t, 150);
+        let mut e = eot(1000 + k, t + 90_000);
+        e.train.start_ms = t - 8 * MIN;
+        if k % 2 == 1 {
+            e.closest = None;
+        }
+        inp.eot.push(e);
+    }
+    let n = 30;
+    let t0 = std::time::Instant::now();
+    let mut recs = 0;
+    for _ in 0..n {
+        recs = build(&inp).len();
+    }
+    eprintln!(
+        "BENCH build: {recs} records, {:.2} ms per build",
+        t0.elapsed().as_secs_f64() * 1000.0 / n as f64
+    );
 }

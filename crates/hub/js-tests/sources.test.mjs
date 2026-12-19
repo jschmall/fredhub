@@ -45,6 +45,9 @@ test("a decoder goes silent after the live window, not at once", () => {
   assert.equal(s.mode, "table");
   assert.equal(s.src.hot.since_ms, NOW - MIN + 5 * MIN); // when its stats grew too old
   assert.match(S.bannerText(s, (ms) => String(ms)), /The EOT decoder has sent nothing since \d+\. The HOT decoder .* The map and the line diagram come back/);
+  // ITC live: the line diagram stays, only the map goes
+  const s2 = S.fromConfig({ now_ms: 1000, source_live_ms: 300000, sources: { itc: { live: true, last_ms: 900 }, eot: { live: true, last_ms: 900 } } }, 1000);
+  assert.match(S.bannerText(s2), /The HOT decoder has not reported since the hub started\. The map comes back when EOT, HOT and ITC are all live\./);
   assert.equal(S.modeText(s), "Table view · EOT, HOT, ITC not live");
 });
 

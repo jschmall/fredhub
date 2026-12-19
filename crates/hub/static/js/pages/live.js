@@ -1,19 +1,22 @@
 // Live (#/): trains approaching, passing and just passed, locomotives on no train, and the
-// trains of earlier today (docs/ui-design.md, "Live"). Table view (any of ITC, EOT, HOT not
-// live): "Passing now" is a table; full view: train cards (the map and the line diagram around
-// them come with the full view build). Data: /api/trains/active and /api/trains?hours=24 at
-// start and on each socket (re)connect, then `train`, `loco` and frame events; a tick moves the
-// ETAs and drops trains whose time is up when no event says so.
+// trains of earlier today (docs/ui-design.md, "Live"). Full view (ITC, EOT and HOT live, and the
+// station's line imported): the map with train bands beside the train cards. Table view
+// otherwise: "Passing now" as a table. The line diagram shows whenever ITC is live (open
+// question 2). The layout follows the live sources in place: a decoder that goes down switches
+// the page to the table view without a reload. Data: /api/trains/active, /api/trains?hours=24
+// and /api/itc/line at start and on each socket (re)connect, then `train`, `loco`, `wayside` and
+// frame events; a tick drops trains whose time is up when no event says so.
 
 import { api, onLive, onLiveState } from "../api.js";
 import { esc, num, LEGEND } from "../fmt.js";
 import { config, sources, live } from "../store.js";
 import { setRoute } from "../legacy/common.js";
-import { showMap } from "../map.js";
+import { showMap, setLine, setTrains, refreshWaysides, M } from "../map.js";
 import {
-  fromActive, applyLive, trainList, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
-  emptyText, hiddenNow, onlyVisits,
+  fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
+  emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel,
 } from "../live-model.js";
+import { layout, diagramSvg, diagramSub, applyWayside } from "../line-view.js";
 
 export function liveSub(cfg) {
   const l = cfg?.line;
@@ -28,6 +31,12 @@ let earlier = []; // /api/trains records (last 24 h)
 let activeError = null; // why /api/trains/active failed, if it did
 let tickTimer = null;
 let refetchTimer = null;
+let lineTimer = null;
+let wsTimer = null;
+let line = null; // /api/itc/line
+let mapShown = false; // the map has been put in its slot (it stays there, hidden in table view)
+let mapVisible = false;
+let flip = localStorage.getItem("fredhub-diagram-flip") === "1";
 
 const onScreen = () => el && el.isConnected && el.dataset.page === "live";
 
@@ -36,7 +45,14 @@ function stop() {
   unsub = [];
   clearInterval(tickTimer);
   clearTimeout(refetchTimer);
-  tickTimer = refetchTimer = null;
+  clearInterval(lineTimer);
+  clearTimeout(wsTimer);
+  tickTimer = refetchTimer = lineTimer = wsTimer = null;
+}
+
+async function loadLine() {
+  line = await api("api/itc/line").catch((e) => ({ line: null, reason: "error", error: String(e?.message || e), waysides: [] }));
+  setLine(line);
 }
 
 async function load() {
@@ -44,6 +60,7 @@ async function load() {
   const [a, t] = await Promise.all([
     api("api/trains/active").catch((e) => ({ error: String(e?.message || e) })),
     api("api/trains?hours=24").catch(() => ({ trains: [] })),
+    loadLine(),
   ]);
   live.set(fromActive(a));
   activeError = a.error || null;
@@ -74,6 +91,7 @@ function header(s) {
   if (c.approaching) chips.push(`<span class="state approaching">${c.approaching} approaching</span>`);
   if (c.leaving) chips.push(`<span class="state leaving">${c.leaving} leaving</span>`);
   if (c.heard) chips.push(`<span class="state heard">${c.heard} in range</span>`);
+  if (c.held && sources.visible("itc")) chips.push(`<span class="state heard" title="wayside tracks not shown: see under Passing now">${c.held} not shown</span>`);
   document.getElementById("page-right").innerHTML = chips.join("");
   document.getElementById("page-sub").innerHTML = liveSub(config.current);
 }
@@ -82,7 +100,8 @@ function draw() {
   if (!onScreen()) return;
   const s = live.get();
   const src = sources;
-  const full = src.fullView();
+  const lay = layout(src, line);
+  const full = lay.full;
   const trains = trainList(s);
   const activeIds = new Set(s.trains.keys());
   const today = earlierToday([...s.gone.filter((g) => !earlier.some((e) => e.id === g.id)), ...earlier], activeIds);
@@ -94,8 +113,12 @@ function draw() {
   else if (full) passing = `<div class="tcs">${trains.map((t) => cardHtml(t, src, { fresh: s.fresh.has(t.id) })).join("")}</div>`;
   else passing = tableHtml(trains, src, { fresh: s.fresh })
     + (hidden.length ? `<p class="hidden-now muted">Hidden now: ${esc(hidden.join(", "))}. <a href="#/decoders">Decoders →</a></p>` : "");
+  if (!activeError) passing += heldHtml(heldList(s), src);
+  if (lay.note) passing += `<p class="live-note">${esc(lay.note)}</p>`;
   const locos = src.visible("itc") ? locosHtml(s.locos) : "";
   const $ = (id) => el.querySelector(`#${id}`);
+  $("ln-grid").classList.toggle("full", full);
+  showLayout(lay, trains);
   $("ln-now").innerHTML = passing;
   $("ln-locos").innerHTML = locos;
   $("ln-locos-card").hidden = !locos;
@@ -103,6 +126,35 @@ function draw() {
   s.fresh.clear();
   s.changed.clear();
   header(s);
+}
+
+/** The map (full view) and the line diagram (ITC live), shown or hidden in place. */
+function showLayout(lay, trains) {
+  const $ = (id) => el.querySelector(`#${id}`);
+  const wrap = $("ln-map");
+  wrap.hidden = !lay.map;
+  if (lay.map && !mapShown) {
+    mapShown = true;
+    showMap($("mapslot")).then(() => setTrains(trainList(live.get()), (t) => bandLabel(t, sources)));
+  } else if (lay.map && !mapVisible && M.map) {
+    M.map.invalidateSize(); // Leaflet measures again after being hidden
+  }
+  mapVisible = lay.map;
+  if (lay.map) setTrains(trains, (t) => bandLabel(t, sources));
+  const card = $("ln-diagram-card");
+  card.hidden = !lay.diagram;
+  if (lay.diagram) {
+    $("ln-diagram-sub").innerHTML = ` · ${diagramSub(line, { flip })}`;
+    $("ln-diagram").innerHTML = diagramSvg(line, trains, {
+      label: (t) => diagramLabel(t, sources), flip, stationLabel: config.current?.station_label || "station",
+    });
+  }
+}
+
+/** Wayside changes come in bursts: draw at most once a second. */
+function waysideSoon() {
+  if (wsTimer) return;
+  wsTimer = setTimeout(() => { wsTimer = null; if (onScreen()) { refreshWaysides(); draw(); } }, 1000);
 }
 
 /** Between events: drop trains whose leave time or silence window has passed (the hub's next update says so too). */
@@ -128,17 +180,27 @@ export async function renderLive(page) {
   await load();
   const s = live.get();
   s.skew = s.now_ms ? s.now_ms - Date.now() : 0;
-  const full = sources.fullView();
+  mapShown = mapVisible = false;
   el.innerHTML = `
-    <section class="card live-now"><header>Passing now <span class="right">updates live</span></header><div id="ln-now"></div></section>
-    ${full ? `<div id="mapslot"></div>` : ""}
+    <div class="live-grid" id="ln-grid">
+      <div class="live-map" id="ln-map" hidden><div id="mapslot"></div></div>
+      <section class="card live-now"><header>Passing now <span class="right">updates live</span></header><div id="ln-now"></div></section>
+    </div>
+    <section class="card strip-card" id="ln-diagram-card" hidden><header>Line<span class="muted" style="font-weight:400" id="ln-diagram-sub"></span>
+      <span class="right"><span class="s itc">ITC</span><button type="button" class="ld-flip" title="Swap the ends of the line diagram">⇄ Flip</button></span></header>
+      <div class="body" id="ln-diagram"></div></section>
     <section class="card" id="ln-locos-card" hidden><header>Locomotives heard, not on a train <span class="right"><span class="s itc">ITC</span></span></header><div id="ln-locos"></div></section>
     <section class="card"><header>Earlier today <span class="right"><a href="#/trains">All trains →</a></span></header><div id="ln-earlier"></div></section>
     ${LEGEND}`;
+  el.querySelector(".ld-flip").addEventListener("click", () => {
+    flip = !flip;
+    localStorage.setItem("fredhub-diagram-flip", flip ? "1" : "0");
+    draw();
+  });
   draw();
-  if (full) await showMap(el.querySelector("#mapslot"));
   unsub.push(onLive((m) => {
     if (!onScreen()) return stop();
+    if (m.kind === "wayside") { if (applyWayside(line, m)) waysideSoon(); return; }
     const st = live.get();
     if (applyLive(st, m)) {
       if (m.kind === "train" && m.event === "leave" && m.record && !onlyVisits(m.record)) {
@@ -154,6 +216,8 @@ export async function renderLive(page) {
     if (first) { first = false; return; }
     if (up && onScreen()) { await load().catch(() => {}); draw(); }
   }));
+  // the line data changes only with an import; its wayside states come with the events
+  lineTimer = setInterval(async () => { if (onScreen()) { await loadLine(); draw(); } }, 5 * 60_000);
   unsub.push(sources.subscribe(() => draw()));
   tickTimer = setInterval(tick, 5_000);
 }

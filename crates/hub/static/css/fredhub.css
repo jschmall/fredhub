@@ -281,3 +281,72 @@ svg text { font-family: system-ui, sans-serif; }
   .state.passing::before, .tc.arrive, .nav a .live-dot { animation: none; }
   .more-sheet { transition: none; }
 }
+
+/* Live, full view (0.14.0): the map beside the cards, the line diagram, train bands */
+.live-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.live-grid.full { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+.live-grid.full .live-now .tcs { grid-template-columns: 1fr; }
+.live-grid #mapslot { margin-top: 0; }
+.live-grid #mapbox { height: 470px; margin-bottom: 0; }
+@media (max-width: 1100px) { .live-grid.full { grid-template-columns: 1fr; } .live-grid.full .live-map { order: 2; } }
+.live-note { margin: 0; padding: 10px 14px; font-size: 13px; color: var(--warn); border-top: 1px solid var(--line); }
+.held-note { margin: 0; padding: 8px 14px; font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); }
+/* map */
+.leaflet-container { font: inherit; background: var(--map-land); }
+path.osm-rail { stroke: var(--map-rail); stroke-opacity: 1; fill: none; }
+path.mon-line { stroke: var(--map-line); stroke-opacity: .95; fill: none; }
+path.station-link { stroke: var(--accent); stroke-opacity: .7; fill: none; }
+path.band { stroke-opacity: .9; fill: none; }
+path.band.st-passing { stroke: var(--accent); }
+path.band.st-approaching { stroke: var(--info); }
+path.band.st-leaving, path.band.st-heard { stroke: var(--muted); stroke-opacity: .7; }
+path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
+.band-head i { display: block; width: 0; height: 0; margin: 1px auto 0; border-left: 7px solid transparent; border-right: 7px solid transparent;
+  border-bottom: 14px solid var(--c, var(--muted)); transform-origin: 50% 60%; }
+.band-head.st-passing { --c: var(--accent); } .band-head.st-approaching { --c: var(--info); }
+.leaflet-tooltip.band-lbl { background: var(--panel); color: var(--text); border: 1px solid var(--c, var(--line)); border-radius: 6px;
+  font-weight: 700; font-size: 12.5px; padding: 3px 7px; box-shadow: var(--shadow); }
+.leaflet-tooltip.band-lbl.st-passing { --c: var(--accent); } .leaflet-tooltip.band-lbl.st-approaching { --c: var(--info); }
+.leaflet-tooltip.band-lbl::before { display: none; }
+.wsym { display: flex; flex-direction: column; gap: 0; }
+.wsym .h { display: block; width: 12px; height: 12px; border-radius: 3px; transform: none; box-shadow: 0 0 0 1.5px var(--panel); }
+.wsym .h.stop { border-radius: 1px; } .wsym .h.restricting { border-radius: 1px; }
+.wsym .h.none { background: transparent; border: 1.5px dashed var(--faint); }
+.station-mk i { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--panel); border: 2px solid var(--text); position: relative; }
+.station-mk i::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--text); }
+.leaflet-tooltip.station-lbl { background: none; border: 0; box-shadow: none; color: var(--text); font-size: 11px; font-weight: 600;
+  text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); padding: 0; }
+.leaflet-tooltip.station-lbl::before { display: none; }
+.map-ctl { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.map-ctl .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; overflow: hidden; box-shadow: var(--shadow); }
+.map-ctl button { font: inherit; font-size: 12px; border: 0; background: none; color: var(--muted); padding: 5px 10px; cursor: pointer; min-height: 30px; }
+.map-ctl button.on { background: var(--panel-2); color: var(--text); font-weight: 650; }
+.map-key { background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px;
+  font-size: 11px; color: var(--muted); display: flex; gap: 4px 10px; flex-wrap: wrap; max-width: 340px; }
+.map-key .k-base { color: var(--src-itc); }
+.asp.none { background: transparent; border: 1.5px dashed var(--faint); }
+/* line diagram */
+.strip-card .body { padding: 6px 10px 4px; }
+svg.ld { display: block; width: 100%; height: auto; }
+.ld text { font-size: 10.5px; fill: var(--muted); }
+.ld .ld-track { stroke: var(--map-line); stroke-width: 3; }
+.ld .ld-station { stroke: var(--text); stroke-dasharray: 3 3; opacity: .5; }
+.ld .ld-st { fill: var(--text); }
+.ld .ld-dir { font-size: 11px; font-weight: 600; }
+.ld .a-clear { fill: var(--asp-clear); } .ld .a-approach { fill: var(--asp-approach); } .ld .a-diverging { fill: var(--asp-diverging); }
+.ld .a-restricting { fill: var(--asp-restricting); } .ld .a-stop { fill: var(--asp-stop); }
+.ld .a-dark { fill: none; stroke: var(--asp-dark); stroke-width: 2; }
+.ld .a-unknown { fill: none; stroke: var(--asp-unknown); stroke-width: 1.5; stroke-dasharray: 2 2; }
+.ld .a-none { fill: none; stroke: var(--faint); stroke-width: 1.2; stroke-dasharray: 2 2; }
+.ld-train rect, .ld-train path { fill: var(--muted); }
+.ld-train.st-passing rect, .ld-train.st-passing path { fill: var(--accent); }
+.ld-train.st-approaching rect, .ld-train.st-approaching path { fill: var(--info); }
+.ld-train.stub rect { fill-opacity: .45; }
+.ld-train .ld-err { stroke: var(--text); stroke-opacity: .35; stroke-width: 1.5; }
+.ld .ld-lbl { font-size: 11px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.ld-flip { font: inherit; font-size: 11.5px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 6px; padding: 1px 8px; cursor: pointer; margin-left: 8px; }
+@media (max-width: 760px) {
+  .strip-card { display: none; }
+  .live-grid #mapbox { height: 240px; }
+  .map-key { display: none; }
+}

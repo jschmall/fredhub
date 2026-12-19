@@ -143,6 +143,9 @@ export const REASONS = {
   no_station_on_line: "the station is not on this line (or no line data)",
   no_hot_command: "no HOT command heard for this EOT unit",
   no_dpu: "no DPU messages for this train",
+  // Live page (0.14.0): approaching trains left off the map and "Passing now"
+  too_far: "further out than the Live page shows",
+  not_closing: "not getting closer: parked, working a yard, or signal drops that only look like a train",
 };
 
 /** "—" in the faint colour; with a reason, a dotted underline and the reason on hover or tap. */

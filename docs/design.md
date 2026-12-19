@@ -206,6 +206,13 @@ is the same.
   line); a DPU train joins the record it overlaps most in time (half its time at least, clearly better than
   the next). Two candidates closer than 60 s (or 0.2 overlap) are ambiguous: nothing is joined and the record
   says so in `notes`. Unjoined parts are records of their own (a visit only when the radio has a road number).
+  *Early EOT join* (0.14.0): a moving train's EOT presence that no track took at its closest approach joins a
+  track on its way to the station when the EOT is first heard while that track approaches (from 5 min before its
+  first wayside until 5 min after its head reaches the station), with the head then at most 20 mi out on the side
+  the track comes from, and no known closest approach before the head passed. Only when exactly one track fits:
+  with two trains approaching, the EOT waits for its closest approach (`notes`, `none.eot` = `ambiguous`). Such a
+  join says `eot.join` = `presence_overlap` and `confidence` possible, without `eot.closest` or `length.eot`; at
+  the closest approach the normal join above confirms it (`closest_approach`, probable), in the same record.
 - *Direction*: from the wayside sequence, the joined handovers and each joined visit's first and last base;
   `disagree` when at least half of the locomotive sources say the other way.
 - *Speeds compared*: Doppler against wayside speed, `disagree` beyond max(10 mph, 3 sigma).
@@ -219,6 +226,25 @@ bursts, HOT frames and the locomotives' visits; `/api/trains/{unit}/{start_ms}` 
 `/api/trains/lookup?part=&t=` gives `{id, anchor_ms}` of the record holding a part (`eot:{unit}:{start_ms}`,
 `dpu:{id}`, `visit:{id}`, ...), else the record whose anchor is nearest `t` (ms): old links and record ids that
 changed with the model version resolve through it.
+
+**Live** (`/api/trains/active`, 0.13.0; positions 0.14.0). The open records with `state` (`approaching`,
+`passing`, `leaving`, `heard`), and for a wayside track `position`: the head at the last wayside it passed, moved
+on at the speed of its last 3 waysides (`method` `extrapolated`) for at most 3 mi and never past the next wayside,
+with `error_mi` (milepost error plus the speed's error, at least half the distance moved on); `rear_position`
+when the length is known. A train is `passing` when that head reaches the station (or the head time interpolated
+between two waysides has passed); `head_method` `extrapolated` says the head time came from it. `distance_mi`,
+`eta_s` and `eta_error_s` (at least half the time left plus 30 s) while approaching. An approaching train more
+than 15 mi out (`too_far`), or more than 3 mi out and less than 1 mi closer than 20 min ago (`not_closing`), has
+`hidden` and `none.position` set to the reason: the Live page leaves it off the map, the line diagram and
+"Passing now", and says why.
+
+**Line geometry** (`/api/itc/line`, 0.14.0): the line the station projects onto, from the imported line data
+only. `line` (`railroad`, `line`, `rising`, `falling`, `first_signal`, `equations` as `{back, ahead}`, `status`),
+`station` (`milepost`, `mp_cont` continuous, `off_m`), `station_label`, `approach_max_mi`, and `waysides` with a
+milepost in continuous milepost order: `wiu`, `name`, `group`, `milepost`, `mp_cont`, `lat`, `lon`,
+`position_error_m`, `signals` (`n`, `facing` `rising` / `falling` by the line's `first_signal` rule, `code`,
+`aspect`, `c`; from the imported layout without codes while not heard), `switches`, `status`, `since_ms`,
+`last_ms`. Without a line: `line` null and `reason` (`no_line_data`, `no_station`, `no_wayside_positions`).
 
 **Config for the browser** (`/api/config`, 0.12.0). Besides the hub settings: `sources` (`eot`, `hot`, `itc`, `dpu`:
 `live`, `last_ms`, `since_ms` = when it last became live or not live; a source is live while its stats are

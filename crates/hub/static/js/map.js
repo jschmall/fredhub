@@ -1,6 +1,12 @@
 "use strict";
+// The Live page's map (0.14.0 restyle, docs/ui-design.md "Map styling"): muted base tiles or
+// satellite imagery, OSM rail thin, the station's line thick, waysides as two halves (signals
+// facing each way, by aspect), ITC bases with their ping, the station, and each active train as
+// a band from rear to head with an arrow and a label. One long-lived Leaflet map, moved into the
+// page's slot (showMap) and parked when the page goes.
 import { sources } from "./store.js";
 import { cfg, esc, clock, ago, api, num } from "./legacy/common.js";
+import { linePoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine } from "./line-view.js";
 
 // ---- map (dashboard) ----
 export const TILES = {
@@ -26,7 +32,13 @@ export const TILES = {
     attribution: 'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors, and the GIS User Community',
   },
 };
-export const M = { map: null, groups: {}, kind: null, note: "" };
+/** Satellite imagery (the "Satellite" button). */
+export const SATELLITE = {
+  name: "Satellite", maxNativeZoom: 18,
+  url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  attribution: 'Imagery &copy; <a href="https://www.esri.com/">Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community',
+};
+export const M = { map: null, groups: {}, kind: null, note: "", line: null, sat: false };
 export const baseKinds = () => Object.keys(TILES).filter((k) => !TILES[k].needsKey || cfg.carto_key);
 export const isDark = () => document.documentElement.dataset.dark === "1";
 export const $mapbox = document.getElementById("mapbox");
@@ -43,40 +55,43 @@ export function fillBase(kind) {
 export async function initMap() {
   const map = L.map($mapbox, { zoomControl: true }).setView([cfg.lat, cfg.lon], 12);
   M.map = map;
-  const bases = {};
   // CARTO tiles need a key (FREDHUB_CARTO_KEY); without one they are watermarked, so not offered
-  for (const k of baseKinds()) { M.groups[k] = L.layerGroup(); fillBase(k); bases[TILES[k].name] = M.groups[k]; }
+  for (const k of baseKinds()) { M.groups[k] = L.layerGroup(); fillBase(k); }
   const saved = localStorage.getItem("fredhub-tiles");
   M.kind = baseKinds().includes(saved) ? saved : baseKinds().includes(cfg.map_tiles) ? cfg.map_tiles : "osm";
-  M.groups[M.kind].addTo(map);
-  const orm = L.tileLayer("https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png", {
-    maxZoom: 19, subdomains: "abc", className: "orm-overlay",
-    attribution: '<a href="https://www.openrailwaymap.org/">OpenRailwayMap</a> (CC-BY-SA)',
-  }).addTo(map);
+  M.satLayer = L.tileLayer(SATELLITE.url, { maxZoom: 19, maxNativeZoom: SATELLITE.maxNativeZoom, attribution: SATELLITE.attribution });
+  M.sat = localStorage.getItem("fredhub-satellite") === "1";
+  (M.sat ? M.satLayer : M.groups[M.kind]).addTo(map);
+  map.createPane("rail").style.zIndex = 405;
+  map.createPane("bands").style.zIndex = 420;
   const lines = L.layerGroup().addTo(map);
+  M.monitored = L.layerGroup().addTo(map);
   M.beacons = L.layerGroup().addTo(map);
   M.waysides = L.layerGroup().addTo(map);
-  L.control.layers(bases, { OpenRailwayMap: orm, "Nearby lines (OSM data)": lines, "ITC beacons": M.beacons, "ITC waysides": M.waysides }).addTo(map);
-  map.on("baselayerchange", (e) => {
-    const k = baseKinds().find((x) => M.groups[x] === e.layer);
-    if (k) { M.kind = k; localStorage.setItem("fredhub-tiles", k); }
-  });
-  L.circleMarker([cfg.lat, cfg.lon], { radius: 7, color: "#c2410c", weight: 2, fillOpacity: 0.9 }).addTo(map).bindTooltip(esc(cfg.station_label || "station"));
+  M.trains = L.layerGroup().addTo(map);
+  M.basesOn = localStorage.getItem("fredhub-bases") !== "0";
+  if (!M.basesOn) M.beacons.remove();
+  addControls(map);
+  const station = L.divIcon({ className: "station-mk", html: "<i></i>", iconSize: [16, 16] });
+  L.marker([cfg.lat, cfg.lon], { icon: station, keyboard: false, zIndexOffset: 500 }).addTo(map)
+    .bindTooltip(esc(cfg.station_label || "station"), { permanent: true, direction: "right", offset: [8, 0], className: "station-lbl" });
+  if (M.line) setLine(M.line);
+  if (M.pendingTrains) setTrains(M.pendingTrains, M.trainLabel);
   loadBeacons();
   loadWaysides();
   setInterval(loadWaysides, 30000);
   let t;
   try { t = await api("api/tracks"); } catch (_) { M.note = "Railway lines not fetched yet (the hub retries after a few minutes, then hourly)."; return; }
   for (const l of t.lines) {
-    const main = l.usage === "main" && !l.service;
-    L.polyline(l.coords, { color: main ? "#2563eb" : "#64748b", weight: main ? 4 : 2, opacity: main ? 0.55 : 0.45 })
+    // OSM rail thin and muted; the station's line (from the line data) is drawn over it
+    L.polyline(l.coords, { className: "osm-rail", weight: 1.6, pane: "rail", interactive: true })
       .bindTooltip(esc([l.name, l.usage, l.service].filter(Boolean).join(" · ") || "railway")).addTo(lines);
   }
   const km = (m) => `${m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`} (${(m / 1609.344).toFixed(2)} mi)`;
   const parts = [];
   for (const [n, label] of [[t.nearest_main, "nearest main line"], [t.nearest, "nearest track"]]) {
     if (!n || (label === "nearest track" && t.nearest_main && n.line_id === t.nearest_main.line_id)) continue;
-    L.polyline([[cfg.lat, cfg.lon], n.point], { color: "#c2410c", dashArray: "6 6", weight: 2 }).addTo(map);
+    L.polyline([[cfg.lat, cfg.lon], n.point], { className: "station-link", dashArray: "4 5", weight: 1.5 }).addTo(map);
     parts.push(`${label} ${km(n.distance_m)}${n.name ? ` · ${esc(n.name)}` : ""}`);
   }
   const src = (cfg.track_distance_source || "").replace(/_/g, " ");
@@ -193,6 +208,8 @@ export async function loadWaysides() {
   if (!M.map) return;
   // the state of a wayside is only current while ITC is live (the source rule, js/sources.js)
   if (!sources.isLive("itc")) { M.waysides.clearLayers(); return; }
+  // with the station's line, the Live page draws its waysides (two halves, setLine)
+  if (hasLine(M.line)) { drawLineWaysides(); return; }
   let w;
   try { w = await api("api/itc/waysides"); } catch (_) { return; }
   M.waysides.clearLayers();
@@ -201,6 +218,103 @@ export async function loadWaysides() {
     const st = wsState(x), [color, what] = WS_STATES[st];
     L.circleMarker([x.lat, x.lon], { radius: 6, color: "#111827", weight: 1, fillColor: color, fillOpacity: st === "none" ? 0.3 : 0.95 })
       .bindTooltip(`${esc(x.name || x.wiu)} · ${what}`).bindPopup(() => wsPopup(x)).addTo(M.waysides);
+  }
+}
+
+// ---- controls: Map / Satellite, Bases on/off, a compact aspect legend
+function addControls(map) {
+  const c = L.control({ position: "topright" });
+  c.onAdd = () => {
+    const div = L.DomUtil.create("div", "map-ctl");
+    div.innerHTML = `<span class="seg"><button type="button" data-k="map">Map</button><button type="button" data-k="sat">Satellite</button></span>`
+      + `<span class="seg"><button type="button" data-k="bases" aria-pressed="true">Bases</button></span>`;
+    const sync = () => {
+      div.querySelector('[data-k="map"]').classList.toggle("on", !M.sat);
+      div.querySelector('[data-k="sat"]').classList.toggle("on", M.sat);
+      const b = div.querySelector('[data-k="bases"]');
+      b.classList.toggle("on", M.basesOn);
+      b.setAttribute("aria-pressed", String(M.basesOn));
+    };
+    L.DomEvent.disableClickPropagation(div);
+    div.addEventListener("click", (e) => {
+      const k = e.target?.dataset?.k;
+      if (k === "map" || k === "sat") {
+        const sat = k === "sat";
+        if (sat !== M.sat) {
+          M.sat = sat;
+          localStorage.setItem("fredhub-satellite", sat ? "1" : "0");
+          if (sat) { M.groups[M.kind].remove(); M.satLayer.addTo(map); } else { M.satLayer.remove(); M.groups[M.kind].addTo(map); }
+        }
+      } else if (k === "bases") {
+        M.basesOn = !M.basesOn;
+        localStorage.setItem("fredhub-bases", M.basesOn ? "1" : "0");
+        if (M.basesOn) M.beacons.addTo(map); else M.beacons.remove();
+      }
+      sync();
+    });
+    sync();
+    return div;
+  };
+  c.addTo(map);
+  const k = L.control({ position: "bottomleft" });
+  k.onAdd = () => {
+    const div = L.DomUtil.create("div", "map-key");
+    div.innerHTML = [["clear", "proceed"], ["approach", "approach"], ["restricting", "restricting"], ["stop", "stop"], ["dark", "dark"], ["unknown", "unknown code"]]
+      .map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ITC base</span>`;
+    return div;
+  };
+  k.addTo(map);
+}
+
+// ---- the station's line (A7): the monitored line and its waysides as two halves
+export function wsIcon(w) {
+  const r = sideAspect(w, "rising"), f = sideAspect(w, "falling");
+  const half = (c, pos) => `<i class="h ${pos} asp ${c || "none"}"></i>`;
+  return L.divIcon({ className: "wsym", html: half(r, "up") + half(f, "dn"), iconSize: [12, 24] });
+}
+function drawLineWaysides() {
+  M.waysides.clearLayers();
+  const names = { rising: M.line.line?.rising || "rising", falling: M.line.line?.falling || "falling" };
+  for (const w of M.line.waysides) {
+    if (w.lat == null || w.lon == null) continue;
+    const t = `${esc(w.name || `MP ${w.milepost}`)} · upper half: signals facing ${esc(names.rising)}, lower: ${esc(names.falling)}`;
+    L.marker([w.lat, w.lon], { icon: wsIcon(w), title: w.name || `MP ${w.milepost}`, keyboard: false })
+      .bindTooltip(t).bindPopup(() => wsPopup(w)).addTo(M.waysides);
+  }
+}
+/** The station's line (a /api/itc/line response): drawn now, or when the map is made. */
+export function setLine(line) {
+  M.line = line;
+  if (!M.map) return;
+  M.monitored.clearLayers();
+  if (!hasLine(line)) { loadWaysides(); return; }
+  const pts = linePoints(line).map((p) => [p.lat, p.lon]);
+  if (pts.length >= 2) L.polyline(pts, { className: "mon-line", weight: 4, pane: "rail", interactive: false }).addTo(M.monitored);
+  if (sources.isLive("itc")) drawLineWaysides(); else M.waysides.clearLayers();
+}
+/** A wayside changed (already applied to M.line): redraw its symbol. */
+export function refreshWaysides() { if (M.map && hasLine(M.line) && sources.isLive("itc")) drawLineWaysides(); }
+
+/** Active trains as bands from rear to head; `label(t)` gives the text card ("◀ XR 4417 +3"). */
+export function setTrains(trains, label = () => "") {
+  M.pendingTrains = trains;
+  M.trainLabel = label || M.trainLabel || (() => "");
+  if (!M.map || !hasLine(M.line)) return;
+  M.trains.clearLayers();
+  const pts = linePoints(M.line);
+  for (const t of trains) {
+    const s = trainSpan(t);
+    if (!s) continue;
+    const band = bandPoints(pts, s);
+    if (band.length < 2) continue;
+    const cls = `band st-${t.state || "heard"}${s.stub ? " stub" : ""}`;
+    L.polyline(band, { className: cls, weight: 9, lineCap: "round", lineJoin: "round", pane: "bands", interactive: false }).addTo(M.trains);
+    const head = band[band.length - 1];
+    const icon = L.divIcon({ className: `band-head st-${t.state || "heard"}`, html: `<i style="transform:rotate(${headBearing(pts, s).toFixed(0)}deg)"></i>`, iconSize: [18, 18] });
+    const txt = M.trainLabel(t);
+    const m = L.marker(head, { icon, keyboard: false, interactive: true, zIndexOffset: 800 }).addTo(M.trains);
+    if (txt) m.bindTooltip(esc(txt), { permanent: true, direction: s.rising ? "right" : "left", offset: [s.rising ? 10 : -10, 0], className: `band-lbl st-${t.state || "heard"}` });
+    m.on("click", () => { location.hash = `#/train/${t.id}`; });
   }
 }
 

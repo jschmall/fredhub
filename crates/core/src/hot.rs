@@ -119,11 +119,12 @@ mod tests {
         assert_eq!(w, SYNC_WORD);
     }
 
-    /// Real frames (raw = corrected codeword, parity bit as received).
+    /// Frames as received (raw = corrected codeword, parity bit as received). The first has the
+    /// layout of a real status request with a made-up unit address, encoded with `CODE`.
     #[test]
     fn real_frames() {
         for (raw, unit, parity_bit) in [
-            (0x2ac0_5e86_4e39_72bf_u64, 65914, 1),
+            (0x2a8d_42c6_bf3c_77cf_u64, 13579, 1),
             (0x2ae1_a7c7_d259_7a66, 99999, 1),
         ] {
             assert_eq!(CODE.syndrome(raw), 0);
@@ -138,7 +139,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         for (addr, cmd) in [
-            (65914u32, CMD_STATUS_REQUEST),
+            (13579u32, CMD_STATUS_REQUEST),
             (1, CMD_EMERGENCY),
             (0x1_ffff, 0x12),
         ] {

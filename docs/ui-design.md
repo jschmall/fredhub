@@ -2,7 +2,7 @@
 
 Status: **approved by the owner on 2026-12-18** (all [open questions](#open-questions-for-the-owner) as
 recommended); built one step per release in the order of the [build plan](#build-plan). Built so far: the shell and
-foundations (0.12.0).
+foundations (0.12.0), Live table view (0.13.0), Live full view with the map, train bands and line diagram (0.14.0).
 
 ## Goals
 
@@ -458,6 +458,7 @@ Each item is small and lands in the release of the page that needs it. Backward 
 - **A7. Line geometry**: `GET /api/itc/line` (or a `facing` field per signal in `/api/itc/waysides`): the waysides of
   the station's line in milepost order, each signal's facing (from the line data's `first_signal` rule), milepost
   equations, the station milepost. Used by the line diagram, the map symbols and the Waysides lanes.
+  Built in 0.14.0 as `GET /api/itc/line` (fields in design.md, "Line geometry").
 - **A8. ITC network stats**: `GET /api/itc/stats?hours=`: packets per link type per 10 min, per channel the packets a
   minute, CRC fails, floor and gate duty (from fredd's `itc_channels` stats, which the hub receives but does not
   keep), base distance from the station.

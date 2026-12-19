@@ -1,7 +1,7 @@
 use super::*;
 use crate::db::Db;
 use crate::train_model::tests as tm;
-use crate::train_model::{build, Inputs};
+use crate::train_model::{build, Change, Inputs, Wayside};
 use serde_json::json;
 
 const MIN: i64 = 60_000;
@@ -252,4 +252,130 @@ fn milepost_back_from_continuous() {
     for mp in [250.0, 288.0, 295.67, 296.23, 310.0] {
         assert!((l.uncont(l.cont(mp)) - mp).abs() < 1e-9, "{mp}");
     }
+}
+
+/// More waysides on the test line: (group, continuous milepost), each clear an hour before T.
+fn add_waysides(inp: &mut Inputs, ws: &[(i64, f64)]) {
+    for &(g, mp) in ws {
+        let wiu = format!("7{}{}{g:03}03", tm::RR, tm::LN);
+        inp.waysides.push(Wayside {
+            wiu: wiu.clone(),
+            railroad: tm::RR,
+            line: tm::LN,
+            group: g,
+            name: None,
+            milepost: Some(mp),
+            lat: Some(tm::lat_of(mp)),
+            lon: Some(tm::LON),
+            error_m: Some(160.0),
+        });
+        inp.changes.push(Change {
+            wiu,
+            ts_ms: T - 3 * 3_600_000,
+            signals: vec![3, 3],
+        });
+    }
+}
+
+/// The signal facing `rising` drops at wayside group `g` at `t` (a head passing it).
+fn drop(inp: &mut Inputs, g: i64, rising: bool, t: i64) {
+    let mut s = vec![3, 3];
+    s[usize::from(rising)] = 15;
+    inp.changes.push(Change {
+        wiu: format!("7{}{}{g:03}03", tm::RR, tm::LN),
+        ts_ms: t,
+        signals: s,
+    });
+}
+
+#[test]
+fn a_train_far_out_is_hidden_until_it_comes_closer() {
+    // southbound at 40 mph from MP 140, head at the station (MP 107) at T
+    let mut full = tm::inputs(vec![]);
+    add_waysides(
+        &mut full,
+        &(21..=30)
+            .map(|g| (g, 100.0 + 2.0 * (g - 10) as f64))
+            .collect::<Vec<_>>(),
+    );
+    for g in (10..=30).rev() {
+        let mp = 100.0 + 2.0 * (g - 10) as f64;
+        drop(
+            &mut full,
+            g,
+            false,
+            T - ((mp - 107.0) / 40.0 * 3_600_000.0) as i64,
+        );
+    }
+    // 25 mi out: approaching, but too far to show; the reason says so
+    let a = at(&full, T - 37 * MIN, T - 37 * MIN).expect("listed");
+    assert_eq!(a["state"], "approaching");
+    assert_eq!(a["hidden"], "too_far");
+    assert_eq!(a["none"]["position"], "too_far");
+    assert!(a["distance_mi"].as_f64().unwrap() > APPROACH_MAX_MI);
+    // 10 mi out: shown
+    let a = at(&full, T - 15 * MIN, T - 15 * MIN).unwrap();
+    assert_eq!(a["state"], "approaching");
+    assert!(
+        a["hidden"].is_null() && a["none"]["position"].is_null(),
+        "{a:#}"
+    );
+}
+
+#[test]
+fn a_track_that_does_not_come_closer_is_hidden() {
+    // waysides of a yard 5-6 mi out whose groups run on while their mileposts do not: a
+    // "southbound" track that drops a wayside every 6 minutes for an hour without closing in
+    let mut full = tm::inputs(vec![]);
+    let yard: Vec<(i64, f64)> = (0..10)
+        .map(|k| (60 - k, 112.6 - 0.05 * k as f64 + 0.3 * (k % 2) as f64))
+        .collect();
+    add_waysides(&mut full, &yard);
+    for (k, (g, _)) in yard.iter().enumerate() {
+        drop(&mut full, *g, false, T - 60 * MIN + k as i64 * 6 * MIN);
+    }
+    let now = T - 60 * MIN + 9 * 6 * MIN + 30_000;
+    let a = at(&full, now, now).expect("listed");
+    assert_eq!(a["state"], "approaching", "{a:#}");
+    assert_eq!(a["hidden"], "not_closing");
+    assert_eq!(a["none"]["position"], "not_closing");
+    // a real train 5 mi out, closing at speed, is not held
+    let full = northbound();
+    let a = at(&full, T - 4 * MIN, T - 4 * MIN).unwrap();
+    assert!(a["hidden"].is_null());
+}
+
+#[test]
+fn eta_of_a_slowing_train_is_within_its_error() {
+    // northbound legs at 60, 50, 40 mph, then 30 mph from MP 106 to the station (MP 107)
+    let mut full = tm::inputs(vec![]);
+    let t100 = T - 10 * MIN;
+    let t102 = t100 + (2.0 / 60.0 * 3_600_000.0) as i64;
+    let t104 = t102 + (2.0 / 50.0 * 3_600_000.0) as i64;
+    let t106 = t104 + (2.0 / 40.0 * 3_600_000.0) as i64;
+    let head = t106 + (1.0 / 30.0 * 3_600_000.0) as i64;
+    for (g, t) in [(10, t100), (11, t102), (12, t104), (13, t106)] {
+        drop(&mut full, g, true, t);
+    }
+    let now = t106 + 5_000;
+    let a = at(&full, now, now).unwrap();
+    assert_eq!(a["state"], "approaching");
+    let (eta, err) = (
+        a["eta_s"].as_f64().unwrap(),
+        a["eta_error_s"].as_f64().unwrap(),
+    );
+    let off = (now as f64 / 1000.0 + eta) - head as f64 / 1000.0;
+    assert!(
+        off.abs() <= err,
+        "ETA {off:+.0} s from the head, error ±{err} s"
+    );
+    // fitted over the last three waysides (44 mph), not the whole track (49 mph): later
+    let whole = 6.0 / ((t106 - t100) as f64 / 3_600_000.0);
+    let eta_whole = (1.0 / whole * 3600.0) - 5.0;
+    assert!(eta > eta_whole + 3.0, "{eta} vs {eta_whole}");
+    // the head passes by extrapolation: passing about when it reaches MP 107
+    let a = at(&full, now, head + 10_000).unwrap();
+    assert_eq!(a["state"], "passing");
+    assert_eq!(a["head_method"], "extrapolated");
+    assert!((a["head_ms"].as_i64().unwrap() - head).abs() < 45_000);
 }

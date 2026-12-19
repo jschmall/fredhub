@@ -443,6 +443,7 @@ async fn main() -> Result<()> {
         )
         .route("/api/itc/locos/{radio}", get(api_itc_loco))
         .route("/api/itc/visits", get(api_itc_visits))
+        .route("/api/itc/line", get(api_itc_line))
         .route("/api/itc/waysides", get(api_itc_waysides))
         .route("/api/itc/waysides/{wiu}", get(api_itc_wayside))
         .route("/api/itc/packets", get(api_itc_packets))
@@ -1615,6 +1616,14 @@ async fn api_itc_visits(State(st): State<St>, Query(q): Query<ItcQuery>) -> ApiR
     Ok(Json(serde_json::json!({ "visits": visits })))
 }
 
+/// The station's line: waysides in milepost order with their signals' facing (A7).
+async fn api_itc_line(State(st): State<St>) -> ApiResult<Json<Value>> {
+    let station = st.cfg.lat.zip(st.cfg.lon);
+    let mut v = st.db.lock().unwrap().line_geometry(station)?;
+    v["station_label"] = st.cfg.station_label.clone().into();
+    Ok(Json(v))
+}
+
 async fn api_itc_waysides(State(st): State<St>) -> ApiResult<Json<Value>> {
     let w = st.db.lock().unwrap().itc_waysides()?;
     Ok(Json(serde_json::json!({ "waysides": w })))
@@ -2211,6 +2220,17 @@ mod tests {
         assert_eq!(v["hot"]["since_ms"], 900_000); // back with these stats
         let full = serde_json::json!({"eot": {"live": true}, "hot": {"live": true}, "itc": {"live": true}, "dpu": {"live": false}});
         assert_eq!(super::view_mode(&full), "full");
+    }
+
+    #[tokio::test]
+    async fn line_without_line_data_says_why() {
+        let Ok(super::Json(v)) = super::api_itc_line(super::State(state(""))).await else {
+            panic!("api_itc_line failed");
+        };
+        assert!(v["line"].is_null());
+        assert_eq!(v["reason"], "no_line_data");
+        assert_eq!(v["waysides"], serde_json::json!([]));
+        assert_eq!(v["station_label"], "station");
     }
 
     #[tokio::test]

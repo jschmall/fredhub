@@ -109,7 +109,9 @@ export function bannerText(s, fmt = (ms) => new Date(ms).toISOString()) {
     const names = never.length === 1 ? never[0] : `${never.slice(0, -1).join(", ")} and ${never.at(-1)}`;
     what.push(`The ${names} decoder${never.length > 1 ? "s have" : " has"} not reported since the hub started.`);
   }
-  return `${what.join(" ")} The map and the line diagram come back when EOT, HOT and ITC are all live.`;
+  // the line diagram stays while ITC is live (open question 2): only the map goes
+  const back = isLive(s, "itc") ? "The map comes back" : "The map and the line diagram come back";
+  return `${what.join(" ")} ${back} when EOT, HOT and ITC are all live.`;
 }
 
 /** A small observable store around the state, for the shell and the pages. */

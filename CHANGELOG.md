@@ -5,6 +5,44 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## 0.14.0 - 2026-12-19
+
+### Added
+- Web UI, Live page full view (ITC, EOT and HOT live): the map beside the train cards, restyled (muted base
+  tiles or satellite imagery with Map / Satellite and Bases buttons, OSM rail thin, the station's line thick,
+  waysides as two halves for the signals facing each way, coloured and shaped by aspect, a compact aspect
+  legend), and each active train as a band from rear to head along the line with an arrow and a label
+  (`◀ XR 4417 +3`); a train whose length is not known yet is a short dashed stub.
+- Web UI: the line diagram (mileposts left to right, the station as a dashed line, signals facing each way
+  above and below the track, trains as bars from rear to head with their position error, "XR 4417 · 47 mph").
+  It shows whenever ITC is live, in the table view too; a Flip button swaps its ends. Hidden on phones.
+- Hub: `GET /api/itc/line`: the station's line from the imported line data, its waysides in milepost order
+  with each signal's facing (the line's `first_signal` rule) and current codes, the milepost equations and the
+  station milepost; without a line, `line` is null and `reason` says why.
+- Hub: an EOT heard while a wayside track approaches the station joins that track at once (`eot.join` =
+  `presence_overlap`, possible) instead of showing as a second row until its closest approach; the join at the
+  closest approach confirms it. With two trains approaching, nothing joins early.
+
+### Changed
+- Web UI: the Live page switches between the full view and the table view in place when a decoder goes down or
+  comes back (after the 5-minute window), without a reload. Without line data the full view stays in the table
+  view and says why.
+- Hub: the head position of an approaching or passing train is extrapolated between waysides at the speed of its
+  last 3 waysides (`position.method` = `extrapolated`, `error_mi` at least half the distance moved on), and the
+  state follows it: `passing` starts when that head reaches the station (`head_method` = `extrapolated`). In the
+  12-10 replay passing starts at 22:19:19Z instead of 22:19:44Z (head at the station 22:18:44Z).
+- Hub: the ETA of an approaching train uses the speed of its last 3 waysides only, so a train slowing down
+  near the station gets a later ETA; the error floor of 0.13.0 stays.
+- Hub: an approaching train more than 15 mi out (`too_far`), or more than 3 mi out and less than 1 mi closer
+  than 20 minutes ago (`not_closing`), stays in `/api/trains/active` with `hidden` and `none.position` set; the
+  Live page leaves it off the map, the line diagram and "Passing now" and says why under "Passing now".
+- Web UI: while ITC is live the table-view banner says that only the map is gone (the line diagram stays).
+- Hub: `train` live messages also follow the head position in quarter-mile steps (the band and the bar move
+  between waysides).
+
+### Fixed
+- Tests: the HOT frame test uses a made-up unit address (codeword encoded again with the BCH encoder).
+
 ## 0.13.0 - 2026-12-19
 
 ### Added

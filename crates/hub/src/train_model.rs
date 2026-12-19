@@ -86,6 +86,12 @@ const PASSAGE_ERR_S: f64 = 4.0;
 const EOT_BEFORE_MS: i64 = MIN;
 const EOT_AFTER_MS: i64 = 15 * MIN;
 /// Base handover relative to the head at the station.
+/// Early EOT join: an EOT presence that starts while a wayside track approaches the station
+/// joins it when the track's head is at most this far out when the EOT is first heard (the rear
+/// is further out still; the 12-10 train's EOT was first heard with its head 15 mi out).
+const EARLY_EOT_MI: f64 = 20.0;
+/// ... and starts at most this long before the track's first wayside or after its head passed.
+const EARLY_EOT_SLACK_MS: i64 = 5 * MIN;
 const HANDOVER_BEFORE_MS: i64 = 5 * MIN;
 const HANDOVER_AFTER_MS: i64 = 15 * MIN;
 /// Two candidates whose scores are closer than this are ambiguous (ms).
@@ -676,6 +682,8 @@ struct Rec {
     track: Option<usize>,
     station: Option<AtStation>,
     eot: Option<usize>,
+    /// The EOT joined before its closest approach (presence overlap), not at it.
+    eot_early: bool,
     locos: Vec<(usize, usize, &'static str, Option<bool>, bool)>, // visit, handover index, confidence, rising, shuttles
     visit: Option<usize>,
     dpu: Option<(usize, &'static str)>,
@@ -724,6 +732,38 @@ fn hm(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
         .map(|t| t.format("%H:%M:%SZ").to_string())
         .unwrap_or_default()
+}
+
+/// Whether an EOT presence (not joined at its closest approach) fits a wayside track that is
+/// on its way to the station: the EOT is first heard while the track approaches (from its first
+/// wayside, less a little, until its head reaches the station), the head is then at most
+/// [`EARLY_EOT_MI`] out on the side the track comes from, and the EOT's closest approach, if
+/// one is known, is not before the head passed. Returns the head's distance out at the EOT's
+/// start (smaller fits better).
+fn early_eot_fit(t: &Track, station: Option<&AtStation>, st_mp: f64, e: &Eot) -> Option<f64> {
+    let ps = &t.passages;
+    let start = e.train.start_ms;
+    let first = ps.first()?.drop_ms;
+    let head = station.map(|a| a.head_ms);
+    if start < first - EARLY_EOT_SLACK_MS || head.is_some_and(|h| start > h + EARLY_EOT_SLACK_MS) {
+        return None;
+    }
+    if let (Some((c, _, _)), Some(h)) = (e.closest, head) {
+        if station.is_some_and(|a| a.how == "interpolated") && c < h - EOT_BEFORE_MS {
+            return None; // the EOT passed before this head did: another train
+        }
+    }
+    // the head when the EOT was first heard: the last wayside passed by then (or the first)
+    let at = ps
+        .iter()
+        .filter(|p| p.mp.is_some())
+        .take_while(|p| p.drop_ms <= start)
+        .last()
+        .or_else(|| ps.iter().find(|p| p.mp.is_some()))?;
+    let d = if t.rising { 1.0 } else { -1.0 };
+    let out = (st_mp - at.mp?) * d;
+    // on the approach side (a little past the station still counts: rough mileposts)
+    (-0.5..=EARLY_EOT_MI).contains(&out).then_some(out)
 }
 
 /// Build the records from the inputs.
@@ -803,6 +843,50 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
                 "EOT {} also fits, less well: not joined",
                 inp.eot[*k].train.unit_addr
             ));
+        }
+    }
+
+    // Early join: an EOT heard while a track approaches, before its closest approach is known
+    // (else the train shows twice for ~20 min: the EOT "heard" and the track "approaching").
+    // The join at the closest approach above stays the confirmation: it runs first and wins.
+    // A wrong join with two trains on their way is avoided by joining only when exactly one
+    // track fits; with two the EOT waits for its closest approach (noted as ambiguous).
+    if let Some(s) = st {
+        for (k, e) in inp.eot.iter().enumerate() {
+            let t = &e.train;
+            // a moving train's EOT; HOT-only polling and parked units never join early
+            if eot_taken[k] || t.kind != trains::Kind::Train || t.moving_frames == 0 {
+                continue;
+            }
+            let mut cand: Vec<(f64, usize)> = Vec::new();
+            for (ri, r) in recs.iter().enumerate() {
+                let Some(tr) = r.track.map(|i| &trk[i]) else {
+                    continue;
+                };
+                if r.eot.is_some() || tr.line != s.line {
+                    continue;
+                }
+                if let Some(c) = early_eot_fit(tr, r.station.as_ref(), s.mp, e) {
+                    cand.push((c, ri));
+                }
+            }
+            match cand.len() {
+                0 => {}
+                1 => {
+                    let ri = cand[0].1;
+                    recs[ri].eot = Some(k);
+                    recs[ri].eot_early = true;
+                    eot_taken[k] = true;
+                }
+                n => {
+                    for (_, ri) in cand {
+                        recs[ri].notes.push(format!(
+                            "EOT {} heard while {n} trains approach: not joined",
+                            t.unit_addr
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -977,10 +1061,12 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
         v["eot"] = json!({
             "unit_addr": t.unit_addr, "kind": t.kind, "start_ms": t.start_ms, "end_ms": t.end_ms,
             "source": if t.eot_frames > 0 { "eot" } else { "hot" },
-            "closest": e.closest.map(|(ms, how, err)| json!({
+            // joined early, its closest approach (if any) did not fit this train: not shown
+            "closest": e.closest.filter(|_| !r.eot_early).map(|(ms, how, err)| json!({
                 "ms": ms, "method": how, "error_s": err.round(), "source": "eot",
                 "confidence": if how == "doppler" { "probable" } else { "possible" }})),
-            "confidence": if r.track.is_some() { "probable" } else { "confirmed" },
+            "confidence": if r.eot_early { "possible" } else if r.track.is_some() { "probable" } else { "confirmed" },
+            "join": if r.track.is_none() { Value::Null } else if r.eot_early { json!("presence_overlap") } else { json!("closest_approach") },
         });
     } else {
         v["unit_addr"] = Value::Null;
@@ -1166,7 +1252,7 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
         {
             length["block"] = b;
         }
-        if let (Some(e), Some(s)) = (eot, &r.station) {
+        if let (Some(e), Some(s), false) = (eot, &r.station, r.eot_early) {
             if let Some((tc, how, err)) = e.closest {
                 let d = (tc - s.head_ms) as f64 / 1000.0;
                 if d > 0.0 {
@@ -1389,6 +1475,98 @@ impl Db {
             line.unwrap_or(Value::Null),
             Value::Array(inp.lines.iter().map(desc).collect()),
         ))
+    }
+
+    /// A7 (`GET /api/itc/line`): the station's line for the line diagram, the map and the
+    /// Waysides lanes. Its waysides with a milepost in milepost order (continuous), each with
+    /// its signals' facing (signal 1 faces the line's `first_signal` direction, the others the
+    /// other way: the rule the wayside tracks use) and current codes, its switches, position
+    /// and when it was heard; the station milepost; the milepost equations. Only imported line
+    /// data (`itc_lines`, waysides import): without it, `line` is null and `reason` says why.
+    pub fn line_geometry(&self, station: Option<(f64, f64)>) -> Result<Value> {
+        let inp = Inputs {
+            lines: self.itc_lines()?,
+            waysides: self.model_waysides()?,
+            station,
+            ..Default::default()
+        };
+        let none = |why: &str| json!({"line": null, "reason": why, "waysides": []});
+        if inp.lines.is_empty() {
+            return Ok(none("no_line_data"));
+        }
+        if station.is_none() {
+            return Ok(none("no_station"));
+        }
+        let Some(s) = station_on_line(&inp) else {
+            return Ok(none("no_wayside_positions"));
+        };
+        let l = &inp.lines[s.line];
+        let states: HashMap<String, Value> = self
+            .itc_waysides()?
+            .into_iter()
+            .filter_map(|w| Some((w["wiu"].as_str()?.to_owned(), w)))
+            .collect();
+        let r2 = |x: f64| (x * 100.0).round() / 100.0;
+        let facing = |i: usize| {
+            if (i == 0) == l.first_signal_rising {
+                "rising"
+            } else {
+                "falling"
+            }
+        };
+        let mut ws: Vec<(f64, Value)> = inp
+            .waysides
+            .iter()
+            .filter(|w| w.railroad == l.railroad && w.line == l.line)
+            .filter_map(|w| {
+                let mp = w.milepost?;
+                let st = states.get(&w.wiu).cloned().unwrap_or(Value::Null);
+                let devs: Vec<&Value> = st["devices"].as_array().into_iter().flatten().collect();
+                let mut signals: Vec<Value> = devs
+                    .iter()
+                    .filter(|d| d["device"] == "signal")
+                    .enumerate()
+                    .map(|(i, d)| {
+                        json!({"n": i + 1, "facing": facing(i), "code": d["code"],
+                            "aspect": d["aspect"], "c": d["c"]})
+                    })
+                    .collect();
+                // not heard yet: as many signals as the imported layout says, without codes
+                if signals.is_empty() {
+                    let n = st["layout_override"]["signals"]
+                        .as_u64()
+                        .or(st["layout"]["signals"].as_u64())
+                        .unwrap_or(0) as usize;
+                    signals = (0..n)
+                        .map(|i| json!({"n": i + 1, "facing": facing(i), "code": null, "aspect": null}))
+                        .collect();
+                }
+                let switches: Vec<Value> = devs
+                    .iter()
+                    .filter(|d| d["device"] == "switch")
+                    .enumerate()
+                    .map(|(i, d)| json!({"n": i + 1, "state": d["state"], "bits": d["bits"]}))
+                    .collect();
+                let c = l.cont(mp);
+                Some((
+                    c,
+                    json!({"wiu": w.wiu, "name": w.name, "group": w.group, "milepost": mp,
+                        "mp_cont": r2(c), "lat": w.lat, "lon": w.lon, "position_error_m": w.error_m,
+                        "signals": signals, "switches": switches, "status": st["status"],
+                        "since_ms": st["since_ms"], "last_ms": st["last_ms"]}),
+                ))
+            })
+            .collect();
+        ws.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Ok(json!({
+            "line": {"railroad": l.railroad, "line": l.line, "rising": l.rising, "falling": l.falling,
+                "first_signal": if l.first_signal_rising { "rising" } else { "falling" },
+                "equations": l.equations.iter().map(|(b, a)| json!({"back": b, "ahead": a})).collect::<Vec<_>>(),
+                "status": l.status},
+            "station": {"milepost": r2(l.uncont(s.mp)), "mp_cont": r2(s.mp), "off_m": s.off_m.round()},
+            "approach_max_mi": crate::active::APPROACH_MAX_MI,
+            "waysides": ws.into_iter().map(|w| w.1).collect::<Vec<_>>(),
+        }))
     }
 
     pub fn itc_lines(&self) -> Result<Vec<Line>> {

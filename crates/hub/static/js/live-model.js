@@ -4,7 +4,7 @@
 // train" and "Earlier today". Pure: no DOM, no fetch; `src` is the source store (or any object
 // with visible / isLive / chipLive), so node --test can render with any subset of sources.
 
-import { esc, num, fmtTime, fmtMph, fmtValue, disagreeBadge, noneMark, srcChip, ago, dayKey } from "./fmt.js";
+import { esc, num, fmtTime, fmtMph, fmtValue, disagreeBadge, noneMark, srcChip, ago, dayKey, REASONS } from "./fmt.js";
 
 // ---------------------------------------------------------------- state
 
@@ -72,13 +72,46 @@ export function applyLive(s, m) {
   return false;
 }
 
-/** Active trains in page order: the newest evidence first. */
-export const trainList = (s) => [...s.trains.values()].sort((a, b) => (b.last_ms ?? 0) - (a.last_ms ?? 0));
+/** Active trains in page order: the newest evidence first. Trains the hub holds back (`hidden`: too far out, not getting closer) are left out. */
+export const trainList = (s) => [...s.trains.values()].filter((t) => !t.hidden).sort((a, b) => (b.last_ms ?? 0) - (a.last_ms ?? 0));
+
+/** The trains held back, for the line under "Passing now". */
+export const heldList = (s) => [...s.trains.values()].filter((t) => t.hidden);
+
+/** "Not shown: a southbound train 28 mi out (further out than ...)", or "" (needs ITC: the reasons are wayside tracks). */
+export function heldHtml(held, src) {
+  if (!held.length || !src.visible("itc")) return "";
+  const one = (t) => {
+    const dir = t.direction?.value ? `${esc(t.direction.value)}bound ` : "";
+    const mi = t.distance_mi != null ? ` ${num(t.distance_mi, 0)} mi out` : "";
+    return `a ${dir}wayside track${mi} (${esc(REASONS[t.hidden] || t.hidden)})`;
+  };
+  return `<p class="held-note">Not shown: ${held.map(one).join("; ")}.</p>`;
+}
+
+/** The label on the map band: "◀ XR 4417 +3" (the arrow: the way it moves on the line diagram). */
+export function bandLabel(t, src) {
+  const n = trainName(t, src);
+  const arrow = t.position?.rising_mileposts == null ? "" : t.position.rising_mileposts ? "▶" : "◀";
+  const name = n.unnamed ? "train" : n.text ? n.text : `${plainRoad(n.lead)}${n.more.length ? ` +${n.more.length}` : ""}`;
+  return t.position?.rising_mileposts ? `${name} ${arrow}` : `${arrow} ${name}`.trim();
+}
+
+/** The label beside a bar on the line diagram: "XR 4417 · 47 mph". */
+export function diagramLabel(t, src) {
+  const n = trainName(t, src);
+  const name = n.unnamed ? "train" : n.text ? n.text : plainRoad(n.lead);
+  const v = t.speeds?.wayside?.mph;
+  return v != null ? `${name} · ${Math.round(v)} mph` : name;
+}
 
 /** Counts for the header chips. */
 export function counts(s) {
   const c = { approaching: 0, passing: 0, leaving: 0, heard: 0 };
-  for (const t of s.trains.values()) c[t.state] = (c[t.state] || 0) + 1;
+  for (const t of s.trains.values()) {
+    const k = t.hidden ? "held" : t.state; // held: not shown (too far out, not getting closer)
+    c[k] = (c[k] || 0) + 1;
+  }
   return c;
 }
 
@@ -167,7 +200,10 @@ export function lengthHtml(t) {
 /** EOT unit (with its join confidence), brake pipe, motion. */
 export function eotParts(t) {
   if (t.unit_addr == null || !t.eot) return null;
-  const unit = fmtValue(esc(t.unit_addr), { confidence: t.eot.confidence === "probable" ? "probable" : "confirmed", source: "eot", note: "EOT unit address" });
+  // joined at its closest approach: probable; joined while the train approached (presence overlap): possible
+  const conf = ["probable", "possible"].includes(t.eot.confidence) ? t.eot.confidence : "confirmed";
+  const note = t.eot.join === "presence_overlap" ? "EOT unit address; joined while the train approached, confirmed at its closest approach" : "EOT unit address";
+  const unit = fmtValue(esc(t.unit_addr), { confidence: conf, source: "eot", note });
   const bp = t.last_pressure != null ? `${t.last_pressure} psi` : null;
   const moving = t.live_motion ?? (t.moving_frames > 0 ? true : null);
   return { unit, bp, motion: moving == null ? null : moving ? "moving" : "stopped" };
