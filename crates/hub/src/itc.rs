@@ -1,0 +1,1364 @@
+//! ITC data model, built from the stored `itc_packets`: locomotives (radio ID -> road number,
+//! each binding with its time range), sightings of radios, visits (sightings grouped by a gap)
+//! with the base handover in each, and waysides with their latest state and a history of
+//! state changes.
+//!
+//! Every packet is applied once, in id order. A cursor in `itc_model` remembers the last one,
+//! so a new version of the model (or a database from 0.10.0) catches up from the stored packets
+//! at start-up; live packets are applied as they arrive once it has caught up.
+
+use crate::db::Db;
+use anyhow::Result;
+use rusqlite::{params, OptionalExtension, Transaction};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+/// Bump to rebuild the derived tables (sightings, visits, wayside state and history) from the
+/// stored packets. Locomotive bindings and wayside registry rows are kept.
+pub const MODEL_VERSION: i64 = 1;
+
+pub const SCHEMA: &str = "
+-- Locomotive radio ID -> road number. One row per binding: a radio that is heard with a new
+-- number (or a number on a new radio) gets a new row; old rows keep their time range.
+CREATE TABLE IF NOT EXISTS itc_locos (
+    id INTEGER PRIMARY KEY,
+    radio_id TEXT NOT NULL,
+    railroad TEXT NOT NULL,
+    number TEXT NOT NULL,
+    address TEXT NOT NULL,
+    first_ms INTEGER NOT NULL,
+    last_ms INTEGER NOT NULL,
+    packets INTEGER NOT NULL,
+    source TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS itc_locos_radio ON itc_locos(radio_id, last_ms);
+CREATE INDEX IF NOT EXISTS itc_locos_number ON itc_locos(railroad, number);
+-- Every radio (not a base) named by a QSTAT, ACK, ACQ, CNTL or unicast packet.
+CREATE TABLE IF NOT EXISTS itc_sightings (
+    ts_ms INTEGER NOT NULL,
+    radio_id TEXT NOT NULL,
+    base_id TEXT,
+    channel_hz INTEGER NOT NULL,
+    link_type INTEGER NOT NULL,
+    offset INTEGER,
+    packet_id INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS itc_sightings_radio ON itc_sightings(radio_id, ts_ms);
+CREATE INDEX IF NOT EXISTS itc_sightings_ts ON itc_sightings(ts_ms);
+-- Locomotive presence: sightings no more than the visit gap apart.
+CREATE TABLE IF NOT EXISTS itc_visits (
+    id INTEGER PRIMARY KEY,
+    radio_id TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    sightings INTEGER NOT NULL,
+    base_id TEXT,
+    cand_base TEXT,
+    cand_n INTEGER NOT NULL DEFAULT 0,
+    cand_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS itc_visits_radio ON itc_visits(radio_id, end_ms);
+CREATE INDEX IF NOT EXISTS itc_visits_end ON itc_visits(end_ms);
+-- The serving base during a visit, in order: the base handover.
+CREATE TABLE IF NOT EXISTS itc_visit_bases (
+    visit_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    base_id TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    sightings INTEGER NOT NULL,
+    via INTEGER NOT NULL,
+    PRIMARY KEY (visit_id, seq)
+);
+-- Waysides by WIU address. Name, subdivision, milepost and position are filled from outside.
+CREATE TABLE IF NOT EXISTS itc_waysides (
+    wiu TEXT PRIMARY KEY,
+    railroad INTEGER,
+    line INTEGER,
+    grp INTEGER,
+    ss INTEGER,
+    subdivision TEXT,
+    name TEXT,
+    milepost REAL,
+    lat REAL,
+    lon REAL,
+    first_ms INTEGER,
+    last_ms INTEGER,
+    messages INTEGER NOT NULL DEFAULT 0,
+    link_type INTEGER,
+    status TEXT,
+    devices TEXT,
+    layout_c TEXT,
+    since_ms INTEGER,
+    changes INTEGER NOT NULL DEFAULT 0
+);
+-- Every change of a wayside's device status (the first state heard too).
+CREATE TABLE IF NOT EXISTS itc_wayside_changes (
+    id INTEGER PRIMARY KEY,
+    wiu TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    packet_id INTEGER,
+    link_type INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    devices TEXT NOT NULL,
+    changed TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS itc_wayside_changes_wiu ON itc_wayside_changes(wiu, ts_ms);
+CREATE INDEX IF NOT EXISTS itc_wayside_changes_ts ON itc_wayside_changes(ts_ms);
+CREATE TABLE IF NOT EXISTS itc_model (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+";
+
+/// Weak sightings (CNTL, QSTAT) from another base in a row that move the serving base. ACQ,
+/// ACK and unicast packets (registration traffic) move it at once.
+const HANDOVER_WEAK: i64 = 3;
+
+fn is_strong(link_type: i64) -> bool {
+    matches!(link_type, 0x03 | 0x04 | 0x70)
+}
+
+fn is_base(id: &str) -> bool {
+    id.len() == 6 && id.starts_with("48")
+}
+
+/// Radio prefixes of locomotives (49 UP, 83 Amtrak, see docs/itc.md).
+fn is_loco_prefix(id: &str) -> bool {
+    id.len() == 6 && (id.starts_with("49") || id.starts_with("83"))
+}
+
+/// A locomotive binding.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LocoBinding {
+    pub id: i64,
+    pub radio_id: String,
+    pub railroad: String,
+    pub number: String,
+    pub address: String,
+    pub first_ms: i64,
+    pub last_ms: i64,
+    pub packets: i64,
+    pub source: String,
+}
+
+fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<LocoBinding> {
+    Ok(LocoBinding {
+        id: r.get(0)?,
+        radio_id: r.get(1)?,
+        railroad: r.get(2)?,
+        number: r.get(3)?,
+        address: r.get(4)?,
+        first_ms: r.get(5)?,
+        last_ms: r.get(6)?,
+        packets: r.get(7)?,
+        source: r.get(8)?,
+    })
+}
+const BIND_COLS: &str =
+    "id, radio_id, railroad, number, address, first_ms, last_ms, packets, source";
+
+/// What a binding call did (for logs and tests).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Bind {
+    New,
+    Extended,
+    /// The radio had another number before: a new row, the old one is kept.
+    Changed {
+        was: String,
+    },
+}
+
+#[allow(clippy::too_many_arguments)]
+/// Record that `radio` is `railroad number` at `ts_ms` (or over `first..last` for an import).
+pub fn bind_loco(
+    tx: &Transaction,
+    radio: &str,
+    railroad: &str,
+    number: &str,
+    first_ms: i64,
+    last_ms: i64,
+    packets: i64,
+    source: &str,
+) -> Result<Bind> {
+    let address = format!("l.{railroad}.{railroad}+{number}");
+    // the binding in force at that time: the latest that started before it, else the first
+    let cur: Option<LocoBinding> = tx
+        .query_row(
+            &format!(
+                "SELECT {BIND_COLS} FROM itc_locos WHERE radio_id = ?1 AND first_ms <= ?2
+                 ORDER BY first_ms DESC LIMIT 1"
+            ),
+            params![radio, last_ms],
+            binding_row,
+        )
+        .optional()?;
+    if let Some(b) = &cur {
+        if b.railroad == railroad && b.number == number {
+            let src = if b.source.split(',').any(|s| s == source) {
+                b.source.clone()
+            } else {
+                format!("{},{source}", b.source)
+            };
+            tx.execute(
+                "UPDATE itc_locos SET first_ms = MIN(first_ms, ?2), last_ms = MAX(last_ms, ?3),
+                 packets = packets + ?4, source = ?5 WHERE id = ?1",
+                params![b.id, first_ms, last_ms, packets, src],
+            )?;
+            return Ok(Bind::Extended);
+        }
+    }
+    tx.execute(
+        "INSERT INTO itc_locos (radio_id, railroad, number, address, first_ms, last_ms, packets, source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![radio, railroad, number, address, first_ms, last_ms, packets, source],
+    )?;
+    // numbers are reused over the years and radios move: say so, never overwrite
+    let other: Option<String> = tx
+        .query_row(
+            "SELECT radio_id FROM itc_locos WHERE railroad = ?1 AND number = ?2 AND radio_id != ?3
+             ORDER BY last_ms DESC LIMIT 1",
+            params![railroad, number, radio],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(o) = other {
+        eprintln!("fredhub: ITC {railroad} {number} now on radio {radio} (also seen on {o})");
+    }
+    Ok(match cur {
+        Some(b) => {
+            let was = format!("{} {}", b.railroad, b.number);
+            eprintln!("fredhub: ITC radio {radio} now {railroad} {number} (was {was})");
+            Bind::Changed { was }
+        }
+        None => Bind::New,
+    })
+}
+
+/// The radios a packet names as sightings: (radio, base, byte offset).
+fn packet_sightings(f: &Value) -> Vec<(String, Option<String>, Option<i64>)> {
+    let mut out = Vec::new();
+    match f["kind"].as_str().unwrap_or("") {
+        "qstat" | "ack" | "acq" | "cntl" => {
+            let radios = f["radios"]["v"].as_array().cloned().unwrap_or_default();
+            // the base named first (lowest offset) is the sender: packets name one base
+            let base = radios
+                .iter()
+                .filter_map(|r| r["id"].as_str())
+                .find(|id| is_base(id))
+                .map(str::to_owned);
+            for r in &radios {
+                let Some(id) = r["id"].as_str() else { continue };
+                if !is_base(id) && !out.iter().any(|(x, _, _): &(String, _, _)| x == id) {
+                    out.push((id.to_owned(), base.clone(), r["offset"].as_i64()));
+                }
+            }
+        }
+        "unicast" => {
+            let (src, dst) = (f["src"]["v"].as_str(), f["dst"]["v"].as_str());
+            for (me, other) in [(src, dst), (dst, src)] {
+                if let Some(me) = me.filter(|id| id.len() == 6 && !is_base(id)) {
+                    let base = other.filter(|id| is_base(id)).map(str::to_owned);
+                    if !out.iter().any(|(x, _, _)| x == me) {
+                        out.push((me.to_owned(), base, None));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// A wayside device as stored: the code (signals) or bits (switches) always, the name the parser
+/// gives with its confidence, and no name at all for an unknown code.
+fn stored_device(d: &Value) -> Value {
+    match d["device"].as_str() {
+        Some("signal") => {
+            let mut v = json!({"device": "signal", "code": d["code"]});
+            if let Some(a) = d["reading"]["v"].as_str().filter(|a| *a != "unknown") {
+                v["aspect"] = json!(a);
+                v["c"] = d["reading"]["c"].clone();
+            }
+            v
+        }
+        Some("switch") => json!({
+            "device": "switch", "bits": d["bits"],
+            "state": d["state"]["v"], "c": d["state"]["c"],
+        }),
+        _ => d.clone(),
+    }
+}
+
+/// Device-by-device differences between two stored states.
+fn device_changes(old: &[Value], new: &[Value]) -> Value {
+    if old.len() != new.len() {
+        return json!([{"layout": [old.len(), new.len()]}]);
+    }
+    let key = |d: &Value| {
+        d.get("code")
+            .or(d.get("bits"))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let mut out = Vec::new();
+    for (i, (a, b)) in old.iter().zip(new).enumerate() {
+        if key(a) != key(b) || a["device"] != b["device"] {
+            let mut c = json!({"i": i, "device": b["device"], "from": key(a), "to": key(b)});
+            for (k, d) in [("from_name", a), ("to_name", b)] {
+                if let Some(n) = d.get("aspect").or(d.get("state")) {
+                    c[k] = n.clone();
+                }
+            }
+            out.push(c);
+        }
+    }
+    Value::Array(out)
+}
+
+impl Db {
+    /// The last packet id the model has applied, and whether the model's tables were made by
+    /// this version (if not, they are cleared and rebuilt from the stored packets).
+    pub fn itc_model_prepare(&mut self) -> Result<i64> {
+        let get = |c: &rusqlite::Connection, k: &str| -> Result<Option<i64>> {
+            Ok(
+                c.query_row("SELECT value FROM itc_model WHERE key = ?1", [k], |r| {
+                    r.get(0)
+                })
+                .optional()?,
+            )
+        };
+        let ver = get(&self.conn, "version")?;
+        if ver != Some(MODEL_VERSION) {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "DELETE FROM itc_sightings; DELETE FROM itc_visits; DELETE FROM itc_visit_bases;
+                 DELETE FROM itc_wayside_changes;
+                 UPDATE itc_waysides SET first_ms = NULL, last_ms = NULL, messages = 0, link_type = NULL,
+                   status = NULL, devices = NULL, layout_c = NULL, since_ms = NULL, changes = 0;",
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO itc_model (key, value) VALUES ('version', ?1), ('cursor', 0)",
+                [MODEL_VERSION],
+            )?;
+            tx.commit()?;
+        }
+        Ok(get(&self.conn, "cursor")?.unwrap_or(0))
+    }
+
+    /// Apply stored packets after `cursor`, at most `limit`, in one transaction. Returns the new
+    /// cursor and how many were applied (0: caught up).
+    pub fn itc_model_catch_up(
+        &mut self,
+        cursor: i64,
+        limit: i64,
+        gap_ms: i64,
+    ) -> Result<(i64, usize)> {
+        let tx = self.conn.transaction()?;
+        let rows: Vec<(i64, i64, i64, String)> = {
+            let mut st = tx.prepare_cached(
+                "SELECT id, ts_ms, channel_hz, msg FROM itc_packets WHERE id > ?1 ORDER BY id LIMIT ?2",
+            )?;
+            let r = st.query_map(params![cursor, limit], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?;
+            r.collect::<rusqlite::Result<_>>()?
+        };
+        let mut cur = cursor;
+        for (id, ts, _hz, msg) in &rows {
+            if let Ok(v) = serde_json::from_str::<Value>(msg) {
+                apply(&tx, *id, *ts, &v, gap_ms)?;
+            }
+            cur = *id;
+        }
+        tx.execute(
+            "UPDATE itc_model SET value = ?1 WHERE key = 'cursor'",
+            [cur],
+        )?;
+        tx.commit()?;
+        Ok((cur, rows.len()))
+    }
+
+    /// Store one `itc_packet` and apply it to the model (when the model has caught up).
+    pub fn insert_itc_packet_model(
+        &mut self,
+        rx_ms: i64,
+        ts_ms: i64,
+        msg: &Value,
+        apply_now: bool,
+        gap_ms: i64,
+    ) -> Result<i64> {
+        let id = self.insert_itc_packet(rx_ms, ts_ms, msg)?;
+        if apply_now {
+            let tx = self.conn.transaction()?;
+            apply(&tx, id, ts_ms, msg, gap_ms)?;
+            tx.execute("UPDATE itc_model SET value = ?1 WHERE key = 'cursor'", [id])?;
+            tx.commit()?;
+        }
+        Ok(id)
+    }
+
+    /// Read a TSV of radio ID -> locomotive address (columns `radio`, `address`, and optionally
+    /// `packets`, `first_utc`, `last_utc`; `#` lines are skipped). Returns (new or changed
+    /// bindings, rows that extended a binding, rows skipped).
+    pub fn import_locos(&mut self, tsv: &str, now_ms: i64) -> Result<(usize, usize, usize)> {
+        let mut lines = tsv
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+        let Some(head) = lines.next() else {
+            return Ok((0, 0, 0));
+        };
+        let cols: Vec<&str> = head.split('\t').map(str::trim).collect();
+        let col = |n: &str| cols.iter().position(|c| *c == n);
+        let (Some(ci), Some(ca)) = (col("radio"), col("address")) else {
+            anyhow::bail!("the TSV needs the columns radio and address");
+        };
+        let (cp, cf, cl) = (col("packets"), col("first_utc"), col("last_utc"));
+        let time = |s: Option<&str>| {
+            s.and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
+                .map(|t| t.timestamp_millis())
+        };
+        let tx = self.conn.transaction()?;
+        let (mut new, mut ext, mut skip) = (0, 0, 0);
+        for l in lines {
+            let f: Vec<&str> = l.split('\t').collect();
+            let radio = f
+                .get(ci)
+                .map(|s| s.trim().to_lowercase())
+                .unwrap_or_default();
+            let parsed = f
+                .get(ca)
+                .and_then(|a| fredhub_loco_address(a.trim()))
+                .filter(|_| radio.len() == 6 && radio.bytes().all(|b| b.is_ascii_hexdigit()));
+            let Some((rr, num)) = parsed else {
+                skip += 1;
+                continue;
+            };
+            let first = time(cf.and_then(|i| f.get(i).copied())).unwrap_or(now_ms);
+            let last = time(cl.and_then(|i| f.get(i).copied()))
+                .unwrap_or(first)
+                .max(first);
+            let n = cp
+                .and_then(|i| f.get(i))
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(0);
+            match bind_loco(&tx, &radio, &rr, &num, first, last, n, "import")? {
+                Bind::Extended => ext += 1,
+                _ => new += 1,
+            }
+        }
+        tx.commit()?;
+        Ok((new, ext, skip))
+    }
+
+    /// Delete sightings, visits and wayside history older than `cutoff_ms` (locomotives and the
+    /// wayside list are kept).
+    pub fn prune_itc_model(&mut self, cutoff_ms: i64) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let mut n = tx.execute("DELETE FROM itc_sightings WHERE ts_ms < ?1", [cutoff_ms])?;
+        n += tx.execute(
+            "DELETE FROM itc_visit_bases WHERE visit_id IN (SELECT id FROM itc_visits WHERE end_ms < ?1)",
+            [cutoff_ms],
+        )?;
+        n += tx.execute("DELETE FROM itc_visits WHERE end_ms < ?1", [cutoff_ms])?;
+        n += tx.execute(
+            "DELETE FROM itc_wayside_changes WHERE ts_ms < ?1",
+            [cutoff_ms],
+        )?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    // ---- reads for the API ----
+
+    /// Every binding, newest first, with sighting counts over the retained data.
+    pub fn itc_locos(&self) -> Result<Vec<Value>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {BIND_COLS} FROM itc_locos ORDER BY last_ms DESC"
+        ))?;
+        let rows: Vec<LocoBinding> = st
+            .query_map([], binding_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut out = Vec::new();
+        for b in rows {
+            let (n, last): (i64, Option<i64>) = self.conn.query_row(
+                "SELECT COUNT(*), MAX(ts_ms) FROM itc_sightings WHERE radio_id = ?1",
+                [&b.radio_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let visits: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM itc_visits WHERE radio_id = ?1",
+                [&b.radio_id],
+                |r| r.get(0),
+            )?;
+            let mut v = serde_json::to_value(&b)?;
+            v["sightings"] = json!(n);
+            v["last_sighting_ms"] = json!(last);
+            v["visits"] = json!(visits);
+            out.push(v);
+        }
+        Ok(out)
+    }
+
+    /// One radio: its bindings (oldest first), latest visits and latest sightings.
+    pub fn itc_loco(&self, radio: &str, limit: i64) -> Result<Option<Value>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {BIND_COLS} FROM itc_locos WHERE radio_id = ?1 ORDER BY first_ms"
+        ))?;
+        let bindings: Vec<LocoBinding> = st
+            .query_map([radio], binding_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        let visits = self.itc_visits(Some(radio), None, None, 1, limit)?;
+        let mut st = self.conn.prepare(
+            "SELECT ts_ms, base_id, channel_hz, link_type, offset, packet_id FROM itc_sightings
+             WHERE radio_id = ?1 ORDER BY ts_ms DESC LIMIT ?2",
+        )?;
+        let sightings: Vec<Value> = st
+            .query_map(params![radio, limit], |r| {
+                Ok(
+                    json!({"ts_ms": r.get::<_, i64>(0)?, "base_id": r.get::<_, Option<String>>(1)?,
+                    "channel_hz": r.get::<_, i64>(2)?, "link_type": r.get::<_, i64>(3)?,
+                    "offset": r.get::<_, Option<i64>>(4)?, "packet_id": r.get::<_, i64>(5)?}),
+                )
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        if bindings.is_empty() && sightings.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(json!({
+            "radio_id": radio, "bindings": bindings, "visits": visits, "sightings": sightings,
+        })))
+    }
+
+    /// The binding of `radio` at `ts_ms`: the latest that started before then, else the first.
+    pub fn itc_binding_at(&self, radio: &str, ts_ms: i64) -> Result<Option<LocoBinding>> {
+        let q = |sql: &str| {
+            self.conn
+                .query_row(sql, params![radio, ts_ms], binding_row)
+                .optional()
+        };
+        Ok(match q(&format!(
+            "SELECT {BIND_COLS} FROM itc_locos WHERE radio_id = ?1 AND first_ms <= ?2 ORDER BY first_ms DESC LIMIT 1"
+        ))? {
+            Some(b) => Some(b),
+            None => q(&format!(
+                "SELECT {BIND_COLS} FROM itc_locos WHERE radio_id = ?1 AND ?2 = ?2 ORDER BY first_ms LIMIT 1"
+            ))?,
+        })
+    }
+
+    /// Visits, newest first: for one radio, or those that end after `since` (and start before
+    /// `until`), with at least `min_sightings`, each with its loco and base handover.
+    pub fn itc_visits(
+        &self,
+        radio: Option<&str>,
+        since: Option<i64>,
+        until: Option<i64>,
+        min_sightings: i64,
+        limit: i64,
+    ) -> Result<Vec<Value>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, radio_id, start_ms, end_ms, sightings FROM itc_visits
+             WHERE (?1 IS NULL OR radio_id = ?1) AND end_ms >= ?2 AND start_ms <= ?3 AND sightings >= ?4
+             ORDER BY end_ms DESC LIMIT ?5",
+        )?;
+        let rows: Vec<(i64, String, i64, i64, i64)> = st
+            .query_map(
+                params![
+                    radio,
+                    since.unwrap_or(0),
+                    until.unwrap_or(i64::MAX),
+                    min_sightings,
+                    limit
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut bst = self.conn.prepare_cached(
+            "SELECT base_id, start_ms, end_ms, sightings, via FROM itc_visit_bases WHERE visit_id = ?1 ORDER BY seq",
+        )?;
+        let mut out = Vec::new();
+        for (id, radio, start, end, n) in rows {
+            let bases: Vec<Value> = bst
+                .query_map([id], |r| {
+                    Ok(
+                        json!({"base_id": r.get::<_, String>(0)?, "start_ms": r.get::<_, i64>(1)?,
+                        "end_ms": r.get::<_, i64>(2)?, "sightings": r.get::<_, i64>(3)?,
+                        "via": crate::itc::type_name(r.get::<_, i64>(4)?)}),
+                    )
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let loco = self
+                .itc_binding_at(&radio, start)?
+                .map(|b| json!({"railroad": b.railroad, "number": b.number, "address": b.address}));
+            out.push(json!({
+                "id": id, "radio_id": radio, "loco": loco, "start_ms": start, "end_ms": end,
+                "sightings": n, "bases": bases,
+            }));
+        }
+        Ok(out)
+    }
+
+    /// Every wayside with its latest state.
+    pub fn itc_waysides(&self) -> Result<Vec<Value>> {
+        let mut st = self
+            .conn
+            .prepare(&format!("SELECT {WS_COLS} FROM itc_waysides ORDER BY wiu"))?;
+        let rows = st.query_map([], wayside_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// One wayside, with its state changes (newest first) after `since`.
+    pub fn itc_wayside(&self, wiu: &str, since: Option<i64>, limit: i64) -> Result<Option<Value>> {
+        let Some(mut w) = self
+            .conn
+            .query_row(
+                &format!("SELECT {WS_COLS} FROM itc_waysides WHERE wiu = ?1"),
+                [wiu],
+                wayside_row,
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut st = self.conn.prepare(
+            "SELECT ts_ms, link_type, status, devices, changed, packet_id FROM itc_wayside_changes
+             WHERE wiu = ?1 AND ts_ms >= ?2 ORDER BY ts_ms DESC, id DESC LIMIT ?3",
+        )?;
+        let changes: Vec<Value> = st
+            .query_map(params![wiu, since.unwrap_or(0), limit], |r| {
+                Ok(json!({
+                    "ts_ms": r.get::<_, i64>(0)?, "link_type": r.get::<_, i64>(1)?,
+                    "status": r.get::<_, String>(2)?,
+                    "devices": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or_default(),
+                    "changed": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or_default(),
+                    "packet_id": r.get::<_, Option<i64>>(5)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        w["history"] = Value::Array(changes);
+        Ok(Some(w))
+    }
+
+    /// Stored packets, newest first, paged by id (`before`): of one link type, after `since`,
+    /// naming one ID.
+    pub fn itc_packets(
+        &self,
+        link_type: Option<i64>,
+        since: Option<i64>,
+        id: Option<&str>,
+        before: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<Value>> {
+        let sql = if id.is_some() {
+            "SELECT p.id, p.ts_ms, p.msg FROM itc_packet_ids i JOIN itc_packets p ON p.id = i.packet_id
+             WHERE i.id = ?3 AND (?1 IS NULL OR p.link_type = ?1) AND p.ts_ms >= ?2 AND p.id < ?4
+             ORDER BY p.id DESC LIMIT ?5"
+        } else {
+            "SELECT id, ts_ms, msg FROM itc_packets
+             WHERE (?1 IS NULL OR link_type = ?1) AND ts_ms >= ?2 AND ?3 IS NULL AND id < ?4
+             ORDER BY id DESC LIMIT ?5"
+        };
+        let mut st = self.conn.prepare(sql)?;
+        let rows = st.query_map(
+            params![
+                link_type,
+                since.unwrap_or(0),
+                id,
+                before.unwrap_or(i64::MAX),
+                limit
+            ],
+            |r| {
+                let mut v: Value =
+                    serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default();
+                v["id"] = json!(r.get::<_, i64>(0)?);
+                v["ts_ms"] = json!(r.get::<_, i64>(1)?);
+                Ok(v)
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+const WS_COLS: &str =
+    "wiu, railroad, line, grp, ss, subdivision, name, milepost, lat, lon, first_ms,
+    last_ms, messages, link_type, status, devices, layout_c, since_ms, changes";
+
+fn wayside_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    let devices: Option<String> = r.get(15)?;
+    Ok(json!({
+        "wiu": r.get::<_, String>(0)?,
+        "railroad": r.get::<_, Option<i64>>(1)?,
+        "line": r.get::<_, Option<i64>>(2)?,
+        "group": r.get::<_, Option<i64>>(3)?,
+        "ss": r.get::<_, Option<i64>>(4)?,
+        "subdivision": r.get::<_, Option<String>>(5)?,
+        "name": r.get::<_, Option<String>>(6)?,
+        "milepost": r.get::<_, Option<f64>>(7)?,
+        "lat": r.get::<_, Option<f64>>(8)?,
+        "lon": r.get::<_, Option<f64>>(9)?,
+        "first_ms": r.get::<_, Option<i64>>(10)?,
+        "last_ms": r.get::<_, Option<i64>>(11)?,
+        "messages": r.get::<_, i64>(12)?,
+        "link_type": r.get::<_, Option<i64>>(13)?,
+        "status": r.get::<_, Option<String>>(14)?,
+        "devices": devices.and_then(|d| serde_json::from_str::<Value>(&d).ok()),
+        "layout_c": r.get::<_, Option<String>>(16)?,
+        "since_ms": r.get::<_, Option<i64>>(17)?,
+        "changes": r.get::<_, i64>(18)?,
+    }))
+}
+
+/// Link type names as in docs/itc.md.
+pub fn type_name(t: i64) -> &'static str {
+    match t {
+        0x01 => "qstat",
+        0x02 => "beacon",
+        0x03 => "ack",
+        0x04 => "acq",
+        0x05 => "cntl",
+        0x06 => "time",
+        0x31..=0x38 => "wayside",
+        0x70 => "unicast",
+        _ => "raw",
+    }
+}
+
+/// `l.<rr>.<rr>+<number>[.<app>]` -> (railroad, number), as the decoder reads it.
+pub fn fredhub_loco_address(text: &str) -> Option<(String, String)> {
+    let rest = text.strip_prefix("l.")?;
+    let (rr, tail) = rest.split_once('.')?;
+    let (rr2, num_app) = tail.split_once('+')?;
+    let number: String = num_app.chars().take_while(|c| c.is_ascii_digit()).collect();
+    (!rr.is_empty() && rr == rr2 && !number.is_empty()).then(|| (rr.to_string(), number))
+}
+
+/// Apply one stored packet to the model.
+pub fn apply(tx: &Transaction, packet_id: i64, ts: i64, msg: &Value, gap_ms: i64) -> Result<()> {
+    let f = &msg["fields"];
+    let link_type = msg["link_type"].as_i64().unwrap_or(0);
+    let hz = msg["channel_hz"].as_i64().unwrap_or(0);
+    if f["kind"] == "unicast" {
+        if let Some(l) = f["loco"]["v"].as_object() {
+            let s = |k: &str| l.get(k).and_then(Value::as_str).unwrap_or("");
+            if s("radio").len() == 6 && !s("railroad").is_empty() && !s("number").is_empty() {
+                bind_loco(
+                    tx,
+                    s("radio"),
+                    s("railroad"),
+                    s("number"),
+                    ts,
+                    ts,
+                    1,
+                    "live",
+                )?;
+            }
+        }
+    }
+    for (radio, base, offset) in packet_sightings(f) {
+        tx.prepare_cached(
+            "INSERT INTO itc_sightings (ts_ms, radio_id, base_id, channel_hz, link_type, offset, packet_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?
+        .execute(params![ts, radio, base, hz, link_type, offset, packet_id])?;
+        let bound = is_loco_prefix(&radio)
+            || tx
+                .prepare_cached("SELECT 1 FROM itc_locos WHERE radio_id = ?1")?
+                .exists([&radio])?;
+        if bound {
+            visit(tx, &radio, base.as_deref(), ts, link_type, gap_ms)?;
+        }
+    }
+    if f["kind"] == "wayside" {
+        wayside(tx, packet_id, ts, link_type, f)?;
+    }
+    Ok(())
+}
+
+/// Add one sighting of a locomotive radio to its visit and base handover.
+fn visit(
+    tx: &Transaction,
+    radio: &str,
+    base: Option<&str>,
+    ts: i64,
+    link_type: i64,
+    gap_ms: i64,
+) -> Result<()> {
+    type V = (
+        i64,
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+        i64,
+        Option<i64>,
+    );
+    let v: Option<V> = tx
+        .prepare_cached(
+            "SELECT id, start_ms, end_ms, base_id, cand_base, cand_n, cand_ms FROM itc_visits
+             WHERE radio_id = ?1 ORDER BY end_ms DESC LIMIT 1",
+        )?
+        .query_row([radio], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .optional()?;
+    let open = v.filter(|v| ts <= v.2 + gap_ms && ts >= v.1 - gap_ms);
+    let Some((id, _, _, serving, cand, cand_n, cand_ms)) = open else {
+        tx.prepare_cached(
+            "INSERT INTO itc_visits (radio_id, start_ms, end_ms, sightings, base_id) VALUES (?1, ?2, ?2, 1, ?3)",
+        )?
+        .execute(params![radio, ts, base])?;
+        if let Some(b) = base {
+            let id = tx.last_insert_rowid();
+            new_segment(tx, id, b, ts, link_type)?;
+        }
+        return Ok(());
+    };
+    tx.prepare_cached(
+        "UPDATE itc_visits SET start_ms = MIN(start_ms, ?2), end_ms = MAX(end_ms, ?2), sightings = sightings + 1
+         WHERE id = ?1",
+    )?
+    .execute(params![id, ts])?;
+    let Some(b) = base else { return Ok(()) };
+    let set = |serving: Option<&str>, cand: Option<&str>, n: i64, at: Option<i64>| -> Result<()> {
+        tx.prepare_cached(
+            "UPDATE itc_visits SET base_id = ?2, cand_base = ?3, cand_n = ?4, cand_ms = ?5 WHERE id = ?1",
+        )?
+        .execute(params![id, serving, cand, n, at])?;
+        Ok(())
+    };
+    match serving.as_deref() {
+        Some(s) if s == b => {
+            tx.prepare_cached(
+                "UPDATE itc_visit_bases SET end_ms = MAX(end_ms, ?2), sightings = sightings + 1
+                 WHERE visit_id = ?1 AND seq = (SELECT MAX(seq) FROM itc_visit_bases WHERE visit_id = ?1)",
+            )?
+            .execute(params![id, ts])?;
+            if cand.is_some() {
+                set(Some(b), None, 0, None)?;
+            }
+        }
+        None => {
+            new_segment(tx, id, b, ts, link_type)?;
+            set(Some(b), None, 0, None)?;
+        }
+        Some(_) if is_strong(link_type) => {
+            new_segment(tx, id, b, ts, link_type)?;
+            set(Some(b), None, 0, None)?;
+        }
+        Some(s) => {
+            let (n, at) = if cand.as_deref() == Some(b) {
+                (cand_n + 1, cand_ms.unwrap_or(ts))
+            } else {
+                (1, ts)
+            };
+            if n >= HANDOVER_WEAK {
+                new_segment(tx, id, b, at, link_type)?;
+                tx.prepare_cached(
+                    "UPDATE itc_visit_bases SET end_ms = MAX(end_ms, ?2), sightings = ?3
+                     WHERE visit_id = ?1 AND seq = (SELECT MAX(seq) FROM itc_visit_bases WHERE visit_id = ?1)",
+                )?
+                .execute(params![id, ts, n])?;
+                set(Some(b), None, 0, None)?;
+            } else {
+                set(Some(s), Some(b), n, Some(at))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn new_segment(tx: &Transaction, visit: i64, base: &str, ts: i64, via: i64) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO itc_visit_bases (visit_id, seq, base_id, start_ms, end_ms, sightings, via)
+         VALUES (?1, (SELECT COALESCE(MAX(seq), -1) + 1 FROM itc_visit_bases WHERE visit_id = ?1), ?2, ?3, ?3, 1, ?4)",
+    )?
+    .execute(params![visit, base, ts, via])?;
+    Ok(())
+}
+
+/// Update a wayside's latest state; record a change when its device status differs.
+fn wayside(tx: &Transaction, packet_id: i64, ts: i64, link_type: i64, f: &Value) -> Result<()> {
+    let Some(wiu) = f["address"]["v"].as_str() else {
+        return Ok(());
+    };
+    let status = f["status"]["v"].as_str().unwrap_or("").to_owned();
+    let devices: Vec<Value> = f["devices"]["v"]
+        .as_array()
+        .map(|a| a.iter().map(stored_device).collect())
+        .unwrap_or_default();
+    let layout_c = f["devices"]["c"].as_str().unwrap_or("unknown");
+    let dev_json = Value::Array(devices.clone()).to_string();
+    let n = |k: &str| f[k]["v"].as_i64();
+    tx.prepare_cached(
+        "INSERT INTO itc_waysides (wiu, railroad, line, grp, ss) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(wiu) DO NOTHING",
+    )?
+    .execute(params![wiu, n("railroad"), n("line"), n("group"), n("ss")])?;
+    let (old_status, old_devices, since): (Option<String>, Option<String>, Option<i64>) = tx
+        .prepare_cached("SELECT status, devices, since_ms FROM itc_waysides WHERE wiu = ?1")?
+        .query_row([wiu], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    tx.prepare_cached(
+        "UPDATE itc_waysides SET first_ms = MIN(COALESCE(first_ms, ?2), ?2),
+         last_ms = MAX(COALESCE(last_ms, ?2), ?2), messages = messages + 1 WHERE wiu = ?1",
+    )?
+    .execute(params![wiu, ts])?;
+    // an older message than the state we hold (a late relay) does not change it
+    if since.is_some_and(|s| ts < s) || old_status.as_deref() == Some(status.as_str()) {
+        return Ok(());
+    }
+    let changed = match &old_devices {
+        Some(d) => {
+            let old: Vec<Value> = serde_json::from_str(d).unwrap_or_default();
+            device_changes(&old, &devices)
+        }
+        None => json!([]),
+    };
+    tx.prepare_cached(
+        "INSERT INTO itc_wayside_changes (wiu, ts_ms, packet_id, link_type, status, devices, changed)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?
+    .execute(params![wiu, ts, packet_id, link_type, status, dev_json, changed.to_string()])?;
+    tx.prepare_cached(
+        "UPDATE itc_waysides SET link_type = ?2, status = ?3, devices = ?4, layout_c = ?5, since_ms = ?6,
+         changes = changes + ?7 WHERE wiu = ?1",
+    )?
+    .execute(params![wiu, link_type, status, dev_json, layout_c, ts, old_status.is_some() as i64])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GAP: i64 = 600_000;
+
+    fn db() -> Db {
+        let mut d = Db::open(":memory:", 120_000).unwrap();
+        d.itc_model_prepare().unwrap();
+        d
+    }
+
+    fn radios(kind: &str, base: &str, loco: &str) -> Value {
+        json!({"kind": kind, "radios": {"v": [
+            {"id": base, "kind": "base", "offset": 0},
+            {"id": loco, "kind": "up_loco", "offset": 12}], "c": "confirmed"}})
+    }
+
+    fn pkt(ts: i64, link_type: i64, fields: Value) -> Value {
+        let t = chrono::DateTime::from_timestamp_millis(ts)
+            .unwrap()
+            .to_rfc3339();
+        json!({"schema": 1, "type": "itc_packet", "time": t, "channel_hz": 220712500, "mode": "FR",
+               "link_type": link_type, "len": 20, "payload": "00", "fields": fields})
+    }
+
+    fn unicast(src: &str, dst: &str, loco: Option<(&str, &str)>) -> Value {
+        let mut f = json!({"kind": "unicast", "src": {"v": src, "c": "probable"},
+                           "dst": {"v": dst, "c": "probable"}});
+        if let Some((radio, num)) = loco {
+            f["loco"] = json!({"v": {"radio": radio, "railroad": "xx", "number": num,
+                                     "address": format!("l.xx.xx+{num}")}, "c": "probable"});
+        }
+        f
+    }
+
+    fn feed(d: &mut Db, ts: i64, ty: i64, f: Value) {
+        d.insert_itc_packet_model(ts, ts, &pkt(ts, ty, f), true, GAP)
+            .unwrap();
+    }
+
+    #[test]
+    fn bindings_keep_their_time_ranges() {
+        let mut d = db();
+        feed(
+            &mut d,
+            1_000,
+            0x70,
+            unicast("48aa01", "49aaaa", Some(("49aaaa", "100"))),
+        );
+        feed(
+            &mut d,
+            5_000,
+            0x70,
+            unicast("49aaaa", "48aa01", Some(("49aaaa", "100"))),
+        );
+        // the radio later carries another number: a new row, the old one is kept
+        feed(
+            &mut d,
+            9_000,
+            0x70,
+            unicast("48aa01", "49aaaa", Some(("49aaaa", "200"))),
+        );
+        // and the old number turns up on another radio
+        feed(
+            &mut d,
+            9_500,
+            0x70,
+            unicast("48aa01", "49bbbb", Some(("49bbbb", "100"))),
+        );
+        let locos = d.itc_locos().unwrap();
+        let rows: Vec<(String, String, i64, i64)> = locos
+            .iter()
+            .map(|l| {
+                (
+                    l["radio_id"].as_str().unwrap().into(),
+                    l["number"].as_str().unwrap().into(),
+                    l["first_ms"].as_i64().unwrap(),
+                    l["last_ms"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("49bbbb".into(), "100".into(), 9_500, 9_500),
+                ("49aaaa".into(), "200".into(), 9_000, 9_000),
+                ("49aaaa".into(), "100".into(), 1_000, 5_000)
+            ]
+        );
+        assert_eq!(
+            d.itc_binding_at("49aaaa", 3_000).unwrap().unwrap().number,
+            "100"
+        );
+        assert_eq!(
+            d.itc_binding_at("49aaaa", 9_200).unwrap().unwrap().number,
+            "200"
+        );
+        // a sighting before the first binding gets the first one
+        assert_eq!(
+            d.itc_binding_at("49aaaa", 10).unwrap().unwrap().number,
+            "100"
+        );
+        // an import that agrees extends the range and adds its source; one that disagrees is a new row
+        let tsv = "radio\taddress\tpackets\tfirst_utc\tlast_utc\n\
+                   49aaaa\tl.xx.xx+200\t3\t1970-01-01T00:00:08Z\t1970-01-01T00:00:12Z\n\
+                   49cccc\tl.xx.xx+300.mdm\t1\t1970-01-01T00:00:01Z\t1970-01-01T00:00:01Z\n\
+                   zzzz\tl.xx.xx+1\t1\t\t\n# a comment\n";
+        assert_eq!(d.import_locos(tsv, 0).unwrap(), (1, 1, 1));
+        let b = d.itc_binding_at("49aaaa", 9_200).unwrap().unwrap();
+        assert_eq!(
+            (b.first_ms, b.last_ms, b.source.as_str()),
+            (8_000, 12_000, "live,import")
+        );
+        assert_eq!(
+            d.itc_binding_at("49cccc", 0).unwrap().unwrap().number,
+            "300"
+        );
+    }
+
+    #[test]
+    fn visits_split_on_the_gap_and_follow_the_handover() {
+        let mut d = db();
+        let (a, b) = ("48aa01", "48aa02");
+        let m = 60_000;
+        feed(&mut d, 0, 5, radios("cntl", a, "49aaaa"));
+        feed(&mut d, m, 5, radios("cntl", a, "49aaaa"));
+        // one CNTL from the other base does not move it ...
+        feed(&mut d, 2 * m, 5, radios("cntl", b, "49aaaa"));
+        feed(&mut d, 3 * m, 5, radios("cntl", a, "49aaaa"));
+        // ... an ACQ does at once
+        feed(&mut d, 4 * m, 4, radios("acq", b, "49aaaa"));
+        feed(&mut d, 5 * m, 5, radios("cntl", b, "49aaaa"));
+        // three CNTL in a row from the first base move it back, from the first of them
+        for i in 6..9 {
+            feed(&mut d, i * m, 5, radios("cntl", a, "49aaaa"));
+        }
+        // wayside radios get sightings but no visits
+        feed(
+            &mut d,
+            9 * m,
+            1,
+            json!({"kind": "qstat", "radios": {"v": [
+            {"id": a, "offset": 0}, {"id": "4c2101", "offset": 3}], "c": "confirmed"}}),
+        );
+        // after a gap longer than the setting: a new visit
+        feed(&mut d, 30 * m, 5, radios("cntl", b, "49aaaa"));
+        let v = d.itc_visits(None, None, None, 1, 10).unwrap();
+        assert_eq!(v.len(), 2, "{v:#?}");
+        assert_eq!(
+            (v[1]["start_ms"].as_i64(), v[1]["end_ms"].as_i64()),
+            (Some(0), Some(8 * m))
+        );
+        assert_eq!(v[1]["sightings"], 9);
+        let hand: Vec<(&str, i64, &str)> = v[1]["bases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["base_id"].as_str().unwrap(),
+                    s["start_ms"].as_i64().unwrap(),
+                    s["via"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            hand,
+            [(a, 0, "cntl"), (b, 4 * m, "acq"), (a, 6 * m, "cntl")]
+        );
+        assert_eq!(v[0]["bases"][0]["base_id"], b);
+        let n: i64 = d
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM itc_sightings WHERE radio_id = '4c2101'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+        // min_sightings filters one-off radios (IDs found by prefix can be false)
+        assert_eq!(d.itc_visits(None, None, None, 3, 10).unwrap().len(), 1);
+        // retention drops old visits and sightings, keeps locomotives
+        d.prune_itc_model(20 * m).unwrap();
+        assert_eq!(d.itc_visits(None, None, None, 1, 10).unwrap().len(), 1);
+    }
+
+    fn wsm(status: &str, devices: Value) -> Value {
+        json!({"kind": "wayside", "address": {"v": "780299901203", "c": "confirmed"},
+               "railroad": {"v": 802, "c": "confirmed"}, "line": {"v": 999, "c": "confirmed"},
+               "group": {"v": 12, "c": "confirmed"}, "ss": {"v": 3, "c": "confirmed"},
+               "status": {"v": status, "c": "confirmed"}, "devices": {"v": devices, "c": "confirmed"}})
+    }
+    fn sig(code: u8, reading: &str) -> Value {
+        let c = if reading == "unknown" {
+            "unknown"
+        } else {
+            "inferred"
+        };
+        json!({"device": "signal", "code": code, "reading": {"v": reading, "c": c}})
+    }
+
+    #[test]
+    fn wayside_state_changes_are_recorded() {
+        let mut d = db();
+        let sw = |bits: u8, s: &str| json!({"device": "switch", "bits": bits, "state": {"v": s, "c": "confirmed"}});
+        feed(
+            &mut d,
+            1_000,
+            0x34,
+            wsm(
+                "aa",
+                json!([sw(1, "normal"), sig(15, "stop"), sig(3, "clear")]),
+            ),
+        );
+        feed(
+            &mut d,
+            2_000,
+            0x34,
+            wsm(
+                "aa",
+                json!([sw(1, "normal"), sig(15, "stop"), sig(3, "clear")]),
+            ),
+        );
+        feed(
+            &mut d,
+            3_000,
+            0x33,
+            wsm(
+                "bb",
+                json!([sw(2, "reverse"), sig(15, "stop"), sig(21, "unknown")]),
+            ),
+        );
+        // an older message (a late relay) does not change the state
+        feed(
+            &mut d,
+            2_500,
+            0x34,
+            wsm(
+                "aa",
+                json!([sw(1, "normal"), sig(15, "stop"), sig(3, "clear")]),
+            ),
+        );
+        let w = d.itc_wayside("780299901203", None, 10).unwrap().unwrap();
+        assert_eq!(
+            (w["messages"].as_i64(), w["changes"].as_i64()),
+            (Some(4), Some(1))
+        );
+        assert_eq!(
+            (
+                w["group"].as_i64(),
+                w["since_ms"].as_i64(),
+                w["status"].as_str()
+            ),
+            (Some(12), Some(3_000), Some("bb"))
+        );
+        assert!(w["milepost"].is_null() && w["lat"].is_null());
+        // the unknown code stays a number with no aspect
+        assert_eq!(w["devices"][2], json!({"device": "signal", "code": 21}));
+        assert_eq!(
+            w["devices"][1],
+            json!({"device": "signal", "code": 15, "aspect": "stop", "c": "inferred"})
+        );
+        let h = w["history"].as_array().unwrap();
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[1]["changed"], json!([]));
+        assert_eq!(
+            h[0]["changed"],
+            json!([{"i": 0, "device": "switch", "from": 1, "to": 2, "from_name": "normal", "to_name": "reverse"},
+                   {"i": 2, "device": "signal", "from": 3, "to": 21, "from_name": "clear"}])
+        );
+        assert_eq!(d.itc_waysides().unwrap().len(), 1);
+        d.prune_itc_model(10_000).unwrap();
+        let w = d.itc_wayside("780299901203", None, 10).unwrap().unwrap();
+        assert!(w["history"].as_array().unwrap().is_empty() && w["status"] == "bb");
+    }
+
+    #[test]
+    fn catch_up_applies_stored_packets_once() {
+        let mut d = db();
+        for i in 0..5 {
+            d.insert_itc_packet(
+                i,
+                i * 1000,
+                &pkt(i * 1000, 5, radios("cntl", "48aa01", "49aaaa")),
+            )
+            .unwrap();
+        }
+        let (c, n) = d.itc_model_catch_up(0, 3, GAP).unwrap();
+        assert_eq!((c, n), (3, 3));
+        let (c, n) = d.itc_model_catch_up(c, 3, GAP).unwrap();
+        assert_eq!((c, n), (5, 2));
+        assert_eq!(d.itc_model_catch_up(c, 3, GAP).unwrap().1, 0);
+        // the cursor survives a restart
+        assert_eq!(d.itc_model_prepare().unwrap(), 5);
+        let v = d.itc_visits(None, None, None, 1, 10).unwrap();
+        assert_eq!(v[0]["sightings"], 5);
+        let p = d
+            .itc_packets(Some(5), None, Some("49aaaa"), Some(5), 2)
+            .unwrap();
+        assert_eq!(
+            p.iter()
+                .map(|p| p["id"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            [4, 3]
+        );
+    }
+
+    /// FREDHUB_ITC_REPLAY = decoded rows (JSON lines: channel_hz, t, mode, type, len, ok,
+    /// payload). Expectations come from `<file>.expect.json` beside it (private: real IDs):
+    /// `{"radio", "loco": "<rr> <number>", "start", "handover": [{"from", "to", "at"}]}`.
+    #[test]
+    fn replay_decoded_rows() {
+        let Ok(path) = std::env::var("FREDHUB_ITC_REPLAY") else {
+            eprintln!("SKIP: FREDHUB_ITC_REPLAY not set");
+            return;
+        };
+        let exp_path = std::env::var("FREDHUB_ITC_REPLAY_EXPECT")
+            .unwrap_or_else(|_| path.trim_end_matches(".jsonl").to_owned() + ".expect.json");
+        let exp: Value =
+            serde_json::from_str(&std::fs::read_to_string(&exp_path).unwrap()).unwrap();
+        let ms = |s: &Value| {
+            chrono::DateTime::parse_from_rfc3339(s.as_str().unwrap())
+                .unwrap()
+                .timestamp_millis()
+        };
+        // FREDHUB_ITC_REPLAY_DB: keep the database in this (new) file, to try the API on it
+        let mut d = match std::env::var("FREDHUB_ITC_REPLAY_DB") {
+            Ok(f) => {
+                let mut d = Db::open(&f, 120_000).unwrap();
+                d.itc_model_prepare().unwrap();
+                d
+            }
+            Err(_) => db(),
+        };
+        let t0 = std::time::Instant::now();
+        let mut n = 0;
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            let r: Value = serde_json::from_str(line).unwrap();
+            let (Some(ty), Some(hex)) = (r["type"].as_u64(), r["payload"].as_str()) else {
+                continue;
+            };
+            if r["ok"] != true || ty > 255 {
+                continue;
+            }
+            let bytes: Vec<u8> = (0..hex.len() / 2)
+                .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+                .collect();
+            let fields =
+                serde_json::to_value(fredhub_core::itc::link::parse(ty as u8, &bytes)).unwrap();
+            let msg = json!({"schema": 1, "type": "itc_packet", "time": r["t"], "channel_hz": r["channel_hz"],
+                             "mode": r["mode"], "link_type": ty, "len": r["len"], "payload": hex, "fields": fields});
+            let ts = ms(&r["t"]);
+            d.insert_itc_packet(ts, ts, &msg).unwrap();
+            n += 1;
+        }
+        // as at start-up: the stored packets are applied by the catch-up job
+        let mut cur = 0;
+        loop {
+            let (c, k) = d.itc_model_catch_up(cur, 5000, GAP).unwrap();
+            cur = c;
+            if k == 0 {
+                break;
+            }
+        }
+        eprintln!(
+            "replay: {n} packets stored and applied in {:.1} s",
+            t0.elapsed().as_secs_f64()
+        );
+        let locos = d.itc_locos().unwrap();
+        let ws = d.itc_waysides().unwrap();
+        let changes: i64 = ws.iter().map(|w| w["changes"].as_i64().unwrap()).sum();
+        let all = d.itc_visits(None, None, None, 3, 1000).unwrap();
+        eprintln!("replay: {} loco bindings, {} visits (3+ sightings), {} waysides, {changes} state changes",
+                  locos.len(), all.len(), ws.len());
+        let radio = exp["radio"].as_str().unwrap();
+        let v = d.itc_visits(Some(radio), None, None, 1, 100).unwrap();
+        for x in &v {
+            let hand: Vec<String> = x["bases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| {
+                    let t =
+                        chrono::DateTime::from_timestamp_millis(s["start_ms"].as_i64().unwrap())
+                            .unwrap();
+                    format!(
+                        "{} {} ({}, {})",
+                        t.format("%H:%M:%S"),
+                        s["base_id"].as_str().unwrap(),
+                        s["via"].as_str().unwrap(),
+                        s["sightings"]
+                    )
+                })
+                .collect();
+            eprintln!(
+                "replay: visit {} {} .. {}, {} sightings, handover: {}",
+                x["loco"]["address"],
+                x["start_ms"],
+                x["end_ms"],
+                x["sightings"],
+                hand.join(" -> ")
+            );
+        }
+        assert_eq!(v.len(), 1, "one visit for {radio}");
+        let v = &v[0];
+        let loco = format!(
+            "{} {}",
+            v["loco"]["railroad"].as_str().unwrap(),
+            v["loco"]["number"].as_str().unwrap()
+        );
+        assert_eq!(loco, exp["loco"].as_str().unwrap());
+        assert!((v["start_ms"].as_i64().unwrap() - ms(&exp["start"])).abs() <= 60_000);
+        let bases = v["bases"].as_array().unwrap();
+        for h in exp["handover"].as_array().unwrap() {
+            let at = ms(&h["at"]);
+            let i = bases
+                .iter()
+                .position(|s| {
+                    s["base_id"] == h["to"] && (s["start_ms"].as_i64().unwrap() - at).abs() <= 5_000
+                })
+                .unwrap_or_else(|| panic!("no handover to {} at {}", h["to"], h["at"]));
+            assert!(
+                i > 0 && bases[i - 1]["base_id"] == h["from"],
+                "handover from {}",
+                h["from"]
+            );
+        }
+    }
+}

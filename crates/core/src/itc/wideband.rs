@@ -1,11 +1,11 @@
 //! Several ITC channels from one wideband capture (for example one RTL-SDR at 2.4 MS/s that
 //! covers 220.1-222.0 MHz).
 //!
-//! Each channel has its own digital down-converter: a mixer (an exact table of the local
-//! oscillator when the offset allows it), then two decimating FIR low-pass stages to 48 kS/s,
-//! for example /10 then /5 from 2.4 MS/s. The second stage is flat to 11.5 kHz and 70 dB down
-//! from 13.5 kHz (about -6 dB at 12.5 kHz), like the filter of the test recordings; a gentler
-//! one lost about 1% of their packets. An optional power gate for each channel feeds the
+//! The channels share one overlap-save FFT channelizer ([`FftBank`]): one forward FFT of the
+//! input per block, then per channel only the bins around it, folded to 48 kS/s, and one small
+//! inverse FFT. The low-pass is flat to 11.5 kHz and 70 dB down from 13.5 kHz (about -6 dB at
+//! 12.5 kHz), like the filter of the test recordings; a gentler one lost about 1% of their
+//! packets. An optional power gate for each channel feeds the
 //! [`ItcReceiver`] only while the channel carries a signal (with preroll and hang time), which
 //! saves most of the decoding work on quiet channels.
 
@@ -78,129 +78,6 @@ fn dot8(a: &[f32], b: &[f32]) -> f32 {
     (acc[0] + acc[4]) + (acc[1] + acc[5]) + ((acc[2] + acc[6]) + (acc[3] + acc[7]))
 }
 
-/// Decimating FIR on split real/imaginary buffers.
-struct Decim {
-    /// Taps in time order (oldest first), zero-padded at the old end to a multiple of 8.
-    rev: Vec<f32>,
-    d: usize,
-    re: Vec<f32>,
-    im: Vec<f32>,
-    /// Start of the next output's window in `re`/`im`.
-    next: usize,
-}
-
-impl Decim {
-    fn new(taps: &[f32], d: usize) -> Self {
-        let n = taps.len().div_ceil(8) * 8;
-        let mut rev = vec![0.0; n - taps.len()];
-        rev.extend(taps.iter().rev());
-        // n - 1 zeros of history: output m ends at input sample m * d
-        Decim {
-            re: vec![0.0; n - 1],
-            im: vec![0.0; n - 1],
-            rev,
-            d,
-            next: 0,
-        }
-    }
-
-    fn run(&mut self, out_re: &mut Vec<f32>, out_im: &mut Vec<f32>) {
-        let n = self.rev.len();
-        while self.next + n <= self.re.len() {
-            out_re.push(dot8(&self.rev, &self.re[self.next..self.next + n]));
-            out_im.push(dot8(&self.rev, &self.im[self.next..self.next + n]));
-            self.next += self.d;
-        }
-        let drop = self.next.min(self.re.len());
-        self.re.drain(..drop);
-        self.im.drain(..drop);
-        self.next -= drop;
-    }
-}
-
-/// Local oscillator e^(-j 2 pi f n / rate).
-enum Lo {
-    /// One period, when it is short (offsets on a 6.25 kHz grid at 2.4 MS/s repeat every 384).
-    Table {
-        re: Vec<f32>,
-        im: Vec<f32>,
-        pos: usize,
-    },
-    /// Recursive rotator, renormalised every block.
-    Rot { z: (f64, f64), step: (f64, f64) },
-}
-
-fn gcd(a: u64, b: u64) -> u64 {
-    if b == 0 {
-        a
-    } else {
-        gcd(b, a % b)
-    }
-}
-
-impl Lo {
-    fn new(rate: f64, offset_hz: f64) -> Self {
-        use std::f64::consts::TAU;
-        let w = -TAU * offset_hz / rate;
-        let exact = rate.fract() == 0.0 && offset_hz.fract() == 0.0;
-        let period = if exact {
-            let r = rate as u64;
-            r / gcd(r, offset_hz.abs() as u64).max(1)
-        } else {
-            u64::MAX
-        };
-        if period <= 1 << 16 {
-            let p = period as usize;
-            let ph = |n: usize| w * (n as f64);
-            Lo::Table {
-                re: (0..p).map(|n| ph(n).cos() as f32).collect(),
-                im: (0..p).map(|n| ph(n).sin() as f32).collect(),
-                pos: 0,
-            }
-        } else {
-            Lo::Rot {
-                z: (1.0, 0.0),
-                step: (w.cos(), w.sin()),
-            }
-        }
-    }
-
-    fn mix(&mut self, iq: &[C32], re: &mut Vec<f32>, im: &mut Vec<f32>) {
-        re.reserve(iq.len());
-        im.reserve(iq.len());
-        match self {
-            Lo::Table {
-                re: lr,
-                im: li,
-                pos,
-            } => {
-                let p = lr.len();
-                let mut k = *pos;
-                for x in iq {
-                    let (c, s) = (lr[k], li[k]);
-                    re.push(x.re * c - x.im * s);
-                    im.push(x.re * s + x.im * c);
-                    k += 1;
-                    if k == p {
-                        k = 0;
-                    }
-                }
-                *pos = k;
-            }
-            Lo::Rot { z, step } => {
-                for x in iq {
-                    let (c, s) = (z.0 as f32, z.1 as f32);
-                    re.push(x.re * c - x.im * s);
-                    im.push(x.re * s + x.im * c);
-                    *z = (z.0 * step.0 - z.1 * step.1, z.0 * step.1 + z.1 * step.0);
-                }
-                let m = (z.0 * z.0 + z.1 * z.1).sqrt();
-                *z = (z.0 / m, z.1 / m);
-            }
-        }
-    }
-}
-
 /// Split a decimation into two stages: the second (sharp) one by 2-6, the first by the rest.
 fn split_decim(total: usize) -> (usize, usize) {
     for d2 in [5, 4, 6, 3, 2] {
@@ -211,13 +88,208 @@ fn split_decim(total: usize) -> (usize, usize) {
     (1, total)
 }
 
-/// Digital down-converter: one channel of a wideband capture to 48 kS/s.
+/// Group delay (input samples) of 0.10.0's down-converter: a Kaiser stage that decimates by
+/// `d1`, then the sharp one by `d2`.
+fn two_stage_delay(input_rate: f64, decim: usize) -> isize {
+    let (d1, _) = split_decim(decim);
+    let mid = input_rate / d1 as f64;
+    let n2 = kaiser_lowpass(PASS_HZ, STOP_HZ, mid, ATTEN_DB).len();
+    let n1 = if d1 > 1 {
+        kaiser_lowpass(STOP_HZ, mid - STOP_HZ, input_rate, ATTEN_DB).len()
+    } else {
+        1
+    };
+    ((n2 - 1) / 2 * d1 + (n1 - 1) / 2) as isize
+}
+
+/// Inverse FFT size per channel: one block gives this many 48 kS/s samples, of which the first
+/// `overlap / decim` are discarded. The filter spans about 104 output samples at any input rate
+/// (its length grows with the rate), so 384 keeps about 73% of each block.
+const BLOCK_OUT: usize = 384;
+
+type Cf = rustfft::num_complex::Complex<f32>;
+
+/// One channel of an [`FftBank`].
+struct FftChan {
+    /// Channel offset in FFT bins (rounded).
+    bin: i64,
+    /// What the rounding left, as a rotator at the output rate: (cos, sin) per output sample.
+    resid: Option<((f64, f64), (f64, f64))>,
+    fold: Vec<Cf>,
+}
+
+/// Overlap-save FFT channelizer: one forward FFT of the wideband input per block, then for each
+/// channel the bins around its offset times the low-pass response, folded to 48 kS/s, and one
+/// small inverse FFT. Mathematically the same as mixing each channel to 0 Hz, filtering with the
+/// FIR low-pass and keeping every `decim`-th sample (the folding drops only what the filter
+/// already took 70 dB down).
+pub struct FftBank {
+    n: usize,
+    m: usize,
+    decim: usize,
+    overlap: usize,
+    /// Filter response for bins -m/2..m/2 (index k mod m), scaled by 1/n.
+    h: Vec<Cf>,
+    fwd: std::sync::Arc<dyn rustfft::Fft<f32>>,
+    inv: std::sync::Arc<dyn rustfft::Fft<f32>>,
+    /// `overlap` samples of history, then up to `n - overlap` new ones.
+    buf: Vec<Cf>,
+    /// Absolute input index of `buf[0]` (starts negative: zero history).
+    start: i64,
+    work: Vec<Cf>,
+    scratch: Vec<Cf>,
+    chans: Vec<FftChan>,
+    /// Filter length (taps at the input rate).
+    taps: usize,
+}
+
+impl FftBank {
+    /// `offsets_hz`: each channel's frequency minus the capture's centre. The input rate must be
+    /// a multiple of 48 kS/s.
+    pub fn new(input_rate: f64, offsets_hz: &[f64]) -> Result<Self, String> {
+        let total = input_rate / CHANNEL_RATE;
+        if total.fract() != 0.0 || total < 1.0 {
+            return Err(format!(
+                "ITC needs a sample rate that is a multiple of 48000 S/s (got {input_rate})"
+            ));
+        }
+        let decim = total as usize;
+        let mut taps = kaiser_lowpass(PASS_HZ, STOP_HZ, input_rate, ATTEN_DB);
+        // zeros on both ends: the group delay of the two FIR stages of 0.10.0, so packet times
+        // (and the sample instants, relative to the input) stay as they were
+        let pad = two_stage_delay(input_rate, decim) - ((taps.len() - 1) / 2) as isize;
+        if pad > 0 && (pad as usize) < taps.len() {
+            let pad = pad as usize;
+            let mut t = vec![0.0; pad];
+            t.extend_from_slice(&taps);
+            t.resize(taps.len() + 2 * pad, 0.0);
+            taps = t;
+        }
+        let overlap = (taps.len() - 1).div_ceil(decim) * decim;
+        let mut m = BLOCK_OUT;
+        while m * decim < 2 * overlap {
+            m *= 2;
+        }
+        let n = m * decim;
+        let mut planner = rustfft::FftPlanner::<f32>::new();
+        let fwd = planner.plan_fft_forward(n);
+        let inv = planner.plan_fft_inverse(m);
+        // response of the zero-padded FIR, kept on the m bins around 0 Hz
+        let mut hf: Vec<Cf> = vec![Cf::default(); n];
+        for (i, &t) in taps.iter().enumerate() {
+            hf[i] = Cf::new(t / n as f32, 0.0);
+        }
+        fwd.process(&mut hf);
+        let h = (0..m)
+            .map(|k| {
+                let k = if k < m / 2 {
+                    k as i64
+                } else {
+                    k as i64 - m as i64
+                };
+                hf[k.rem_euclid(n as i64) as usize]
+            })
+            .collect();
+        let bin_hz = input_rate / n as f64;
+        let chans = offsets_hz
+            .iter()
+            .map(|&off| {
+                let bin = (off / bin_hz).round() as i64;
+                let r = off - bin as f64 * bin_hz;
+                let w = -std::f64::consts::TAU * r * decim as f64 / input_rate;
+                FftChan {
+                    bin,
+                    resid: (r != 0.0).then_some(((1.0, 0.0), (w.cos(), w.sin()))),
+                    fold: vec![Cf::default(); m],
+                }
+            })
+            .collect();
+        let scratch_len = fwd
+            .get_inplace_scratch_len()
+            .max(inv.get_inplace_scratch_len());
+        Ok(FftBank {
+            n,
+            m,
+            decim,
+            overlap,
+            h,
+            fwd,
+            inv,
+            buf: vec![Cf::default(); overlap],
+            start: -(overlap as i64),
+            work: vec![Cf::default(); n],
+            scratch: vec![Cf::default(); scratch_len],
+            chans,
+            taps: taps.len(),
+        })
+    }
+
+    /// Input samples per output sample.
+    pub fn decim(&self) -> usize {
+        self.decim
+    }
+
+    /// Output sample j represents input sample `j * decim - delay` (filter group delay).
+    pub fn delay(&self) -> f64 {
+        (self.taps - 1) as f64 / 2.0
+    }
+
+    /// Append each channel's new 48 kS/s samples to `out[channel]`.
+    pub fn process(&mut self, iq: &[C32], out: &mut [Vec<C32>]) {
+        let mut rest = iq;
+        while !rest.is_empty() {
+            let take = (self.n - self.buf.len()).min(rest.len());
+            self.buf
+                .extend(rest[..take].iter().map(|z| Cf::new(z.re, z.im)));
+            rest = &rest[take..];
+            if self.buf.len() == self.n {
+                self.block(out);
+            }
+        }
+    }
+
+    fn block(&mut self, out: &mut [Vec<C32>]) {
+        let (n, m) = (self.n as i64, self.m as i64);
+        self.work.copy_from_slice(&self.buf);
+        self.fwd
+            .process_with_scratch(&mut self.work, &mut self.scratch);
+        let keep_from = self.overlap / self.decim;
+        for (c, o) in self.chans.iter_mut().zip(out.iter_mut()) {
+            for k in 0..m {
+                let kk = if k < m / 2 { k } else { k - m };
+                let x = self.work[(kk + c.bin).rem_euclid(n) as usize];
+                c.fold[k as usize] = x * self.h[k as usize];
+            }
+            self.inv
+                .process_with_scratch(&mut c.fold, &mut self.scratch);
+            // the bin shift mixes relative to buf[0]: rotate to absolute sample time
+            let ph =
+                -std::f64::consts::TAU * ((c.bin * self.start).rem_euclid(n) as f64) / n as f64;
+            let rot = Cf::new(ph.cos() as f32, ph.sin() as f32);
+            o.reserve(self.m - keep_from);
+            for y in &c.fold[keep_from..] {
+                let mut v = y * rot;
+                if let Some((z, step)) = &mut c.resid {
+                    v *= Cf::new(z.0 as f32, z.1 as f32);
+                    *z = (z.0 * step.0 - z.1 * step.1, z.0 * step.1 + z.1 * step.0);
+                }
+                o.push(C32 { re: v.re, im: v.im });
+            }
+            if let Some((z, _)) = &mut c.resid {
+                let a = (z.0 * z.0 + z.1 * z.1).sqrt();
+                *z = (z.0 / a, z.1 / a);
+            }
+        }
+        self.buf.drain(..self.n - self.overlap);
+        self.start += n - self.overlap as i64;
+    }
+}
+
+/// Digital down-converter: one channel of a wideband capture to 48 kS/s (an [`FftBank`] with
+/// one channel).
 pub struct Ddc {
-    lo: Lo,
-    s1: Option<Decim>,
-    s2: Decim,
-    tmp_re: Vec<f32>,
-    tmp_im: Vec<f32>,
+    bank: FftBank,
+    tmp: [Vec<C32>; 1],
     /// Input samples per output sample.
     pub decim: usize,
     /// Output sample j represents input sample `j * decim - delay` (filter group delay).
@@ -228,50 +300,18 @@ impl Ddc {
     /// `offset_hz` = channel frequency minus the capture's centre. The input rate must be a
     /// multiple of 48 kS/s.
     pub fn new(input_rate: f64, offset_hz: f64) -> Result<Self, String> {
-        let total = input_rate / CHANNEL_RATE;
-        if total.fract() != 0.0 || total < 1.0 {
-            return Err(format!(
-                "ITC needs a sample rate that is a multiple of 48000 S/s (got {input_rate})"
-            ));
-        }
-        let total = total as usize;
-        let (d1, d2) = split_decim(total);
-        let mid_rate = input_rate / d1 as f64;
-        let s1 = (d1 > 1).then(|| {
-            let taps = kaiser_lowpass(STOP_HZ, mid_rate - STOP_HZ, input_rate, ATTEN_DB);
-            (Decim::new(&taps, d1), taps.len())
-        });
-        let t2 = kaiser_lowpass(PASS_HZ, STOP_HZ, mid_rate, ATTEN_DB);
-        let delay = (t2.len() - 1) as f64 / 2.0 * d1 as f64
-            + s1.as_ref().map_or(0.0, |(_, n)| (*n - 1) as f64 / 2.0);
+        let bank = FftBank::new(input_rate, &[offset_hz])?;
         Ok(Ddc {
-            lo: Lo::new(input_rate, offset_hz),
-            s1: s1.map(|(d, _)| d),
-            s2: Decim::new(&t2, d2),
-            tmp_re: Vec::new(),
-            tmp_im: Vec::new(),
-            decim: total,
-            delay,
+            decim: bank.decim(),
+            delay: bank.delay(),
+            bank,
+            tmp: [Vec::new()],
         })
     }
 
     pub fn process(&mut self, iq: &[C32], out: &mut Vec<C32>) {
-        let (mut ore, mut oim) = (Vec::new(), Vec::new());
-        match &mut self.s1 {
-            Some(s1) => {
-                self.lo.mix(iq, &mut s1.re, &mut s1.im);
-                s1.run(&mut self.s2.re, &mut self.s2.im);
-            }
-            None => self.lo.mix(iq, &mut self.s2.re, &mut self.s2.im),
-        }
-        std::mem::swap(&mut ore, &mut self.tmp_re);
-        std::mem::swap(&mut oim, &mut self.tmp_im);
-        ore.clear();
-        oim.clear();
-        self.s2.run(&mut ore, &mut oim);
-        out.extend(ore.iter().zip(&oim).map(|(&re, &im)| C32 { re, im }));
-        self.tmp_re = ore;
-        self.tmp_im = oim;
+        self.bank.process(iq, &mut self.tmp);
+        out.append(&mut self.tmp[0]);
     }
 }
 
@@ -417,7 +457,6 @@ struct Segment {
 
 struct Channel {
     freq_hz: u64,
-    ddc: Ddc,
     gate: Option<GateConfig>,
     seg: Option<Segment>,
     /// Samples of the frame being collected.
@@ -594,6 +633,9 @@ impl Channel {
 /// ITC receivers for a list of channels in one wideband capture.
 pub struct ItcBank {
     chans: Vec<Channel>,
+    fft: FftBank,
+    /// The FFT bank's output per channel (reused).
+    out48: Vec<Vec<C32>>,
     input_rate: f64,
 }
 
@@ -606,8 +648,9 @@ impl ItcBank {
         channels_hz: &[u64],
         gate: Option<GateConfig>,
     ) -> Result<Self, String> {
-        Ddc::new(input_rate, 0.0)?; // the rate first: a clearer error than a channel range
+        FftBank::new(input_rate, &[])?; // the rate first: a clearer error than a channel range
         let mut chans = Vec::new();
+        let mut offsets = Vec::new();
         for &f in channels_hz {
             let offset = f as f64 - center_hz;
             if offset.abs() > input_rate / 2.0 - 12_500.0 {
@@ -616,9 +659,9 @@ impl ItcBank {
                     input_rate / 2.0
                 ));
             }
+            offsets.push(offset);
             chans.push(Channel {
                 freq_hz: f,
-                ddc: Ddc::new(input_rate, offset)?,
                 gate,
                 seg: None,
                 frame: Vec::with_capacity(FRAME),
@@ -635,7 +678,12 @@ impl ItcBank {
                 found: Vec::new(),
             });
         }
-        Ok(ItcBank { chans, input_rate })
+        Ok(ItcBank {
+            out48: vec![Vec::new(); chans.len()],
+            chans,
+            fft: FftBank::new(input_rate, &offsets)?,
+            input_rate,
+        })
     }
 
     pub fn input_rate(&self) -> f64 {
@@ -646,8 +694,8 @@ impl ItcBank {
         self.chans.iter().map(|c| c.freq_hz).collect()
     }
 
-    fn convert(c: &Channel, ci: usize, p: ItcPacket, out: &mut Vec<WidePacket>) {
-        let input = (p.sample as f64 * c.ddc.decim as f64 - c.ddc.delay).max(0.0);
+    fn convert(fft: &FftBank, c: &Channel, ci: usize, p: ItcPacket, out: &mut Vec<WidePacket>) {
+        let input = (p.sample as f64 * fft.decim() as f64 - fft.delay()).max(0.0);
         out.push(WidePacket {
             channel: ci,
             channel_hz: c.freq_hz,
@@ -660,13 +708,13 @@ impl ItcBank {
     /// Decode a block of wideband samples; packets (good header, CRC good or not) are appended.
     pub fn process(&mut self, iq: &[C32], out: &mut Vec<WidePacket>) {
         let mut tmp = Vec::new();
+        self.fft.process(iq, &mut self.out48);
         for (ci, c) in self.chans.iter_mut().enumerate() {
-            let mut o = std::mem::take(&mut c.out48);
-            c.ddc.process(iq, &mut o);
-            c.out48 = o;
+            std::mem::swap(&mut c.out48, &mut self.out48[ci]);
             c.run(&mut tmp);
+            std::mem::swap(&mut c.out48, &mut self.out48[ci]);
             for p in tmp.drain(..) {
-                Self::convert(c, ci, p, out);
+                Self::convert(&self.fft, c, ci, p, out);
             }
         }
     }
@@ -677,7 +725,7 @@ impl ItcBank {
         for (ci, c) in self.chans.iter_mut().enumerate() {
             c.retire(&mut tmp);
             for p in tmp.drain(..) {
-                Self::convert(c, ci, p, out);
+                Self::convert(&self.fft, c, ci, p, out);
             }
         }
     }
@@ -759,7 +807,7 @@ mod tests {
             let mut d = Ddc::new(RATE, off).unwrap();
             let mut o = Vec::new();
             d.process(&tone(f), &mut o);
-            assert_eq!(o.len(), 4800);
+            assert!(o.len() > 4800 - 384, "{}", o.len()); // whole FFT blocks only
             10.0 * power(&o[1000..]).log10()
         };
         assert!(gain(off + 3_000.0).abs() < 0.1);
@@ -769,6 +817,40 @@ mod tests {
         assert!(gain(off - 25_000.0) < -65.0);
         // an alias of the first stage (240 kHz away) is rejected too
         assert!(gain(off + 240_000.0) < -65.0);
+    }
+
+    #[test]
+    fn fft_bank_output_is_continuous_across_blocks() {
+        // a tone in the channel comes out as a clean tone: no phase or level step at block edges
+        let off = -918_750.0;
+        for (f, chunk) in [(3_000.0, 65_536), (-7_123.0, 10_007)] {
+            let x: Vec<C32> = (0..480_000)
+                .map(|n| {
+                    let w = std::f64::consts::TAU * (off + f) * n as f64 / RATE;
+                    C32 {
+                        re: w.cos() as f32,
+                        im: w.sin() as f32,
+                    }
+                })
+                .collect();
+            let mut d = Ddc::new(RATE, off).unwrap();
+            let mut o = Vec::new();
+            for c in x.chunks(chunk) {
+                d.process(c, &mut o);
+            }
+            let step = std::f64::consts::TAU * f / CHANNEL_RATE;
+            let mut worst = 0f64;
+            for w in o[500..].windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let dp =
+                    ((b.im * a.re - b.re * a.im) as f64).atan2((b.re * a.re + b.im * a.im) as f64);
+                let e = (dp - step + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                    - std::f64::consts::PI;
+                worst = worst.max(e.abs());
+                assert!(((b.re * b.re + b.im * b.im) as f64 - 1.0).abs() < 1e-3);
+            }
+            assert!(worst < 1e-3, "phase step {worst} rad at {f} Hz");
+        }
     }
 
     #[test]

@@ -138,7 +138,8 @@ fredhub:
 | `FREDHUB_TRACK_DISTANCE_M` | | distance to the track in metres for the speed estimate; by default the nearest main line from OpenStreetMap |
 | `FREDHUB_SPEED_UNITS` | `mph,kmh` | units shown: any of `mph`, `kmh`, `ms` |
 | `FREDHUB_TRACKS_RADIUS_M` | `25000` | search radius for railway lines |
-| `FREDHUB_ITC_RETENTION_DAYS` | `90` | delete stored ITC packets older than this; `0` = keep forever |
+| `FREDHUB_ITC_RETENTION_DAYS` | `90` | delete stored ITC packets, sightings, visits and wayside history older than this (locomotives and waysides are kept); `0` = keep forever |
+| `FREDHUB_ITC_VISIT_GAP` | `10` | minutes: ITC sightings of a locomotive closer together than this are one visit |
 | `FREDHUB_INGEST_TOKEN` | | turns on `POST /api/ingest` for [ITC beacons](#itc-base-station-beacons) from receivers that can't reach UDP 5550 (send `Authorization: Bearer TOKEN`); off when empty |
 | `FREDHUB_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Overpass API server for railway lines |
 
@@ -266,6 +267,10 @@ a minute old, or one sent twice, makes no ring. Send messages to UDP port 5550, 
 fredd sends every ITC packet with a good CRC as an `itc_packet` (and a beacon also as the `itc` message above, for
 hubs before 0.10.0). The hub stores them in the table `itc_packets` for `FREDHUB_ITC_RETENTION_DAYS` and counts
 them per link type in `/api/stats`; beacons update the base stations.
+
+From the stored packets the hub builds locomotives (radio ID → road number), visits with the base handover and
+waysides with their state history: see `docs/itc.md` ("Hub") for the tables and the `/api/itc/...` endpoints.
+`fredhub --import-locos FILE` seeds the locomotive table from a TSV (`radio`, `address`).
 
 ```json
 {"schema":1,"type":"itc_packet","time":"2026-12-10T18:00:00.412Z","stream_offset_s":812.5021,"station":"my-station",
