@@ -1,6 +1,8 @@
 // Serves crates/hub/static/ and proxies /api (REST and the /api/live WebSocket) to a hub, so a
 // page can be tried against real data without building or deploying. Read-only by default: only
 // GET and HEAD reach the hub. No npm packages. Usage: scripts/ui-dev.sh HUB_URL [PORT] [--allow-writes]
+// [--records DIR]: serve /api/trains/{id} from DIR/{id}.json when the file is there (records of an
+// older hub run through a newer `train_page::detail`, see the ignored Rust test `prod_records_detail`).
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,6 +10,8 @@ import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 const writes = args.includes("--allow-writes");
+const recIdx = args.indexOf("--records");
+const records = recIdx >= 0 ? args.splice(recIdx, 2)[1] : null;
 const [hubArg, portArg] = args.filter((a) => !a.startsWith("--"));
 if (!hubArg) { console.error("usage: scripts/ui-dev.sh HUB_URL [PORT] [--allow-writes]"); process.exit(2); }
 const hub = new URL(hubArg.endsWith("/") ? hubArg : hubArg + "/");
@@ -23,6 +27,11 @@ const target = (url) => new URL(url.replace(/^\//, ""), hub);
 
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, "http://x");
+  const rec = records && u.pathname.match(/^\/api\/trains\/(\d+)$/);
+  if (rec && fs.existsSync(path.join(records, `${rec[1]}.json`))) {
+    res.writeHead(200, { "content-type": "application/json" }).end(fs.readFileSync(path.join(records, `${rec[1]}.json`)));
+    return;
+  }
   if (u.pathname.startsWith("/api/")) {
     if (!writes && !["GET", "HEAD"].includes(req.method)) { res.writeHead(405).end("ui-dev is read-only (--allow-writes to pass writes on)\n"); return; }
     const t = target(req.url);

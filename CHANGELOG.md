@@ -5,6 +5,43 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## 0.16.0 - 2026-12-19
+
+### Added
+- Web UI: the Train page (`#/train/{id}`): the train's name (road numbers in handover order, else its EOT unit or
+  DPU train), state and direction, source chips; tiles for the head at the station, the speed there (with ≠ and
+  the Doppler speed when they disagree), the length (block clearing, and EOT after the head), the rear at the
+  station (EOT closest approach) and the time in range; the **time and position chart** (time across, mileposts
+  up): the head passing each wayside, the block clear behind the rear, the train between them, the station line,
+  the EOT's closest approach with its error, and drawn dashed with their error bars the extrapolated parts (an
+  active train's head and rear now, a head at the station extrapolated past the end waysides); block clears that
+  came long after the head are drawn apart and left out of the rear line. Then the locomotives (handover, join
+  confidence, ≠ when a visit runs the other way), the direction evidence ("6 of 7 sources agree"), the rear of
+  the train (brake pipe chart, motion, Doppler speed, transmitters, the carrier offsets behind "Show Doppler
+  data"), head end and power (HOT commands; DPU lead and remotes, "452 band not live"), the waysides passed
+  (aspect change, block clear, leg speed) and the notes from the join (ambiguous locomotives and EOTs, an EOT
+  joined while the train approached) with the reasons for every missing value. A decoder's sections are shown
+  while it is live, or for a past record while it recorded something (chip dashed); an active record follows
+  the live decoders strictly. Updates when the record changes. The page before 0.16.0 stays at
+  `#/train/{id}?view=old`.
+- Hub: `/api/trains/{id}` adds the record's `class` and the list's reasons, and the rest of A5: a reason in `none`
+  for every value the Train page shows (`rear`, `length_eot`, `transmitters`, `motion`, `waysides`, `legs`, and
+  for records without a track or an EOT the ITC and EOT values), per wayside the signal's aspects before and after
+  (`from_aspect`, `to_aspect`), a continuous milepost (`mp_cont`), the leg speed or why not, and why a block clear
+  is missing; `join_notes` (the join notes as objects), the line's direction names, and `active` (state,
+  position, ETA) while the train is in range.
+- Hub: `/api/trains/lookup?id=` finds the record that holds the train of a record id that went away (its parts
+  changed: a wayside track first heard from a later wayside, or a model rebuild), by a part in common or a track on
+  the same line and direction over the same time; before, an old link went to the record nearest its time, which
+  could be another train.
+- Development: `scripts/ui-dev.sh HUB --records DIR` serves `/api/trains/{id}` from files (records of an older hub
+  run through the new code by the ignored test `prod_records_detail`).
+
+### Changed
+- Hub: record ids are never handed out again (SQLite gave a new record the id of a deleted last one, so an old
+  link could open another train). The ids that go away are kept, with their parts and times, in the new table
+  `train_records_retired` (pruned with the records).
+
 ## 0.15.0 - 2026-12-19
 
 ### Added

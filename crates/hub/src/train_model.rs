@@ -59,6 +59,17 @@ CREATE TABLE IF NOT EXISTS train_records (
 CREATE INDEX IF NOT EXISTS train_records_end ON train_records(end_ms);
 CREATE INDEX IF NOT EXISTS train_records_anchor ON train_records(anchor_ms);
 CREATE TABLE IF NOT EXISTS train_model (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+-- Record ids that went away (the record's parts changed, e.g. a track's first passage), with
+-- their last parts and times, so an old link finds the record that holds the train now.
+-- Ids are never handed out again while they are listed here.
+CREATE TABLE IF NOT EXISTS train_records_retired (
+    id INTEGER PRIMARY KEY,
+    anchor_ms INTEGER NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    keys TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS train_records_retired_anchor ON train_records_retired(anchor_ms);
 ";
 
 const MIN: i64 = 60_000;
@@ -1768,15 +1779,28 @@ impl Db {
     /// dropped). A record keeps the id of an old one that shares a part.
     pub fn store_train_records(&mut self, from: i64, to: i64, recs: &[Value]) -> Result<usize> {
         let tx = self.conn.transaction()?;
-        let old: Vec<(i64, String)> = {
+        // (id, keys, anchor, start, end) of the window's rows
+        type OldRow = (i64, String, i64, i64, i64);
+        let old: Vec<OldRow> = {
             let mut st = tx.prepare(
-                "SELECT id, keys FROM train_records WHERE anchor_ms >= ?1 AND anchor_ms < ?2",
+                "SELECT id, keys, anchor_ms, start_ms, end_ms FROM train_records
+                 WHERE anchor_ms >= ?1 AND anchor_ms < ?2",
             )?;
-            let r = st.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let r = st.query_map(params![from, to], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?;
             r.collect::<rusqlite::Result<_>>()?
         };
+        // a new record gets an id never used before (SQLite would hand out the id of a
+        // deleted last row again, and an old link would then open another train)
+        let mut next_id: i64 = tx.query_row(
+            "SELECT MAX(COALESCE((SELECT MAX(id) FROM train_records), 0),
+                        COALESCE((SELECT MAX(id) FROM train_records_retired), 0)) + 1",
+            [],
+            |r| r.get(0),
+        )?;
         let mut by_key: HashMap<String, i64> = HashMap::new();
-        for (id, keys) in &old {
+        for (id, keys, ..) in &old {
             for k in keys.split(' ') {
                 by_key.insert(k.to_string(), *id);
             }
@@ -1820,11 +1844,14 @@ impl Db {
                 r["span"]["start_ms"].as_i64().unwrap_or(anchor),
                 r["span"]["end_ms"].as_i64().unwrap_or(anchor),
             );
+            let id = id.unwrap_or_else(|| {
+                next_id += 1;
+                next_id - 1
+            });
             tx.execute(
                 "INSERT INTO train_records (id, anchor_ms, start_ms, end_ms, keys, record) VALUES (?1, ?2, ?3, ?4, ?5, '')",
                 params![id, anchor, span.0, span.1, keys.join(" ")],
             )?;
-            let id = tx.last_insert_rowid();
             used.insert(id);
             rec["id"] = id.into();
             tx.execute(
@@ -1832,6 +1859,19 @@ impl Db {
                 params![rec.to_string(), id],
             )?;
             n += 1;
+        }
+        // ids of the window that no record kept: remembered for old links (`lookup`)
+        for (id, keys, anchor, start, end) in &old {
+            if !used.contains(id) {
+                tx.execute(
+                    "INSERT OR REPLACE INTO train_records_retired (id, anchor_ms, start_ms, end_ms, keys)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![id, anchor, start, end, keys],
+                )?;
+            }
+        }
+        for id in &used {
+            tx.execute("DELETE FROM train_records_retired WHERE id = ?1", [id])?;
         }
         tx.commit()?;
         Ok(n)
@@ -1846,6 +1886,12 @@ impl Db {
     }
 
     pub fn clear_train_records(&mut self) -> Result<()> {
+        // kept as retired, so links to them still find their train after the rebuild
+        self.conn.execute(
+            "INSERT OR REPLACE INTO train_records_retired (id, anchor_ms, start_ms, end_ms, keys)
+             SELECT id, anchor_ms, start_ms, end_ms, keys FROM train_records",
+            [],
+        )?;
         self.conn.execute("DELETE FROM train_records", [])?;
         Ok(())
     }
@@ -1864,27 +1910,35 @@ impl Db {
 
     /// The record holding a part (`eot:{unit}:{start_ms}`, `dpu:{id}`, `visit:{id}`, ...), else
     /// (with `t`) the record whose anchor is nearest that time: (id, anchor_ms).
+    /// The record holding a part, else the one that holds the train of an id that went away
+    /// (`id`), else the one nearest a time.
     pub fn train_record_lookup(
         &self,
         part: Option<&str>,
+        id: Option<i64>,
         t: Option<i64>,
     ) -> Result<Option<(i64, i64)>> {
-        if let Some(p) = part.filter(|p| {
-            !p.is_empty()
-                && p.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || ":-_".contains(c))
-        }) {
-            let pat = format!("% {} %", p.replace('_', "\\_"));
-            let hit = self
+        if let Some(hit) = part
+            .map(|p| self.record_with_part(p))
+            .transpose()?
+            .flatten()
+        {
+            return Ok(Some(hit));
+        }
+        if let Some(id) = id {
+            let now: Option<i64> = self
                 .conn
                 .query_row(
-                    "SELECT id, anchor_ms FROM train_records WHERE ' ' || keys || ' ' LIKE ?1 ESCAPE '\\' LIMIT 1",
-                    [pat],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    "SELECT anchor_ms FROM train_records WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
                 )
                 .optional()?;
-            if hit.is_some() {
-                return Ok(hit);
+            if let Some(a) = now {
+                return Ok(Some((id, a)));
+            }
+            if let Some(hit) = self.retired_record_now(id)? {
+                return Ok(Some(hit));
             }
         }
         let Some(t) = t else { return Ok(None) };
@@ -1896,6 +1950,69 @@ impl Db {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?)
+    }
+
+    fn record_with_part(&self, p: &str) -> Result<Option<(i64, i64)>> {
+        if p.is_empty()
+            || !p
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ":-_".contains(c))
+        {
+            return Ok(None);
+        }
+        let pat = format!("% {} %", p.replace('_', "\\_"));
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, anchor_ms FROM train_records WHERE ' ' || keys || ' ' LIKE ?1 ESCAPE '\\' LIMIT 1",
+                [pat],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// The record that holds the train of a retired id now: one that shares a part with it,
+    /// else (a wayside track whose first passage changed, so its key did) a track on the
+    /// same line in the same direction whose span overlaps the old one, nearest its anchor.
+    fn retired_record_now(&self, id: i64) -> Result<Option<(i64, i64)>> {
+        let old: Option<(String, i64, i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT keys, anchor_ms, start_ms, end_ms FROM train_records_retired WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((keys, anchor, start, end)) = old else {
+            return Ok(None);
+        };
+        for k in keys.split(' ') {
+            if let Some(hit) = self.record_with_part(k)? {
+                return Ok(Some(hit));
+            }
+        }
+        for k in keys.split(' ').filter(|k| k.starts_with("track:")) {
+            // track:RR-LINE:DIR:WIU:MS -> the prefix of the same line and direction
+            let prefix: Vec<&str> = k.splitn(4, ':').take(3).collect();
+            if prefix.len() < 3 {
+                continue;
+            }
+            let pat = format!("% {}:%", prefix.join(":"));
+            let hit = self
+                .conn
+                .query_row(
+                    "SELECT id, anchor_ms FROM train_records
+                     WHERE ' ' || keys LIKE ?1 AND start_ms <= ?3 AND end_ms >= ?2
+                     ORDER BY abs(anchor_ms - ?4) LIMIT 1",
+                    params![pat, start, end, anchor],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if hit.is_some() {
+                return Ok(hit);
+            }
+        }
+        Ok(None)
     }
 
     pub fn train_record(&self, id: i64) -> Result<Option<Value>> {
@@ -1911,6 +2028,10 @@ impl Db {
     }
 
     pub fn prune_train_records(&mut self, cutoff_ms: i64) -> Result<usize> {
+        self.conn.execute(
+            "DELETE FROM train_records_retired WHERE end_ms < ?1",
+            [cutoff_ms],
+        )?;
         Ok(self
             .conn
             .execute("DELETE FROM train_records WHERE end_ms < ?1", [cutoff_ms])?)

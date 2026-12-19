@@ -10,6 +10,7 @@ import { viewDpu, viewDpuTrain, resetDpuAll } from "./legacy/dpu.js";
 import { viewTrains, viewRecord, viewTrain, viewPasses, viewUnits, viewLocos, viewWaysides, viewUnit, viewPass } from "./legacy/trains.js";
 import { renderLive } from "./pages/live.js";
 import { renderTrains } from "./pages/trains.js";
+import { renderTrain } from "./pages/train.js";
 
 /** A card for a page that is not built yet. */
 export const placeholder = (title, ...lines) =>
@@ -31,15 +32,18 @@ async function trainLookup(p, el) {
   return viewTrain(p.unit, p.start);
 }
 
-/** A record id that changed with the model version: the record nearest the time in the link. */
+/** The Train page; the page from before 0.16.0 at `?view=old` until Session 15 (an id that went away: looked up). */
 async function train(p, q, el) {
+  if (q.view !== "old") return renderTrain(el, p.id, q);
   el.classList.add("legacy");
   try {
     await viewRecord(p.id);
   } catch (e) {
-    if (!is404(e) || !q.t) throw e;
-    const hit = await api(`api/trains/lookup?t=${encodeURIComponent(q.t)}`).catch(() => null);
-    if (hit?.id != null && String(hit.id) !== String(p.id)) return location.replace(`#/train/${hit.id}?t=${hit.anchor_ms}`);
+    if (!is404(e)) throw e;
+    const l = new URLSearchParams({ id: p.id });
+    if (q.t) l.set("t", q.t);
+    const hit = await api(`api/trains/lookup?${l}`).catch(() => null);
+    if (hit?.id != null && String(hit.id) !== String(p.id)) return location.replace(`#/train/${hit.id}?view=old&t=${hit.anchor_ms}`);
     throw e;
   }
 }

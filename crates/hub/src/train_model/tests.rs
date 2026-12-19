@@ -417,19 +417,114 @@ fn record_lookup_by_part_or_time() {
     let part = rec["parts"][0].as_str().unwrap().to_owned();
     assert!(part.starts_with("eot:5:"), "{part}");
     assert_eq!(
-        db.train_record_lookup(Some(&part), None)
+        db.train_record_lookup(Some(&part), None, None)
             .unwrap()
             .map(|x| x.0),
         Some(id)
     );
-    assert_eq!(db.train_record_lookup(Some("dpu:999"), None).unwrap(), None);
-    assert_eq!(db.train_record_lookup(Some("eot:5"), None).unwrap(), None); // whole parts only
-    assert_eq!(db.train_record_lookup(Some("%"), None).unwrap(), None);
     assert_eq!(
-        db.train_record_lookup(Some("dpu:999"), Some(T0))
+        db.train_record_lookup(Some("dpu:999"), None, None).unwrap(),
+        None
+    );
+    assert_eq!(
+        db.train_record_lookup(Some("eot:5"), None, None).unwrap(),
+        None
+    ); // whole parts only
+    assert_eq!(db.train_record_lookup(Some("%"), None, None).unwrap(), None);
+    assert_eq!(
+        db.train_record_lookup(Some("dpu:999"), None, Some(T0))
             .unwrap()
             .map(|x| x.0),
         Some(id)
+    );
+}
+
+/// A wayside track heard from its 4th wayside on, then from the 1st: its key (first passage)
+/// changes, so the record gets a new id. An old link (`id`, `t` = the old anchor) must reach
+/// the new record, not a record anchored nearer `t`; and no id is handed out twice.
+#[test]
+fn lookup_follows_a_track_whose_first_passage_changed() {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    let (from, to) = (T0 - 86_400_000, T0 + 86_400_000);
+    let mut full = inputs(vec![]);
+    run(&mut full, true, 34.0, T0, 150);
+    let first3: Vec<String> = full.waysides[..3].iter().map(|w| w.wiu.clone()).collect();
+    let mut late = full.clone();
+    late.changes
+        .retain(|c| c.ts_ms < T0 - 3_000_000 || !first3.contains(&c.wiu));
+    let recs = build(&late);
+    assert_eq!(recs.len(), 1);
+    db.store_train_records(from, to, &recs).unwrap();
+    let old = db.train_records(0, 10).unwrap().remove(0);
+    let (old_id, old_t) = (
+        old["id"].as_i64().unwrap(),
+        old["anchor_ms"].as_i64().unwrap(),
+    );
+
+    // now the whole track, and a record of another part anchored right at the old time
+    let mut recs = build(&full);
+    assert_ne!(recs[0]["parts"], old["parts"], "the track key changed");
+    // (the link's time can be off: the old anchor of a record that has changed since)
+    let t = old_t + 10_000;
+    recs.push(
+        json!({"anchor_ms": t, "parts": ["visit:77"], "span": {"start_ms": t, "end_ms": t + 60_000},
+                     "locos": [{"radio_id": "49f077"}]}),
+    );
+    db.store_train_records(from, to, &recs).unwrap();
+    let all = db.train_records(0, 10).unwrap();
+    assert_eq!(all.len(), 2);
+    let new = all.iter().find(|r| r["parts"] == recs[0]["parts"]).unwrap();
+    let new_id = new["id"].as_i64().unwrap();
+    assert_ne!(new_id, old_id);
+    assert!(db.train_record(old_id).unwrap().is_none());
+    // nearest the time alone: the other record (what 0.15.0 did)
+    let decoy = all.iter().find(|r| r["parts"][0] == "visit:77").unwrap()["id"].as_i64();
+    assert_eq!(
+        db.train_record_lookup(None, None, Some(t))
+            .unwrap()
+            .map(|x| x.0),
+        decoy
+    );
+    // with the old id: the train's record
+    assert_eq!(
+        db.train_record_lookup(None, Some(old_id), Some(t))
+            .unwrap()
+            .map(|x| x.0),
+        Some(new_id)
+    );
+    // a current id is itself
+    assert_eq!(
+        db.train_record_lookup(None, Some(new_id), Some(0))
+            .unwrap()
+            .map(|x| x.0),
+        Some(new_id)
+    );
+    // the track shrinks again: one more id; both old ids still lead to the train
+    db.store_train_records(from, to, &build(&late)).unwrap();
+    let cur = db.train_records(0, 10).unwrap()[0]["id"].as_i64().unwrap();
+    assert!(
+        cur != old_id && cur != new_id && cur != decoy.unwrap(),
+        "ids are not handed out again"
+    );
+    for id in [old_id, new_id] {
+        assert_eq!(
+            db.train_record_lookup(None, Some(id), None)
+                .unwrap()
+                .map(|x| x.0),
+            Some(cur),
+            "old id {id}"
+        );
+    }
+    // a model rebuild keeps them findable too
+    db.clear_train_records().unwrap();
+    db.store_train_records(from, to, &build(&full)).unwrap();
+    let rebuilt = db.train_records(0, 10).unwrap()[0]["id"].as_i64().unwrap();
+    assert!(![old_id, new_id, cur].contains(&rebuilt));
+    assert_eq!(
+        db.train_record_lookup(None, Some(old_id), None)
+            .unwrap()
+            .map(|x| x.0),
+        Some(rebuilt)
     );
 }
 
@@ -605,6 +700,37 @@ fn replay_train() {
         serde_json::to_string_pretty(r).unwrap(),
     )
     .ok();
+    // the Train page's form of the record (/api/trains/{id}): class, a value or a reason for
+    // everything the page shows, aspects and continuous mileposts on every wayside. Written to
+    // target/ (gitignored: real IDs) for the page's render test (scripts/js-test.sh).
+    let mut stored = r.clone();
+    stored["id"] = json!(1);
+    let page = crate::train_page::detail(stored, &inp.lines, None);
+    assert_eq!(page["class"], "train");
+    assert!(
+        crate::train_page::uncovered(&page).is_empty(),
+        "no value and no reason: {:?}",
+        crate::train_page::uncovered(&page)
+    );
+    let pws = page["waysides"].as_array().unwrap();
+    assert_eq!(pws.len(), r["waysides"].as_array().unwrap().len());
+    for w in pws {
+        assert!(w["mp_cont"].is_number() || w["milepost"].is_null(), "{w}");
+        assert!(
+            w["to_aspect"].is_string(),
+            "aspect of code {}: {w}",
+            w["to"]
+        );
+        assert!(w["leg"].is_object() || w["none"]["leg"].is_string(), "{w}");
+        assert!(
+            w["clear_ms"].is_number() || w["none"]["clear"].is_string(),
+            "{w}"
+        );
+    }
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/replay-train-detail.json");
+    std::fs::write(&out, serde_json::to_string_pretty(&page).unwrap()).unwrap();
+    eprintln!("Train page record: {}", out.display());
     let loco = r["locos"]
         .as_array()
         .unwrap()

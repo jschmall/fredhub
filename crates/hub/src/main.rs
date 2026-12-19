@@ -8,6 +8,7 @@ mod itc_store;
 mod tracks;
 mod train_list;
 mod train_model;
+mod train_page;
 mod trains;
 
 use anyhow::{Context, Result};
@@ -1394,16 +1395,17 @@ impl IntoResponse for TrainsReply {
     }
 }
 
-/// One joined train, with the bursts and HOT frames of its EOT part and the base handovers of
-/// its locomotives' visits.
 #[derive(Deserialize)]
 struct LookupQuery {
     part: Option<String>,
+    /// A record id that may have gone away (`#/train/{id}?t=`).
+    id: Option<i64>,
     t: Option<i64>,
 }
 
 /// Finds a record by one of its parts (old links: `#/train/{unit}/{start}`, `#/dpu/{id}`), else
-/// the one nearest a time (a record id that changed with the model version).
+/// the record holding the train of an id that went away (`id`: its parts changed, e.g. the first
+/// passage of its wayside track), else the one nearest a time.
 async fn api_train_lookup(
     State(st): State<St>,
     Query(q): Query<LookupQuery>,
@@ -1412,7 +1414,7 @@ async fn api_train_lookup(
         .db
         .lock()
         .unwrap()
-        .train_record_lookup(q.part.as_deref(), q.t)?;
+        .train_record_lookup(q.part.as_deref(), q.id, q.t)?;
     Ok(match hit {
         Some((id, anchor_ms)) => {
             Json(serde_json::json!({"id": id, "anchor_ms": anchor_ms})).into_response()
@@ -1421,6 +1423,8 @@ async fn api_train_lookup(
     })
 }
 
+/// One joined train, with the bursts and HOT frames of its EOT part and the base handovers of
+/// its locomotives' visits, as the Train page reads it ([`train_page::detail`]).
 async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
     let (track_m, _) = track_distance(&st);
     let db = st.db.lock().unwrap();
@@ -1459,7 +1463,10 @@ async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResul
         }
     }
     r["visits"] = Value::Array(visits);
-    Ok(Json(r).into_response())
+    let lines = db.itc_lines()?;
+    drop(db);
+    let active = st.active.lock().unwrap().get(&id).map(|x| x.1.clone());
+    Ok(Json(train_page::detail(r, &lines, active.as_ref())).into_response())
 }
 
 /// Full rebuilds of the last day (records that close late, ids, joins across hours).
@@ -2457,6 +2464,94 @@ mod tests {
         assert_eq!(v["full_last_ms"], 200.0);
         assert_eq!(v["fast_avg_ms"], 73.0);
         assert_eq!(v["fast_last_ms"], 76.0);
+    }
+
+    /// `/api/trains/{id}`: the list's class and reasons and the page's (A5) on the fixture day,
+    /// 404 for an unknown id, and `/api/trains/lookup?id=` for an id that went away.
+    #[tokio::test]
+    async fn train_record_has_class_and_reasons() {
+        use super::{api_train_lookup, api_train_record, Path, Query, State, StatusCode};
+        use axum::body::to_bytes;
+        let st = state("");
+        let (inp, recs) = crate::train_list::tests::fixture();
+        {
+            let mut db = st.db.lock().unwrap();
+            for l in &inp.lines {
+                db.import_lines(
+                    &format!(
+                        "railroad\tline\trising\tfalling\tfirst_signal\n{}\t{}\t{}\t{}\tfalling\n",
+                        l.railroad, l.line, l.rising, l.falling
+                    ),
+                    1,
+                )
+                .unwrap();
+            }
+            db.store_train_records(0, i64::MAX, &recs).unwrap();
+        }
+        let ids: Vec<i64> = st
+            .db
+            .lock()
+            .unwrap()
+            .train_records(0, 100)
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 6);
+        let get = |id: i64| {
+            let st = st.clone();
+            async move {
+                let Ok(r) = api_train_record(State(st), Path(id)).await else {
+                    panic!("api_train_record failed")
+                };
+                let status = r.status();
+                let body = to_bytes(r.into_body(), 1 << 24).await.unwrap();
+                (
+                    status,
+                    serde_json::from_slice::<serde_json::Value>(&body).ok(),
+                )
+            }
+        };
+        let mut classes = Vec::new();
+        for id in &ids {
+            let (s, r) = get(*id).await;
+            assert_eq!(s, StatusCode::OK);
+            let r = r.unwrap();
+            assert!(crate::train_page::uncovered(&r).is_empty(), "{r}");
+            assert!(r["join_notes"].is_array());
+            if r["unit_addr"] == 12345 {
+                assert_eq!(r["line"]["rising"], "north");
+                assert_eq!(r["waysides"][1]["to_aspect"], "stop");
+            }
+            classes.push(r["class"].as_str().unwrap().to_owned());
+        }
+        classes.sort();
+        assert_eq!(
+            classes,
+            [
+                "dpu_only",
+                "idle",
+                "locos_only",
+                "polling",
+                "train",
+                "train"
+            ]
+        );
+        assert_eq!(get(999_999).await.0, StatusCode::NOT_FOUND);
+        let look = |id: Option<i64>, t: Option<i64>| {
+            api_train_lookup(
+                State(st.clone()),
+                Query(super::LookupQuery { part: None, id, t }),
+            )
+        };
+        let Ok(r) = look(Some(ids[0]), None).await else {
+            panic!("lookup failed")
+        };
+        assert_eq!(r.status(), StatusCode::OK);
+        let Ok(r404) = look(Some(999_999), None).await else {
+            panic!("lookup failed")
+        };
+        assert_eq!(r404.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

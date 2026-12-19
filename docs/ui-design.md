@@ -236,6 +236,17 @@ Purpose: everything known about one passage, with the evidence.
 - **Waysides passed** (ITC): name, milepost, head passed, block clear, the signal's change (aspect → aspect), leg speed.
 - **Notes from the join** and a link to the raw data of this train.
 - Not live: sections of that decoder are hidden for an active record; for a past record they stay (open question 1).
+- Built in 0.16.0 (Session 11), the Trains list's group rule for one record: a decoder's tiles and sections are
+  shown while it is live, or, for a past record, while the record has a value from it (its chip dashed); a shown
+  value that the record has not says why (`none`, A5), and "Why some values are missing" in the Notes lists the
+  reasons. Chart: head line through the head points, rear line through the block clears; a block clear more than
+  3 × the median delay (at least 10 min) after the head is drawn apart and left out of the rear line and the band
+  (seen in prod: held by a later train, up to 6 h); extrapolated parts (an active train's head and rear now, a head
+  at the station extrapolated past the end waysides) dashed with their error bar; the EOT's closest approach a
+  diamond on the station line with its error. HOT and DPU share the "Head end and power" card (each part by its
+  source). Not built yet: the DPU throttle and HOT strips under the chart. The page from before 0.16.0 stays at
+  `#/train/{id}?view=old` until Session 15. An id that went away goes to the record holding the train now
+  (`/api/trains/lookup?id=&t=`).
 
 ### 4. Equipment — `#/equipment`  ([mockup](ui-mockups/equipment.html))
 
@@ -456,7 +467,7 @@ Each item is small and lands in the release of the page that needs it. Backward 
   Optional topics: `/api/live?topics=itc_packet` adds every packet (Raw data only).
 - **A4. Faster model for open records**: update the open records on each wayside change and each EOT burst (or a
   10 s cycle for the last 2 h instead of the 1 min cycle of the last day). Measure the cost on the prod copy first.
-- **A5. Reasons for missing values** (the list's in 0.15.0, the Train page's in Session 11), like `speed.none` today: `speeds.wayside.none`, `length.none`,
+- **A5. Reasons for missing values** (the list's in 0.15.0, the Train page's in 0.16.0), like `speed.none` today: `speeds.wayside.none`, `length.none`,
   `at_station.none`, `eot.none` (for example `no_block_clearing_at_station`, `not_at_station`, `no_eot_presence_fits`,
   `ambiguous`).
 - **A6. `/api/config`**: `mode` (`full` / `table`), `sources.*.since_ms` (when it last changed state, for the
@@ -492,11 +503,31 @@ links to "all trains" open the old list inside the new shell.
 | 8 | 0.13.0 | **Live, table view**: cards and tables, train life states (approaching → passing → leaving → gone), live events, "Locomotives heard, not on a train", Earlier today | A2, A3, A4 | Rust: state machine on the replay (expected times), event emission; JS: event reducer; CPU of A4 on the prod copy; manual: watch one real train on the phone |
 | 9 | 0.14.0 | **Live, full view**: map restyle, train bands, line diagram (also in table view while ITC is live, open question 2) | A7 | Positions vs the replay's wayside times; full ↔ table switch when a source goes down (simulated stats gap); screenshots light/dark |
 | 10 | 0.15.0 | **Trains** list (done) | A1, A5, A12 | Rust: sort/filters/since-until/class/CSV on a fixture DB and the replay DB; JS: row renderer for each source subset (16 combinations) and hidden columns; screenshots |
-| 11 | 0.16.0 | **Train** page incl. time-and-position chart | A5 (the rest) | Replay test record (`replay_train`) rendered: chart points match `waysides[]`; every section hidden / shown per source subset; prod-copy check through `ui-dev.sh` |
+| 11 | 0.16.0 | **Train** page incl. time-and-position chart (done) | A5 (the rest) | Replay test record (`replay_train`) rendered: chart points match `waysides[]`; every section hidden / shown per source subset; prod-copy check through `ui-dev.sh` |
 | 12 | 0.17.0 | **Equipment** (locomotives, EOT units; DPU units only if addresses prove stable) | A9, A10 | Rust: loco trains link; JS: binding history; screenshots |
 | 13 | 0.18.0 | **Waysides** (lanes, table, detail) | A11 | Rust: history call vs the per-WIU call; lanes match the change list; screenshots |
 | 14 | 0.19.0 | **ITC network** | A8 | Rust: stats buckets from a fixture; channel stats kept across restarts; screenshots |
 | 15 | 0.20.0 | **Decoders and Raw data**; remove the old pages (`js/legacy/`, `css/legacy.css`) and dead code | `itc_packet` topic | Rust: topic filter; JS: tail throttle; final pass of every route, both themes, both widths; README screenshots renewed from the demo DB |
+
+### Notes for the join tuning session (from Session 11, prod records of 24 h, 0.15.0)
+
+The join rules were not changed in 0.16.0. What the real records show:
+
+- **Locomotives only** (135 of 170 records): every one is a single locomotive visit with no base handover
+  (a visit heard at one base only), so it cannot join by the handover rule. All 135 overlap a wayside track
+  in time. 115 of them are radios that are joined to some train record the same day, and 42 (53 within 30 min,
+  59 within 60 min) are fragments of the same locomotive's presence on a train it is joined to: the radio's
+  sightings are split into several visits (gaps of 12 to 60 min, median visit 13 min), and only the visit with
+  the handover joins. Idea: join or hide a handover-less visit of a radio that is on a train whose span it
+  overlaps (or within the visit gap of it), instead of a record of its own.
+- **Ambiguous locomotives**: 11 records note a radio that "fits 4 / 5 / 11 trains". One radio is near all day
+  (a local or yard unit); it should not be a candidate for every passing train (the shuttle rule did not catch it).
+- **Late block clears**: 48 of 259 block clears in 22 tracks (12 tracks) came more than 3 × the median delay
+  after the head, up to 6.3 h: the signal behind stayed at stop (a following train, a held route). They are not
+  the rear. `length.block` already ignores delays over 20 min, but the record's span ends at the last
+  wayside's block clear, so a late clear there stretches "In range" (and the list's span filter) by hours.
+- 9 of 30 `train` records are tracks that never reach the station (`not_at_station`); one head at the station is
+  extrapolated past the end waysides.
 
 ## Open questions for the owner
 

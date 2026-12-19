@@ -249,11 +249,39 @@ have them too. `format=csv` returns every record that passes the filters as `tex
 of 36 h, every 5 minutes; the fast update the last 3 h from 6 h of data, within seconds of new evidence. Both read
 each wayside's last state before their data: a drop is a change from a proceed code, and a wayside quiet for
 longer than the fast update's 6 h had no state there, so its drop as the next train passed went unseen. The two
-updates then built different tracks for one train, with other record ids and locomotives (0.13.0 and 0.14.0). `/api/trains/{id}` adds the
-bursts, HOT frames and the locomotives' visits; `/api/trains/{unit}/{start_ms}` is unchanged.
-`/api/trains/lookup?part=&t=` gives `{id, anchor_ms}` of the record holding a part (`eot:{unit}:{start_ms}`,
-`dpu:{id}`, `visit:{id}`, ...), else the record whose anchor is nearest `t` (ms): old links and record ids that
-changed with the model version resolve through it.
+updates then built different tracks for one train, with other record ids and locomotives (0.13.0 and 0.14.0).
+
+**One record** (`/api/trains/{id}`, the Train page; 0.16.0, `train_page::detail`): the record as a list row
+(`class`, the list's reasons) with the bursts, HOT frames (`hot`) and the locomotives' visits (`visits`), and:
+- `none`, a reason for every value the page shows that the record has not (A5; `train_page::SHOWN` lists them):
+  `at_station`, `speed_wayside`, `length`, `waysides`, `legs` (`no_wayside_track`, `too_few_waysides`, the
+  model's own), `eot` (`no_eot_presence_fits`, `ambiguous`), `rear` (the EOT's closest approach:
+  `eot_joined_early`, `no_eot_frames`, `not_moving`, `no_closest_approach`), `length_eot` (`eot_joined_early`,
+  `eot_closest_before_head`, or the head's or the rear's reason), `doppler`, `brake_pipe`, `transmitters`,
+  `motion`, `hot`, `dpu`, `locos` (`not_heard` and the list's), `direction`. A record without an EOT gives the
+  EOT's reason for each EOT value.
+- `waysides[]` in time order, each with `mp_cont` (continuous milepost, through the line's equations),
+  `from_aspect` / `to_aspect` and `aspect_status` (the railroad's code table; absent for a code without a name),
+  `leg` (the leg speed into this wayside) or `none.leg` (`first_wayside`, `no_milepost`, `not_measured`), and
+  `none.clear` when the block clear was not heard (`not_yet` while the train is active, else
+  `no_block_clear_heard`). `at_station.station_mp_cont`; `line.rising` / `line.falling` (direction names).
+- `join_notes`: the model's `notes` as objects: `loco_ambiguous` (`radio_id`, `fits`), `eot_ambiguous` (`unit`,
+  `fits`), `eot_also_fits`, `eot_approach_ambiguous`, `direction_disagree`, `speed_disagree`, `note` (`text`), and
+  `eot_possible` (`unit`, `start_ms`, `end_ms`) for an EOT joined while the train approached.
+- `active` while the train is in the active set: `state`, `position`, `rear_position`, `eta_s`, `eta_error_s`,
+  `eta_ms`, `distance_mi`, `hidden`, `last_ms` (as in `/api/trains/active`).
+
+Computed when the record is read: older records get it too and the model version does not change.
+`/api/trains/{unit}/{start_ms}` is unchanged.
+
+`/api/trains/lookup?part=&id=&t=` gives `{id, anchor_ms}` of the record holding a part (`eot:{unit}:{start_ms}`,
+`dpu:{id}`, `visit:{id}`, ...); else, for a record `id` that went away, the record holding its train now; else
+the record whose anchor is nearest `t` (ms). A record keeps its id while one of its parts stays, but a wayside
+track's key is its first passage, so a track heard from an earlier wayside later (or a model rebuild) gives a
+record with no part in common and a new id. The ids that go away are kept in `train_records_retired` (id, parts,
+span; pruned with the records): the lookup finds a record that shares one of the old parts, else a track on the
+same line in the same direction whose span overlaps the old one, nearest the old anchor. New ids are never ids
+handed out before (SQLite would give the id of a deleted last row again).
 
 `/api/stats` `train_model` shows the cost: `full_runs`, `fast_runs`, the running totals `full_ms`, `fast_ms`
 since the start, per-run averages `full_avg_ms`, `fast_avg_ms`, the last run's `full_last_ms`, `fast_last_ms`, and

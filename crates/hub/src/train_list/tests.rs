@@ -462,7 +462,18 @@ fn demo_db() {
     let now: i64 = std::env::var("FREDHUB_DEMO_NOW").unwrap().parse().unwrap();
     let mut d = Db::open(&path, 120_000).unwrap();
     d.itc_model_prepare().unwrap();
-    let (_, recs) = fixture();
+    let (inp, recs) = fixture();
+    // the made-up line, for its direction names and milepost equations
+    for l in &inp.lines {
+        d.import_lines(
+            &format!(
+                "railroad\tline\trising\tfalling\tfirst_signal\n{}\t{}\t{}\t{}\tfalling\n",
+                l.railroad, l.line, l.rising, l.falling
+            ),
+            1,
+        )
+        .unwrap();
+    }
     for (c, back) in [26, 50, 74].into_iter().enumerate() {
         let delta = now - back * H - (T0 + 11 * H);
         let mut rs = recs.clone();

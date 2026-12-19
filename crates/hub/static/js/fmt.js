@@ -151,6 +151,15 @@ export const REASONS = {
   eot_joined_early: "EOT joined while the train approached: no Doppler pass yet",
   not_moving: "the EOT did not move",
   no_eot_frames: "only HOT commands heard, no EOT frames",
+  // Train page (0.16.0)
+  no_wayside_track: "no wayside track: no signals were heard dropping behind this train",
+  no_closest_approach: "no closest approach: no Doppler fit and no RF peak that stands out",
+  eot_closest_before_head: "the EOT's closest approach came before the head: they do not fit as one train",
+  no_block_clear_heard: "the block behind the rear was not heard clearing",
+  not_yet: "not yet",
+  first_wayside: "the first wayside of the track: no leg before it",
+  no_milepost: "no milepost for this wayside",
+  no_dpu_state: "no state message heard from this unit",
 };
 
 /** "—" in the faint colour; with a reason, a dotted underline and the reason on hover or tap. */
