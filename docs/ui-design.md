@@ -1,9 +1,8 @@
 # fredhub UI redesign (design, for approval)
 
-Status: **design only**, branch `ui-design`. Nothing here is built yet. The owner approves this design, then the
-build sessions make one page (or one shared piece) per release, in the order of the [build plan](#build-plan).
-Mockups: [`ui-mockups/`](ui-mockups/) (static HTML, made-up data only), screenshots in
-[`ui-mockups/png/`](ui-mockups/png/) at 1366 px (desktop) and 390 px (phone).
+Status: **approved by the owner on 2026-12-18** (all [open questions](#open-questions-for-the-owner) as
+recommended); built one step per release in the order of the [build plan](#build-plan). Built so far: the shell and
+foundations (0.12.0).
 
 ## Goals
 
@@ -420,7 +419,8 @@ What changes in the code:
   exist), `js/map.js` (Leaflet), and one module per page `js/pages/*.js`. The vendored Leaflet stays.
 - One stylesheet `css/fredhub.css` from `docs/ui-mockups/shell.css` (tokens, shell, building blocks).
 - A small store: `sources`, `config`, `active trains`, updated by events; pages subscribe and re-render their part.
-- Time: everything shown in the browser's local zone (PST/PDT for the owner), with the zone name in the shell.
+- Time: everything shown in the station's zone (`FREDHUB_TIMEZONE`, else the browser's own zone; PST/PDT for the
+  owner), with the zone name in the shell clock.
 - Tests: `node --test` for `fmt.js`, `router.js` and the event reducer, run in a `node:20` container by a new
   `scripts/js-test.sh` (like `scripts/cargo.sh`; no Node needed on the host); a headless-Chromium screenshot smoke
   test of each route at 1366 and 390 px against the synthetic demo database (the README screenshots already come
@@ -475,22 +475,24 @@ Each item is small and lands in the release of the page that needs it. Backward 
 One release per step, in order. Each: the page(s) behind a working route, old routes redirected, CHANGELOG line,
 tests below, deploy by the coordinator, owner look on the real site before the next step.
 
+Order changed by the owner on 2026-12-18: Live comes right after the shell. Until the Trains list lands (S10),
+links to "all trains" open the old list inside the new shell.
+
 | Session | Release | Scope | API | Tests |
 |---|---|---|---|---|
-| 7 | 0.12.0 | **Shell and foundations**: ES module split (pages keep their content), `css/fredhub.css` tokens and shell, sidebar groups, phone tab bar, source pills + mode + banner, theme, router with all redirects, `fmt.js` (`fmtValue`, confidence, source chips, reasons), `scripts/js-test.sh`, `scripts/ui-dev.sh`, screenshot smoke test | A6 | `node --test` (fmt, router, redirects); Rust test for `/api/config` fields; screenshots of every route at 1366/390 on the demo DB; manual: each old bookmark lands on the right page |
-| 8 | 0.13.0 | **Trains** list | A1, A5, A12 | Rust: sort/filters/since-until/class/CSV on a fixture DB and the replay DB; JS: row renderer for each source subset (16 combinations) and hidden columns; screenshots |
-| 9 | 0.14.0 | **Train** page incl. time-and-position chart | A5 | Replay test record (`replay_train`) rendered: chart points match `waysides[]`; every section hidden / shown per source subset; prod-copy check through `ui-dev.sh` |
-| 10 | 0.15.0 | **Live, table view**: cards and tables, train life states, live events | A2, A3, A4 | Rust: state machine on the replay (approaching → passing → leaving → gone at the expected times), event emission; JS: event reducer; CPU of A4 on the prod copy; manual: watch one real train on the phone |
-| 11 | 0.16.0 | **Live, full view**: map restyle, train bands, line diagram | A7 | Positions vs the replay's wayside times; full ↔ table switch when a source goes down (simulated stats gap); screenshots light/dark |
-| 12 | 0.17.0 | **Equipment** (locomotives, EOT units) | A9, A10 | Rust: loco trains link; JS: binding history; screenshots |
+| 7 | 0.12.0 | **Shell and foundations** (done): ES module split (old pages keep their content, in `js/legacy/`), `css/fredhub.css` tokens and shell, sidebar groups, phone tab bar + "More" sheet, source chips + mode + banner, theme, clock in the station's zone, router with all redirects, `fmt.js` (`fmtValue`, confidence, source chips, reasons), `sources.js` (the hide rule), `scripts/js-test.sh`, `scripts/ui-dev.sh`, headless smoke test of every route; Live = placeholder + the old map (full view only) | A6, `/api/trains/lookup` (old part links, record-id fallback), `FREDHUB_STATION_LABEL`, `FREDHUB_TIMEZONE` | `node --test` (fmt, router, redirects, hide rule); Rust tests for `/api/config` fields, lookup, embedded files; smoke of every old and new route; screenshots at 1366/390, light/dark |
+| 8 | 0.13.0 | **Live, table view**: cards and tables, train life states (approaching → passing → leaving → gone), live events, "Locomotives heard, not on a train", Earlier today | A2, A3, A4 | Rust: state machine on the replay (expected times), event emission; JS: event reducer; CPU of A4 on the prod copy; manual: watch one real train on the phone |
+| 9 | 0.14.0 | **Live, full view**: map restyle, train bands, line diagram (also in table view while ITC is live, open question 2) | A7 | Positions vs the replay's wayside times; full ↔ table switch when a source goes down (simulated stats gap); screenshots light/dark |
+| 10 | 0.15.0 | **Trains** list | A1, A5, A12 | Rust: sort/filters/since-until/class/CSV on a fixture DB and the replay DB; JS: row renderer for each source subset (16 combinations) and hidden columns; screenshots |
+| 11 | 0.16.0 | **Train** page incl. time-and-position chart | A5 (the rest) | Replay test record (`replay_train`) rendered: chart points match `waysides[]`; every section hidden / shown per source subset; prod-copy check through `ui-dev.sh` |
+| 12 | 0.17.0 | **Equipment** (locomotives, EOT units; DPU units only if addresses prove stable) | A9, A10 | Rust: loco trains link; JS: binding history; screenshots |
 | 13 | 0.18.0 | **Waysides** (lanes, table, detail) | A11 | Rust: history call vs the per-WIU call; lanes match the change list; screenshots |
 | 14 | 0.19.0 | **ITC network** | A8 | Rust: stats buckets from a fixture; channel stats kept across restarts; screenshots |
-| 15 | 0.20.0 | **Decoders and Raw data**; remove the old pages and dead code | `itc_packet` topic | Rust: topic filter; JS: tail throttle; final pass of every route, both themes, both widths; README screenshots renewed from the demo DB |
-
-If the owner wants the live view sooner, Sessions 10–11 can move right after Session 7 (Live works without the new
-Trains page; its "All trains" link goes to the old list until Session 8).
+| 15 | 0.20.0 | **Decoders and Raw data**; remove the old pages (`js/legacy/`, `css/legacy.css`) and dead code | `itc_packet` topic | Rust: topic filter; JS: tail throttle; final pass of every route, both themes, both widths; README screenshots renewed from the demo DB |
 
 ## Open questions for the owner
+
+All approved as recommended by the owner on 2026-12-18.
 
 1. **Past records when a decoder is down now.** Hide HOT fields of yesterday's trains because HOT is down today?
    *Recommendation*: no. Live and the active rows follow the live decoders strictly; past rows and Train pages show

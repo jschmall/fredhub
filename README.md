@@ -137,6 +137,8 @@ fredhub:
 | `FREDHUB_CARTO_KEY` | | CARTO basemaps key (free at carto.com/basemaps/apikey); without it the CARTO background is not offered |
 | `FREDHUB_TRACK_DISTANCE_M` | | distance to the track in metres for the speed estimate; by default the nearest main line from OpenStreetMap |
 | `FREDHUB_SPEED_UNITS` | `mph,kmh` | units shown: any of `mph`, `kmh`, `ms` |
+| `FREDHUB_STATION_LABEL` | `station` | name of the station on the map and the Live page |
+| `FREDHUB_TIMEZONE` | | IANA zone the pages show times in (e.g. `America/Los_Angeles`); empty = each browser's own zone |
 | `FREDHUB_TRACKS_RADIUS_M` | `25000` | search radius for railway lines |
 | `FREDHUB_ITC_RETENTION_DAYS` | `90` | delete ITC packets, sightings, visits and wayside history older than this (locomotives and waysides are kept); `0` = keep forever |
 | `FREDHUB_ITC_RAW_DAYS` | `7` | delete raw ITC CNTL, QSTAT and ACK packets, and wayside packets that changed no state (most of the traffic), older than this; `0` = as `FREDHUB_ITC_RETENTION_DAYS` |

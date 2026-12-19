@@ -5,6 +5,32 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Added
+- Web UI: a new shell (the first step of the UI redesign, docs/ui-design.md): left navigation in three groups
+  (Trains: Live, Trains, Equipment; Railroad: Waysides, ITC network; Receiver: Decoders, Raw data), source chips
+  for EOT, HOT, DPU and ITC, the view mode ("Full view" while ITC, EOT and HOT are all live, else "Table view"
+  with a banner that says which decoder went silent and when), the connection state with a clock in the
+  station's zone, the auto / light / dark switch, and on a phone a top bar, a tab bar and a "More" sheet.
+- Web UI: new routes for every page (`#/raw/eot`, `#/equipment/eot`, `#/eot/{unit}`, ...). Every route of
+  earlier versions redirects to its new place, so bookmarks keep working; old links to a part of a record
+  (`#/train/{unit}/{start}`, `#/dpu/{id}`) go to the record holding it. The pages from before keep working
+  inside the new shell until their redesign lands; the Dashboard is gone (Live shows the map for now).
+- Hub: `/api/config` adds `mode`, `sources.*.since_ms`, `dpu_bands`, `line` and `lines` (direction names and
+  the station milepost from the line data), `station_label`, `timezone`, `version` and `now_ms`.
+- Hub: `/api/trains/lookup?part=&t=` finds the record holding a part, else the one nearest a time.
+- Hub: `FREDHUB_STATION_LABEL` (the station's name on the map; default `station`) and `FREDHUB_TIMEZONE`
+  (the zone the pages show times in; default: the browser's).
+- Development: `scripts/js-test.sh` (format helpers, redirects and the hide rule with `node --test`, no npm
+  packages; `--smoke URL` opens every route in headless Chromium) and `scripts/ui-dev.sh HUB_URL` (serves the
+  static files against a hub's API, read-only by default).
+
+### Changed
+- Web UI: the browser code is split into ES modules (`crates/hub/static/js/`, no build step) with one
+  stylesheet of design tokens for both themes, signal aspects and source colours; all files under
+  `crates/hub/static/` are embedded in the binary and served with an ETag.
+
 ## 0.11.0 - 2026-12-18
 
 ### Added

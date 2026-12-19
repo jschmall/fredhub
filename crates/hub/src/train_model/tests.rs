@@ -405,6 +405,52 @@ fn records_keep_their_ids() {
 }
 
 #[test]
+fn record_lookup_by_part_or_time() {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    let mut inp = inputs(vec![]);
+    inp.eot.push(eot(5, T0 + 90_000));
+    let recs = build(&inp);
+    let (from, to) = (T0 - 86_400_000, T0 + 86_400_000);
+    db.store_train_records(from, to, &recs).unwrap();
+    let rec = &db.train_records(0, 10).unwrap()[0];
+    let id = rec["id"].as_i64().unwrap();
+    let part = rec["parts"][0].as_str().unwrap().to_owned();
+    assert!(part.starts_with("eot:5:"), "{part}");
+    assert_eq!(
+        db.train_record_lookup(Some(&part), None)
+            .unwrap()
+            .map(|x| x.0),
+        Some(id)
+    );
+    assert_eq!(db.train_record_lookup(Some("dpu:999"), None).unwrap(), None);
+    assert_eq!(db.train_record_lookup(Some("eot:5"), None).unwrap(), None); // whole parts only
+    assert_eq!(db.train_record_lookup(Some("%"), None).unwrap(), None);
+    assert_eq!(
+        db.train_record_lookup(Some("dpu:999"), Some(T0))
+            .unwrap()
+            .map(|x| x.0),
+        Some(id)
+    );
+}
+
+#[test]
+fn line_info_finds_the_station_line() {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    let (none, all) = db.line_info(Some((45.0, -100.0))).unwrap();
+    assert!(none.is_null());
+    assert_eq!(all, serde_json::json!([]));
+    db.import_lines(
+        "railroad\tline\trising\tfalling\tfirst_signal\tequations\tstatus\tevidence\n\
+         802\t999\tnorth\tsouth\tfalling\t\tinferred\tmade up\n",
+        1,
+    )
+    .unwrap();
+    let (none, all) = db.line_info(Some((45.0, -100.0))).unwrap();
+    assert!(none.is_null()); // no waysides with positions yet
+    assert_eq!(all[0]["rising"], "north");
+}
+
+#[test]
 fn line_import() {
     let mut db = Db::open(":memory:", 120_000).unwrap();
     let n = db

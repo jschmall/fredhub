@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::Parser;
@@ -66,6 +66,12 @@ struct Args {
     /// Speed units shown: any of mph, kmh, ms (comma-separated).
     #[arg(long, env = "FREDHUB_SPEED_UNITS", default_value = "mph,kmh")]
     speed_units: String,
+    /// Name of the station on the map and in the line data (kept out of the repository).
+    #[arg(long, env = "FREDHUB_STATION_LABEL", default_value = "station")]
+    station_label: String,
+    /// IANA time zone the pages show times in (e.g. America/Los_Angeles); empty = the browser's.
+    #[arg(long, env = "FREDHUB_TIMEZONE", default_value = "")]
+    timezone: String,
     /// Fetch railway lines around the station from OpenStreetMap (Overpass API) and show map tiles
     /// from OpenStreetMap and OpenRailwayMap. `off` keeps the location on this host.
     #[arg(long, env = "FREDHUB_MAP", default_value = "on")]
@@ -158,6 +164,9 @@ struct AppState {
     itc_gap_ms: i64,
     /// The train model has been built from the stored data.
     trains_ready: AtomicBool,
+    /// Per source (eot, hot, itc, dpu): live or not, and since when (/api/config `since_ms`).
+    source_since: Mutex<BTreeMap<String, (bool, i64)>>,
+    started_ms: i64,
 }
 
 /// Hub settings the API and the train view use.
@@ -172,6 +181,9 @@ struct Config {
     track_distance_m: Option<f64>,
     speed_units: Vec<String>,
     train_gap_ms: i64,
+    station_label: String,
+    /// Empty: the browser's own zone.
+    timezone: String,
 }
 
 fn opt_f64(name: &str, s: &str) -> Result<Option<f64>> {
@@ -237,6 +249,18 @@ impl Config {
         if speed_units.is_empty() {
             speed_units = vec!["mph".into(), "kmh".into()];
         }
+        let station_label = match a.station_label.trim() {
+            "" => "station".to_owned(),
+            l => l.to_owned(),
+        };
+        let timezone = a.timezone.trim().to_owned();
+        anyhow::ensure!(
+            timezone.is_empty()
+                || timezone.split('/').all(|p| !p.is_empty()
+                    && p.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_+-".contains(c))),
+            "FREDHUB_TIMEZONE: an IANA zone name such as America/Los_Angeles, not {timezone}"
+        );
         Ok(Config {
             lat,
             lon,
@@ -246,6 +270,8 @@ impl Config {
             track_distance_m: opt_f64("FREDHUB_TRACK_DISTANCE_M", &a.track_distance_m)?,
             speed_units,
             train_gap_ms: a.train_gap.max(1) * 60_000,
+            station_label,
+            timezone,
         })
     }
 }
@@ -298,6 +324,8 @@ async fn main() -> Result<()> {
         itc_ready: AtomicBool::new(false),
         itc_gap_ms: args.itc_visit_gap.max(1) * 60_000,
         trains_ready: AtomicBool::new(false),
+        source_since: Mutex::new(BTreeMap::new()),
+        started_ms: chrono::Utc::now().timestamp_millis(),
     });
     {
         let st = state.clone();
@@ -340,50 +368,17 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route(
             "/",
-            get(|| async { Html(include_str!("../static/index.html")) }),
+            get(|h: HeaderMap| async move { static_file("index.html", &h) }),
         )
-        .route(
-            "/app.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../static/app.js"),
-                )
-            }),
-        )
-        // the map moved onto the dashboard (0.6.0)
+        // the map moved onto the dashboard (0.6.0), the dashboard became Live (0.12.0)
         .route(
             "/map",
             get(|| async { axum::response::Redirect::permanent("./") }),
         )
-        .route(
-            "/vendor/leaflet.js",
-            get(|| async {
-                (
-                    [
-                        (header::CONTENT_TYPE, "text/javascript"),
-                        (header::CACHE_CONTROL, "max-age=86400"),
-                    ],
-                    include_str!("../static/vendor/leaflet/leaflet.js"),
-                )
-            }),
-        )
-        .route(
-            "/vendor/leaflet.css",
-            get(|| async {
-                (
-                    [
-                        (header::CONTENT_TYPE, "text/css"),
-                        (header::CACHE_CONTROL, "max-age=86400"),
-                    ],
-                    include_str!("../static/vendor/leaflet/leaflet.css"),
-                )
-            }),
-        )
-        .route("/vendor/images/{name}", get(vendor_image))
         .route("/api/config", get(api_config))
         .route("/api/tracks", get(api_tracks))
         .route("/api/trains", get(api_trains))
+        .route("/api/trains/lookup", get(api_train_lookup))
         .route("/api/trains/{id}", get(api_train_record))
         .route("/api/trains/{unit}/{start_ms}", get(api_train))
         .route("/api/frames", get(api_frames))
@@ -423,6 +418,7 @@ async fn main() -> Result<()> {
         .route("/api/live", get(api_live))
         .route("/metrics", get(metrics))
         .route("/healthz", get(|| async { "ok" }))
+        .fallback(static_fallback)
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(&args.http)
         .await
@@ -509,6 +505,7 @@ async fn ingest(sock: UdpSocket, st: St) {
                     let key = decoder_key(&msg);
                     let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
                     st.decoders.lock().unwrap().insert(key, (now, msg));
+                    source_state(&st, now);
                     let _ = st.live.send(out.to_string());
                 }
                 None => {
@@ -884,26 +881,75 @@ async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
     })))
 }
 
-/// Leaflet's control and marker images (referenced from leaflet.css as images/...).
-async fn vendor_image(Path(name): Path<String>) -> Response {
-    let body: &'static [u8] = match name.as_str() {
-        "layers.png" => include_bytes!("../static/vendor/leaflet/images/layers.png"),
-        "layers-2x.png" => include_bytes!("../static/vendor/leaflet/images/layers-2x.png"),
-        "marker-icon.png" => include_bytes!("../static/vendor/leaflet/images/marker-icon.png"),
-        "marker-icon-2x.png" => {
-            include_bytes!("../static/vendor/leaflet/images/marker-icon-2x.png")
+mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/static_files.rs"));
+}
+
+/// Served paths that moved when the browser code was split into modules (0.12.0): pages
+/// loaded from an older index.html keep working.
+fn static_alias(path: &str) -> std::borrow::Cow<'_, str> {
+    match path {
+        "vendor/leaflet.js" => "vendor/leaflet/leaflet.js".into(),
+        "vendor/leaflet.css" => "vendor/leaflet/leaflet.css".into(),
+        p if p.starts_with("vendor/images/") => {
+            format!("vendor/leaflet/images/{}", &p["vendor/images/".len()..]).into()
         }
-        "marker-shadow.png" => include_bytes!("../static/vendor/leaflet/images/marker-shadow.png"),
-        _ => return StatusCode::NOT_FOUND.into_response(),
+        p => p.into(),
+    }
+}
+
+fn content_type(path: &str) -> &'static str {
+    match path.rsplit_once('.').map(|x| x.1) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("png") => "image/png",
+        Some("svg") => "image/svg+xml",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+/// A file from `static/` (embedded at build time). The browser revalidates with the ETag, so a
+/// new version is picked up at once; the vendored Leaflet is cached for a day.
+fn static_file(path: &str, req: &HeaderMap) -> Response {
+    let path = static_alias(path);
+    let Some((_, etag, body)) = embedded::STATIC_FILES.iter().find(|f| f.0 == path) else {
+        return StatusCode::NOT_FOUND.into_response();
     };
+    let cache = if path.starts_with("vendor/") {
+        "max-age=86400"
+    } else {
+        "no-cache"
+    };
+    if req
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == *etag)
+    {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [(header::ETAG, *etag), (header::CACHE_CONTROL, cache)],
+        )
+            .into_response();
+    }
     (
         [
-            (header::CONTENT_TYPE, "image/png"),
-            (header::CACHE_CONTROL, "max-age=86400"),
+            (header::CONTENT_TYPE, content_type(&path)),
+            (header::ETAG, *etag),
+            (header::CACHE_CONTROL, cache),
         ],
-        body,
+        *body,
     )
         .into_response()
+}
+
+async fn static_fallback(uri: axum::http::Uri, req: HeaderMap) -> Response {
+    let p = uri.path().trim_start_matches('/');
+    if p.starts_with("api/") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    static_file(p, &req)
 }
 
 /// Distance to the track for the speed estimate: configured, else the nearest main line, else
@@ -926,6 +972,7 @@ const SOURCE_LIVE_MS: i64 = 5 * 60_000;
 /// of their stats messages. The UI shows only what the live decoders can supply.
 fn sources(decoders: &BTreeMap<String, (i64, Value)>, now: i64) -> Value {
     let mut out = serde_json::Map::new();
+    let mut bands = serde_json::Map::new();
     for k in ["eot", "hot", "itc", "dpu"] {
         out.insert(
             k.into(),
@@ -936,9 +983,21 @@ fn sources(decoders: &BTreeMap<String, (i64, Value)>, now: i64) -> Value {
         let Some(ch) = v["channel"].as_str() else {
             continue;
         };
+        let enabled = v["enabled"].as_bool() != Some(false);
+        // DPU runs on two receivers: dpu-457925000 is the 457 MHz band, dpu-452925000 the 452
+        if let Some(band) = ch.strip_prefix("dpu-").and_then(|hz| hz.get(..3)) {
+            let e = bands
+                .entry(band.to_owned())
+                .or_insert_with(|| serde_json::json!({"live": false, "last_ms": null}));
+            if enabled && e["last_ms"].as_i64().map_or(true, |l| *ms > l) {
+                e["last_ms"] = (*ms).into();
+            }
+            if enabled && now - ms < SOURCE_LIVE_MS {
+                e["live"] = true.into();
+            }
+        }
         let kind = if ch.starts_with("dpu-") { "dpu" } else { ch };
         let Some(e) = out.get_mut(kind) else { continue };
-        let enabled = v["enabled"].as_bool() != Some(false);
         if enabled && e["last_ms"].as_i64().map_or(true, |l| *ms > l) {
             e["last_ms"] = (*ms).into();
         }
@@ -946,15 +1005,89 @@ fn sources(decoders: &BTreeMap<String, (i64, Value)>, now: i64) -> Value {
             e["live"] = true.into();
         }
     }
-    Value::Object(out)
+    serde_json::json!({"sources": out, "dpu_bands": bands})
+}
+
+/// Adds `since_ms` to each source: when it last became live or not live. A source that went
+/// silent changed state when its last stats grew older than the live window; one that came back
+/// changed with the stats that brought it back. Before any change: the hub's start.
+fn stamp_since(sources: &mut Value, since: &mut BTreeMap<String, (bool, i64)>, started_ms: i64) {
+    let Some(m) = sources.as_object_mut() else {
+        return;
+    };
+    for (k, e) in m.iter_mut() {
+        let live = e["live"].as_bool().unwrap_or(false);
+        let last = e["last_ms"].as_i64();
+        let entry = since.entry(k.clone()).or_insert((live, started_ms));
+        if entry.0 != live {
+            let at = match (live, last) {
+                (true, Some(l)) => l,
+                (false, Some(l)) => l + SOURCE_LIVE_MS,
+                _ => started_ms,
+            };
+            *entry = (live, at.max(entry.1));
+        }
+        e["since_ms"] = entry.1.into();
+    }
+}
+
+/// Full view (map, line diagram, train positions) needs ITC, EOT and HOT all live.
+fn view_mode(sources: &Value) -> &'static str {
+    let live = |k: &str| sources[k]["live"].as_bool().unwrap_or(false);
+    if live("itc") && live("eot") && live("hot") {
+        "full"
+    } else {
+        "table"
+    }
+}
+
+/// Sources and DPU bands now, with `since_ms` kept up to date.
+fn source_state(st: &AppState, now: i64) -> Value {
+    let mut v = sources(&st.decoders.lock().unwrap(), now);
+    let mut since = st.source_since.lock().unwrap();
+    stamp_since(&mut v["sources"], &mut since, st.started_ms);
+    // the bands' state is tracked under their own keys
+    let mut bands = std::mem::take(&mut v["dpu_bands"]);
+    let mut b = BTreeMap::new();
+    for (k, x) in since
+        .iter()
+        .filter_map(|(k, x)| k.strip_prefix("dpu-").map(|b| (b, x)))
+    {
+        b.insert(k.to_owned(), *x);
+    }
+    // a band appears with its first stats: before them it was not live
+    for k in bands.as_object().into_iter().flat_map(|m| m.keys()) {
+        b.entry(k.clone()).or_insert((false, st.started_ms));
+    }
+    stamp_since(&mut bands, &mut b, st.started_ms);
+    for (k, x) in b {
+        since.insert(format!("dpu-{k}"), x);
+    }
+    v["dpu_bands"] = bands;
+    v
 }
 
 async fn api_config(State(st): State<St>) -> Json<Value> {
     let (d, src) = track_distance(&st);
     let mut v = serde_json::to_value(&st.cfg).unwrap_or_default();
     let now = chrono::Utc::now().timestamp_millis();
-    v["sources"] = sources(&st.decoders.lock().unwrap(), now);
+    let state = source_state(&st, now);
+    v["mode"] = view_mode(&state["sources"]).into();
+    v["sources"] = state["sources"].clone();
+    v["dpu_bands"] = state["dpu_bands"].clone();
     v["source_live_ms"] = SOURCE_LIVE_MS.into();
+    v["version"] = env!("CARGO_PKG_VERSION").into();
+    v["now_ms"] = now.into();
+    let station = st.cfg.lat.zip(st.cfg.lon);
+    let (line, lines) = match st.db.lock().unwrap().line_info(station) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("fredhub: line data: {e}");
+            (Value::Null, Value::Array(vec![]))
+        }
+    };
+    v["line"] = line;
+    v["lines"] = lines;
     v["itc_visit_gap_ms"] = st.itc_gap_ms.into();
     v["track_distance_m"] = serde_json::json!(d);
     v["track_distance_source"] = serde_json::json!(src);
@@ -1054,6 +1187,31 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
 
 /// One joined train, with the bursts and HOT frames of its EOT part and the base handovers of
 /// its locomotives' visits.
+#[derive(Deserialize)]
+struct LookupQuery {
+    part: Option<String>,
+    t: Option<i64>,
+}
+
+/// Finds a record by one of its parts (old links: `#/train/{unit}/{start}`, `#/dpu/{id}`), else
+/// the one nearest a time (a record id that changed with the model version).
+async fn api_train_lookup(
+    State(st): State<St>,
+    Query(q): Query<LookupQuery>,
+) -> ApiResult<Response> {
+    let hit = st
+        .db
+        .lock()
+        .unwrap()
+        .train_record_lookup(q.part.as_deref(), q.t)?;
+    Ok(match hit {
+        Some((id, anchor_ms)) => {
+            Json(serde_json::json!({"id": id, "anchor_ms": anchor_ms})).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
+}
+
 async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
     let (track_m, _) = track_distance(&st);
     let db = st.db.lock().unwrap();
@@ -1716,6 +1874,8 @@ mod tests {
             itc_ready: std::sync::atomic::AtomicBool::new(true),
             itc_gap_ms: 600_000,
             trains_ready: std::sync::atomic::AtomicBool::new(false),
+            source_since: Default::default(),
+            started_ms: 1_000,
         })
     }
 
@@ -1832,13 +1992,118 @@ mod tests {
         d.insert("b".into(), (1_000_000, st("dpu-457925000", true)));
         d.insert("c".into(), (1_000_000, st("itc", false)));
         d.insert("d".into(), (100_000, st("hot", true)));
-        let s = super::sources(&d, 1_000_000 + 60_000);
+        let all = super::sources(&d, 1_000_000 + 60_000);
+        assert_eq!(all["dpu_bands"]["457"]["live"], true);
+        assert!(all["dpu_bands"].get("452").is_none());
+        assert_eq!(super::view_mode(&all["sources"]), "table");
+        let s = &all["sources"];
         assert_eq!(s["eot"]["live"], true);
         assert_eq!(s["dpu"]["live"], true);
         assert_eq!(s["itc"]["live"], false); // FREDD_ENABLED=false
         assert_eq!(
             (s["hot"]["live"].as_bool(), s["hot"]["last_ms"].as_i64()),
             (Some(false), Some(100_000))
+        );
+    }
+
+    #[test]
+    fn since_ms_marks_each_change_of_a_source() {
+        let mut since = super::BTreeMap::new();
+        let src =
+            |live: bool, last: i64| serde_json::json!({"hot": {"live": live, "last_ms": last}});
+        let mut v = src(true, 50_000);
+        super::stamp_since(&mut v, &mut since, 10_000);
+        assert_eq!(v["hot"]["since_ms"], 10_000); // live since the hub started
+        let mut v = src(false, 60_000);
+        super::stamp_since(&mut v, &mut since, 10_000);
+        assert_eq!(v["hot"]["since_ms"], 60_000 + super::SOURCE_LIVE_MS); // went silent
+        let mut v = src(false, 60_000);
+        super::stamp_since(&mut v, &mut since, 10_000);
+        assert_eq!(v["hot"]["since_ms"], 60_000 + super::SOURCE_LIVE_MS); // unchanged
+        let mut v = src(true, 900_000);
+        super::stamp_since(&mut v, &mut since, 10_000);
+        assert_eq!(v["hot"]["since_ms"], 900_000); // back with these stats
+        let full = serde_json::json!({"eot": {"live": true}, "hot": {"live": true}, "itc": {"live": true}, "dpu": {"live": false}});
+        assert_eq!(super::view_mode(&full), "full");
+    }
+
+    #[tokio::test]
+    async fn config_has_mode_line_and_station_label() {
+        let st = state("");
+        st.decoders.lock().unwrap().insert(
+            "x".into(),
+            (
+                chrono::Utc::now().timestamp_millis(),
+                serde_json::json!({"channel": "dpu-452925000"}),
+            ),
+        );
+        let c = super::api_config(super::State(st)).await.0;
+        assert_eq!(c["mode"], "table");
+        assert_eq!(c["station_label"], "station");
+        assert_eq!(c["timezone"], "");
+        assert_eq!(c["version"], env!("CARGO_PKG_VERSION"));
+        assert!(c["now_ms"].as_i64().unwrap() > 1_700_000_000_000);
+        assert_eq!(c["dpu_bands"]["452"]["live"], true);
+        assert_eq!(
+            c["dpu_bands"]["452"]["since_ms"],
+            c["dpu_bands"]["452"]["last_ms"]
+        );
+        assert_eq!(c["sources"]["dpu"]["since_ms"], 1_000);
+        assert!(c["line"].is_null()); // no line data imported
+        assert_eq!(c["lines"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn station_label_and_timezone_from_env_style_args() {
+        let c = Config::from_args(&Args::parse_from([
+            "fredhub",
+            "--station-label",
+            " my-station ",
+            "--timezone",
+            "America/Los_Angeles",
+        ]))
+        .unwrap();
+        assert_eq!(
+            (c.station_label.as_str(), c.timezone.as_str()),
+            ("my-station", "America/Los_Angeles")
+        );
+        assert!(
+            Config::from_args(&Args::parse_from(["fredhub", "--timezone", "PST; drop"])).is_err()
+        );
+        assert!(Config::from_args(&Args::parse_from(["fredhub", "--timezone", "/x"])).is_err());
+    }
+
+    #[tokio::test]
+    async fn serves_embedded_static_files_with_etag() {
+        use super::{static_file, HeaderMap, StatusCode};
+        let r = static_file("index.html", &HeaderMap::new());
+        assert_eq!(r.status(), StatusCode::OK);
+        let etag = r.headers()["etag"].clone();
+        let mut h = HeaderMap::new();
+        h.insert("if-none-match", etag);
+        assert_eq!(
+            static_file("index.html", &h).status(),
+            StatusCode::NOT_MODIFIED
+        );
+        let js = static_file("js/main.js", &HeaderMap::new());
+        assert_eq!(
+            js.headers()["content-type"],
+            "text/javascript; charset=utf-8"
+        );
+        for old in [
+            "vendor/leaflet.js",
+            "vendor/leaflet.css",
+            "vendor/images/layers.png",
+        ] {
+            assert_eq!(
+                static_file(old, &HeaderMap::new()).status(),
+                StatusCode::OK,
+                "{old}"
+            );
+        }
+        assert_eq!(
+            static_file("nope.js", &HeaderMap::new()).status(),
+            StatusCode::NOT_FOUND
         );
     }
 

@@ -216,6 +216,24 @@ is the same.
 `line`, `locos`, `speeds`, `length`, `dpu`; `kind` is `itc` or `dpu` for records without EOT. While the model is
 first built, `model_ready` is false and the list is the EOT presences as before. `/api/trains/{id}` adds the
 bursts, HOT frames and the locomotives' visits; `/api/trains/{unit}/{start_ms}` is unchanged.
+`/api/trains/lookup?part=&t=` gives `{id, anchor_ms}` of the record holding a part (`eot:{unit}:{start_ms}`,
+`dpu:{id}`, `visit:{id}`, ...), else the record whose anchor is nearest `t` (ms): old links and record ids that
+changed with the model version resolve through it.
+
+**Config for the browser** (`/api/config`, 0.12.0). Besides the hub settings: `sources` (`eot`, `hot`, `itc`, `dpu`:
+`live`, `last_ms`, `since_ms` = when it last became live or not live; a source is live while its stats are
+younger than `source_live_ms`, 5 min), `mode` (`full` while ITC, EOT and HOT are all live, else `table`),
+`dpu_bands` (`457`, `452`: the DPU receivers, each `live`, `last_ms`, `since_ms`), `line` (the line the station
+projects onto: `railroad`, `line`, `rising` / `falling` direction names, `station_milepost`, `station_off_m`,
+`status`; null without line data), `lines` (every imported line), `station_label` (`FREDHUB_STATION_LABEL`),
+`timezone` (`FREDHUB_TIMEZONE`, empty = the browser's zone), `version`, `now_ms` (the hub's clock).
+
+**Browser code** (0.12.0): native ES modules from `crates/hub/static/` (no build step), embedded in the binary by
+`crates/hub/build.rs` and served with an ETag. `js/fmt.js` formats (time in the station's zone, units, errors,
+confidence marks), `js/router.js` maps every route of older versions to its new place, `js/sources.js` holds the
+hide rule; the pages before the redesign live in `js/legacy/` until their replacement lands. Tests:
+`scripts/js-test.sh` (node, no packages; `--smoke URL` opens every route in headless Chromium);
+`scripts/ui-dev.sh HUB_URL` serves the static files against a hub's API (read-only).
 
 Fields and the decoder each needs (the UI hides a field whose decoders are not live, per `/api/config`
 `sources`):

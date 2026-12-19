@@ -1,0 +1,83 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as S from "../static/js/sources.js";
+
+const NOW = 1_800_000_000_000;
+const MIN = 60_000;
+const cfg = (live, extra = {}) => ({
+  now_ms: NOW, source_live_ms: 5 * MIN,
+  sources: Object.fromEntries(["eot", "hot", "dpu", "itc"].map((k) => [k, { live: live.includes(k), last_ms: live.includes(k) ? NOW - MIN : NOW - 20 * MIN, since_ms: NOW - 60 * MIN }])),
+  dpu_bands: { 457: { live: true, last_ms: NOW - MIN } }, ...extra,
+});
+
+test("full view only while ITC, EOT and HOT are all live", () => {
+  assert.equal(S.fromConfig(cfg(["eot", "hot", "itc"]), NOW).mode, "full");
+  assert.equal(S.fromConfig(cfg(["eot", "hot", "itc", "dpu"]), NOW).mode, "full");
+  for (const off of ["eot", "hot", "itc"]) {
+    const s = S.fromConfig(cfg(["eot", "hot", "itc", "dpu"].filter((k) => k !== off)), NOW);
+    assert.equal(s.mode, "table", off);
+    assert.deepEqual(S.down(s), [off]);
+  }
+  assert.equal(S.fromConfig({}, NOW).mode, "table"); // nothing known yet
+});
+
+test("the hide rule: live fields strictly, past records as recorded", () => {
+  const s = S.fromConfig(cfg(["eot", "itc"]), NOW);
+  assert.equal(S.visible(s, ["itc"]), true);
+  assert.equal(S.visible(s, ["itc", "eot"]), true);
+  assert.equal(S.visible(s, ["hot"]), false);
+  assert.equal(S.visible(s, ["itc", "hot"]), false);
+  assert.equal(S.visible(s, "hot", { past: true }), true);
+  assert.equal(S.chipLive(s, "hot"), false); // drawn dashed
+  const st = S.createStore(s);
+  assert.equal(st.isLive("eot"), true);
+  assert.equal(st.fullView(), false);
+  assert.equal(st.visible(["hot"]), false);
+  assert.equal(st.band("457").live, true);
+  assert.equal(st.band("452").live, false);
+});
+
+test("a decoder goes silent after the live window, not at once", () => {
+  let s = S.fromConfig(cfg(["eot", "hot", "itc"]), NOW);
+  s = S.tick(s, NOW + 3 * MIN); // last stats 4 min old: still live
+  assert.equal(s.mode, "full");
+  s = S.tick(s, NOW + 4 * MIN + 1);
+  assert.equal(s.mode, "table");
+  assert.equal(s.src.hot.since_ms, NOW - MIN + 5 * MIN); // when its stats grew too old
+  assert.match(S.bannerText(s, (ms) => String(ms)), /The EOT decoder has sent nothing since \d+\. The HOT decoder .* The map and the line diagram come back/);
+  assert.equal(S.modeText(s), "Table view · EOT, HOT, ITC not live");
+});
+
+test("decoder events bring a source back (and keep the browser's clock out of it)", () => {
+  const skewed = Date.now(); // the browser's clock, far from the hub's NOW
+  let s = S.fromConfig(cfg(["eot", "itc"]), skewed);
+  assert.equal(s.mode, "table");
+  s = S.applyDecoder(s, { received_ms: NOW + 1000, stats: { channel: "hot" } }, skewed + 1000);
+  assert.equal(s.mode, "full");
+  assert.equal(s.src.hot.since_ms, NOW + 1000);
+  assert.equal(S.bannerText(s), null);
+  assert.equal(S.modeText(s), "Full view · all decoders live");
+});
+
+test("disabled decoders and probes do not count; DPU per band", () => {
+  let s = S.fromConfig(cfg(["eot"]), NOW);
+  s = S.applyDecoder(s, { received_ms: NOW, stats: { channel: "itc", enabled: false } }, NOW);
+  assert.equal(S.isLive(s, "itc"), false);
+  s = S.applyDecoder(s, { received_ms: NOW, stats: { channel: "probe-457950000" } }, NOW);
+  assert.equal(S.isLive(s, "hot"), false);
+  s = S.applyDecoder(s, { received_ms: NOW, stats: { channel: "dpu-452950000" } }, NOW);
+  assert.equal(S.isLive(s, "dpu"), true);
+  assert.equal(s.bands["452"].live, true);
+  assert.equal(S.sourceOf("dpu-457925000"), "dpu");
+  assert.equal(S.dpuBand("dpu-457925000"), "457");
+  assert.equal(S.sourceOf("probe-1"), null);
+});
+
+test("a hub before 0.12.0 (no now_ms, since_ms, dpu_bands) still works", () => {
+  const old = { source_live_ms: 300000, sources: { eot: { live: true, last_ms: Date.now() - MIN }, hot: { live: true, last_ms: Date.now() - MIN }, itc: { live: true, last_ms: Date.now() - MIN }, dpu: { live: false, last_ms: null } } };
+  const s = S.fromConfig(old);
+  assert.equal(s.mode, "full");
+  assert.deepEqual(s.bands, {});
+  assert.equal(S.bannerText(S.fromConfig({ sources: {} })),
+    "The EOT, HOT and ITC decoders have not reported since the hub started. The map and the line diagram come back when EOT, HOT and ITC are all live.");
+});

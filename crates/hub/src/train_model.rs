@@ -1270,6 +1270,54 @@ impl Db {
         Ok(rows.len())
     }
 
+    /// Waysides with their line and position, as the model uses them.
+    pub fn model_waysides(&self) -> Result<Vec<Wayside>> {
+        let mut st = self.conn.prepare(
+            "SELECT wiu, railroad, line, grp, name, milepost, lat, lon, position_error_m FROM itc_waysides",
+        )?;
+        let v = st
+            .query_map([], |r| {
+                Ok(Wayside {
+                    wiu: r.get(0)?,
+                    railroad: r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                    line: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    group: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                    name: r.get(4)?,
+                    milepost: r.get(5)?,
+                    lat: r.get(6)?,
+                    lon: r.get(7)?,
+                    error_m: r.get(8)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    /// For /api/config: the station's line (the line the station projects onto, with its
+    /// direction names and station milepost) and every imported line.
+    pub fn line_info(&self, station: Option<(f64, f64)>) -> Result<(Value, Value)> {
+        let inp = Inputs {
+            lines: self.itc_lines()?,
+            waysides: self.model_waysides()?,
+            station,
+            ..Default::default()
+        };
+        let desc = |l: &Line| {
+            json!({"railroad": l.railroad, "line": l.line, "rising": l.rising,
+                "falling": l.falling, "status": l.status})
+        };
+        let line = station_on_line(&inp).map(|s| {
+            let mut v = desc(&inp.lines[s.line]);
+            v["station_milepost"] = json!((s.mp * 100.0).round() / 100.0);
+            v["station_off_m"] = json!(s.off_m.round());
+            v
+        });
+        Ok((
+            line.unwrap_or(Value::Null),
+            Value::Array(inp.lines.iter().map(desc).collect()),
+        ))
+    }
+
     pub fn itc_lines(&self) -> Result<Vec<Line>> {
         let mut st = self.conn.prepare(
             "SELECT railroad, line, rising, falling, first_signal, equations, status FROM itc_lines",
@@ -1375,24 +1423,7 @@ impl Db {
             });
         }
         visits.sort_by_key(|v| v.start_ms);
-        let mut st = self.conn.prepare(
-            "SELECT wiu, railroad, line, grp, name, milepost, lat, lon, position_error_m FROM itc_waysides",
-        )?;
-        let waysides = st
-            .query_map([], |r| {
-                Ok(Wayside {
-                    wiu: r.get(0)?,
-                    railroad: r.get::<_, Option<i64>>(1)?.unwrap_or(0),
-                    line: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
-                    group: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                    name: r.get(4)?,
-                    milepost: r.get(5)?,
-                    lat: r.get(6)?,
-                    lon: r.get(7)?,
-                    error_m: r.get(8)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let waysides = self.model_waysides()?;
         let mut st = self.conn.prepare(
             "SELECT wiu, ts_ms, devices FROM itc_wayside_changes WHERE ts_ms BETWEEN ?1 AND ?2 ORDER BY ts_ms, id",
         )?;
@@ -1556,6 +1587,42 @@ impl Db {
             r.filter_map(|s| s.ok().and_then(|s| serde_json::from_str(&s).ok()))
                 .collect(),
         )
+    }
+
+    /// The record holding a part (`eot:{unit}:{start_ms}`, `dpu:{id}`, `visit:{id}`, ...), else
+    /// (with `t`) the record whose anchor is nearest that time: (id, anchor_ms).
+    pub fn train_record_lookup(
+        &self,
+        part: Option<&str>,
+        t: Option<i64>,
+    ) -> Result<Option<(i64, i64)>> {
+        if let Some(p) = part.filter(|p| {
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ":-_".contains(c))
+        }) {
+            let pat = format!("% {} %", p.replace('_', "\\_"));
+            let hit = self
+                .conn
+                .query_row(
+                    "SELECT id, anchor_ms FROM train_records WHERE ' ' || keys || ' ' LIKE ?1 ESCAPE '\\' LIMIT 1",
+                    [pat],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if hit.is_some() {
+                return Ok(hit);
+            }
+        }
+        let Some(t) = t else { return Ok(None) };
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, anchor_ms FROM train_records ORDER BY abs(anchor_ms - ?1) LIMIT 1",
+                [t],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
     }
 
     pub fn train_record(&self, id: i64) -> Result<Option<Value>> {

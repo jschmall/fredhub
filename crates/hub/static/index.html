@@ -3,153 +3,61 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>fredhub</title>
-<script>document.documentElement.dataset.theme = localStorage.getItem("fredhub-theme") || "auto";</script>
-<link rel="stylesheet" href="vendor/leaflet.css">
-<style>
-:root {
-  --bg: #f6f7f9; --panel: #ffffff; --text: #1b1f24; --muted: #5f6b7a; --line: #dde2e8;
-  --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --chart: #2563eb;
-}
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="auto"] {
-    --bg: #111418; --panel: #1a1f25; --text: #e6e9ed; --muted: #95a1ae; --line: #2a313a;
-    --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --chart: #60a5fa;
-  }
-}
-
-:root[data-theme="dark"] {
-    --bg: #111418; --panel: #1a1f25; --text: #e6e9ed; --muted: #95a1ae; --line: #2a313a;
-    --accent: #fb923c; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --chart: #60a5fa;
-}
-:root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; }
-:root[data-dark="1"] { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-.layout { display: flex; min-height: 100vh; }
-aside { position: sticky; top: 0; height: 100vh; width: 190px; flex: none; display: flex; flex-direction: column; gap: 4px;
-  padding: 14px 10px; background: var(--panel); border-right: 1px solid var(--line); }
-aside h1 { margin: 0 6px 12px; font-size: 18px; letter-spacing: .02em; }
-header h1 span { color: var(--accent); }
-header h1 small { color: var(--muted); font-size: 11px; font-weight: 400; letter-spacing: 0; }
-nav { display: flex; flex-direction: column; gap: 2px; }
-nav a { color: var(--muted); text-decoration: none; font-weight: 500; padding: 6px 10px; border-radius: 6px; }
-nav a:hover { color: var(--text); background: color-mix(in srgb, var(--line) 50%, transparent); }
-nav a.active { color: var(--text); background: color-mix(in srgb, var(--accent) 14%, transparent); }
-nav a .cnt { float: right; font-size: 11px; color: var(--muted); font-weight: 400; }
-aside .foot { margin-top: auto; padding: 0 6px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
-#conn { font-size: 12px; color: var(--muted); }
-#menu { display: none; }
-@media (max-width: 820px) {
-  .layout { display: block; }
-  aside { position: fixed; z-index: 2000; left: 0; transform: translateX(-100%); transition: transform .15s; box-shadow: 0 0 20px rgba(0,0,0,.3); }
-  aside.open { transform: none; }
-  #menu { display: block; position: sticky; top: 0; z-index: 1500; background: var(--panel); border: 0; border-bottom: 1px solid var(--line);
-    width: 100%; text-align: left; padding: 10px 14px; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; }
-}
-#conn.up::before { content: "● "; color: var(--ok); }
-#conn.down::before { content: "● "; color: var(--bad); }
-main { flex: 1; min-width: 0; max-width: 1280px; margin: 0 auto; padding: 16px; }
-#mapbox { height: 52vh; min-height: 320px; border-radius: 8px; border: 1px solid var(--line); overflow: hidden; margin-bottom: 16px; }
-#mapbox.hidden { display: none; }
-.leaflet-container { font: inherit; background: var(--bg); }
-.tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
-:root[data-dark="1"] .orm-overlay { opacity: .75; }
-.beacon { color: #7c3aed; }
-:root[data-dark="1"] .beacon { color: #c4b5fd; }
-.beacon svg { position: relative; z-index: 1; display: block; width: 20px; height: 20px; }
-.beacon .disc, .beacon-fit .disc { fill: var(--panel); stroke: currentColor; stroke-width: 1.5; }
-.beacon .dot, .beacon-fit .dot { fill: currentColor; }
-.beacon path, .beacon-fit path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-.beacon.stale svg { opacity: .45; }
-.beacon-fit svg { width: 18px; height: 18px; vertical-align: middle; color: #7c3aed; }
-.beacon .ring { position: absolute; left: 50%; top: 50%; width: 140px; height: 140px; margin: -70px 0 0 -70px; border-radius: 50%;
-  border: 2px solid currentColor; background: radial-gradient(circle, transparent 45%, color-mix(in srgb, currentColor 28%, transparent));
-  pointer-events: none; opacity: 0; animation: sonar 2.4s cubic-bezier(.15,.6,.4,1) forwards; }
-.beacon .ring.still { animation: none; width: 32px; height: 32px; margin: -16px 0 0 -16px; background: none; opacity: .9; }
-@keyframes sonar { from { transform: scale(.12); opacity: .95; } 70% { opacity: .4; } to { transform: scale(1); opacity: 0; } }
-dl.kv.beacon-kv { padding: 6px 0 0; }
-.mapnote { padding: 6px 2px 0; font-size: 12px; color: var(--muted); }
-dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; padding: 10px 14px; font-variant-numeric: tabular-nums; }
-dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
-.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
-.tile b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-.tile small { color: var(--muted); }
-section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 16px; overflow-x: auto; }
-section h2 { margin: 0; padding: 10px 14px; font-size: 14px; border-bottom: 1px solid var(--line); }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 6px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-th { color: var(--muted); font-weight: 500; font-size: 12px; }
-tr:last-child td { border-bottom: none; }
-tr.new td { animation: flash 2s ease-out; }
-@keyframes flash { from { background: color-mix(in srgb, var(--accent) 25%, transparent); } to { background: transparent; } }
-a { color: var(--accent); }
-.muted { color: var(--muted); }
-.badge { display: inline-block; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; font-size: 12px; color: var(--muted); }
-.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-.empty { padding: 20px 14px; color: var(--muted); }
-svg text { fill: var(--muted); font-size: 11px; }
-.chart { padding: 10px 14px; }
-section h2 .muted { font-weight: 400; font-size: 12px; }
-table.bursts tr.burst { cursor: pointer; }
-table.bursts tr.burst:hover td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
-table.bursts tr.burst2 { cursor: pointer; }
-table.bursts tr.burst2 .tog { color: var(--muted); }
-table.bursts tr.sub:not(.burst2) td { font-size: 12px; }
-table.bursts td.tog { width: 18px; color: var(--muted); padding-right: 0; }
-table.bursts tr.sub td { background: color-mix(in srgb, var(--line) 35%, transparent); font-size: 13px; }
-table.bursts tbody.new tr.burst td { animation: flash 2s ease-out; }
-.pager { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); }
-.pager button, .notice button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; }
-.pager button.cur { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.pager button:disabled { opacity: .4; cursor: default; }
-.pager .muted { margin-left: auto; font-size: 12px; }
-.tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 4px; vertical-align: 1px; }
-.tag.hot { background: color-mix(in srgb, var(--chart) 15%, transparent); color: var(--chart); }
-.tile .tag { font-size: 12px; }
-.seg button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; cursor: pointer; font: inherit; font-size: 12px; }
-.seg button.cur { border-color: var(--accent); color: var(--accent); }
-section h2 .seg { float: right; font-weight: 400; }
-.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 12px; vertical-align: -1px; }
-.ts { position: relative; }
-.ts svg { display: block; touch-action: pan-y; }
-.ts svg:focus-visible { outline: 2px solid var(--accent); }
-.ts .tip { position: absolute; top: 8px; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
-  padding: 6px 10px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.2); font-variant-numeric: tabular-nums; }
-.key { color: var(--muted); font-size: 12px; margin-right: 14px; white-space: nowrap; }
-.key i, .ts .tip i { display: inline-block; width: 14px; height: 2px; vertical-align: 4px; margin-right: 6px; }
-.mono { font-family: ui-monospace, monospace; font-size: 12px; }
-td.wrap { white-space: normal; min-width: 220px; }
-.notice { padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--warn); }
-</style>
+<script>
+// before the first paint: the saved theme (or ?theme= for screenshots), so the page does not flash
+(function () {
+  var q = new URLSearchParams(location.search).get("theme");
+  var t = /^(auto|light|dark)$/.test(q || "") ? q : (localStorage.getItem("fredhub-theme") || "auto");
+  var r = document.documentElement;
+  r.dataset.theme = t;
+  r.dataset.dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches) ? "1" : "0";
+  // errors are also written to <html data-js-errors>, for the headless smoke test (scripts/js-test.sh)
+  var note = function (m) { r.dataset.jsErrors = (r.dataset.jsErrors ? r.dataset.jsErrors + " | " : "") + m; };
+  addEventListener("error", function (e) { note(e.message || "error"); });
+  addEventListener("unhandledrejection", function (e) { note(String(e.reason && e.reason.message || e.reason)); });
+})();
+</script>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/fredhub.css">
+<link rel="stylesheet" href="css/legacy.css">
 </head>
 <body>
-<button id="menu" aria-label="Menu">☰ fred<span style="color:var(--accent)">hub</span></button>
-<div class="layout">
-<aside id="side">
-  <h1>fred<span>hub</span> <small id="ver"></small></h1>
-  <nav>
-    <a href="#/" data-view="dashboard">Dashboard</a>
-    <a href="#/trains" data-view="trains">Trains</a>
-    <a href="#/eot" data-view="eot">EOT decodes</a>
-    <a href="#/hot" data-view="hot">HOT decodes</a>
-    <a href="#/dpu" data-view="dpu">Distributed power</a>
-    <a href="#/passes" data-view="passes">Passes</a>
-    <a href="#/units" data-view="units">Units</a>
-    <a href="#/locos" data-view="locos">Locomotives</a>
-    <a href="#/waysides" data-view="waysides">Waysides</a>
-    <a href="#/decoders" data-view="decoders">Decoders <span class="cnt" id="dec-cnt"></span></a>
-  </nav>
-  <div class="foot">
-    <div id="conn" class="down">offline</div>
-    <span class="seg" id="theme"><button data-t="auto">auto</button> <button data-t="light">light</button> <button data-t="dark">dark</button></span>
-  </div>
-</aside>
-<main id="view"></main>
+<a class="skip" href="#view">Skip to content</a>
+<div class="mob-top">
+  <div class="brand"><a href="#/">fred<span>hub</span></a></div>
+  <span class="mode-chip" data-mode-chip></span>
+  <div class="srcs" data-srcs></div>
 </div>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><a href="#/">fred<span>hub</span></a><small id="ver"></small></div>
+    <nav class="nav" id="nav" aria-label="Pages"></nav>
+    <div class="foot">
+      <div class="srcs" data-srcs title="Decoders that sent stats in the last 5 minutes"></div>
+      <div class="mode" data-mode-text></div>
+      <div class="conn wait" data-conn>connecting…</div>
+      <span class="seg" data-theme-switch role="group" aria-label="Theme"></span>
+    </div>
+  </aside>
+  <main id="view" tabindex="-1">
+    <header class="top"><h1 id="page-title"></h1><span class="sub" id="page-sub"></span><div class="right" id="page-right"></div></header>
+    <div id="banner" role="status"></div>
+    <div id="page"></div>
+  </main>
+</div>
+<div class="more-sheet" id="more" aria-hidden="true">
+  <nav class="nav" id="more-nav" aria-label="More pages"></nav>
+  <div class="foot">
+    <div class="mode" data-mode-text></div>
+    <div class="conn wait" data-conn>connecting…</div>
+    <span class="seg" data-theme-switch role="group" aria-label="Theme"></span>
+  </div>
+</div>
+<nav class="tabbar" id="tabbar" aria-label="Pages"></nav>
 <div id="mapbox" class="hidden"></div>
-<script src="vendor/leaflet.js"></script>
-<script src="app.js"></script>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>
