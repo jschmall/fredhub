@@ -3,6 +3,7 @@
 mod db;
 mod dpu;
 mod itc;
+mod itc_store;
 mod tracks;
 mod trains;
 
@@ -44,6 +45,10 @@ struct Args {
     /// Delete ITC packets older than this many days (0 = keep forever).
     #[arg(long, env = "FREDHUB_ITC_RETENTION_DAYS", default_value_t = 90)]
     itc_retention_days: i64,
+    /// Raw CNTL, QSTAT and ACK packets, and wayside packets that changed no state (most of the
+    /// traffic), are deleted after this many days; `0` = they follow FREDHUB_ITC_RETENTION_DAYS.
+    #[arg(long, env = "FREDHUB_ITC_RAW_DAYS", default_value_t = 7)]
+    itc_raw_days: i64,
     /// Minutes between passes of one unit that still count as the same train.
     #[arg(long, env = "FREDHUB_TRAIN_GAP", default_value_t = 15)]
     train_gap: i64,
@@ -293,8 +298,12 @@ async fn main() -> Result<()> {
     if args.retention_days > 0 {
         tokio::spawn(prune_loop(state.clone(), args.retention_days));
     }
-    if args.itc_retention_days > 0 {
-        tokio::spawn(prune_itc_loop(state.clone(), args.itc_retention_days));
+    if args.itc_retention_days > 0 || args.itc_raw_days > 0 {
+        tokio::spawn(prune_itc_loop(
+            state.clone(),
+            args.itc_retention_days,
+            args.itc_raw_days,
+        ));
     }
 
     let app = Router::new()
@@ -685,12 +694,27 @@ async fn prune_loop(st: St, days: i64) {
     }
 }
 
-async fn prune_itc_loop(st: St, days: i64) {
+/// Days -> cutoff time (0 days: keep for ever).
+fn cutoff_ms(now: i64, days: i64) -> i64 {
+    if days > 0 {
+        now - days * 86_400_000
+    } else {
+        i64::MIN
+    }
+}
+
+async fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
     loop {
-        let cutoff = chrono::Utc::now().timestamp_millis() - days * 86_400_000;
+        let now = chrono::Utc::now().timestamp_millis();
+        let cutoff = cutoff_ms(now, days);
+        let raw = if raw_days > 0 {
+            cutoff_ms(now, raw_days).max(cutoff)
+        } else {
+            cutoff
+        };
         let r = {
             let mut db = st.db.lock().unwrap();
-            db.prune_itc(cutoff)
+            db.prune_itc(cutoff, raw)
                 .and_then(|_| db.prune_itc_model(cutoff))
         };
         if let Err(e) = r {

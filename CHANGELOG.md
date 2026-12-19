@@ -5,6 +5,19 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Changed
+- Hub: ITC packets are stored compactly (typed columns and the payload bytes instead of the message JSON; the parsed
+  fields are rebuilt on read), and the table of IDs per packet is gone (a search by ID looks in the payload). Sightings
+  are condensed: a run of one radio by one base, link type and channel (gaps of 5 minutes at most) is one row with a
+  count. About 74 bytes a packet instead of about 1,090 (2 hours of real traffic).
+- Hub: raw CNTL, QSTAT and ACK packets, and wayside packets that changed no state, are kept `FREDHUB_ITC_RAW_DAYS`
+  (default 7); everything else, and the sightings, visits and wayside history, `FREDHUB_ITC_RETENTION_DAYS`. About
+  90 MB a day kept for a week, about 7 MB a day kept for 90 days.
+- Hub: a database from 0.10.0/0.10.1 is converted in place at start-up (packet ids and locomotives kept, VACUUM once,
+  the model rebuilt): about 30 s per million packets during which the hub does not answer.
+
 ## 0.10.1 - 2026-12-18
 
 ### Changed

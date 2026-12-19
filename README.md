@@ -138,7 +138,8 @@ fredhub:
 | `FREDHUB_TRACK_DISTANCE_M` | | distance to the track in metres for the speed estimate; by default the nearest main line from OpenStreetMap |
 | `FREDHUB_SPEED_UNITS` | `mph,kmh` | units shown: any of `mph`, `kmh`, `ms` |
 | `FREDHUB_TRACKS_RADIUS_M` | `25000` | search radius for railway lines |
-| `FREDHUB_ITC_RETENTION_DAYS` | `90` | delete stored ITC packets, sightings, visits and wayside history older than this (locomotives and waysides are kept); `0` = keep forever |
+| `FREDHUB_ITC_RETENTION_DAYS` | `90` | delete ITC packets, sightings, visits and wayside history older than this (locomotives and waysides are kept); `0` = keep forever |
+| `FREDHUB_ITC_RAW_DAYS` | `7` | delete raw ITC CNTL, QSTAT and ACK packets, and wayside packets that changed no state (most of the traffic), older than this; `0` = as `FREDHUB_ITC_RETENTION_DAYS` |
 | `FREDHUB_ITC_VISIT_GAP` | `10` | minutes: ITC sightings of a locomotive closer together than this are one visit |
 | `FREDHUB_INGEST_TOKEN` | | turns on `POST /api/ingest` for [ITC beacons](#itc-base-station-beacons) from receivers that can't reach UDP 5550 (send `Authorization: Bearer TOKEN`); off when empty |
 | `FREDHUB_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Overpass API server for railway lines |
