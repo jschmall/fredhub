@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 /// Bump to rebuild the derived tables (sightings, visits, wayside state and history) from the
 /// stored packets. Locomotive bindings and wayside registry rows are kept.
-pub const MODEL_VERSION: i64 = 1;
+pub const MODEL_VERSION: i64 = 2;
 
 pub const SCHEMA: &str = "
 -- Locomotive radio ID -> road number. One row per binding: a radio that is heard with a new
@@ -31,20 +31,19 @@ CREATE TABLE IF NOT EXISTS itc_locos (
     packets INTEGER NOT NULL,
     source TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS itc_locos_radio ON itc_locos(radio_id, last_ms);
-CREATE INDEX IF NOT EXISTS itc_locos_number ON itc_locos(railroad, number);
--- Every radio (not a base) named by a QSTAT, ACK, ACQ, CNTL or unicast packet.
+-- Every radio (not a base) named by a QSTAT, ACK, ACQ, CNTL or unicast packet. A run of
+-- sightings of one radio by one base, link type and channel, no more than SIGHTING_MERGE_MS
+-- apart, is one row with its count.
 CREATE TABLE IF NOT EXISTS itc_sightings (
-    ts_ms INTEGER NOT NULL,
     radio_id TEXT NOT NULL,
     base_id TEXT,
     channel_hz INTEGER NOT NULL,
     link_type INTEGER NOT NULL,
-    offset INTEGER,
+    first_ms INTEGER NOT NULL,
+    last_ms INTEGER NOT NULL,
+    n INTEGER NOT NULL,
     packet_id INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS itc_sightings_radio ON itc_sightings(radio_id, ts_ms);
-CREATE INDEX IF NOT EXISTS itc_sightings_ts ON itc_sightings(ts_ms);
 -- Locomotive presence: sightings no more than the visit gap apart.
 CREATE TABLE IF NOT EXISTS itc_visits (
     id INTEGER PRIMARY KEY,
@@ -57,8 +56,6 @@ CREATE TABLE IF NOT EXISTS itc_visits (
     cand_n INTEGER NOT NULL DEFAULT 0,
     cand_ms INTEGER
 );
-CREATE INDEX IF NOT EXISTS itc_visits_radio ON itc_visits(radio_id, end_ms);
-CREATE INDEX IF NOT EXISTS itc_visits_end ON itc_visits(end_ms);
 -- The serving base during a visit, in order: the base handover.
 CREATE TABLE IF NOT EXISTS itc_visit_bases (
     visit_id INTEGER NOT NULL,
@@ -103,10 +100,22 @@ CREATE TABLE IF NOT EXISTS itc_wayside_changes (
     devices TEXT NOT NULL,
     changed TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS itc_wayside_changes_wiu ON itc_wayside_changes(wiu, ts_ms);
-CREATE INDEX IF NOT EXISTS itc_wayside_changes_ts ON itc_wayside_changes(ts_ms);
 CREATE TABLE IF NOT EXISTS itc_model (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 ";
+
+/// Created after the migrations (old tables have other columns).
+pub const INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS itc_locos_radio ON itc_locos(radio_id, last_ms);
+CREATE INDEX IF NOT EXISTS itc_locos_number ON itc_locos(railroad, number);
+CREATE INDEX IF NOT EXISTS itc_visits_radio ON itc_visits(radio_id, end_ms);
+CREATE INDEX IF NOT EXISTS itc_visits_end ON itc_visits(end_ms);
+CREATE INDEX IF NOT EXISTS itc_wayside_changes_wiu ON itc_wayside_changes(wiu, ts_ms);
+CREATE INDEX IF NOT EXISTS itc_wayside_changes_ts ON itc_wayside_changes(ts_ms);
+CREATE INDEX IF NOT EXISTS itc_sightings_radio ON itc_sightings(radio_id, last_ms);
+";
+
+/// Sightings of one radio by one base, link type and channel this close together are one row.
+const SIGHTING_MERGE_MS: i64 = 300_000;
 
 /// Weak sightings (CNTL, QSTAT) from another base in a row that move the serving base. ACQ,
 /// ACK and unicast packets (registration traffic) move it at once.
@@ -352,21 +361,19 @@ impl Db {
         gap_ms: i64,
     ) -> Result<(i64, usize)> {
         let tx = self.conn.transaction()?;
-        let rows: Vec<(i64, i64, i64, String)> = {
-            let mut st = tx.prepare_cached(
-                "SELECT id, ts_ms, channel_hz, msg FROM itc_packets WHERE id > ?1 ORDER BY id LIMIT ?2",
-            )?;
-            let r = st.query_map(params![cursor, limit], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?;
+        let rows: Vec<crate::itc_store::Raw> = {
+            use crate::itc_store::{raw_row, RAW_COLS, RAW_FROM};
+            let mut st = tx.prepare_cached(&format!(
+                "SELECT {RAW_COLS} FROM {RAW_FROM} WHERE p.id > ?1 ORDER BY p.id LIMIT ?2"
+            ))?;
+            let r = st.query_map(params![cursor, limit], raw_row)?;
             r.collect::<rusqlite::Result<_>>()?
         };
         let mut cur = cursor;
-        for (id, ts, _hz, msg) in &rows {
-            if let Ok(v) = serde_json::from_str::<Value>(msg) {
-                apply(&tx, *id, *ts, &v, gap_ms)?;
-            }
-            cur = *id;
+        for raw in &rows {
+            // the fields are parsed again from the payload, as fredd made them
+            apply(&tx, raw.id, raw.ts_ms, &raw.message(), gap_ms)?;
+            cur = raw.id;
         }
         tx.execute(
             "UPDATE itc_model SET value = ?1 WHERE key = 'cursor'",
@@ -452,7 +459,7 @@ impl Db {
     /// wayside list are kept).
     pub fn prune_itc_model(&mut self, cutoff_ms: i64) -> Result<usize> {
         let tx = self.conn.transaction()?;
-        let mut n = tx.execute("DELETE FROM itc_sightings WHERE ts_ms < ?1", [cutoff_ms])?;
+        let mut n = tx.execute("DELETE FROM itc_sightings WHERE last_ms < ?1", [cutoff_ms])?;
         n += tx.execute(
             "DELETE FROM itc_visit_bases WHERE visit_id IN (SELECT id FROM itc_visits WHERE end_ms < ?1)",
             [cutoff_ms],
@@ -479,7 +486,7 @@ impl Db {
         let mut out = Vec::new();
         for b in rows {
             let (n, last): (i64, Option<i64>) = self.conn.query_row(
-                "SELECT COUNT(*), MAX(ts_ms) FROM itc_sightings WHERE radio_id = ?1",
+                "SELECT COALESCE(SUM(n), 0), MAX(last_ms) FROM itc_sightings WHERE radio_id = ?1",
                 [&b.radio_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
@@ -507,15 +514,16 @@ impl Db {
             .collect::<rusqlite::Result<_>>()?;
         let visits = self.itc_visits(Some(radio), None, None, 1, limit)?;
         let mut st = self.conn.prepare(
-            "SELECT ts_ms, base_id, channel_hz, link_type, offset, packet_id FROM itc_sightings
-             WHERE radio_id = ?1 ORDER BY ts_ms DESC LIMIT ?2",
+            "SELECT first_ms, last_ms, n, base_id, channel_hz, link_type, packet_id FROM itc_sightings
+             WHERE radio_id = ?1 ORDER BY last_ms DESC LIMIT ?2",
         )?;
         let sightings: Vec<Value> = st
             .query_map(params![radio, limit], |r| {
                 Ok(
-                    json!({"ts_ms": r.get::<_, i64>(0)?, "base_id": r.get::<_, Option<String>>(1)?,
-                    "channel_hz": r.get::<_, i64>(2)?, "link_type": r.get::<_, i64>(3)?,
-                    "offset": r.get::<_, Option<i64>>(4)?, "packet_id": r.get::<_, i64>(5)?}),
+                    json!({"first_ms": r.get::<_, i64>(0)?, "last_ms": r.get::<_, i64>(1)?,
+                    "n": r.get::<_, i64>(2)?, "base_id": r.get::<_, Option<String>>(3)?,
+                    "channel_hz": r.get::<_, i64>(4)?, "link_type": r.get::<_, i64>(5)?,
+                    "first_packet_id": r.get::<_, i64>(6)?}),
                 )
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -636,45 +644,6 @@ impl Db {
         w["history"] = Value::Array(changes);
         Ok(Some(w))
     }
-
-    /// Stored packets, newest first, paged by id (`before`): of one link type, after `since`,
-    /// naming one ID.
-    pub fn itc_packets(
-        &self,
-        link_type: Option<i64>,
-        since: Option<i64>,
-        id: Option<&str>,
-        before: Option<i64>,
-        limit: i64,
-    ) -> Result<Vec<Value>> {
-        let sql = if id.is_some() {
-            "SELECT p.id, p.ts_ms, p.msg FROM itc_packet_ids i JOIN itc_packets p ON p.id = i.packet_id
-             WHERE i.id = ?3 AND (?1 IS NULL OR p.link_type = ?1) AND p.ts_ms >= ?2 AND p.id < ?4
-             ORDER BY p.id DESC LIMIT ?5"
-        } else {
-            "SELECT id, ts_ms, msg FROM itc_packets
-             WHERE (?1 IS NULL OR link_type = ?1) AND ts_ms >= ?2 AND ?3 IS NULL AND id < ?4
-             ORDER BY id DESC LIMIT ?5"
-        };
-        let mut st = self.conn.prepare(sql)?;
-        let rows = st.query_map(
-            params![
-                link_type,
-                since.unwrap_or(0),
-                id,
-                before.unwrap_or(i64::MAX),
-                limit
-            ],
-            |r| {
-                let mut v: Value =
-                    serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default();
-                v["id"] = json!(r.get::<_, i64>(0)?);
-                v["ts_ms"] = json!(r.get::<_, i64>(1)?);
-                Ok(v)
-            },
-        )?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
 }
 
 const WS_COLS: &str =
@@ -752,12 +721,34 @@ pub fn apply(tx: &Transaction, packet_id: i64, ts: i64, msg: &Value, gap_ms: i64
             }
         }
     }
-    for (radio, base, offset) in packet_sightings(f) {
-        tx.prepare_cached(
-            "INSERT INTO itc_sightings (ts_ms, radio_id, base_id, channel_hz, link_type, offset, packet_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )?
-        .execute(params![ts, radio, base, hz, link_type, offset, packet_id])?;
+    for (radio, base, _offset) in packet_sightings(f) {
+        // extend the run this sighting continues, else start one
+        let run: Option<i64> = tx
+            .prepare_cached(
+                "SELECT rowid FROM itc_sightings WHERE radio_id = ?1 AND last_ms >= ?2 AND base_id IS ?3
+                 AND link_type = ?4 AND channel_hz = ?5 ORDER BY last_ms DESC LIMIT 1",
+            )?
+            .query_row(
+                params![radio, ts - SIGHTING_MERGE_MS, base, link_type, hz],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match run {
+            Some(rowid) => {
+                tx.prepare_cached(
+                    "UPDATE itc_sightings SET n = n + 1, first_ms = MIN(first_ms, ?2), last_ms = MAX(last_ms, ?2)
+                     WHERE rowid = ?1",
+                )?
+                .execute(params![rowid, ts])?;
+            }
+            None => {
+                tx.prepare_cached(
+                    "INSERT INTO itc_sightings (radio_id, base_id, channel_hz, link_type, first_ms, last_ms, n, packet_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1, ?6)",
+                )?
+                .execute(params![radio, base, hz, link_type, ts, packet_id])?;
+            }
+        }
         let bound = is_loco_prefix(&radio)
             || tx
                 .prepare_cached("SELECT 1 FROM itc_locos WHERE radio_id = ?1")?
@@ -1106,7 +1097,7 @@ mod tests {
         let n: i64 = d
             .conn
             .query_row(
-                "SELECT COUNT(*) FROM itc_sightings WHERE radio_id = '4c2101'",
+                "SELECT SUM(n) FROM itc_sightings WHERE radio_id = '4c2101'",
                 [],
                 |r| r.get(0),
             )
@@ -1213,12 +1204,10 @@ mod tests {
     fn catch_up_applies_stored_packets_once() {
         let mut d = db();
         for i in 0..5 {
-            d.insert_itc_packet(
-                i,
-                i * 1000,
-                &pkt(i * 1000, 5, radios("cntl", "48aa01", "49aaaa")),
-            )
-            .unwrap();
+            // catch-up parses the payload again: a real CNTL layout (base at 0, loco at 12)
+            let mut m = pkt(i * 1000, 5, radios("cntl", "48aa01", "49aaaa"));
+            m["payload"] = json!("48aa01fd00040000c100000049aaaa04");
+            d.insert_itc_packet(i, i * 1000, &m).unwrap();
         }
         let (c, n) = d.itc_model_catch_up(0, 3, GAP).unwrap();
         assert_eq!((c, n), (3, 3));
@@ -1282,8 +1271,19 @@ mod tests {
                 .collect();
             let fields =
                 serde_json::to_value(fredhub_core::itc::link::parse(ty as u8, &bytes)).unwrap();
-            let msg = json!({"schema": 1, "type": "itc_packet", "time": r["t"], "channel_hz": r["channel_hz"],
-                             "mode": r["mode"], "link_type": ty, "len": r["len"], "payload": hex, "fields": fields});
+            // everything fredd sends, so stored sizes are realistic (tail and levels made up)
+            let tail = if (1..=5).contains(&ty) || ty == 0x70 {
+                ""
+            } else {
+                "a1b2c3d4"
+            };
+            let blocks = r["len"].as_u64().unwrap_or(0) / 12 + 1;
+            let msg = json!({"schema": 1, "type": "itc_packet", "time": r["t"], "stream_offset_s": 1234.5678,
+                             "station": "my-station", "name": "itc", "channel_hz": r["channel_hz"],
+                             "mode": r["mode"], "link_type": ty, "link_type_name": crate::itc::type_name(ty as i64),
+                             "len": r["len"], "payload": hex, "tail": tail, "rs": vec![0; blocks as usize],
+                             "rs_corrected": 0, "sync_errors": r["sync_err"], "header_errors": 0,
+                             "level_dbfs": -42.3, "freq_offset_hz": -54.1, "fields": fields});
             let ts = ms(&r["t"]);
             d.insert_itc_packet(ts, ts, &msg).unwrap();
             n += 1;

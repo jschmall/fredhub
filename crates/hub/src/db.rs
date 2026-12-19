@@ -77,34 +77,6 @@ CREATE TABLE IF NOT EXISTS itc_bases (
     last_ms INTEGER NOT NULL,
     beacons INTEGER NOT NULL
 );
--- Every ITC packet with a good CRC from fredd (append-only, pruned by FREDHUB_ITC_RETENTION_DAYS).
-CREATE TABLE IF NOT EXISTS itc_packets (
-    id INTEGER PRIMARY KEY,
-    ts_ms INTEGER NOT NULL,
-    rx_ms INTEGER NOT NULL,
-    station TEXT,
-    name TEXT,
-    channel_hz INTEGER NOT NULL,
-    mode TEXT NOT NULL,
-    link_type INTEGER NOT NULL,
-    len INTEGER NOT NULL,
-    payload TEXT NOT NULL,
-    tail TEXT,
-    level_dbfs REAL,
-    freq_offset_hz REAL,
-    msg TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS itc_packets_ts ON itc_packets(ts_ms);
-CREATE INDEX IF NOT EXISTS itc_packets_type ON itc_packets(link_type, ts_ms);
--- Radio IDs (base, locomotive, wayside radio), WIU addresses and locomotive addresses named in
--- each packet, for lookups by ID.
-CREATE TABLE IF NOT EXISTS itc_packet_ids (
-    packet_id INTEGER NOT NULL,
-    id TEXT NOT NULL,
-    ts_ms INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS itc_packet_ids_id ON itc_packet_ids(id, ts_ms);
-CREATE INDEX IF NOT EXISTS itc_packet_ids_packet ON itc_packet_ids(packet_id);
 ";
 
 /// IDs named in an `itc_packet` message's parsed fields: radio IDs of every kind, the wayside
@@ -287,9 +259,10 @@ const PASS_COLS: &str = "id, unit_addr, station, start_ms, end_ms, frames, min_p
 
 impl Db {
     pub fn open(path: &str, pass_gap_ms: i64) -> Result<Self> {
-        let conn = Connection::open(path)?;
+        let mut conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::itc::SCHEMA)?;
+        conn.execute_batch(crate::itc_store::SCHEMA)?;
         // Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as they were).
         let mut added = Vec::new();
         for (table, col, def) in [
@@ -323,6 +296,17 @@ impl Db {
             )?;
         }
         conn.execute_batch(INDEXES)?;
+        if crate::itc_store::migrate(&mut conn)? {
+            // the old packet table's pages are free now: give them back to the disk
+            let t0 = std::time::Instant::now();
+            conn.execute_batch("VACUUM")?;
+            eprintln!(
+                "fredhub: database compacted (VACUUM) in {:.1} s",
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        conn.execute_batch(crate::itc_store::INDEXES)?;
+        conn.execute_batch(crate::itc::INDEXES)?;
         Ok(Db { conn, pass_gap_ms })
     }
 
@@ -487,64 +471,6 @@ impl Db {
             ],
             itc_row,
         )?)
-    }
-
-    /// Store one `itc_packet` message (already validated), received at `rx_ms`. Returns its id.
-    pub fn insert_itc_packet(&mut self, rx_ms: i64, ts_ms: i64, msg: &Value) -> Result<i64> {
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO itc_packets (ts_ms, rx_ms, station, name, channel_hz, mode, link_type, len, payload, tail,
-                                      level_dbfs, freq_offset_hz, msg)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                ts_ms,
-                rx_ms,
-                msg["station"].as_str(),
-                msg["name"].as_str(),
-                msg["channel_hz"].as_i64(),
-                msg["mode"].as_str(),
-                msg["link_type"].as_i64(),
-                msg["len"].as_i64(),
-                msg["payload"].as_str(),
-                msg["tail"].as_str(),
-                msg["level_dbfs"].as_f64(),
-                msg["freq_offset_hz"].as_f64(),
-                msg.to_string()
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        for v in itc_ids(msg) {
-            tx.execute(
-                "INSERT INTO itc_packet_ids (packet_id, id, ts_ms) VALUES (?1, ?2, ?3)",
-                params![id, v, ts_ms],
-            )?;
-        }
-        tx.commit()?;
-        Ok(id)
-    }
-
-    /// Stored ITC packets per link type, ascending type.
-    pub fn itc_type_counts(&self) -> Result<Vec<(i64, i64)>> {
-        let mut st = self.conn.prepare(
-            "SELECT link_type, COUNT(*) FROM itc_packets GROUP BY link_type ORDER BY link_type",
-        )?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// Delete ITC packets sent before `cutoff_ms`; returns how many.
-    pub fn prune_itc(&mut self, cutoff_ms: i64) -> Result<usize> {
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "DELETE FROM itc_packet_ids WHERE ts_ms < ?1",
-            params![cutoff_ms],
-        )?;
-        let n = tx.execute(
-            "DELETE FROM itc_packets WHERE ts_ms < ?1",
-            params![cutoff_ms],
-        )?;
-        tx.commit()?;
-        Ok(n)
     }
 
     /// Every ITC base station heard.
@@ -993,7 +919,7 @@ mod tests {
     }
 
     #[test]
-    fn itc_packets_store_ids_and_prune() {
+    fn itc_packets_two_retentions() {
         let mut db = Db::open(":memory:", 600_000).unwrap();
         let qstat = json!({"schema":1,"type":"itc_packet","channel_hz":220137500,"mode":"HR","link_type":1,"len":11,
             "payload":"4900014800020000","tail":"","fields":{"kind":"qstat","radios":{"v":[{"id":"490001","kind":"up_loco","offset":0},
@@ -1001,26 +927,35 @@ mod tests {
         let uni = json!({"schema":1,"type":"itc_packet","channel_hz":220712500,"mode":"FR","link_type":0x70,"len":40,
             "payload":"00","fields":{"kind":"unicast","src":{"v":"480002","c":"probable"},"dst":{"v":"490001","c":"probable"},
             "loco":{"v":{"radio":"490001","railroad":"up","number":"1234","address":"l.up.up+1234"},"c":"confirmed"}}});
+        let ws = json!({"schema":1,"type":"itc_packet","channel_hz":220712500,"mode":"FR","link_type":0x34,"len":16,
+            "payload":"b5a98a7ba78203e57300","tail":"a1b2c3d4"});
         assert_eq!(itc_ids(&qstat), ["490001", "480002"]);
         assert_eq!(itc_ids(&uni), ["480002", "490001", "l.up.up+1234"]);
         db.insert_itc_packet(1_100, 1_000, &qstat).unwrap();
         db.insert_itc_packet(2_100, 2_000, &uni).unwrap();
+        let changed = db.insert_itc_packet(2_200, 2_100, &ws).unwrap();
+        db.insert_itc_packet(2_300, 2_200, &ws).unwrap();
         db.insert_itc_packet(3_100, 3_000, &qstat).unwrap();
-        assert_eq!(db.itc_type_counts().unwrap(), [(1, 2), (0x70, 1)]);
-        let ids = |db: &Db, id: &str| -> i64 {
-            db.conn
-                .query_row(
-                    "SELECT COUNT(*) FROM itc_packet_ids WHERE id = ?1",
-                    [id],
-                    |r| r.get(0),
-                )
-                .unwrap()
-        };
-        assert_eq!(ids(&db, "490001"), 3);
-        assert_eq!(db.prune_itc(2_500).unwrap(), 2);
+        db.conn
+            .execute(
+                "INSERT INTO itc_wayside_changes (wiu, ts_ms, packet_id, link_type, status, devices, changed)
+                 VALUES ('x', 2100, ?1, 52, '', '[]', '[]')",
+                [changed],
+            )
+            .unwrap();
+        assert_eq!(
+            db.itc_type_counts().unwrap(),
+            [(1, 2), (0x34, 2), (0x70, 1)]
+        );
+        // raw cut at 2.5 s: the first QSTAT and the wayside repeat go; the unicast and the
+        // wayside change stay
+        assert_eq!(db.prune_itc(0, 2_500).unwrap(), 2);
+        assert_eq!(
+            db.itc_type_counts().unwrap(),
+            [(1, 1), (0x34, 1), (0x70, 1)]
+        );
+        assert_eq!(db.prune_itc(2_150, 0).unwrap(), 2);
         assert_eq!(db.itc_type_counts().unwrap(), [(1, 1)]);
-        assert_eq!(ids(&db, "490001"), 1);
-        assert_eq!(ids(&db, "l.up.up+1234"), 0);
         // the general prune leaves ITC packets alone (they have their own retention)
         db.prune(10_000).unwrap();
         assert_eq!(db.itc_type_counts().unwrap(), [(1, 1)]);

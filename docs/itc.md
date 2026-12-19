@@ -111,7 +111,9 @@ version) is built from the stored packets at start-up, and live packets are appl
   Seed: `fredhub --import-locos FILE` or `POST /api/itc/locos/import` (needs the ingest token), with a TSV that has the
   columns `radio` and `address` (optional `packets`, `first_utc`, `last_utc`; `#` lines are skipped).
 - **Sightings** (`itc_sightings`): each radio that is not a base, named by a QSTAT, ACK, ACQ, CNTL or unicast packet,
-  with the base the packet names (the base end of a unicast), channel, link type and byte offset. Packets name one base.
+  with the base the packet names (the base end of a unicast), channel and link type. Packets name one base. A run of
+  sightings of one radio by one base, link type and channel, no more than 5 minutes apart, is one row with its count
+  (`n`), first and last time and first packet.
 - **Visits** (`itc_visits`, `itc_visit_bases`): the sightings of one locomotive radio (prefix 49 or 83, or one with a
   binding), no more than `FREDHUB_ITC_VISIT_GAP` minutes apart (default 10). The base handover is the sequence of
   serving bases. An ACQ, ACK or unicast packet (registration traffic) moves the serving base at once. CNTL and QSTAT
@@ -125,12 +127,30 @@ version) is built from the stored packets at start-up, and live packets are appl
   (a late relay) does not change it. Devices keep the code (signals) or bits (switches). A signal also gets the
   parser's name with its confidence (`inferred`), but never for an unknown code. The parser reads no holds, direction or
   speed, so none are stored.
-- **Retention**: sightings, visits and wayside history follow `FREDHUB_ITC_RETENTION_DAYS`. The locomotive and wayside
-  tables are kept.
+- **Raw packets** (`itc_packets`, 0.10.2): typed columns and blobs (payload, tail, RS corrections), with station and
+  name in `itc_sources`, about 52 bytes a packet plus 19 for the index on (link type, time); 0.10.0/0.10.1 stored the
+  message JSON, about 1,090 bytes with its indexes. The `fields` are parsed again from the payload when a packet is
+  read, with the parser fredd uses. A search by ID looks for the ID's bytes in the payload (a radio ID as 3 bytes, a
+  WIU address as 5, an address as text), then checks the parsed fields. Packets are stored in arrival order, so a
+  time maps to an id range without an index on the time.
+- **Retention**: raw CNTL, QSTAT and ACK packets, and wayside packets that changed no state, follow
+  `FREDHUB_ITC_RAW_DAYS` (default 7): they are most of the traffic, and what they say lives on in the sightings,
+  visits and wayside history. Every other packet (beacons, TIME, ACQ, unicast, unknown types, the wayside packets that
+  the history points to), the sightings, visits and wayside history follow `FREDHUB_ITC_RETENTION_DAYS` (default 90).
+  The locomotive and wayside tables are kept. A new model version rebuilds the derived tables only from the raw
+  packets still stored.
+- **Storage**, measured with 2 hours of decoded traffic (73,516 packets): 74 bytes a packet in all, so about 90 MB a
+  day at 1.2 million packets a day, kept for the raw days; 3.6% of the packets are kept longer, which with the derived
+  tables is about 7 MB a day. With the defaults that is about 0.6 GB for the raw days and 0.6 GB for 90 days.
+- **Upgrade from 0.10.0/0.10.1**: at start-up the hub converts the packet table in place (ids kept), drops the ID table,
+  runs VACUUM once and rebuilds the derived tables from the packets (locomotives, imported ones included, are kept).
+  Measured: 1.47 million packets (1.57 GB) converted in 30 s and compacted in 2.4 s (the hub does not answer in that
+  time), the model rebuilt in 30 s more in the background; the file then has 104 MB.
 
 API (read-only, JSON): `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/visits?since=&until=&radio=&min_sightings=`,
 `/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=`, `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
-`type` is a number or a name such as `cntl`; next page: `before` = `next_before`). `/api/config` has `sources`: for
+`type` is a number or a name such as `cntl`; next page: `before` = `next_before`; a search by `id` without `since`
+looks at the last day). `/api/config` has `sources`: for
 `eot`, `hot`, `itc` and `dpu`, whether a decoder of that kind sent stats in the last 5 minutes.
 
 ## Tests
