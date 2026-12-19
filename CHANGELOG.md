@@ -5,7 +5,7 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
-## Unreleased
+## 0.10.3 - 2026-12-18
 
 ### Added
 - Hub: waysides on the map: a point per wayside with a position, coloured by its signals, with a popup (name,
