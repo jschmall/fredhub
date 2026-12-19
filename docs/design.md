@@ -154,10 +154,17 @@ frames from one unit = one pass); brake-pipe pressure graph per pass; Prometheus
   `idle` (EOT moving in under 10% of frames), else `train`.
 - Corroboration: a pass counts once it has a frame without BCH correction, or two frames. Single
   corrected frames from unknown units (odd pressures, never heard again) were noise in the field data.
-- Transmitters: EOT frames are grouped into bursts (gaps < 5 s, median carrier offset), and bursts into
-  transmitters by offset (single-link, 60 Hz). The rear unit sends 8 frames per burst about once a minute;
-  a second transmitter on the same address with 2-3 frame bursts, 150-300 Hz higher and a higher brake-pipe
-  pressure (front of the train) was heard on most trains at the first site. What it is is not confirmed.
+- Transmitters: EOT frames are grouped into bursts (gaps < 5 s). An EOT transmitter's carrier settles during
+  each transmission (frames with the same message, gaps < 1.5 s): frames in the first 0.3 s read 200-300 Hz
+  above the settled offset, frames at 0.5 s are still about 100 Hz above, and only frames from 0.9 s on are
+  settled. Long transmissions (8-14 frames) settle; the short 2- and 4-frame transmissions that alternate with
+  them on the same address never do. A burst's offset is the median of its settled frames (or of all frames,
+  marked unsettled). Settled bursts are grouped into transmitters by offset (single-link, 60 Hz); every other
+  burst joins the transmitter whose settling range (settled offset up to settled + its measured key-up step,
+  widened by 60 Hz) holds it, else it forms a key-up-only transmitter. Before 0.11.0 the unsettled bursts were
+  taken for "a second transmitter 150-300 Hz higher" on most trains, and a strong pass near closest approach
+  (where more key-up frames decode) moved the main unit's bursts into it (issue #1). The speed fit uses only
+  settled bursts of the main transmitter.
 
 **Speed.** Doppler at 457.9375 MHz is 1.53 Hz per m/s (about 3.4 Hz per mph peak to peak across the pass:
 +v before, -v after closest approach). The fit models the rear unit's burst offsets on a straight track
@@ -169,6 +176,58 @@ so it is not the SDR). A speed is reported only when both plateaus have bursts, 
 the variance (residual < 35% of a drift-only line), the RMS residual is under 8 Hz and the step is over
 5 Hz. Per-burst offsets scatter by 3-6 Hz, so slow trains (under ~5 mph) are not measurable. d comes
 from `FREDHUB_TRACK_DISTANCE_M` or the nearest main line in OpenStreetMap.
+
+**Train model (0.11.0).** One record per train passage at the station, joining what each decoder adds
+(`crates/hub/src/train_model.rs`). Stored in `train_records`, built from the stored data at start-up a day at a
+time (again in full when the model version changes or line data is imported), then the last day again every
+minute. A record keeps its id while one of its parts (EOT presence, wayside track, locomotive visit, DPU train)
+is the same.
+
+- *Wayside track* (ITC): a signal that changes from a proceed code to an occupied code (`class` column of the
+  railroad's code table: UP 14 restricting and 15 stop, inferred) is a head passing it, in the direction the
+  signal faces. Unknown codes are neither. A change that drops signals facing both ways is not a passage.
+  Passages are chained in group order (next wayside 1-6 groups on, 10 s-30 min later, at most 90 mph between
+  mileposts); tracks of fewer than 3 passages are dropped (signals also drop when a route is set).
+- *Line data* (`itc_lines`, site data from `fredhub --import-lines FILE` or `POST /api/itc/lines/import`):
+  per railroad and line, the name of the direction of rising and falling group numbers, which way signal 1
+  faces (the others face the other way), milepost equations (`back=ahead`; distances subtract the jump) and a
+  status. Nothing of this is in code.
+- *Station*: projected onto the segments between waysides with a position and milepost (from
+  `FREDHUB_LAT`/`LON`). Head at the station = interpolated between the passages on either side, or extrapolated
+  up to 3 miles past the end of a track.
+- *Wayside speed*: between the passages around the station, widened to at least 3 miles; error from the
+  milepost errors (`position_error_m`, default 0.2 mi) and 4 s per passage.
+- *Length*: block clearing, (signal behind back to proceed at wayside k - head at k+1) x speed, for the pairs
+  at the station; and (EOT closest approach - head at the station) x speed. Both "estimated" with an error.
+- *Join*: an EOT presence joins the track whose head passed the station 1 min before to 15 min before its
+  closest approach (Doppler fit, else the strongest burst when 10 dB over the median while moving), the best
+  fit to the expected delay (block length / speed, else 90 s); a locomotive visit joins through a base
+  handover 5 min before to 15 min after the head, in the track's direction (base positions projected on the
+  line); a DPU train joins the record it overlaps most in time (half its time at least, clearly better than
+  the next). Two candidates closer than 60 s (or 0.2 overlap) are ambiguous: nothing is joined and the record
+  says so in `notes`. Unjoined parts are records of their own (a visit only when the radio has a road number).
+- *Direction*: from the wayside sequence, the joined handovers and each joined visit's first and last base;
+  `disagree` when at least half of the locomotive sources say the other way.
+- *Speeds compared*: Doppler against wayside speed, `disagree` beyond max(10 mph, 3 sigma).
+
+`/api/trains` returns the records; a record with an EOT part keeps the EOT presence's fields at the top level
+(`unit_addr`, `kind`, `start_ms`, `end_ms`, `transmitters`, `speed`, ...), so pre-0.11.0 clients work. New:
+`id`, `span`, `anchor_ms`, `sources`, `parts`, `notes`, `eot`, `at_station`, `direction`, `waysides`, `legs`,
+`line`, `locos`, `speeds`, `length`, `dpu`; `kind` is `itc` or `dpu` for records without EOT. While the model is
+first built, `model_ready` is false and the list is the EOT presences as before. `/api/trains/{id}` adds the
+bursts, HOT frames and the locomotives' visits; `/api/trains/{unit}/{start_ms}` is unchanged.
+
+Fields and the decoder each needs (the UI hides a field whose decoders are not live, per `/api/config`
+`sources`):
+
+| Field | Decoder |
+|---|---|
+| `unit_addr`, `kind`, `eot_frames`, `moving_frames`, pressures, `transmitters`, `eot.closest`, Doppler `speed` / `speeds.doppler` | EOT |
+| `hot_frames`, polling records | HOT |
+| `waysides`, `legs`, `line`, `direction`, `at_station`, `speeds.wayside`, `length.block`, `locos` (road number, handover) | ITC |
+| `length.eot`, `speeds.compare` | ITC + EOT |
+| `dpu` | DPU (EOT or HOT receiver) |
+| joined record (`parts`, `sources`, `notes`) | whichever decoders it names |
 
 **Distributed power.** DPU messages are stored one by one; a DPU train is the messages on one channel with one
 `train_key` and gaps under `FREDHUB_TRAIN_GAP`, grouped at query time.

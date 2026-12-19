@@ -30,11 +30,23 @@ impl Status {
     }
 }
 
+/// What a code says about trains (column `class`; it has the status of its row).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Shown behind a train (stop, restricting): proceed -> occupied is a train passing the signal.
+    Occupied,
+    /// A permissive aspect.
+    Proceed,
+    /// Neither, or not known (dark, unknown codes).
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     /// `None` for a code whose meaning is unknown.
     pub aspect: Option<String>,
     pub status: Status,
+    pub class: Class,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,13 +58,16 @@ pub struct Table {
 
 impl Table {
     /// Parse a table: `#` lines and blank lines skipped; `railroad <n>`, `name <s>`, a header
-    /// starting with `code`, then rows `code aspect status [evidence]` (tab-separated). An
-    /// aspect of `-` or empty, or the status `unknown`, means no name.
+    /// starting with `code`, then rows (tab-separated) in the header's columns: `code`, `aspect`,
+    /// `status`, optional `class` (occupied, proceed or `-`) and `evidence`. Without a header
+    /// naming them, the columns are `code aspect status evidence`. An aspect of `-` or empty, or
+    /// the status `unknown`, means no name (and no class).
     pub fn parse(text: &str) -> Result<Table, String> {
         let mut railroad = None;
         let mut name = String::new();
         let mut codes = BTreeMap::new();
         let mut in_rows = false;
+        let (mut c_aspect, mut c_status, mut c_class) = (1, 2, None);
         for (n, line) in text.lines().enumerate() {
             let line = line.trim_end_matches('\r');
             if line.trim().is_empty() || line.starts_with('#') {
@@ -70,7 +85,13 @@ impl Table {
                         )
                     }
                     "name" => name = f.get(1).unwrap_or(&"").to_string(),
-                    "code" => in_rows = true,
+                    "code" => {
+                        in_rows = true;
+                        let col = |n: &str| f.iter().position(|c| *c == n);
+                        c_aspect = col("aspect").unwrap_or(1);
+                        c_status = col("status").unwrap_or(2);
+                        c_class = col("class");
+                    }
                     _ => return Err(err("expected railroad, name or the code header")),
                 }
                 continue;
@@ -80,7 +101,7 @@ impl Table {
                 .ok()
                 .filter(|c| *c < 32)
                 .ok_or_else(|| err("code 0-31"))?;
-            let status = match f.get(2).copied().unwrap_or("") {
+            let status = match f.get(c_status).copied().unwrap_or("") {
                 "confirmed" => Status::Confirmed,
                 "inferred" => Status::Inferred,
                 "unknown" => Status::Unknown,
@@ -91,7 +112,7 @@ impl Table {
                 }
             };
             let aspect = f
-                .get(1)
+                .get(c_aspect)
                 .filter(|a| !a.is_empty() && **a != "-" && status != Status::Unknown)
                 .map(|a| a.to_string());
             let status = if aspect.is_none() {
@@ -99,7 +120,23 @@ impl Table {
             } else {
                 status
             };
-            if codes.insert(code, Entry { aspect, status }).is_some() {
+            let class = match (aspect.is_some(), c_class.and_then(|c| f.get(c)).copied()) {
+                (true, Some("occupied")) => Class::Occupied,
+                (true, Some("proceed")) => Class::Proceed,
+                (_, None | Some("") | Some("-")) | (false, _) => Class::Other,
+                (_, Some(s)) => return Err(err(&format!("class {s:?}: occupied, proceed or -"))),
+            };
+            if codes
+                .insert(
+                    code,
+                    Entry {
+                        aspect,
+                        status,
+                        class,
+                    },
+                )
+                .is_some()
+            {
                 return Err(err("code listed twice"));
             }
         }
@@ -114,6 +151,15 @@ impl Table {
     pub fn aspect(&self, code: u8) -> Option<(&str, Status)> {
         let e = self.codes.get(&code)?;
         Some((e.aspect.as_deref()?, e.status))
+    }
+}
+
+impl Table {
+    /// The class of a code and its status; `Other` for a code not in the table.
+    pub fn class(&self, code: u8) -> (Class, Status) {
+        self.codes
+            .get(&code)
+            .map_or((Class::Other, Status::Unknown), |e| (e.class, e.status))
     }
 }
 
@@ -159,6 +205,12 @@ mod tests {
         // not listed at all: no name
         assert_eq!(up.aspect(0), None);
         assert!(table(777).is_none());
+        assert_eq!(up.class(15), (Class::Occupied, Status::Inferred));
+        assert_eq!(up.class(14), (Class::Occupied, Status::Inferred));
+        assert_eq!(up.class(3).0, Class::Proceed);
+        assert_eq!(up.class(30).0, Class::Other);
+        assert_eq!(up.class(1).0, Class::Other);
+        assert_eq!(up.class(0).0, Class::Other);
         assert_ne!(fingerprint(), 0);
     }
 
@@ -174,5 +226,16 @@ mod tests {
         assert!(Table::parse("railroad\t1\ncode\n40\tx\tinferred\n").is_err());
         assert!(Table::parse("railroad\t1\ncode\n4\tx\tguessed\n").is_err());
         assert!(Table::parse("code\n4\tx\tinferred\n").is_err());
+        let t = Table::parse(
+            "railroad\t9\ncode\tstatus\taspect\tclass\n15\tinferred\tstop\toccupied\n2\tunknown\t-\toccupied\n",
+        )
+        .unwrap();
+        assert_eq!(t.class(15), (Class::Occupied, Status::Inferred));
+        // a code with no name has no class
+        assert_eq!(t.class(2).0, Class::Other);
+        assert!(
+            Table::parse("railroad\t1\ncode\taspect\tstatus\tclass\n4\tx\tinferred\tbusy\n")
+                .is_err()
+        );
     }
 }

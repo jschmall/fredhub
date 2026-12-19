@@ -154,8 +154,9 @@ pub fn decode_body_soft(air: &[u8], reliability: Option<&[f32]>, len: usize) -> 
 /// Bytes of the link payload as the reference decoder defines it: L-2 (CRC removed) for types
 /// up to 0x05 and 0x70; L-6 for every other type, whose 4 bytes before the CRC are kept apart
 /// (for the wayside types they are the HMAC, per the docs; otherwise of unknown meaning).
+/// Type 0x07 (base timing) of length 10 has no tail: its payload is L-2 = 8 bytes.
 pub fn payload_len(ty: u8, len: usize) -> usize {
-    if ty <= 0x05 || ty == 0x70 {
+    if ty <= 0x05 || ty == 0x70 || (ty == super::link::BASE_TIMING && len == 10) {
         len.saturating_sub(2)
     } else {
         len.saturating_sub(6)

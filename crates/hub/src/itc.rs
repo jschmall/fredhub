@@ -713,6 +713,7 @@ pub fn type_name(t: i64) -> &'static str {
         0x04 => "acq",
         0x05 => "cntl",
         0x06 => "time",
+        0x07 => "base_timing",
         0x33 | 0x34 => "wayside",
         0x70 => "unicast",
         _ => "raw",

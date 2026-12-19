@@ -1,0 +1,1617 @@
+//! Train model: one record per train passage at the station, joining what the decoders hear.
+//!
+//! Parts, each from its own decoder:
+//! - **EOT presence** (EOT, with the HOT commands to the same unit): `trains::group`, with the
+//!   closest approach from the Doppler fit or, failing that, the strongest burst.
+//! - **Wayside track** (ITC): the waysides whose signals drop from a proceed aspect to an
+//!   occupied code (stop, restricting; `class` in the railroad's code table) as a head passes,
+//!   chained in group order. The signal that drops faces the direction of travel; which
+//!   signal faces which way, and what rising group numbers mean (north, ...), is per line data
+//!   (`itc_lines`, imported like the waysides), never in code.
+//! - **Locomotive visits** (ITC): a base handover close to the time the head passes the
+//!   station, in the direction of the track (from the base positions in their beacons).
+//! - **DPU trains** (DPU): heard over about the same time as the EOT presence or the passage.
+//!
+//! A part joins a record only when it fits one candidate clearly; otherwise it stays a record
+//! of its own, and ambiguous candidates are listed in `notes`. Every value says where it comes
+//! from (`source`) and how sure it is (`confidence`): confirmed, probable, possible, or
+//! estimated (a computed value with an error).
+//!
+//! The records are stored (`train_records`). At start-up the model is built from the stored
+//! data, a day at a time; then the last day is built again every minute. A record keeps its id
+//! while any of its parts is the same (part keys), so links stay valid.
+
+use crate::db::Db;
+use crate::{dpu, trains};
+use anyhow::{bail, Result};
+use fredhub_core::itc::codes::{self, Class};
+use rusqlite::{params, OptionalExtension};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+
+/// Bump to rebuild every record from the stored data at start-up.
+pub const MODEL_VERSION: i64 = 1;
+
+pub const SCHEMA: &str = "
+-- Per railroad line: what rising group numbers mean, which way signal 1 faces, milepost
+-- equations. Site data from an import (`--import-lines`).
+CREATE TABLE IF NOT EXISTS itc_lines (
+    railroad INTEGER NOT NULL,
+    line INTEGER NOT NULL,
+    rising TEXT NOT NULL,
+    falling TEXT NOT NULL,
+    first_signal TEXT NOT NULL,
+    equations TEXT,
+    status TEXT NOT NULL,
+    evidence TEXT,
+    imported_ms INTEGER,
+    PRIMARY KEY (railroad, line)
+);
+-- One joined train per row (the record as JSON); keys = its parts, space-separated.
+CREATE TABLE IF NOT EXISTS train_records (
+    id INTEGER PRIMARY KEY,
+    anchor_ms INTEGER NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    keys TEXT NOT NULL,
+    record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS train_records_end ON train_records(end_ms);
+CREATE INDEX IF NOT EXISTS train_records_anchor ON train_records(anchor_ms);
+CREATE TABLE IF NOT EXISTS train_model (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+";
+
+const MIN: i64 = 60_000;
+const MS_PER_MPH_MILE: f64 = 3_600_000.0;
+const M_PER_MILE: f64 = 1_609.344;
+
+/// Drops of one wayside, one direction, closer together than this are one passage.
+const SAME_PASSAGE_MS: i64 = 90_000;
+/// Consecutive passages of one track: time between them.
+const LEG_MIN_MS: i64 = 10_000;
+const LEG_MAX_MS: i64 = 30 * MIN;
+/// ... group steps between them (waysides without a drop in between are allowed).
+const LEG_MAX_GROUPS: i64 = 6;
+/// ... and speed limits when both have mileposts (faster = signals dropping for a route, not a train).
+const LEG_MAX_MPH: f64 = 90.0;
+/// Shortest span for the wayside speed at the station (intermediate mileposts are rough).
+const SPEED_SPAN_MI: f64 = 3.0;
+/// A station beyond the end of a track by up to this is reached by extrapolation.
+const EXTRAPOLATE_MI: f64 = 3.0;
+/// Milepost error when a wayside has no position error (miles).
+const MP_ERR_DEFAULT_MI: f64 = 0.2;
+/// Time error of a wayside passage (status messages every ~4 s while a train is near).
+const PASSAGE_ERR_S: f64 = 4.0;
+/// EOT closest approach relative to the head at the station.
+const EOT_BEFORE_MS: i64 = MIN;
+const EOT_AFTER_MS: i64 = 15 * MIN;
+/// Base handover relative to the head at the station.
+const HANDOVER_BEFORE_MS: i64 = 5 * MIN;
+const HANDOVER_AFTER_MS: i64 = 15 * MIN;
+/// Two candidates whose scores are closer than this are ambiguous (ms).
+const AMBIGUOUS_MS: f64 = 60_000.0;
+/// Visits with fewer sightings are not locomotives (false radio IDs).
+const MIN_SIGHTINGS: i64 = 3;
+/// A visit with this many handovers between the same two bases ... (local or yard unit)
+const SHUTTLE_HANDOVERS: usize = 4;
+/// Fewest passages of a track (two drops can be a route being set, not a train).
+const MIN_PASSAGES: usize = 3;
+/// ... spread over this long (a train dwelling at a boundary flaps for minutes, not hours).
+const SHUTTLE_SPAN_MS: i64 = 90 * MIN;
+/// Doppler and wayside speed further apart than this (and than 3 sigma) disagree.
+const SPEED_FLAG_MPH: f64 = 10.0;
+
+// ---------------------------------------------------------------- inputs
+
+/// A railroad line's data (from `itc_lines`).
+#[derive(Debug, Clone)]
+pub struct Line {
+    pub railroad: i64,
+    pub line: i64,
+    /// Name of the direction of rising group numbers (e.g. north) and of falling ones.
+    pub rising: String,
+    pub falling: String,
+    /// Signal 1 of a wayside faces trains moving to rising group numbers (else falling);
+    /// the others face the other way.
+    pub first_signal_rising: bool,
+    /// Milepost equations (back, ahead): the mileposts jump from `back` to `ahead`.
+    pub equations: Vec<(f64, f64)>,
+    pub status: String,
+}
+
+impl Line {
+    /// A continuous milepost: distances along the line are differences of these.
+    pub fn cont(&self, mp: f64) -> f64 {
+        self.equations
+            .iter()
+            .filter(|(_, ahead)| mp >= *ahead)
+            .map(|(back, ahead)| ahead - back)
+            .fold(mp, |x, d| x - d)
+    }
+
+    fn dir_name(&self, rising: bool) -> &str {
+        if rising {
+            &self.rising
+        } else {
+            &self.falling
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Wayside {
+    pub wiu: String,
+    pub railroad: i64,
+    pub line: i64,
+    pub group: i64,
+    pub name: Option<String>,
+    pub milepost: Option<f64>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub error_m: Option<f64>,
+}
+
+/// A wayside state change: the signal codes in device order.
+#[derive(Debug, Clone)]
+pub struct Change {
+    pub wiu: String,
+    pub ts_ms: i64,
+    pub signals: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Base {
+    pub id: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct VisitBase {
+    pub base_id: String,
+    pub start_ms: i64,
+    pub via: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Visit {
+    pub id: i64,
+    pub radio_id: String,
+    /// (railroad, number) from the locomotive table.
+    pub loco: Option<(String, String)>,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub sightings: i64,
+    pub bases: Vec<VisitBase>,
+}
+
+/// An EOT presence with what the hub derives from its frames.
+#[derive(Debug, Clone)]
+pub struct Eot {
+    pub train: trains::Train,
+    pub transmitters: Value,
+    /// The old `speed` field (a speed, `{"none": why}` or null).
+    pub speed: Value,
+    /// Closest approach: (time, source, 1-sigma error in s).
+    pub closest: Option<(i64, &'static str, f64)>,
+    pub speed_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Inputs {
+    pub eot: Vec<Eot>,
+    pub dpu: Vec<dpu::Train>,
+    pub visits: Vec<Visit>,
+    pub waysides: Vec<Wayside>,
+    pub changes: Vec<Change>,
+    pub bases: Vec<Base>,
+    pub lines: Vec<Line>,
+    /// Station position (lat, lon).
+    pub station: Option<(f64, f64)>,
+}
+
+// ---------------------------------------------------------------- geometry
+
+/// Local flat coordinates in metres around a reference point.
+fn xy(lat0: f64, lat: f64, lon: f64, lon0: f64) -> (f64, f64) {
+    let k = 111_320.0;
+    ((lon - lon0) * k * lat0.to_radians().cos(), (lat - lat0) * k)
+}
+
+/// Where the station is on a line: (line index, continuous milepost, distance to the line in m).
+#[derive(Debug, Clone, Copy)]
+pub struct StationOnLine {
+    pub line: usize,
+    pub mp: f64,
+    pub off_m: f64,
+}
+
+/// Project the station onto the segments between consecutive waysides (by milepost) with a
+/// position; the nearest segment wins.
+pub fn station_on_line(inp: &Inputs) -> Option<StationOnLine> {
+    let (lat0, lon0) = inp.station?;
+    let mut best: Option<StationOnLine> = None;
+    for (li, line) in inp.lines.iter().enumerate() {
+        let mut pts: Vec<(f64, (f64, f64))> = inp
+            .waysides
+            .iter()
+            .filter(|w| w.railroad == line.railroad && w.line == line.line)
+            .filter_map(|w| Some((line.cont(w.milepost?), xy(lat0, w.lat?, w.lon?, lon0))))
+            .collect();
+        pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for p in pts.windows(2) {
+            let ((m1, (x1, y1)), (m2, (x2, y2))) = (p[0], p[1]);
+            let (dx, dy) = (x2 - x1, y2 - y1);
+            let l2 = dx * dx + dy * dy;
+            if l2 <= 0.0 {
+                continue;
+            }
+            let t = (-(x1 * dx + y1 * dy) / l2).clamp(0.0, 1.0);
+            let (px, py) = (x1 + t * dx, y1 + t * dy);
+            let off = (px * px + py * py).sqrt();
+            if best.map_or(true, |b| off < b.off_m) {
+                best = Some(StationOnLine {
+                    line: li,
+                    mp: m1 + t * (m2 - m1),
+                    off_m: off,
+                });
+            }
+        }
+    }
+    best
+}
+
+/// Unit vector along a line towards rising group numbers, from its waysides' positions.
+fn rising_axis(inp: &Inputs, line: &Line) -> Option<(f64, f64, f64, f64)> {
+    let ws: Vec<&Wayside> = inp
+        .waysides
+        .iter()
+        .filter(|w| w.railroad == line.railroad && w.line == line.line && w.lat.is_some())
+        .collect();
+    let lo = ws.iter().min_by_key(|w| w.group)?;
+    let hi = ws.iter().max_by_key(|w| w.group)?;
+    if lo.group == hi.group {
+        return None;
+    }
+    let (lat0, lon0) = (lo.lat?, lo.lon?);
+    let (x, y) = xy(lat0, hi.lat?, hi.lon?, lon0);
+    let n = (x * x + y * y).sqrt();
+    (n > 0.0).then(|| (lat0, lon0, x / n, y / n))
+}
+
+// ---------------------------------------------------------------- wayside tracks
+
+/// A head passing one wayside: a signal facing the direction of travel dropped to an
+/// occupied code.
+#[derive(Debug, Clone)]
+pub struct Passage {
+    pub wiu: String,
+    pub group: i64,
+    /// Milepost as imported, and continuous (equations removed).
+    pub milepost: Option<f64>,
+    pub mp: Option<f64>,
+    pub mp_err_mi: f64,
+    pub name: Option<String>,
+    pub drop_ms: i64,
+    /// The same signal back to proceed: the block behind is clear.
+    pub clear_ms: Option<i64>,
+    pub signal: usize,
+    pub from: u8,
+    pub to: u8,
+    /// Status of the codes' classes (inferred, confirmed).
+    pub class_status: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct Track {
+    pub line: usize,
+    pub rising: bool,
+    pub passages: Vec<Passage>,
+}
+
+impl Track {
+    pub fn key(&self, lines: &[Line]) -> String {
+        let l = &lines[self.line];
+        let p = &self.passages[0];
+        format!(
+            "track:{}-{}:{}:{}:{}",
+            l.railroad,
+            l.line,
+            if self.rising { "r" } else { "f" },
+            p.wiu,
+            p.drop_ms
+        )
+    }
+}
+
+/// Signal-level passages from the wayside changes (oldest first), per line.
+pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
+    let ws: HashMap<&str, &Wayside> = inp.waysides.iter().map(|w| (w.wiu.as_str(), w)).collect();
+    let mut by_wiu: BTreeMap<&str, Vec<&Change>> = BTreeMap::new();
+    for c in &inp.changes {
+        by_wiu.entry(c.wiu.as_str()).or_default().push(c);
+    }
+    let mut out = Vec::new();
+    for (wiu, mut ch) in by_wiu {
+        let Some(w) = ws.get(wiu) else { continue };
+        let Some(li) = inp
+            .lines
+            .iter()
+            .position(|l| l.railroad == w.railroad && l.line == w.line)
+        else {
+            continue;
+        };
+        let line = &inp.lines[li];
+        let Some(table) = codes::table(w.railroad as u16) else {
+            continue;
+        };
+        ch.sort_by_key(|c| c.ts_ms);
+        // open passage per signal: index into `out`
+        let mut open: HashMap<usize, usize> = HashMap::new();
+        for pair in ch.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if a.signals.len() != b.signals.len() {
+                open.clear();
+                continue;
+            }
+            // signals facing both ways dropping at once (all at stop): not a train passing
+            let drops: Vec<bool> = a
+                .signals
+                .iter()
+                .zip(&b.signals)
+                .enumerate()
+                .filter(|(_, (&f, &t))| {
+                    table.class(f).0 == Class::Proceed && table.class(t).0 == Class::Occupied
+                })
+                .map(|(i, _)| (i == 0) == line.first_signal_rising)
+                .collect();
+            let both = drops.contains(&true) && drops.contains(&false);
+            for (i, (&f, &t)) in a.signals.iter().zip(&b.signals).enumerate() {
+                let ((cf, sf), (ct, st)) = (table.class(f), table.class(t));
+                if cf == Class::Proceed && ct == Class::Occupied && !both {
+                    let rising = (i == 0) == line.first_signal_rising;
+                    let worst = sf.min(st);
+                    out.push((
+                        li,
+                        rising,
+                        Passage {
+                            wiu: w.wiu.clone(),
+                            group: w.group,
+                            milepost: w.milepost,
+                            mp: w.milepost.map(|m| line.cont(m)),
+                            mp_err_mi: w
+                                .error_m
+                                .map_or(MP_ERR_DEFAULT_MI, |e| (e / M_PER_MILE).clamp(0.05, 1.0)),
+                            name: w.name.clone(),
+                            drop_ms: b.ts_ms,
+                            clear_ms: None,
+                            signal: i,
+                            from: f,
+                            to: t,
+                            class_status: worst.as_str(),
+                        },
+                    ));
+                    open.insert(i, out.len() - 1);
+                } else if cf == Class::Occupied && ct == Class::Proceed {
+                    if let Some(k) = open.remove(&i) {
+                        out[k].2.clear_ms = Some(b.ts_ms);
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by_key(|p| p.2.drop_ms);
+    // one passage per wayside and direction: drops of several signals close together
+    let mut merged: Vec<(usize, bool, Passage)> = Vec::new();
+    for p in out {
+        if let Some(m) = merged.iter_mut().rev().take(50).find(|m| {
+            m.0 == p.0
+                && m.1 == p.1
+                && m.2.wiu == p.2.wiu
+                && p.2.drop_ms - m.2.drop_ms <= SAME_PASSAGE_MS
+        }) {
+            if m.2.clear_ms.is_none() {
+                m.2.clear_ms = p.2.clear_ms;
+            }
+            continue;
+        }
+        merged.push(p);
+    }
+    merged
+}
+
+/// Chain passages into tracks: each passage extends the open track whose last passage is the
+/// nearest wayside behind it (in group order for its direction), at a plausible time and speed.
+/// Tracks of fewer than `MIN_PASSAGES` are dropped (signals also drop when a route is set).
+pub fn tracks(inp: &Inputs) -> Vec<Track> {
+    let mut out: Vec<Track> = Vec::new();
+    for (li, rising, p) in passages(inp) {
+        let behind = |q: &Passage| {
+            let step = if rising {
+                p.group - q.group
+            } else {
+                q.group - p.group
+            };
+            let dt = p.drop_ms - q.drop_ms;
+            if step <= 0 || step > LEG_MAX_GROUPS || !(LEG_MIN_MS..=LEG_MAX_MS).contains(&dt) {
+                return None;
+            }
+            if let (Some(a), Some(b)) = (p.mp, q.mp) {
+                let mph = (a - b).abs() / (dt as f64 / MS_PER_MPH_MILE);
+                if mph > LEG_MAX_MPH {
+                    return None;
+                }
+            }
+            Some((step, dt))
+        };
+        let best = out
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.line == li && t.rising == rising)
+            .filter_map(|(i, t)| behind(t.passages.last().unwrap()).map(|s| (s, i)))
+            .min();
+        match best {
+            Some((_, i)) => out[i].passages.push(p),
+            None => out.push(Track {
+                line: li,
+                rising,
+                passages: vec![p],
+            }),
+        }
+    }
+    out.retain(|t| t.passages.len() >= MIN_PASSAGES);
+    out
+}
+
+/// Speed from two passages, mph, with its 1-sigma error.
+fn leg(a: &Passage, b: &Passage) -> Option<(f64, f64, f64, f64)> {
+    let (ma, mb) = (a.mp?, b.mp?);
+    let miles = (mb - ma).abs();
+    let s = (b.drop_ms - a.drop_ms) as f64 / 1000.0;
+    if miles <= 0.0 || s <= 0.0 {
+        return None;
+    }
+    let v = miles / (s / 3600.0);
+    let rel = ((a.mp_err_mi.powi(2) + b.mp_err_mi.powi(2)) / (miles * miles)
+        + 2.0 * PASSAGE_ERR_S.powi(2) / (s * s))
+        .sqrt();
+    Some((v, v * rel, miles, s))
+}
+
+/// What a track says at the station.
+#[derive(Debug, Clone)]
+pub struct AtStation {
+    pub head_ms: i64,
+    pub err_s: f64,
+    pub how: &'static str,
+    /// The passages before and after the station.
+    pub around: (usize, usize),
+}
+
+/// Time the head passes the station's milepost: interpolated between the passages on either
+/// side, or extrapolated a few miles past the end of the track.
+pub fn at_station(t: &Track, mp: f64) -> Option<AtStation> {
+    let ps = &t.passages;
+    for i in 0..ps.len() - 1 {
+        let (Some(a), Some(b)) = (ps[i].mp, ps[i + 1].mp) else {
+            continue;
+        };
+        if (a <= mp && mp <= b) || (b <= mp && mp <= a) {
+            let f = if a == b { 0.0 } else { (mp - a) / (b - a) };
+            let dt = (ps[i + 1].drop_ms - ps[i].drop_ms) as f64;
+            // the head moves at changing speed between the two: half the leg time at most
+            let err = (PASSAGE_ERR_S.powi(2) + (0.15 * dt / 1000.0).powi(2)).sqrt();
+            return Some(AtStation {
+                head_ms: ps[i].drop_ms + (f * dt) as i64,
+                err_s: err,
+                how: "interpolated",
+                around: (i, i + 1),
+            });
+        }
+    }
+    // beyond either end, by a few miles: extrapolate with the end leg's speed
+    let ends = [(0usize, 1usize), (ps.len() - 1, ps.len() - 2)];
+    for (e, n) in ends {
+        let (Some(me), Some(_)) = (ps[e].mp, ps[n].mp) else {
+            continue;
+        };
+        let Some((v, _, _, _)) = leg(&ps[e.min(n)], &ps[e.max(n)]) else {
+            continue;
+        };
+        let d = (mp - me).abs();
+        // the station lies on the far side of the end passage from its neighbour
+        let ahead = (mp - me).signum() != (ps[n].mp.unwrap() - me).signum();
+        if d <= EXTRAPOLATE_MI && ahead {
+            let dt = d / v * MS_PER_MPH_MILE;
+            let head = if e == 0 {
+                ps[e].drop_ms - dt as i64
+            } else {
+                ps[e].drop_ms + dt as i64
+            };
+            return Some(AtStation {
+                head_ms: head,
+                err_s: (PASSAGE_ERR_S.powi(2) + (0.3 * dt / 1000.0).powi(2)).sqrt(),
+                how: "extrapolated",
+                around: (e, e),
+            });
+        }
+    }
+    None
+}
+
+/// Wayside speed near the station: the passages around it, widened until they span
+/// `SPEED_SPAN_MI` (intermediate mileposts are rough).
+pub fn wayside_speed(t: &Track, around: (usize, usize)) -> Option<Value> {
+    let ps = &t.passages;
+    let (mut i, mut j) = if around.0 == around.1 {
+        let k = around.0;
+        if k == 0 {
+            (0, 1)
+        } else {
+            (k - 1, k)
+        }
+    } else {
+        around
+    };
+    let span = |i: usize, j: usize| match (ps[i].mp, ps[j].mp) {
+        (Some(a), Some(b)) => (b - a).abs(),
+        _ => 0.0,
+    };
+    while span(i, j) < SPEED_SPAN_MI {
+        let (left, right) = (i > 0, j + 1 < ps.len());
+        if !left && !right {
+            break;
+        }
+        // widen on the side with the shorter step first
+        let dl = if left { span(i - 1, i) } else { f64::INFINITY };
+        let dr = if right { span(j, j + 1) } else { f64::INFINITY };
+        if dl <= dr {
+            i -= 1
+        } else {
+            j += 1
+        }
+    }
+    let (v, e, miles, s) = leg(&ps[i], &ps[j])?;
+    let r = |x: f64| (x * 10.0).round() / 10.0;
+    Some(json!({
+        "mph": r(v), "kmh": r(v * 1.609_344), "error_mph": r(e),
+        "from_wiu": ps[i].wiu, "to_wiu": ps[j].wiu, "miles": (miles * 100.0).round() / 100.0,
+        "seconds": s.round(), "source": "itc", "method": "waysides", "confidence": "estimated",
+    }))
+}
+
+/// Every leg's speed, for the detail view.
+fn legs(t: &Track) -> Vec<Value> {
+    t.passages
+        .windows(2)
+        .filter_map(|p| {
+            let (v, e, miles, s) = leg(&p[0], &p[1])?;
+            Some(json!({"from_wiu": p[0].wiu, "to_wiu": p[1].wiu, "mph": (v * 10.0).round() / 10.0,
+                        "error_mph": (e * 10.0).round() / 10.0, "miles": (miles * 100.0).round() / 100.0,
+                        "seconds": s.round()}))
+        })
+        .collect()
+}
+
+/// Train length from block clearing: the signal at wayside k returns to proceed when the tail
+/// clears the block to k+1, so (clear at k - head at k+1) x speed is the length. Median over
+/// the pairs at the station (the pair around it and one on either side), where the speed is
+/// known; further away the train may have stopped.
+pub fn block_length(
+    t: &Track,
+    around: (usize, usize),
+    speed_mph: f64,
+    speed_err: f64,
+) -> Option<Value> {
+    let mut v: Vec<(f64, f64)> = Vec::new();
+    let lo = around.0.saturating_sub(1);
+    let hi = (around.0 + 2).min(t.passages.len());
+    for p in t.passages[lo..hi].windows(2) {
+        let Some(c) = p[0].clear_ms else { continue };
+        let d = (c - p[1].drop_ms) as f64 / 1000.0;
+        if d > 0.0 && d < 20.0 * 60.0 {
+            v.push((d, speed_mph * d / 3600.0));
+        }
+    }
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let (d, miles) = v[v.len() / 2];
+    let err = ((speed_err * d / 3600.0).powi(2)
+        + (speed_mph * 2.0 * PASSAGE_ERR_S / 3600.0).powi(2)
+        // the speed changes while the tail runs through the block
+        + (0.15 * miles).powi(2))
+    .sqrt();
+    let r = |x: f64| (x * 100.0).round() / 100.0;
+    Some(
+        json!({"miles": r(miles), "error_miles": r(err), "km": r(miles * 1.609_344),
+                "pairs": v.len(), "delay_s": d.round(), "source": "itc", "method": "block_clearing",
+                "confidence": "estimated"}),
+    )
+}
+
+// ---------------------------------------------------------------- the join
+
+/// One record being built.
+#[derive(Debug, Default)]
+struct Rec {
+    track: Option<usize>,
+    station: Option<AtStation>,
+    eot: Option<usize>,
+    locos: Vec<(usize, usize, &'static str, Option<bool>, bool)>, // visit, handover index, confidence, rising, shuttles
+    visit: Option<usize>,
+    dpu: Option<(usize, &'static str)>,
+    notes: Vec<String>,
+}
+
+/// Direction of a handover along the line: Some(true) = towards rising group numbers.
+fn handover_rising(inp: &Inputs, line: &Line, from: &str, to: &str) -> Option<bool> {
+    let (lat0, lon0, ux, uy) = rising_axis(inp, line)?;
+    let pos = |id: &str| inp.bases.iter().find(|b| b.id == id);
+    let (a, b) = (pos(from)?, pos(to)?);
+    let (ax, ay) = xy(lat0, a.lat, a.lon, lon0);
+    let (bx, by) = xy(lat0, b.lat, b.lon, lon0);
+    let s = (bx - ax) * ux + (by - ay) * uy;
+    (s.abs() > 500.0).then_some(s > 0.0)
+}
+
+/// A unit working locally: at least `SHUTTLE_HANDOVERS` handovers between the same two bases,
+/// spread over `SHUTTLE_SPAN_MS` or more. A train dwelling near a boundary flaps for minutes.
+fn shuttles(v: &Visit) -> bool {
+    let mut pairs: HashMap<(&str, &str), Vec<i64>> = HashMap::new();
+    for w in v.bases.windows(2) {
+        let (a, b) = (w[0].base_id.as_str(), w[1].base_id.as_str());
+        pairs
+            .entry((a.min(b), a.max(b)))
+            .or_default()
+            .push(w[1].start_ms);
+    }
+    pairs
+        .values()
+        .any(|t| t.len() >= SHUTTLE_HANDOVERS && t.last().unwrap() - t[0] >= SHUTTLE_SPAN_MS)
+}
+
+/// Pick the best candidate by score (lower is better); `None` when two are too close.
+fn pick<T: Copy>(mut c: Vec<(f64, T)>) -> Result<Option<T>, usize> {
+    c.sort_by(|a, b| a.0.total_cmp(&b.0));
+    match c.len() {
+        0 => Ok(None),
+        1 => Ok(Some(c[0].1)),
+        n if c[1].0 - c[0].0 < AMBIGUOUS_MS => Err(n),
+        _ => Ok(Some(c[0].1)),
+    }
+}
+
+fn hm(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|t| t.format("%H:%M:%SZ").to_string())
+        .unwrap_or_default()
+}
+
+/// Build the records from the inputs.
+pub fn build(inp: &Inputs) -> Vec<Value> {
+    let st = station_on_line(inp);
+    let trk = tracks(inp);
+    let mut recs: Vec<Rec> = Vec::new();
+    // tracks first: those passing the station anchor a passage
+    for (i, t) in trk.iter().enumerate() {
+        let station = st
+            .filter(|s| s.line == t.line)
+            .and_then(|s| at_station(t, s.mp));
+        recs.push(Rec {
+            track: Some(i),
+            station,
+            ..Default::default()
+        });
+    }
+    let head = |r: &Rec| r.station.as_ref().map(|s| s.head_ms);
+    // track speed at the station (mph, error), for expected EOT delays
+    let speed_of = |r: &Rec| -> Option<(f64, f64)> {
+        let s = wayside_speed(&trk[r.track?], r.station.as_ref()?.around)?;
+        Some((s["mph"].as_f64()?, s["error_mph"].as_f64()?))
+    };
+
+    // EOT presences: by closest approach, behind a head at the station
+    let mut eot_taken = vec![false; inp.eot.len()];
+    let mut eot_for: HashMap<usize, Vec<(f64, usize)>> = HashMap::new();
+    for (k, e) in inp.eot.iter().enumerate() {
+        let Some((tc, _, _)) = e.closest else {
+            continue;
+        };
+        let mut cand = Vec::new();
+        for (ri, r) in recs.iter().enumerate() {
+            let Some(h) = head(r) else { continue };
+            let d = tc - h;
+            if !(-EOT_BEFORE_MS..=EOT_AFTER_MS).contains(&d) {
+                continue;
+            }
+            // expected delay: block length / speed when known, else 90 s
+            let exp = match (
+                speed_of(r),
+                r.track.zip(r.station.as_ref()).and_then(|(t, s)| {
+                    speed_of(r).and_then(|(v, ve)| block_length(&trk[t], s.around, v, ve))
+                }),
+            ) {
+                (Some((v, _)), Some(l)) if v > 0.0 => {
+                    l["miles"].as_f64().unwrap_or(0.0) / v * MS_PER_MPH_MILE
+                }
+                _ => 90_000.0,
+            };
+            cand.push(((d as f64 - exp).abs(), ri));
+        }
+        match pick(cand.clone()) {
+            Ok(Some(ri)) => eot_for
+                .entry(ri)
+                .or_default()
+                .push((cand.iter().find(|c| c.1 == ri).unwrap().0, k)),
+            Ok(None) => {}
+            Err(n) => {
+                for (_, ri) in cand {
+                    recs[ri].notes.push(format!(
+                        "EOT {} (closest {}) fits {n} trains: not joined",
+                        e.train.unit_addr,
+                        hm(tc)
+                    ));
+                }
+            }
+        }
+    }
+    for (ri, mut c) in eot_for {
+        c.sort_by(|a, b| a.0.total_cmp(&b.0));
+        recs[ri].eot = Some(c[0].1);
+        eot_taken[c[0].1] = true;
+        for (_, k) in &c[1..] {
+            recs[ri].notes.push(format!(
+                "EOT {} also fits, less well: not joined",
+                inp.eot[*k].train.unit_addr
+            ));
+        }
+    }
+
+    // locomotive handovers near the head time, in the track's direction
+    let mut visit_taken = vec![false; inp.visits.len()];
+    for (vi, v) in inp.visits.iter().enumerate() {
+        if v.sightings < MIN_SIGHTINGS {
+            continue;
+        }
+        let shuttle = shuttles(v);
+        // per record: the best handover of this visit
+        let mut per_rec: Vec<(f64, usize, usize, Option<bool>)> = Vec::new();
+        for (ri, r) in recs.iter().enumerate() {
+            let (Some(h), Some(ti)) = (head(r), r.track) else {
+                continue;
+            };
+            let t = &trk[ti];
+            let line = &inp.lines[t.line];
+            let mut best: Option<(f64, usize, Option<bool>)> = None;
+            for k in 1..v.bases.len() {
+                let at = v.bases[k].start_ms;
+                let d = at - h;
+                if !(-HANDOVER_BEFORE_MS..=HANDOVER_AFTER_MS).contains(&d) {
+                    continue;
+                }
+                let dir = handover_rising(inp, line, &v.bases[k - 1].base_id, &v.bases[k].base_id);
+                if dir == Some(!t.rising) {
+                    continue; // the other way: not this train
+                }
+                let score = (d - 5 * MIN).abs() as f64;
+                if best.map_or(true, |b| score < b.0) {
+                    best = Some((score, k, dir));
+                }
+            }
+            if let Some((s, k, dir)) = best {
+                per_rec.push((s, ri, k, dir));
+            }
+        }
+        match pick(per_rec.iter().map(|x| (x.0, (x.1, x.2, x.3))).collect()) {
+            Ok(Some((ri, k, dir))) => {
+                let conf = if dir.is_some() && !shuttle && v.loco.is_some() {
+                    "probable"
+                } else {
+                    "possible"
+                };
+                recs[ri].locos.push((vi, k, conf, dir, shuttle));
+                visit_taken[vi] = true;
+            }
+            Ok(None) => {}
+            Err(n) => {
+                for x in &per_rec {
+                    recs[x.1].notes.push(format!(
+                        "locomotive radio {} fits {n} trains: not joined",
+                        v.radio_id
+                    ));
+                }
+            }
+        }
+    }
+
+    // records for the EOT presences and visits not joined
+    for (k, taken) in eot_taken.iter().enumerate() {
+        if !taken {
+            recs.push(Rec {
+                eot: Some(k),
+                ..Default::default()
+            });
+        }
+    }
+    for (vi, taken) in visit_taken.iter().enumerate() {
+        // a radio without a road number may be a false ID: it joins trains, but is no record alone
+        let v = &inp.visits[vi];
+        if !taken && v.sightings >= MIN_SIGHTINGS && v.loco.is_some() {
+            recs.push(Rec {
+                visit: Some(vi),
+                ..Default::default()
+            });
+        }
+    }
+
+    // DPU trains: heard over about the same time as one record
+    let span_of = |r: &Rec| -> Option<(i64, i64)> {
+        let mut s: Option<(i64, i64)> = None;
+        let mut add = |a: i64, b: i64| {
+            s = Some(s.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+        };
+        if let Some(h) = head(r) {
+            add(h - 10 * MIN, h + 10 * MIN);
+        }
+        if let Some(k) = r.eot {
+            let t = &inp.eot[k].train;
+            if t.kind != trains::Kind::Polling {
+                add(t.start_ms, t.end_ms);
+            }
+        }
+        s
+    };
+    let mut dpu_left = Vec::new();
+    for (di, d) in inp.dpu.iter().enumerate() {
+        let len = (d.end_ms - d.start_ms).max(MIN) as f64;
+        let mut cand: Vec<(f64, usize)> = Vec::new();
+        for (ri, r) in recs.iter().enumerate() {
+            let Some((a, b)) = span_of(r) else { continue };
+            let ov = (b.min(d.end_ms) - a.max(d.start_ms)) as f64;
+            if ov <= 0.0 {
+                continue;
+            }
+            // share of the DPU train's time and of the record's time that overlap
+            let f = (ov / len).min(ov / (b - a).max(MIN) as f64);
+            cand.push((1.0 - f, ri));
+        }
+        cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+        match cand.as_slice() {
+            [(s, ri)] | [(s, ri), ..]
+                if *s <= 0.5 && cand.get(1).map_or(true, |c| c.0 - s >= 0.2) =>
+            {
+                let conf = if recs[*ri].eot.is_some() && recs[*ri].track.is_some() {
+                    "probable"
+                } else {
+                    "possible"
+                };
+                if recs[*ri].dpu.is_none() {
+                    recs[*ri].dpu = Some((di, conf));
+                } else {
+                    dpu_left.push(di);
+                }
+            }
+            _ => dpu_left.push(di),
+        }
+    }
+    for di in dpu_left {
+        recs.push(Rec {
+            dpu: Some((di, "confirmed")),
+            ..Default::default()
+        });
+    }
+
+    recs.iter().map(|r| record(inp, &trk, st, r)).collect()
+}
+
+/// The JSON of one record.
+fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Value {
+    let mut keys: Vec<String> = Vec::new();
+    let mut sources: Vec<&str> = Vec::new();
+    let mut span: Option<(i64, i64)> = None;
+    let mut add = |a: i64, b: i64| {
+        span = Some(span.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+    };
+    let mut v = json!({});
+    let mut notes = r.notes.clone();
+
+    // EOT part: the old fields at the top level
+    let eot = r.eot.map(|k| &inp.eot[k]);
+    if let Some(e) = eot {
+        let t = &e.train;
+        let mut o = serde_json::to_value(t).unwrap_or_default();
+        o["transmitters"] = e.transmitters.clone();
+        o["speed"] = e.speed.clone();
+        if let Value::Object(m) = o {
+            for (k, x) in m {
+                v[k] = x;
+            }
+        }
+        keys.push(format!("eot:{}:{}", t.unit_addr, t.start_ms));
+        if t.eot_frames > 0 {
+            sources.push("eot");
+        }
+        if t.hot_frames > 0 {
+            sources.push("hot");
+        }
+        add(t.start_ms, t.end_ms);
+        v["eot"] = json!({
+            "unit_addr": t.unit_addr, "kind": t.kind, "start_ms": t.start_ms, "end_ms": t.end_ms,
+            "source": if t.eot_frames > 0 { "eot" } else { "hot" },
+            "closest": e.closest.map(|(ms, how, err)| json!({
+                "ms": ms, "method": how, "error_s": err.round(), "source": "eot",
+                "confidence": if how == "doppler" { "probable" } else { "possible" }})),
+            "confidence": if r.track.is_some() { "probable" } else { "confirmed" },
+        });
+    } else {
+        v["unit_addr"] = Value::Null;
+    }
+
+    // wayside track
+    let track = r.track.map(|i| &trk[i]);
+    let mut wspeed: Option<Value> = None;
+    let mut dir_sources: Vec<Value> = Vec::new();
+    let mut dir_value: Option<String> = None;
+    if let Some(t) = track {
+        let line = &inp.lines[t.line];
+        keys.push(t.key(&inp.lines));
+        sources.push("itc");
+        let first = &t.passages[0];
+        let last = t.passages.last().unwrap();
+        add(
+            first.drop_ms,
+            last.clear_ms.unwrap_or(last.drop_ms).max(last.drop_ms),
+        );
+        let status = t
+            .passages
+            .iter()
+            .map(|p| p.class_status)
+            .min_by_key(|s| match *s {
+                "confirmed" => 2,
+                "inferred" => 1,
+                _ => 0,
+            })
+            .unwrap_or("inferred");
+        let name = line.dir_name(t.rising).to_string();
+        dir_sources.push(json!({"value": name, "rising_groups": t.rising, "source": "itc",
+            "method": "wayside_sequence", "waysides": t.passages.len(),
+            "confidence": if line.status == "confirmed" && status == "confirmed" { "confirmed" } else { "inferred" }}));
+        dir_value = Some(name);
+        v["waysides"] = Value::Array(
+            t.passages
+                .iter()
+                .map(|p| {
+                    json!({"wiu": p.wiu, "group": p.group, "name": p.name, "milepost": p.milepost,
+                    "head_ms": p.drop_ms, "clear_ms": p.clear_ms, "signal": p.signal + 1,
+                    "from": p.from, "to": p.to, "source": "itc", "confidence": p.class_status})
+                })
+                .collect(),
+        );
+        v["line"] = json!({"railroad": line.railroad, "line": line.line});
+        if let Some(s) = &r.station {
+            wspeed = wayside_speed(t, s.around);
+            v["at_station"] = json!({"head_ms": s.head_ms, "error_s": s.err_s.round(),
+                "method": s.how, "station_milepost": st.map(|x| (x.mp * 100.0).round() / 100.0),
+                "source": "itc", "confidence": "estimated"});
+        }
+        v["legs"] = Value::Array(legs(t));
+    }
+
+    // locomotives
+    let mut locos = Vec::new();
+    let mut visits: Vec<&Visit> = Vec::new();
+    for &(vi, k, conf, dir, shuttle) in &r.locos {
+        let vis = &inp.visits[vi];
+        visits.push(vis);
+        let (from, to) = (&vis.bases[k - 1], &vis.bases[k]);
+        let off = r.station.as_ref().map(|s| (to.start_ms - s.head_ms) / 1000);
+        let mut l = json!({"radio_id": vis.radio_id, "visit_id": vis.id,
+            "railroad": vis.loco.as_ref().map(|x| x.0.clone()), "number": vis.loco.as_ref().map(|x| x.1.clone()),
+            "handover": {"from": from.base_id, "to": to.base_id, "ms": to.start_ms, "via": to.via, "offset_s": off},
+            "source": "itc", "confidence": conf});
+        if shuttle {
+            l["note"] = json!("hands over back and forth: a local or yard unit?");
+        }
+        locos.push(l);
+        if let (Some(d), Some(t)) = (dir, track) {
+            let line = &inp.lines[t.line];
+            dir_sources.push(
+                json!({"value": line.dir_name(d), "rising_groups": d, "source": "itc",
+                "method": "handover", "radio_id": vis.radio_id, "confidence": "probable"}),
+            );
+        }
+    }
+    if let Some(vi) = r.visit {
+        visits.push(&inp.visits[vi]);
+        let vis = &inp.visits[vi];
+        locos.push(json!({"radio_id": vis.radio_id, "visit_id": vis.id,
+            "railroad": vis.loco.as_ref().map(|x| x.0.clone()), "number": vis.loco.as_ref().map(|x| x.1.clone()),
+            "handover": Value::Null, "source": "itc", "confidence": "confirmed"}));
+    }
+    for vis in &visits {
+        keys.push(format!("visit:{}", vis.id));
+        add(vis.start_ms, vis.end_ms);
+        if !sources.contains(&"itc") {
+            sources.push("itc");
+        }
+    }
+    // direction from the whole base order of the joined visits (first and last base)
+    if let Some(t) = track {
+        let line = &inp.lines[t.line];
+        for (n, vis) in visits.iter().enumerate() {
+            if let (Some(a), Some(b)) = (vis.bases.first(), vis.bases.last()) {
+                if a.base_id != b.base_id {
+                    if let Some(d) = handover_rising(inp, line, &a.base_id, &b.base_id) {
+                        if d != t.rising && n < locos.len() {
+                            locos[n]["confidence"] = json!("possible");
+                            locos[n]["note"] = json!("its visit as a whole runs the other way");
+                        }
+                        dir_sources.push(json!({"value": line.dir_name(d), "rising_groups": d,
+                            "source": "itc", "method": "base_order", "radio_id": vis.radio_id,
+                            "bases": vis.bases.iter().map(|b| b.base_id.clone()).collect::<Vec<_>>(),
+                            "confidence": "possible"}));
+                    }
+                }
+            }
+        }
+    }
+    v["locos"] = Value::Array(locos);
+    // the locomotive sources against the waysides (or against each other without waysides):
+    // they disagree when at least half of them say the other way
+    let base = dir_sources.first().map(|d| d["rising_groups"].clone());
+    let others: Vec<&Value> = dir_sources
+        .iter()
+        .skip(usize::from(track.is_some()))
+        .collect();
+    let against = others
+        .iter()
+        .filter(|d| Some(&d["rising_groups"]) != base.as_ref())
+        .count();
+    let disagree = against > 0 && 2 * against >= others.len();
+    if disagree {
+        notes.push("direction: the sources disagree".into());
+    }
+    v["direction"] = match (&dir_value, dir_sources.is_empty()) {
+        (_, true) => Value::Null,
+        (val, false) => json!({"value": val, "disagree": disagree, "sources": dir_sources}),
+    };
+
+    // DPU
+    if let Some((di, conf)) = r.dpu {
+        let d = &inp.dpu[di];
+        keys.push(format!("dpu:{}", d.id));
+        sources.push("dpu");
+        add(d.start_ms, d.end_ms);
+        v["dpu"] = json!({"id": d.id, "freq_hz": d.freq_hz, "train_key": d.train_key,
+            "start_ms": d.start_ms, "end_ms": d.end_ms, "units": d.units, "source": "dpu", "confidence": conf});
+    }
+
+    // speeds: wayside and Doppler, compared
+    let dop = eot.and_then(|e| e.speed_ms).map(|ms| ms * 2.236_936);
+    let mut speeds = json!({});
+    if let Some(w) = &wspeed {
+        speeds["wayside"] = w.clone();
+    }
+    if let (Some(d), Some(e)) = (dop, eot) {
+        speeds["doppler"] = json!({"mph": (d * 10.0).round() / 10.0, "source": "eot", "method": "doppler",
+            "confidence": "possible", "closest_ms": e.closest.map(|c| c.0)});
+    }
+    if let (Some(w), Some(d)) = (&wspeed, dop) {
+        let (wm, we) = (
+            w["mph"].as_f64().unwrap_or(0.0),
+            w["error_mph"].as_f64().unwrap_or(0.0),
+        );
+        let diff = d - wm;
+        let flag = diff.abs() > SPEED_FLAG_MPH.max(3.0 * we);
+        speeds["compare"] =
+            json!({"doppler_minus_wayside_mph": (diff * 10.0).round() / 10.0, "disagree": flag});
+        if flag {
+            notes.push(format!(
+                "Doppler speed {d:.1} mph disagrees with the wayside speed {wm:.1} ± {we:.1} mph"
+            ));
+        }
+    }
+    v["speeds"] = speeds;
+
+    // length: block clearing, and EOT closest approach after the head
+    let mut length = json!({});
+    if let (Some(t), Some(w)) = (track, &wspeed) {
+        let (wm, we) = (
+            w["mph"].as_f64().unwrap_or(0.0),
+            w["error_mph"].as_f64().unwrap_or(0.0),
+        );
+        if let Some(b) = r
+            .station
+            .as_ref()
+            .and_then(|s| block_length(t, s.around, wm, we))
+        {
+            length["block"] = b;
+        }
+        if let (Some(e), Some(s)) = (eot, &r.station) {
+            if let Some((tc, how, err)) = e.closest {
+                let d = (tc - s.head_ms) as f64 / 1000.0;
+                if d > 0.0 {
+                    let miles = wm * d / 3600.0;
+                    let em = ((wm * (err.powi(2) + s.err_s.powi(2)).sqrt() / 3600.0).powi(2)
+                        + (we * d / 3600.0).powi(2))
+                    .sqrt();
+                    let r2 = |x: f64| (x * 100.0).round() / 100.0;
+                    length["eot"] = json!({"miles": r2(miles), "error_miles": r2(em), "km": r2(miles * 1.609_344),
+                        "delay_s": d.round(), "closest": how, "source": "itc+eot",
+                        "method": "eot_closest_after_head", "confidence": "estimated"});
+                }
+            }
+        }
+    }
+    v["length"] = length;
+
+    let (start, end) = span.unwrap_or((0, 0));
+    if eot.is_none() {
+        v["start_ms"] = start.into();
+        v["end_ms"] = end.into();
+        v["kind"] = json!(if track.is_some() || !visits.is_empty() {
+            "itc"
+        } else {
+            "dpu"
+        });
+    }
+    let anchor = r
+        .station
+        .as_ref()
+        .map(|s| s.head_ms)
+        .or(eot.and_then(|e| e.closest.map(|c| c.0)))
+        .unwrap_or(start);
+    v["span"] = json!({"start_ms": start, "end_ms": end});
+    v["anchor_ms"] = anchor.into();
+    v["sources"] = json!(sources);
+    v["parts"] = json!(keys);
+    v["notes"] = json!(notes);
+    v
+}
+
+// ---------------------------------------------------------------- line import
+
+/// Read a TSV of line data: columns `railroad`, `line`, `rising`, `falling`, `first_signal`
+/// (rising or falling: the direction signal 1 governs), optional `equations` (`back=ahead`,
+/// `;`-separated), `status` (confirmed or inferred), `evidence`. `#` lines are skipped.
+pub fn parse_lines(tsv: &str) -> Result<Vec<(Line, Option<String>)>> {
+    let mut rows = tsv
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+    let Some(head) = rows.next() else {
+        bail!("empty file")
+    };
+    let cols: Vec<&str> = head.split('\t').map(str::trim).collect();
+    let col = |n: &str| cols.iter().position(|c| *c == n);
+    let (Some(cr), Some(cl), Some(cu), Some(cd), Some(cs)) = (
+        col("railroad"),
+        col("line"),
+        col("rising"),
+        col("falling"),
+        col("first_signal"),
+    ) else {
+        bail!("columns railroad, line, rising, falling and first_signal are needed")
+    };
+    let mut out = Vec::new();
+    for (n, row) in rows.enumerate() {
+        let f: Vec<&str> = row.split('\t').map(str::trim).collect();
+        let get = |c: Option<usize>| c.and_then(|c| f.get(c)).copied().unwrap_or("");
+        let err = |m: &str| anyhow::anyhow!("row {}: {m}", n + 1);
+        let equations = get(col("equations"))
+            .split(';')
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| {
+                let (a, b) = s
+                    .split_once('=')
+                    .ok_or_else(|| err("equation back=ahead"))?;
+                Ok((a.trim().parse::<f64>()?, b.trim().parse::<f64>()?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let status = match get(col("status")) {
+            "" | "inferred" => "inferred",
+            "confirmed" => "confirmed",
+            s => return Err(err(&format!("status {s:?}: confirmed or inferred"))),
+        };
+        out.push((
+            Line {
+                railroad: get(Some(cr)).parse().map_err(|_| err("railroad"))?,
+                line: get(Some(cl)).parse().map_err(|_| err("line"))?,
+                rising: get(Some(cu)).to_string(),
+                falling: get(Some(cd)).to_string(),
+                first_signal_rising: match get(Some(cs)) {
+                    "rising" => true,
+                    "falling" => false,
+                    _ => return Err(err("first_signal: rising or falling")),
+                },
+                equations,
+                status: status.into(),
+            },
+            Some(get(col("evidence")).to_string()).filter(|s| !s.is_empty()),
+        ));
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- storage
+
+impl Db {
+    /// Import line data (see [`parse_lines`]). Returns the number of lines.
+    pub fn import_lines(&mut self, tsv: &str, now_ms: i64) -> Result<usize> {
+        let rows = parse_lines(tsv)?;
+        let tx = self.conn.transaction()?;
+        for (l, ev) in &rows {
+            let eq: Vec<String> = l
+                .equations
+                .iter()
+                .map(|(a, b)| format!("{a}={b}"))
+                .collect();
+            tx.execute(
+                "INSERT OR REPLACE INTO itc_lines (railroad, line, rising, falling, first_signal, equations,
+                   status, evidence, imported_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    l.railroad,
+                    l.line,
+                    l.rising,
+                    l.falling,
+                    if l.first_signal_rising { "rising" } else { "falling" },
+                    eq.join(";"),
+                    l.status,
+                    ev,
+                    now_ms
+                ],
+            )?;
+        }
+        // the records depend on the line data: build them all again
+        tx.execute("DELETE FROM train_model WHERE key = 'version'", [])?;
+        tx.commit()?;
+        Ok(rows.len())
+    }
+
+    pub fn itc_lines(&self) -> Result<Vec<Line>> {
+        let mut st = self.conn.prepare(
+            "SELECT railroad, line, rising, falling, first_signal, equations, status FROM itc_lines",
+        )?;
+        let rows = st.query_map([], |r| {
+            let eq: Option<String> = r.get(5)?;
+            Ok(Line {
+                railroad: r.get(0)?,
+                line: r.get(1)?,
+                rising: r.get(2)?,
+                falling: r.get(3)?,
+                first_signal_rising: r.get::<_, String>(4)? == "rising",
+                equations: eq
+                    .unwrap_or_default()
+                    .split(';')
+                    .filter_map(|s| {
+                        let (a, b) = s.split_once('=')?;
+                        Some((a.parse().ok()?, b.parse().ok()?))
+                    })
+                    .collect(),
+                status: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Everything the model needs for the records anchored in [from, to): the data from
+    /// `margin` before `from`.
+    pub fn train_inputs(
+        &self,
+        from: i64,
+        to: i64,
+        margin: i64,
+        gap_ms: i64,
+        track_m: Option<f64>,
+        station: Option<(f64, f64)>,
+    ) -> Result<Inputs> {
+        let lo = from - margin;
+        let hi = to + margin;
+        // EOT presences, each with its bursts, transmitters, speed and closest approach
+        let passes = self.passes_between(lo, hi)?;
+        let mut eot = Vec::new();
+        for t in trains::group(&passes, gap_ms) {
+            let (transmitters, speed, closest, speed_ms) = if t.eot_frames > 0 {
+                let pts = self.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
+                let b = trains::bursts(&pts);
+                let tx = trains::transmitters(&b);
+                let main = tx.first();
+                let settled = main.map(|m| m.settled(&b)).unwrap_or_default();
+                let fit = (t.kind == trains::Kind::Train).then(|| trains::speed(&settled, track_m));
+                let speed = match &fit {
+                    Some(Ok(s)) => json!(s),
+                    Some(Err(e)) => json!({ "none": e }),
+                    None => Value::Null,
+                };
+                let closest = match &fit {
+                    Some(Ok(s)) => Some((s.closest_ms, "doppler", 30.0)),
+                    _ => main.and_then(|m| rf_peak(&b, &m.members)),
+                };
+                let sp = fit.and_then(|f| f.ok()).map(|s| s.speed_ms);
+                (serde_json::to_value(&tx)?, speed, closest, sp)
+            } else {
+                (json!([]), Value::Null, None, None)
+            };
+            eot.push(Eot {
+                train: t,
+                transmitters,
+                speed,
+                closest,
+                speed_ms,
+            });
+        }
+        let rows = self.dpu_since(lo)?;
+        let mut dpu = dpu::group(&rows, gap_ms);
+        dpu.retain(|d| d.start_ms <= hi);
+        // visits with their handovers
+        let mut visits = Vec::new();
+        for v in self.itc_visits(None, Some(lo), Some(hi), 1, 100_000)? {
+            visits.push(Visit {
+                id: v["id"].as_i64().unwrap_or(0),
+                radio_id: v["radio_id"].as_str().unwrap_or("").into(),
+                loco: v["loco"].is_object().then(|| {
+                    (
+                        v["loco"]["railroad"].as_str().unwrap_or("").into(),
+                        v["loco"]["number"].as_str().unwrap_or("").into(),
+                    )
+                }),
+                start_ms: v["start_ms"].as_i64().unwrap_or(0),
+                end_ms: v["end_ms"].as_i64().unwrap_or(0),
+                sightings: v["sightings"].as_i64().unwrap_or(0),
+                bases: v["bases"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .map(|b| VisitBase {
+                                base_id: b["base_id"].as_str().unwrap_or("").into(),
+                                start_ms: b["start_ms"].as_i64().unwrap_or(0),
+                                via: b["via"].as_str().unwrap_or("").into(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            });
+        }
+        visits.sort_by_key(|v| v.start_ms);
+        let mut st = self.conn.prepare(
+            "SELECT wiu, railroad, line, grp, name, milepost, lat, lon, position_error_m FROM itc_waysides",
+        )?;
+        let waysides = st
+            .query_map([], |r| {
+                Ok(Wayside {
+                    wiu: r.get(0)?,
+                    railroad: r.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                    line: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    group: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                    name: r.get(4)?,
+                    milepost: r.get(5)?,
+                    lat: r.get(6)?,
+                    lon: r.get(7)?,
+                    error_m: r.get(8)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut st = self.conn.prepare(
+            "SELECT wiu, ts_ms, devices FROM itc_wayside_changes WHERE ts_ms BETWEEN ?1 AND ?2 ORDER BY ts_ms, id",
+        )?;
+        let changes = st
+            .query_map(params![lo, hi], |r| {
+                let d: String = r.get(2)?;
+                let dv: Value = serde_json::from_str(&d).unwrap_or_default();
+                Ok(Change {
+                    wiu: r.get(0)?,
+                    ts_ms: r.get(1)?,
+                    signals: dv
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter(|x| x["device"] == "signal")
+                                .map(|x| x["code"].as_u64().unwrap_or(0) as u8)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let bases = self
+            .itc_bases()?
+            .into_iter()
+            .map(|b| Base {
+                id: b.base_id,
+                lat: b.lat,
+                lon: b.lon,
+            })
+            .collect();
+        Ok(Inputs {
+            eot,
+            dpu,
+            visits,
+            waysides,
+            changes,
+            bases,
+            lines: self.itc_lines()?,
+            station,
+        })
+    }
+
+    /// Whether the stored records were made by this model version (else build them all again).
+    pub fn train_model_current(&self) -> Result<bool> {
+        let v: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT value FROM train_model WHERE key = 'version'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(v == Some(MODEL_VERSION))
+    }
+
+    /// The earliest time with stored data the model reads.
+    pub fn train_data_start(&self) -> Result<Option<i64>> {
+        Ok(self.conn.query_row(
+            "SELECT MIN(t) FROM (SELECT MIN(start_ms) AS t FROM passes UNION ALL
+               SELECT MIN(ts_ms) FROM itc_wayside_changes UNION ALL SELECT MIN(start_ms) FROM itc_visits
+               UNION ALL SELECT MIN(ts_ms) FROM dpu_messages)",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Replace the records anchored in [from, to) with `recs` (those anchored outside are
+    /// dropped). A record keeps the id of an old one that shares a part.
+    pub fn store_train_records(&mut self, from: i64, to: i64, recs: &[Value]) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let old: Vec<(i64, String)> = {
+            let mut st = tx.prepare(
+                "SELECT id, keys FROM train_records WHERE anchor_ms >= ?1 AND anchor_ms < ?2",
+            )?;
+            let r = st.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            r.collect::<rusqlite::Result<_>>()?
+        };
+        let mut by_key: HashMap<String, i64> = HashMap::new();
+        for (id, keys) in &old {
+            for k in keys.split(' ') {
+                by_key.insert(k.to_string(), *id);
+            }
+        }
+        tx.execute(
+            "DELETE FROM train_records WHERE anchor_ms >= ?1 AND anchor_ms < ?2",
+            params![from, to],
+        )?;
+        let mut used: std::collections::HashSet<i64> = Default::default();
+        let mut n = 0;
+        for r in recs {
+            let anchor = r["anchor_ms"].as_i64().unwrap_or(0);
+            if anchor < from || anchor >= to {
+                continue;
+            }
+            let keys: Vec<&str> = r["parts"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|k| k.as_str()).collect())
+                .unwrap_or_default();
+            let id = keys
+                .iter()
+                .filter_map(|k| by_key.get(*k))
+                .find(|id| !used.contains(*id))
+                .copied();
+            // the key of a part already stored outside this window: same record, keep it there
+            let elsewhere: Option<i64> = keys.iter().find_map(|k| {
+                tx.query_row(
+                    "SELECT id FROM train_records WHERE (' ' || keys || ' ') LIKE ?1 LIMIT 1",
+                    [format!("% {k} %")],
+                    |r| r.get(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+            });
+            if id.is_none() && elsewhere.is_some() {
+                continue;
+            }
+            let mut rec = r.clone();
+            let span = (
+                r["span"]["start_ms"].as_i64().unwrap_or(anchor),
+                r["span"]["end_ms"].as_i64().unwrap_or(anchor),
+            );
+            tx.execute(
+                "INSERT INTO train_records (id, anchor_ms, start_ms, end_ms, keys, record) VALUES (?1, ?2, ?3, ?4, ?5, '')",
+                params![id, anchor, span.0, span.1, keys.join(" ")],
+            )?;
+            let id = tx.last_insert_rowid();
+            used.insert(id);
+            rec["id"] = id.into();
+            tx.execute(
+                "UPDATE train_records SET record = ?1 WHERE id = ?2",
+                params![rec.to_string(), id],
+            )?;
+            n += 1;
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
+    pub fn set_train_model_current(&mut self) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO train_model (key, value) VALUES ('version', ?1)",
+            [MODEL_VERSION],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_train_records(&mut self) -> Result<()> {
+        self.conn.execute("DELETE FROM train_records", [])?;
+        Ok(())
+    }
+
+    /// Records that end after `since`, newest first.
+    pub fn train_records(&self, since: i64, limit: i64) -> Result<Vec<Value>> {
+        let mut st = self.conn.prepare(
+            "SELECT record FROM train_records WHERE end_ms >= ?1 ORDER BY end_ms DESC LIMIT ?2",
+        )?;
+        let r = st.query_map(params![since, limit], |r| r.get::<_, String>(0))?;
+        Ok(
+            r.filter_map(|s| s.ok().and_then(|s| serde_json::from_str(&s).ok()))
+                .collect(),
+        )
+    }
+
+    pub fn train_record(&self, id: i64) -> Result<Option<Value>> {
+        let s: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT record FROM train_records WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(s.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    pub fn prune_train_records(&mut self, cutoff_ms: i64) -> Result<usize> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM train_records WHERE end_ms < ?1", [cutoff_ms])?)
+    }
+}
+
+/// Closest approach from the strongest burst of the main transmitter, when it stands out
+/// (10 dB over the median) and the unit was moving.
+fn rf_peak(b: &[trains::Burst], members: &[usize]) -> Option<(i64, &'static str, f64)> {
+    let mut rf: Vec<(f64, &trains::Burst)> = members
+        .iter()
+        .filter_map(|&i| b[i].rf_dbfs.map(|r| (r, &b[i])))
+        .collect();
+    if rf.len() < 5 {
+        return None;
+    }
+    let peak = rf.iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let (pk, pb) = (peak.0, peak.1);
+    rf.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let med = rf[rf.len() / 2].0;
+    (pk - med >= 10.0 && pb.motion).then_some((pb.ts_ms, "rf_peak", 35.0))
+}
+
+/// Build the records anchored in [from, to) and store them. Locks the database only to read
+/// and to write.
+pub fn rebuild(
+    db: &std::sync::Mutex<Db>,
+    from: i64,
+    to: i64,
+    gap_ms: i64,
+    track_m: Option<f64>,
+    station: Option<(f64, f64)>,
+) -> Result<usize> {
+    const MARGIN: i64 = 12 * 60 * MIN;
+    let inp = db
+        .lock()
+        .unwrap()
+        .train_inputs(from, to, MARGIN, gap_ms, track_m, station)?;
+    let recs = build(&inp);
+    db.lock().unwrap().store_train_records(from, to, &recs)
+}
+
+#[cfg(test)]
+mod tests;

@@ -50,9 +50,11 @@ A railroad is **done** when every common code has a name backed by the evidence 
 - [x] Each code carries a status: confirmed, inferred or unknown. The hub shows it.
 - [x] Detect a wayside's layout from its messages (the unused bits are always zero), and flag it when it does not fit
   the imported layout.
-- [ ] Stop codes per railroad (for train detection), in the same file.
+- [x] Stop codes per railroad (for train detection), in the same file: column `class` (occupied, proceed, `-`),
+  with the status of the row. UP: 14 and 15 occupied, inferred.
 - [ ] Read ITCMon's wayside files (`wius/rrr/rrrddd.json`), so people can use what they already have. Check its licence first.
-- [ ] Learn wayside order and direction from train movements.
+- [ ] Learn wayside order and direction from train movements. For now the direction of rising group numbers and
+  which way signal 1 faces are line data (`fredhub --import-lines`), set from observed trains.
 
 ## How to help
 

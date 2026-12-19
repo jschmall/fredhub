@@ -4,8 +4,13 @@
 //! Observations this is built on (one main-line site, 2026-12):
 //! - A unit is often in range for hours: passes separated by a few minutes belong together.
 //! - A locomotive may poll an EOT that is out of range for hours: HOT frames only ("polling").
-//! - Two transmitters can use one EOT address: the rear unit (8-frame bursts every ~60 s) and a
-//!   second one ~300 Hz off with 2-frame bursts. They are told apart by carrier offset.
+//! - An EOT transmitter's carrier settles during each transmission: the first frames (about the
+//!   first 0.3 s) read some 200-300 Hz off the settled offset, frames at 0.5 s are still on the
+//!   way, and only frames from about 0.9 s on are settled. Short transmissions (2 or 4 frames)
+//!   never settle. Taken for a "second transmitter ~300 Hz off with 2-frame bursts" before
+//!   0.11.0; the frames of both carry the same address and alternate with the long ones.
+//!   Only settled bursts give an offset for the speed fit; the others are matched to the
+//!   transmitter whose settling range (settled .. settled + key-up step) they fall in.
 //! - Carrier offsets drift slowly (tens of Hz per hour), even for stopped units, so the speed
 //!   fit includes a linear drift term and looks only at the minutes around closest approach.
 
@@ -18,6 +23,12 @@ const HZ_PER_MS: f64 = 457_937_500.0 / 299_792_458.0;
 const BURST_GAP_MS: i64 = 5_000;
 /// Burst offsets further apart than this belong to different transmitters.
 const CLUSTER_GAP_HZ: f64 = 60.0;
+/// Frames of one transmission repeat one message no more than this far apart.
+const TX_GAP_MS: i64 = 1_500;
+/// A frame this long after the first frame of its transmission has a settled carrier.
+const SETTLE_MS: i64 = 900;
+/// Frames this soon after the first frame of a transmission are key-up frames.
+const KEYUP_MS: i64 = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,8 +123,12 @@ pub struct Burst {
     /// Time of the first frame.
     pub ts_ms: i64,
     pub frames: usize,
-    /// Median carrier offset, Hz.
+    /// Median carrier offset, Hz: of the settled frames when there are any, else of all frames.
     pub offset_hz: f64,
+    /// The offset comes from settled frames (0.9 s or more into a transmission).
+    pub settled: bool,
+    /// Median offset of the key-up frames (the first 0.3 s of a transmission), Hz.
+    pub keyup_hz: Option<f64>,
     /// Strongest RF level, dBFS (frames from fredd 0.5.0 on).
     pub rf_dbfs: Option<f64>,
     pub pressure: Option<i64>,
@@ -133,10 +148,37 @@ pub fn bursts(points: &[Point]) -> Vec<Burst> {
         }
     }
     out.into_iter()
-        .map(|b| Burst {
+        .map(|b| {
+            // time of each frame since the first frame of its transmission (a new message, or a gap)
+            let mut since = Vec::with_capacity(b.len());
+            let mut start = b[0].ts_ms;
+            for (i, p) in b.iter().enumerate() {
+                if i > 0 && (p.raw != b[i - 1].raw || p.ts_ms - b[i - 1].ts_ms > TX_GAP_MS) {
+                    start = p.ts_ms;
+                }
+                since.push(p.ts_ms - start);
+            }
+            let offs = |f: &dyn Fn(i64) -> bool| -> Vec<f64> {
+                b.iter()
+                    .zip(&since)
+                    .filter(|(_, &s)| f(s))
+                    .filter_map(|(p, _)| p.freq_offset_hz)
+                    .collect()
+            };
+            let settled = offs(&|s| s >= SETTLE_MS);
+            let keyup = offs(&|s| s < KEYUP_MS);
+            (b, settled, keyup)
+        })
+        .map(|(b, settled, keyup)| Burst {
             ts_ms: b[0].ts_ms,
             frames: b.len(),
-            offset_hz: median(b.iter().filter_map(|p| p.freq_offset_hz).collect()),
+            settled: !settled.is_empty(),
+            offset_hz: if settled.is_empty() {
+                median(b.iter().filter_map(|p| p.freq_offset_hz).collect())
+            } else {
+                median(settled)
+            },
+            keyup_hz: (!keyup.is_empty()).then(|| median(keyup)),
             rf_dbfs: b.iter().filter_map(|p| p.rf_dbfs).reduce(f64::max),
             pressure: b.last().and_then(|p| p.pressure),
             motion: b.iter().any(|p| p.motion),
@@ -159,23 +201,42 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Transmitter {
-    /// The one with the most frames: the EOT unit itself (8-frame bursts).
+    /// The one with the most frames among those with settled bursts: the EOT unit itself.
     pub main: bool,
     pub bursts: usize,
     pub frames: usize,
+    /// Median offset of the settled bursts (of all bursts for a key-up-only transmitter).
     pub offset_hz: f64,
     pub frames_per_burst: f64,
     pub min_pressure: Option<i64>,
     pub max_pressure: Option<i64>,
     pub rf_dbfs: Option<f64>,
+    /// Bursts with settled frames (the only ones the speed fit uses).
+    pub settled_bursts: usize,
+    /// Key-up step: median of (key-up offset - settled offset) over its bursts that have both.
+    pub keyup_step_hz: Option<f64>,
+    /// No burst of this transmitter has settled frames, and none fits a settled transmitter.
+    pub keyup_only: bool,
     /// Indexes into the burst list.
     #[serde(skip)]
     pub members: Vec<usize>,
 }
 
-/// Split bursts into transmitters by carrier offset (single-link clustering).
-pub fn transmitters(bursts: &[Burst]) -> Vec<Transmitter> {
-    let mut idx: Vec<usize> = (0..bursts.len()).collect();
+impl Transmitter {
+    /// Its settled bursts, oldest first (for the speed fit).
+    pub fn settled(&self, bursts: &[Burst]) -> Vec<Burst> {
+        self.members
+            .iter()
+            .map(|&i| &bursts[i])
+            .filter(|b| b.settled)
+            .cloned()
+            .collect()
+    }
+}
+
+/// Single-link clusters of the given bursts by offset.
+fn clusters(bursts: &[Burst], idx: impl Iterator<Item = usize>) -> Vec<Vec<usize>> {
+    let mut idx: Vec<usize> = idx.collect();
     idx.sort_by(|&a, &b| bursts[a].offset_hz.total_cmp(&bursts[b].offset_hz));
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for i in idx {
@@ -188,9 +249,67 @@ pub fn transmitters(bursts: &[Burst]) -> Vec<Transmitter> {
             _ => groups.push(vec![i]),
         }
     }
+    groups
+}
+
+/// Split bursts into transmitters: settled bursts by carrier offset (single-link clustering);
+/// every other burst joins the settled transmitter whose settling range (from its settled offset
+/// to settled + key-up step, widened by the cluster gap) holds its key-up or burst offset.
+/// Bursts that fit none are clustered among themselves as key-up-only transmitters.
+pub fn transmitters(bursts: &[Burst]) -> Vec<Transmitter> {
+    let settled: Vec<Vec<usize>> =
+        clusters(bursts, (0..bursts.len()).filter(|&i| bursts[i].settled));
+    let r1 = |x: f64| (x * 10.0).round() / 10.0;
+    // per settled cluster: offset and key-up step
+    let mut groups: Vec<(Vec<usize>, f64, Option<f64>)> = settled
+        .into_iter()
+        .map(|g| {
+            let off = median(g.iter().map(|&i| bursts[i].offset_hz).collect());
+            let steps: Vec<f64> = g
+                .iter()
+                .filter_map(|&i| bursts[i].keyup_hz.map(|k| k - bursts[i].offset_hz))
+                .collect();
+            let step = (!steps.is_empty()).then(|| median(steps));
+            (g, off, step)
+        })
+        .collect();
+    let mut rest = Vec::new();
+    for i in (0..bursts.len()).filter(|&i| !bursts[i].settled) {
+        let b = &bursts[i];
+        let dist = |off: f64, step: Option<f64>| -> f64 {
+            let (lo, hi) = {
+                let s = step.unwrap_or(0.0);
+                (
+                    off.min(off + s) - CLUSTER_GAP_HZ,
+                    off.max(off + s) + CLUSTER_GAP_HZ,
+                )
+            };
+            // a key-up offset is compared with the key-up value, else the burst offset with the range
+            let x = b.keyup_hz.unwrap_or(b.offset_hz);
+            if x < lo {
+                lo - x
+            } else if x > hi {
+                x - hi
+            } else {
+                0.0
+            }
+        };
+        match groups
+            .iter_mut()
+            .map(|g| (dist(g.1, g.2), g))
+            .filter(|(d, _)| *d == 0.0)
+            .max_by_key(|(_, g)| g.0.iter().map(|&j| bursts[j].frames).sum::<usize>())
+        {
+            Some((_, g)) => g.0.push(i),
+            None => rest.push(i),
+        }
+    }
+    let keyup_only = clusters(bursts, rest.into_iter());
     let mut out: Vec<Transmitter> = groups
         .into_iter()
-        .map(|mut g| {
+        .map(|(g, off, step)| (g, Some(off), step, false))
+        .chain(keyup_only.into_iter().map(|g| (g, None, None, true)))
+        .map(|(mut g, off, step, only)| {
             g.sort();
             let frames: usize = g.iter().map(|&i| bursts[i].frames).sum();
             let ps: Vec<i64> = g.iter().filter_map(|&i| bursts[i].pressure).collect();
@@ -199,18 +318,21 @@ pub fn transmitters(bursts: &[Burst]) -> Vec<Transmitter> {
                 main: false,
                 bursts: g.len(),
                 frames,
-                offset_hz: (median(g.iter().map(|&i| bursts[i].offset_hz).collect()) * 10.0)
-                    .round()
-                    / 10.0,
-                frames_per_burst: ((frames as f64 / g.len() as f64) * 10.0).round() / 10.0,
+                offset_hz: r1(
+                    off.unwrap_or_else(|| median(g.iter().map(|&i| bursts[i].offset_hz).collect()))
+                ),
+                frames_per_burst: r1(frames as f64 / g.len() as f64),
                 min_pressure: ps.iter().min().copied(),
                 max_pressure: ps.iter().max().copied(),
-                rf_dbfs: (!rf.is_empty()).then(|| (median(rf) * 10.0).round() / 10.0),
+                rf_dbfs: (!rf.is_empty()).then(|| r1(median(rf))),
+                settled_bursts: g.iter().filter(|&&i| bursts[i].settled).count(),
+                keyup_step_hz: step.map(r1),
+                keyup_only: only,
                 members: g,
             }
         })
         .collect();
-    out.sort_by_key(|t| std::cmp::Reverse(t.frames));
+    out.sort_by_key(|t| (t.keyup_only, std::cmp::Reverse(t.frames)));
     if let Some(m) = out.first_mut() {
         m.main = true;
     }
@@ -456,6 +578,7 @@ mod tests {
                     bch_corrected: 0,
                     pressure: Some(86),
                     motion: true,
+                    raw: None,
                 });
             }
             if k % 3 == 1 {
@@ -468,6 +591,7 @@ mod tests {
                         bch_corrected: 0,
                         pressure: Some(89),
                         motion: true,
+                        raw: None,
                     });
                 }
             }
@@ -479,7 +603,7 @@ mod tests {
     fn main_bursts(pts: &[Point]) -> (Vec<Burst>, Vec<Transmitter>) {
         let b = bursts(pts);
         let tx = transmitters(&b);
-        let main: Vec<Burst> = tx[0].members.iter().map(|&i| b[i].clone()).collect();
+        let main = tx[0].settled(&b);
         (main, tx)
     }
 
@@ -493,6 +617,74 @@ mod tests {
             "{tx:?}"
         );
         assert_eq!(tx[1].max_pressure, Some(89));
+        // the 2-frame bursts never settle and are not in the main transmitter's settling range
+        assert!(tx[1].keyup_only && tx[1].settled_bursts == 0, "{tx:?}");
+        assert_eq!(tx[0].settled_bursts, 120);
+    }
+
+    /// Issue #1 (a real pass, 2026-12): each transmission starts about 270 Hz above its settled
+    /// offset; frames at 0.5 s are still about 110 Hz above; 2- and 4-frame transmissions never
+    /// settle. Near closest approach (strong signal) the long transmissions were heard only in
+    /// part. Burst medians then jumped by 120-300 Hz, the hub split one unit into two
+    /// transmitters and the fit read 100 mph. All bursts must stay on one transmitter, and the
+    /// speed comes from settled frames only (or there is none).
+    #[test]
+    fn key_up_frames_stay_on_one_transmitter() {
+        let (v, d, settled_hz) = (15.0, 720.0, -747.0);
+        let mut rng = Lcg(11);
+        let mut pts = Vec::new();
+        let t0 = 3_600.0;
+        let mut push = |t: f64, k: usize, settle: f64, raw: &str, rf: f64, pts: &mut Vec<Point>| {
+            let x = v * (t - t0);
+            let doppler = -HZ_PER_MS * v * x / (d * d + x * x).sqrt();
+            for j in 0..k {
+                // frames in pairs 0.13 s apart, pairs 0.5 s apart
+                let dt = (j / 2) as f64 * 0.5 + (j % 2) as f64 * 0.13;
+                let step = if dt < 0.3 {
+                    270.0
+                } else if dt < 0.9 {
+                    110.0
+                } else {
+                    0.0
+                };
+                pts.push(Point {
+                    ts_ms: ((t + dt) * 1000.0) as i64,
+                    hot: false,
+                    freq_offset_hz: Some(settle + doppler + step + 3.0 * rng.gauss()),
+                    rf_dbfs: Some(rf),
+                    bch_corrected: 0,
+                    pressure: Some(88),
+                    motion: true,
+                    raw: Some(raw.into()),
+                });
+            }
+        };
+        for m in 0..90 {
+            let t = m as f64 * 58.3 + 5.0;
+            let near = (t - t0).abs() < 100.0;
+            let rf = -45.0 + 30.0 * (-((t - t0) / 120.0).powi(2)).exp();
+            // long transmission (10 frames), cut to 4 near closest approach, a 4-frame one every third minute
+            let k = if near || m % 3 == 0 { 4 } else { 10 };
+            push(t, k, settled_hz, "5e", rf, &mut pts);
+            // the short 2-frame transmission on the same address, between the long ones
+            push(t + 25.0, 2, settled_hz, "5a", rf, &mut pts);
+        }
+        pts.sort_by_key(|p| p.ts_ms);
+        let b = bursts(&pts);
+        let tx = transmitters(&b);
+        assert_eq!(tx.len(), 1, "{tx:?}");
+        assert!(tx[0].main && !tx[0].keyup_only);
+        assert!((tx[0].offset_hz - settled_hz).abs() < 25.0, "{tx:?}");
+        assert!(
+            (tx[0].keyup_step_hz.unwrap() - 270.0).abs() < 10.0,
+            "{tx:?}"
+        );
+        let main = tx[0].settled(&b);
+        assert!(main.iter().all(|x| (x.offset_hz - settled_hz).abs() < 30.0));
+        match speed(&main, Some(d)) {
+            Ok(s) => assert!((s.speed_ms - v).abs() <= 2.0, "{s:?}"),
+            Err(e) => assert_eq!(e, NoSpeed::NoClearPass),
+        }
     }
 
     #[test]
@@ -518,6 +710,8 @@ mod tests {
                 ts_ms: (t * 1000.0) as i64,
                 frames: 8,
                 offset_hz: if t < 1_200.0 { -624.0 } else { -745.0 } + 3.0 * rng.gauss(),
+                settled: true,
+                keyup_hz: None,
                 rf_dbfs: Some(-40.0 + 12.0 * (-((t - 1_180.0) / 300.0).powi(2)).exp()),
                 pressure: Some(88),
                 motion: true,

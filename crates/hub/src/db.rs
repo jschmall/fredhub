@@ -211,6 +211,9 @@ pub struct Point {
     pub bch_corrected: i64,
     pub pressure: Option<i64>,
     pub motion: bool,
+    /// The frame's raw bits (hex): frames of one transmission repeat the same message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
 }
 
 /// A pass counts (is shown, makes a unit) once it has a frame that needed no BCH correction, or
@@ -263,6 +266,7 @@ impl Db {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::itc::SCHEMA)?;
         conn.execute_batch(crate::itc_store::SCHEMA)?;
+        conn.execute_batch(crate::train_model::SCHEMA)?;
         // Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as they were).
         let mut added = Vec::new();
         for (table, col, def) in [
@@ -674,7 +678,8 @@ impl Db {
     /// The frames of one unit in [from_ms, to_ms], oldest first, reduced to [`Point`]s.
     pub fn unit_points(&self, unit: i64, from_ms: i64, to_ms: i64) -> Result<Vec<Point>> {
         let mut st = self.conn.prepare_cached(
-            "SELECT ts_ms, kind, freq_offset_hz, rf_dbfs, bch_corrected, pressure, motion FROM frames
+            "SELECT ts_ms, kind, freq_offset_hz, rf_dbfs, bch_corrected, pressure, motion,
+                    json_extract(msg, '$.raw') FROM frames
              WHERE unit_addr = ?1 AND ts_ms BETWEEN ?2 AND ?3 ORDER BY ts_ms, id",
         )?;
         let rows = st.query_map(params![unit, from_ms, to_ms], |r| {
@@ -686,6 +691,7 @@ impl Db {
                 bch_corrected: r.get(4)?,
                 pressure: r.get(5)?,
                 motion: r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0,
+                raw: r.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -873,10 +879,7 @@ mod tests {
             let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms).unwrap();
             let b = crate::trains::bursts(&pts);
             let tx = crate::trains::transmitters(&b);
-            let main: Vec<_> = tx
-                .first()
-                .map(|m| m.members.iter().map(|&i| b[i].clone()).collect())
-                .unwrap_or_default();
+            let main: Vec<_> = tx.first().map(|m| m.settled(&b)).unwrap_or_default();
             let sp = crate::trains::speed(&main, d);
             println!(
                 "{:>6} {:?} {} +{:>4} min  eot {:>4} hot {:>3} moving {:>4}  tx {:?}  speed {:?}",

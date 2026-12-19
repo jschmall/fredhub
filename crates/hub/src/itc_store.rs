@@ -142,6 +142,21 @@ pub fn raw_row(r: &rusqlite::Row) -> rusqlite::Result<Raw> {
 }
 
 impl Raw {
+    /// Payload and tail as the current decoder splits them. fredd before 0.11.0 kept the last 4
+    /// body bytes of a type 0x07 packet apart as a tail; a length-10 0x07 has none (its payload
+    /// is L-2 = 8 bytes), so the stored blobs are joined again here.
+    pub fn body(&self) -> (Vec<u8>, &[u8]) {
+        let tail = self.tail.as_deref().unwrap_or_default();
+        if self.link_type == fredhub_core::itc::link::BASE_TIMING as i64
+            && self.len == 10
+            && self.payload.len() == 4
+            && tail.len() == 4
+        {
+            return ([&self.payload[..], tail].concat(), &[]);
+        }
+        (self.payload.clone(), tail)
+    }
+
     /// The `itc_packet` message, with `fields` parsed again from the payload.
     pub fn message(&self) -> Value {
         let rs: Vec<i64> = self
@@ -153,17 +168,18 @@ impl Raw {
             .collect();
         let time = chrono::DateTime::from_timestamp_millis(self.ts_ms)
             .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let (payload, tail) = self.body();
         json!({
             "schema": 1, "type": "itc_packet", "time": time,
             "station": self.station, "name": self.name, "channel_hz": self.channel_hz,
             "mode": if self.fr { "FR" } else { "HR" }, "link_type": self.link_type,
             "link_type_name": crate::itc::type_name(self.link_type), "len": self.len,
-            "payload": hex(&self.payload), "tail": hex(self.tail.as_deref().unwrap_or_default()),
+            "payload": hex(&payload), "tail": hex(tail),
             "rs": rs, "rs_corrected": rs.iter().map(|&c| c.max(0)).sum::<i64>(),
             "sync_errors": self.sync_errors, "header_errors": self.header_errors,
             "level_dbfs": self.level_d.map(|v| v as f64 / 10.0),
             "freq_offset_hz": self.offset_d.map(|v| v as f64 / 10.0),
-            "fields": parse_fields(self.link_type, &self.payload),
+            "fields": parse_fields(self.link_type, &payload),
             "id": self.id, "ts_ms": self.ts_ms,
             "rx_ms": self.rx_delay_ms.map(|d| self.ts_ms + d),
         })
@@ -454,6 +470,39 @@ mod tests {
         // an off-grid frequency keeps its Hz
         assert_eq!(hz_of(channel_of(220_700_000)), 220_700_000);
         assert_eq!(channel_of(220_712_500), 125);
+    }
+
+    /// fredd before 0.11.0 split a 0x07 body into a 4-byte payload and a 4-byte tail; the stored
+    /// blobs read back as one 8-byte payload with the base timing fields.
+    #[test]
+    fn stored_base_timing_packets_are_parsed_again() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let old = json!({"channel_hz":220412500,"mode":"FR","link_type":7,"len":10,
+            "payload":"480ff1b7","tail":"00077100","rs":[3]});
+        let new = json!({"channel_hz":220412500,"mode":"FR","link_type":7,"len":10,
+            "payload":"480ff1b800057100","tail":"","rs":[0]});
+        let odd = json!({"channel_hz":220412500,"mode":"FR","link_type":7,"len":14,
+            "payload":"480ff1b80005710011","tail":"aabbccdd","rs":[0, 0]});
+        for (t, m) in [(1, &old), (2, &new), (3, &odd)] {
+            db.insert_itc_packet(t, t, m).unwrap();
+        }
+        let back = db.itc_packets(Some(7), None, None, None, 10).unwrap();
+        let f = |i: usize| &back[i]["fields"];
+        // newest first
+        assert_eq!(f(2)["kind"], "base_timing");
+        assert_eq!(back[2]["payload"], "480ff1b700077100");
+        assert_eq!(back[2]["tail"], "");
+        assert_eq!(
+            (f(2)["seq"]["v"].as_i64(), f(2)["offset_ms"]["v"].as_i64()),
+            (Some(0xb7), Some(28))
+        );
+        assert_eq!(f(2)["base_id"]["v"], "480ff1");
+        assert_eq!(f(1)["seq"]["v"].as_i64(), Some(0xb8));
+        assert_eq!(f(1)["local_channel"]["v"].as_i64(), Some(113));
+        // other lengths stay raw
+        assert_eq!(f(0)["kind"], "raw");
+        assert_eq!(back[0]["tail"], "aabbccdd");
+        assert_eq!(back[0]["link_type_name"], "base_timing");
     }
 
     #[test]

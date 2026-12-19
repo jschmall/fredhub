@@ -313,6 +313,7 @@ async function viewDashboard() {
   const [stats, decs, tr, dpu] = await Promise.all([api("api/stats"), api("api/decoders"), api("api/trains?hours=24"), api("api/dpu?hours=1"), cfgReady]);
   decs.forEach((d) => decoders.set(d.key, d));
   const t = stats.totals, now = Date.now();
+  tr.trains = tr.trains.filter((x) => x.unit_addr != null); // EOT/HOT presences (the joined records' EOT part)
   const near = tr.trains.filter((x) => now - x.end_ms < IN_RANGE_MS);
   const last = tr.trains.find((x) => x.kind === "train");
   const kindName = { train: "train", polling: "loco polling", idle: "idle unit" };
@@ -653,17 +654,30 @@ function txCell(t) {
 const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "—");
 const range = (t) => (t.min_pressure == null ? "—" : t.min_pressure === t.max_pressure ? `${t.min_pressure} psi` : `${t.min_pressure}–${t.max_pressure} psi`);
 const trainLink = (t, text) => `<a href="#/train/${t.unit_addr}/${t.start_ms}">${text}</a>`;
+const recordLink = (t, text) => t.id != null ? `<a href="#/record/${t.id}">${text}</a>` : text;
+// joined fields (train model, 0.11.0): shown only while the decoder that supplies them is live
+const itcLive = () => !!cfg.sources?.itc?.live;
+const locoList = (t) => (t.locos || []).map((l) => esc(l.number ? `${(l.railroad || "").toUpperCase()} ${l.number}` : l.radio_id) + (l.confidence === "possible" ? "?" : "")).join(", ");
+const dirText = (t) => t.direction ? esc(t.direction.value || "") + (t.direction.disagree ? ' <span class="warn" title="the sources disagree">⚠</span>' : "") : "";
+const wsSpeed = (t) => t.speeds?.wayside ? speedText(t.speeds.wayside.mph / 2.236936) + ` <span class="muted">±${num(t.speeds.wayside.error_mph, 0)} mph</span>` : "";
+const lenText = (t) => { const l = t.length?.block || t.length?.eot; return l ? `${num(l.miles, 1)} mi <span class="muted">±${num(l.error_miles, 1)}</span>` : ""; };
 
 async function viewTrains() {
+  await cfgReady;
   const d = await api(`api/trains?hours=${trainHours}`);
+  const itc = itcLive() && d.model_ready;
   const by = (k) => d.trains.filter((t) => t.kind === k);
   const seg = `<span class="seg">${[24, 72, 168].map((h) => `<button data-h="${h}" class="${h === trainHours ? "cur" : ""}">${h < 48 ? `${h} h` : `${h / 24} d`}</button>`).join(" ")}</span>`;
   const trains = by("train"), polling = by("polling"), idle = by("idle");
   $view.innerHTML = `
     <section><h2>Trains <span class="muted">· EOT units heard moving, last ${trainHours < 48 ? `${trainHours} h` : `${trainHours / 24} days`}</span>${seg}</h2>
-    ${trains.length ? `<table><tr><th>Unit</th><th>First heard</th><th>In range</th><th>EOT</th><th>HOT</th><th>Moving</th><th>Brake pipe</th><th title="transmitters heard under this address">Transmitters</th><th title="Doppler estimate at closest approach">Speed</th></tr>
-      ${trains.map((t) => `<tr><td>${trainLink(t, t.unit_addr)}</td><td>${time(t.start_ms)}</td><td>${dur(t.end_ms - t.start_ms)}</td><td>${t.eot_frames}</td><td>${t.hot_frames || ""}</td><td>${pct(t.moving_frames, t.eot_frames)}</td><td>${range(t)}</td>${txCell(t)}${speedCell(t)}</tr>`).join("")}</table>`
+    ${trains.length ? `<table><tr><th>Unit</th><th>First heard</th><th>In range</th><th>EOT</th><th>HOT</th><th>Moving</th><th>Brake pipe</th><th title="transmitters heard under this address">Transmitters</th><th title="Doppler estimate at closest approach">Speed</th>${itc ? `<th title="ITC: locomotives joined by base handover">Locomotives</th><th>Direction</th><th title="from wayside times">Wayside speed</th><th></th>` : ""}</tr>
+      ${trains.map((t) => `<tr><td>${trainLink(t, t.unit_addr)}</td><td>${time(t.start_ms)}</td><td>${dur(t.end_ms - t.start_ms)}</td><td>${t.eot_frames}</td><td>${t.hot_frames || ""}</td><td>${pct(t.moving_frames, t.eot_frames)}</td><td>${range(t)}</td>${txCell(t)}${speedCell(t)}${itc ? `<td>${locoList(t)}</td><td>${dirText(t)}</td><td>${wsSpeed(t)}</td><td>${recordLink(t, "joined")}</td>` : ""}</tr>`).join("")}</table>`
       : `<div class="empty">No trains in this period.</div>`}</section>
+    ${itc ? `<section><h2>ITC trains <span class="muted">· heard on the PTC radio only (waysides, locomotives), no EOT joined</span></h2>
+    ${by("itc").length ? `<table><tr><th>Head at station</th><th>Direction</th><th>Locomotives</th><th>Waysides</th><th>Wayside speed</th><th>Length</th><th>Heard</th></tr>
+      ${by("itc").map((t) => `<tr><td>${recordLink(t, t.at_station ? time(t.at_station.head_ms) : `<span class="muted">not at the station</span>`)}</td><td>${dirText(t)}</td><td>${locoList(t)}</td><td>${(t.waysides || []).length || ""}</td><td>${wsSpeed(t)}</td><td>${lenText(t)}</td><td>${time(t.start_ms)} · ${dur(t.end_ms - t.start_ms)}</td></tr>`).join("")}</table>`
+      : `<div class="empty">None.</div>`}</section>` : ""}
     <section><h2>Locomotives polling <span class="muted">· HOT commands to an EOT that was not heard</span></h2>
     ${polling.length ? `<table><tr><th>Unit addressed</th><th>First</th><th>Last</th><th>Span</th><th>HOT commands</th></tr>
       ${polling.map((t) => `<tr><td>${trainLink(t, t.unit_addr)}</td><td>${time(t.start_ms)}</td><td>${ago(t.end_ms)}</td><td>${dur(t.end_ms - t.start_ms)}</td><td>${t.hot_frames}</td></tr>`).join("")}</table>`
@@ -695,11 +709,38 @@ function burstChart(bursts, field, label, fit) {
     <text x="${W / 2}" y="${H - 4}" text-anchor="middle">${esc(label)}</text></svg>`;
 }
 
+/** One joined train (train model): what each decoder added, with source and confidence. */
+async function viewRecord(id) {
+  await cfgReady;
+  const t = await api(`api/trains/${encodeURIComponent(id)}`);
+  const c = (x) => x ? `<span class="muted">${esc(x.source || "")} · ${esc(x.confidence || "")}</span>` : "";
+  const row = (k, v, x) => v ? `<tr><th>${k}</th><td>${v}</td><td>${c(x)}</td></tr>` : "";
+  const sp = t.speeds || {}, ln = t.length || {};
+  $view.innerHTML = `
+    <section><h2>Train <span class="muted">· ${esc((t.sources || []).join(" + ").toUpperCase())}</span></h2>
+    <table>
+      ${row("EOT unit", t.unit_addr != null ? `${trainLink(t, t.unit_addr)} (${esc(t.kind)})` : "", t.eot)}
+      ${row("Closest approach", t.eot?.closest ? `${time(t.eot.closest.ms)} (${esc(t.eot.closest.method)}, ±${t.eot.closest.error_s} s)` : "", t.eot?.closest)}
+      ${row("Head at station", t.at_station ? `${time(t.at_station.head_ms)} (±${t.at_station.error_s} s, ${esc(t.at_station.method)})` : "", t.at_station)}
+      ${row("Direction", dirText(t), t.direction?.sources?.[0])}
+      ${row("Wayside speed", sp.wayside ? `${wsSpeed(t)} over ${num(sp.wayside.miles, 2)} mi` : "", sp.wayside)}
+      ${row("Doppler speed", sp.doppler ? `${num(sp.doppler.mph, 1)} mph${sp.compare?.disagree ? ' <span class="warn">disagrees</span>' : ""}` : "", sp.doppler)}
+      ${row("Length (block clearing)", ln.block ? `${num(ln.block.miles, 2)} ± ${num(ln.block.error_miles, 2)} mi` : "", ln.block)}
+      ${row("Length (EOT after head)", ln.eot ? `${num(ln.eot.miles, 2)} ± ${num(ln.eot.error_miles, 2)} mi` : "", ln.eot)}
+      ${row("Distributed power", t.dpu ? `<a href="#/dpu/${t.dpu.id}">${esc(t.dpu.train_key)}</a> (${(t.dpu.units || []).length} units)` : "", t.dpu)}
+    </table></section>
+    ${(t.locos || []).length ? `<section><h2>Locomotives</h2><table><tr><th>Locomotive</th><th>Radio</th><th>Handover</th><th></th><th></th></tr>
+      ${t.locos.map((l) => `<tr><td>${l.number ? `${esc((l.railroad || "").toUpperCase())} ${esc(l.number)}` : "—"}</td><td>${esc(l.radio_id)}</td><td>${l.handover ? `${esc(l.handover.from)} → ${esc(l.handover.to)} ${clock(l.handover.ms)}` : ""}</td><td>${c(l)}</td><td class="muted">${esc(l.note || "")}</td></tr>`).join("")}</table></section>` : ""}
+    ${(t.waysides || []).length ? `<section><h2>Waysides passed <span class="muted">· signal behind the head drops to stop or restricting</span></h2><table><tr><th>Wayside</th><th>Milepost</th><th>Head</th><th>Block clear</th><th>Signal</th></tr>
+      ${t.waysides.map((w) => `<tr><td>${esc(w.name || w.wiu)}</td><td>${w.milepost ?? ""}</td><td>${clock(w.head_ms)}</td><td>${w.clear_ms ? clock(w.clear_ms) : ""}</td><td>${w.signal}: ${w.from} → ${w.to}</td></tr>`).join("")}</table></section>` : ""}
+    ${(t.notes || []).length ? `<section><h2>Notes</h2><ul>${t.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></section>` : ""}`;
+}
+
 async function viewTrain(unit, start) {
   const t = await api(`api/trains/${encodeURIComponent(unit)}/${encodeURIComponent(start)}`);
   const s = t.speed;
   const speedTile = !s ? "—" : s.none ? `<span class="muted" style="font-size:13px">${esc(NO_SPEED[s.none] || s.none)}</span>` : speedText(s.speed_ms);
-  const legend = (t.transmitters || []).map((x, i) => `<span class="legend"><i style="background:${TX_COLORS[i % TX_COLORS.length]}"></i>${x.main ? "rear unit" : "other transmitter"}: ${x.offset_hz} Hz, ${x.bursts} bursts × ${x.frames_per_burst} frames, ${x.min_pressure ?? "?"}–${x.max_pressure ?? "?"} psi${x.rf_dbfs != null ? `, ${x.rf_dbfs} dBFS` : ""}</span>`).join("<br>");
+  const legend = (t.transmitters || []).map((x, i) => `<span class="legend"><i style="background:${TX_COLORS[i % TX_COLORS.length]}"></i>${x.main ? "rear unit" : x.keyup_only ? "key-up frames only" : "other transmitter"}: ${x.offset_hz} Hz, ${x.bursts} bursts × ${x.frames_per_burst} frames, ${x.min_pressure ?? "?"}–${x.max_pressure ?? "?"} psi${x.rf_dbfs != null ? `, ${x.rf_dbfs} dBFS` : ""}</span>`).join("<br>");
   const hasRf = t.bursts.some((b) => b.rf_dbfs != null);
   $view.innerHTML = `
     <div class="tiles">
@@ -960,7 +1001,7 @@ function onLiveDpu() {
 
 const currentArg = () => location.hash.split("/")[2] || "";
 
-const NAV_OF = { unit: "units", pass: "passes", train: "trains" };
+const NAV_OF = { unit: "units", pass: "passes", train: "trains", record: "trains" };
 async function render() {
   const h = location.hash.replace(/^#\/?/, "");
   const [name, arg, arg2] = h.split("/");
@@ -974,6 +1015,7 @@ async function render() {
     if (route === "passes") await viewPasses();
     else if (route === "trains") await viewTrains();
     else if (route === "train") await viewTrain(arg, arg2);
+    else if (route === "record") await viewRecord(arg);
     else if (route === "eot" || route === "hot") await viewDecodes(route);
     else if (route === "decoders") await viewDecoders();
     else if (route === "dpu") await (arg ? viewDpuTrain(arg) : viewDpu());

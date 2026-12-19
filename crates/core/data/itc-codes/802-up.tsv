@@ -4,24 +4,27 @@
 # status: confirmed = an aspect seen with the code (two people or two days) or a public document;
 #         inferred = from the order of codes as trains pass; unknown = seen, meaning not known (shown as its number).
 # A code that is not in this file is unknown too. Never add a guess as inferred.
+# class: occupied = the signal shows this behind a train (stop, restricting): a change from proceed to occupied at a
+#        signal is a train passing it, in the direction the signal faces; proceed = a permissive aspect;
+#        - = neither (dark, unknown). The class has the status of its row.
 railroad	802
 name	UP
-code	aspect	status	evidence
-3	clear	inferred	last in the order 14 > 8 > 6 > 3 after a train
-6	middle	inferred	between approach and clear in the order after a train
-8	approach	inferred	next after stop or restricting once a train has passed the next signal
-9	diverging	inferred	never seen with the switch normal
-11	diverging	inferred	never seen with the switch normal
-12	diverging	inferred	never seen with the switch normal
-14	restricting	inferred	at intermediate signals behind a train (restricting or stop and proceed)
-15	stop	inferred	at control point signals behind a train, and on routes not set
-30	dark	inferred	all signals of a site at once (approach lighting off)
-1	-	unknown	rare
-2	-	unknown	rare
-4	-	unknown	rare
-5	-	unknown	rare
-7	-	unknown	rare
-10	-	unknown	rare
-13	-	unknown	rare
-16	-	unknown	rare
-31	-	unknown	rare
+code	aspect	status	class	evidence
+3	clear	inferred	proceed	last in the order 14 > 8 > 6 > 3 after a train
+6	middle	inferred	proceed	between approach and clear in the order after a train
+8	approach	inferred	proceed	next after stop or restricting once a train has passed the next signal
+9	diverging	inferred	proceed	never seen with the switch normal
+11	diverging	inferred	proceed	never seen with the switch normal
+12	diverging	inferred	proceed	never seen with the switch normal
+14	restricting	inferred	occupied	at intermediate signals behind a train (restricting or stop and proceed)
+15	stop	inferred	occupied	at control point signals behind a train, and on routes not set
+30	dark	inferred	-	all signals of a site at once (approach lighting off)
+1	-	unknown	-	rare
+2	-	unknown	-	rare
+4	-	unknown	-	rare
+5	-	unknown	-	rare
+7	-	unknown	-	rare
+10	-	unknown	-	rare
+13	-	unknown	-	rare
+16	-	unknown	-	rare
+31	-	unknown	-	rare

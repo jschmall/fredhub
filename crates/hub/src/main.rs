@@ -5,6 +5,7 @@ mod dpu;
 mod itc;
 mod itc_store;
 mod tracks;
+mod train_model;
 mod trains;
 
 use anyhow::{Context, Result};
@@ -114,6 +115,10 @@ struct Args {
     /// layout_status) into the database, then exit.
     #[arg(long, value_name = "FILE")]
     import_waysides: Option<String>,
+    /// Read a TSV of railroad line data (columns railroad, line, rising, falling, first_signal;
+    /// optional equations, status, evidence) into the database, then exit.
+    #[arg(long, value_name = "FILE")]
+    import_lines: Option<String>,
     /// Probe the running hub's /healthz on --http and exit 0 if it answers (container healthcheck).
     #[arg(long)]
     healthcheck: bool,
@@ -151,6 +156,8 @@ struct AppState {
     /// The ITC model has applied every stored packet: new ones are applied as they arrive.
     itc_ready: AtomicBool,
     itc_gap_ms: i64,
+    /// The train model has been built from the stored data.
+    trains_ready: AtomicBool,
 }
 
 /// Hub settings the API and the train view use.
@@ -270,6 +277,12 @@ async fn main() -> Result<()> {
         );
         return Ok(());
     }
+    if let Some(path) = &args.import_lines {
+        let tsv = std::fs::read_to_string(path).with_context(|| format!("read {path}"))?;
+        let n = db.import_lines(&tsv, chrono::Utc::now().timestamp_millis())?;
+        println!("fredhub: imported {path}: {n} lines");
+        return Ok(());
+    }
     let itc_cursor = db.itc_model_prepare()?;
     let (live, _) = broadcast::channel(256);
     let state: St = Arc::new(AppState {
@@ -284,10 +297,15 @@ async fn main() -> Result<()> {
         tracks: Arc::new(Mutex::new(None)),
         itc_ready: AtomicBool::new(false),
         itc_gap_ms: args.itc_visit_gap.max(1) * 60_000,
+        trains_ready: AtomicBool::new(false),
     });
     {
         let st = state.clone();
         tokio::task::spawn_blocking(move || itc_catch_up(st, itc_cursor));
+    }
+    {
+        let st = state.clone();
+        std::thread::spawn(move || train_model_loop(st));
     }
     if let (true, Some(lat), Some(lon)) = (cfg.map, cfg.lat, cfg.lon) {
         let cache = std::path::Path::new(&args.db)
@@ -366,6 +384,7 @@ async fn main() -> Result<()> {
         .route("/api/config", get(api_config))
         .route("/api/tracks", get(api_tracks))
         .route("/api/trains", get(api_trains))
+        .route("/api/trains/{id}", get(api_train_record))
         .route("/api/trains/{unit}/{start_ms}", get(api_train))
         .route("/api/frames", get(api_frames))
         .route("/api/passes", get(api_passes))
@@ -382,6 +401,10 @@ async fn main() -> Result<()> {
         .route(
             "/api/itc/locos/import",
             post(api_itc_import).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route(
+            "/api/itc/lines/import",
+            post(api_itc_lines_import).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route(
             "/api/itc/waysides/import",
@@ -704,7 +727,12 @@ fn parse(line: &str) -> Option<Incoming> {
 async fn prune_loop(st: St, days: i64) {
     loop {
         let cutoff = chrono::Utc::now().timestamp_millis() - days * 86_400_000;
-        if let Err(e) = st.db.lock().unwrap().prune(cutoff) {
+        let r = {
+            let mut db = st.db.lock().unwrap();
+            db.prune(cutoff)
+                .and_then(|_| db.prune_train_records(cutoff))
+        };
+        if let Err(e) = r {
             eprintln!("fredhub: prune failed: {e}");
         }
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
@@ -966,10 +994,7 @@ fn train_json(
     let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
     let bursts = trains::bursts(&pts);
     let tx = trains::transmitters(&bursts);
-    let main: Vec<trains::Burst> = tx
-        .first()
-        .map(|m| m.members.iter().map(|&i| bursts[i].clone()).collect())
-        .unwrap_or_default();
+    let main: Vec<trains::Burst> = tx.first().map(|m| m.settled(&bursts)).unwrap_or_default();
     let speed = match t.kind {
         trains::Kind::Train => match trains::speed(&main, track_m) {
             Ok(s) => serde_json::json!(s),
@@ -1000,12 +1025,20 @@ fn train_json(
     Ok(v)
 }
 
-/// Trains (unit presences) of the last hours, newest first.
+/// Trains of the last hours, newest first: the joined records of the train model (with the
+/// EOT presence's fields at the top level, as before 0.11.0), or the EOT presences alone while
+/// the model is first built (`model_ready` false).
 async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiResult<Json<Value>> {
     let hours = q.hours.unwrap_or(24).clamp(1, 24 * 31);
     let now = chrono::Utc::now().timestamp_millis();
     let (track_m, _) = track_distance(&st);
     let db = st.db.lock().unwrap();
+    if st.trains_ready.load(Ordering::Acquire) {
+        let list = db.train_records(now - hours * 3_600_000, 100_000)?;
+        return Ok(Json(serde_json::json!({
+            "hours": hours, "track_distance_m": track_m, "model_ready": true, "trains": list,
+        })));
+    }
     // passes that started earlier but continue into the window are included whole
     let passes = db.passes_between(now - hours * 3_600_000, now)?;
     let mut list = trains::group(&passes, st.cfg.train_gap_ms);
@@ -1015,8 +1048,107 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
         .map(|t| train_json(&db, t, track_m, false))
         .collect::<Result<_>>()?;
     Ok(Json(
-        serde_json::json!({ "hours": hours, "track_distance_m": track_m, "trains": out }),
+        serde_json::json!({ "hours": hours, "track_distance_m": track_m, "model_ready": false, "trains": out }),
     ))
+}
+
+/// One joined train, with the bursts and HOT frames of its EOT part and the base handovers of
+/// its locomotives' visits.
+async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
+    let (track_m, _) = track_distance(&st);
+    let db = st.db.lock().unwrap();
+    let Some(mut r) = db.train_record(id)? else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    if let (Some(unit), Some(start)) = (
+        r["eot"]["unit_addr"].as_i64(),
+        r["eot"]["start_ms"].as_i64(),
+    ) {
+        let gap = st.cfg.train_gap_ms;
+        let passes: Vec<db::Pass> = db
+            .passes_between(start - gap, i64::MAX)?
+            .into_iter()
+            .filter(|p| p.unit_addr == unit)
+            .collect();
+        if let Some(t) = trains::group(&passes, gap)
+            .into_iter()
+            .find(|t| t.start_ms == start)
+        {
+            let d = train_json(&db, &t, track_m, true)?;
+            r["bursts"] = d["bursts"].clone();
+            r["hot"] = d["hot"].clone();
+        }
+    }
+    let mut visits = Vec::new();
+    for l in r["locos"].as_array().cloned().unwrap_or_default() {
+        if let (Some(radio), Some(vid)) = (l["radio_id"].as_str(), l["visit_id"].as_i64()) {
+            if let Some(v) = db
+                .itc_visits(Some(radio), None, None, 1, 1000)?
+                .into_iter()
+                .find(|v| v["id"].as_i64() == Some(vid))
+            {
+                visits.push(v);
+            }
+        }
+    }
+    r["visits"] = Value::Array(visits);
+    Ok(Json(r).into_response())
+}
+
+/// Build the train model from the stored data (all of it when the model version changed or
+/// the line data was imported), then the last day again every minute.
+fn train_model_loop(st: St) {
+    const DAY: i64 = 86_400_000;
+    while !st.itc_ready.load(Ordering::Acquire) {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    let station = st.cfg.lat.zip(st.cfg.lon);
+    let gap = st.cfg.train_gap_ms;
+    loop {
+        let now = chrono::Utc::now().timestamp_millis();
+        let (track_m, _) = track_distance(&st);
+        if !st.trains_ready.load(Ordering::Acquire) {
+            let t0 = std::time::Instant::now();
+            let (current, start) = {
+                let db = st.db.lock().unwrap();
+                (
+                    db.train_model_current().unwrap_or(false),
+                    db.train_data_start().ok().flatten(),
+                )
+            };
+            if !current {
+                let mut n = 0;
+                let r = (|| -> Result<()> {
+                    st.db.lock().unwrap().clear_train_records()?;
+                    let mut from = start.unwrap_or(now) / DAY * DAY;
+                    while from < now + 3_600_000 {
+                        let to = (from + DAY).min(now + 3_600_000);
+                        n += train_model::rebuild(&st.db, from, to, gap, track_m, station)?;
+                        from = to;
+                    }
+                    st.db.lock().unwrap().set_train_model_current()
+                })();
+                match r {
+                    Ok(()) => eprintln!(
+                        "fredhub: train model built from the stored data: {n} records in {:.1} s",
+                        t0.elapsed().as_secs_f64()
+                    ),
+                    Err(e) => {
+                        eprintln!("fredhub: train model build failed: {e}");
+                        std::thread::sleep(std::time::Duration::from_secs(60));
+                        continue;
+                    }
+                }
+            }
+            st.trains_ready.store(true, Ordering::Release);
+        }
+        if let Err(e) =
+            train_model::rebuild(&st.db, now - DAY, now + 3_600_000, gap, track_m, station)
+        {
+            eprintln!("fredhub: train model update failed: {e}");
+        }
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
 }
 
 /// One train with its bursts, for the detail view.
@@ -1253,6 +1385,26 @@ async fn api_itc_waysides_import(
     match r {
         Ok((ok, new, skip)) => {
             Json(serde_json::json!({"imported": ok, "new": new, "skipped": skip})).into_response()
+        }
+        Err(e) => bad_request(&e.to_string()),
+    }
+}
+
+/// Railroad line data from a TSV (as --import-lines). Needs the ingest token.
+async fn api_itc_lines_import(State(st): State<St>, headers: HeaderMap, body: String) -> Response {
+    if let Some(r) = import_auth(&st, &headers) {
+        return r;
+    }
+    let r = st
+        .db
+        .lock()
+        .unwrap()
+        .import_lines(&body, chrono::Utc::now().timestamp_millis());
+    match r {
+        Ok(n) => {
+            // the records are built again by the model loop
+            st.trains_ready.store(false, Ordering::Release);
+            Json(serde_json::json!({"imported": n})).into_response()
         }
         Err(e) => bad_request(&e.to_string()),
     }
@@ -1563,6 +1715,7 @@ mod tests {
             tracks: Default::default(),
             itc_ready: std::sync::atomic::AtomicBool::new(true),
             itc_gap_ms: 600_000,
+            trains_ready: std::sync::atomic::AtomicBool::new(false),
         })
     }
 

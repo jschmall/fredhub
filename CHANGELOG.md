@@ -5,6 +5,38 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Added
+- Hub: a train model. One record per train passage at the station joins the EOT presence (with its HOT
+  commands), the wayside track (ITC: waysides whose signals drop to stop or restricting behind the head),
+  the locomotives (ITC: a base handover near the time the head passes, in the train's direction) and the DPU
+  train. Each value says its source decoder and confidence; parts that fit no record clearly stay records of
+  their own, and ambiguous candidates are listed in `notes`. Stored in `train_records`, built from the stored
+  data at start-up, then the last day again every minute.
+- Hub: direction from the wayside sequence, the handovers and each locomotive's base order (`disagree` when
+  they do not agree); wayside speed near the station with its error, across milepost equations; train length
+  from block clearing and from the EOT closest approach after the head, both estimated with an error; Doppler
+  speed compared with the wayside speed (`disagree` beyond 10 mph or 3 sigma).
+- Hub: line data (`itc_lines`): what rising group numbers mean, which way signal 1 faces, milepost equations,
+  from `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token). Site data, not in code.
+- Hub API: `/api/trains` returns the joined records (the EOT presence's fields stay at the top level, so older
+  clients work; `model_ready` false while the model is first built); `/api/trains/{id}` one record with its
+  bursts, HOT frames and visits. `/api/trains/{unit}/{start_ms}` is unchanged.
+- Hub UI: locomotives, direction and wayside speed columns on the trains page, an "ITC trains" section and a
+  page per joined train, all only while the ITC decoder is live.
+- Core: link type 0x07 is `base_timing` (length 10 only: base ID, sequence, offset to the base's slot cycle in
+  ~4 ms units and in ms, local channel, two unknown bytes; payload L-2 = 8 bytes). Other lengths stay raw. The
+  hub reads stored 0x07 packets with the new fields.
+- Core: code tables have a `class` column (occupied, proceed); UP 14 and 15 are occupied (inferred).
+
+### Fixed
+- Hub: EOT bursts are no longer split into a false second transmitter (issue #1). An EOT carrier reads
+  200-300 Hz high in the first 0.3 s of each transmission and settles only after about 0.9 s; short
+  transmissions never settle. Burst offsets now come from settled frames, unsettled bursts join the transmitter
+  whose settling range holds them, and the speed fit uses settled bursts only. Transmitters gain
+  `settled_bursts`, `keyup_step_hz` and `keyup_only`; bursts gain `settled` and `keyup_hz`.
+
 ## 0.10.3 - 2026-12-18
 
 ### Added

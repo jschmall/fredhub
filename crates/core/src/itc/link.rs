@@ -145,6 +145,25 @@ pub struct Time {
     pub rest: F<String>,
 }
 
+/// Type 0x07, base timing (name PROBABLE: it matches the optional "base timing" packet of the
+/// ITC patent, sent at the start of a 4 s superframe). Only length 10 (8-byte body) is parsed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BaseTiming {
+    pub base_id: F<String>,
+    /// +1 per 0x07 transmission, wraps at 256.
+    pub seq: F<u8>,
+    /// Byte 4, meaning unknown (always 0 so far).
+    pub b4: F<String>,
+    /// Byte 5: offset to the base's slot cycle, in units of about 4 ms (DSU).
+    pub offset_dsu: F<u8>,
+    /// `offset_dsu` x 4 ms.
+    pub offset_ms: F<u32>,
+    /// Byte 6: the base's local channel (matches its beacon).
+    pub local_channel: F<u8>,
+    /// Byte 7, meaning unknown (always 0 so far).
+    pub b7: F<String>,
+}
+
 /// One device in a wayside status array.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "device", rename_all = "lowercase")]
@@ -262,6 +281,7 @@ pub enum Message {
     Time(Time),
     Wayside(Wayside),
     Unicast(Box<Unicast>),
+    BaseTiming(BaseTiming),
     /// Every other type, and payloads too short or not in the documented form.
     Raw,
 }
@@ -274,11 +294,15 @@ pub fn type_name(ty: u8) -> &'static str {
         0x04 => "acq",
         0x05 => "cntl",
         0x06 => "time",
+        BASE_TIMING => "base_timing",
         WAYSIDE_HR | WAYSIDE_FR => "wayside",
         0x70 => "unicast",
         _ => "raw",
     }
 }
+
+/// Base timing (see [`BaseTiming`]).
+pub const BASE_TIMING: u8 = 0x07;
 
 /// Wayside status at half rate. The only wayside link types seen: 0x33 is always sent at half
 /// rate and 0x34 at full rate, with the same body (types 0x30-0x32 and 0x35-0x38 in older notes
@@ -303,6 +327,7 @@ pub fn parse(ty: u8, p: &[u8]) -> Message {
         0x04 => Message::Acq(ids(Confidence::Probable)),
         0x05 => Message::Cntl(ids(Confidence::Confirmed)),
         0x06 => time(p).map_or(Message::Raw, Message::Time),
+        BASE_TIMING => base_timing(p).map_or(Message::Raw, Message::BaseTiming),
         WAYSIDE_HR | WAYSIDE_FR => wayside(p).map_or(Message::Raw, Message::Wayside),
         0x70 => unicast(p).map_or(Message::Raw, |u| Message::Unicast(Box::new(u))),
         _ => Message::Raw,
@@ -326,6 +351,22 @@ fn beacon(p: &[u8]) -> Option<Beacon> {
         list_byte: prob(p[15]),
         channels: conf(p[16..list_end].to_vec()),
         rest: hexs(&p[list_end..]),
+    })
+}
+
+/// Only the 8-byte body of a length-10 packet; other lengths are misread headers (raw).
+fn base_timing(p: &[u8]) -> Option<BaseTiming> {
+    if p.len() != 8 {
+        return None;
+    }
+    Some(BaseTiming {
+        base_id: conf(format!("{:06x}", u24(p))),
+        seq: conf(p[3]),
+        b4: hexs(&p[4..5]),
+        offset_dsu: prob(p[5]),
+        offset_ms: prob(p[5] as u32 * 4),
+        local_channel: prob(p[6]),
+        b7: hexs(&p[7..8]),
     })
 }
 
@@ -792,6 +833,30 @@ mod tests {
         };
         assert_eq!(w.devices.v.len(), 6);
         assert_eq!(w.devices.c, Confidence::Inferred);
+    }
+
+    #[test]
+    fn base_timing_len_10_only() {
+        // made-up base ID; layout from the stored packets of one base
+        let p = [0x48, 0x0f, 0xf1, 0xb7, 0x00, 0x07, 0x71, 0x00];
+        let Message::BaseTiming(b) = parse(BASE_TIMING, &p) else {
+            panic!("not parsed")
+        };
+        assert_eq!(b.base_id.v, "480ff1");
+        assert_eq!((b.seq.v, b.offset_dsu.v, b.offset_ms.v), (0xb7, 7, 28));
+        assert_eq!(
+            (b.local_channel.v, b.local_channel.c),
+            (113, Confidence::Probable)
+        );
+        assert_eq!((b.b4.v.as_str(), b.b4.c), ("00", Confidence::Unknown));
+        assert_eq!(b.b7.v, "00");
+        assert_eq!(type_name(BASE_TIMING), "base_timing");
+        // other lengths are misread headers of other types
+        assert_eq!(parse(BASE_TIMING, &p[..4]), Message::Raw);
+        assert_eq!(parse(BASE_TIMING, &[0; 12]), Message::Raw);
+        assert_eq!(crate::itc::frame::payload_len(BASE_TIMING, 10), 8);
+        assert_eq!(crate::itc::frame::payload_len(BASE_TIMING, 14), 8);
+        assert_eq!(crate::itc::frame::payload_len(0x08, 10), 4);
     }
 
     #[test]

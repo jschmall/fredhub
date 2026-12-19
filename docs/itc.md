@@ -47,7 +47,8 @@ mode = 1 (the only value seen in valid packets), type ≠ 0 and a type high nibb
 - The receiver retries a block that fails errors-only decoding with its 2 least reliable bytes as erasures.
   It does not go further: 4 erasures would accept any block and leave only the CRC.
 
-Payload: L − 2 bytes for types 0x01–0x05 and 0x70. For the other types, the 4 bytes before the CRC are kept
+Payload: L − 2 bytes for types 0x01–0x05, 0x70 and 0x07 of length 10 (fredd before 0.11.0 split 0x07 too; the hub
+joins the stored payload and tail again when it reads them). For the other types, the 4 bytes before the CRC are kept
 apart as `tail` (the HMAC for the wayside types; unknown for the others), leaving L − 6 bytes.
 
 ## Link types
@@ -60,7 +61,7 @@ apart as `tail` (the HMAC for the wayside types; unknown for the others), leavin
 | 0x04 | ACQ | radio IDs as for QSTAT | probable |
 | 0x05 | CNTL | radio IDs as for QSTAT | IDs confirmed |
 | 0x06 | TIME | radio ID 3, then yy mm dd hh mm ss (UTC) | probable (matches receive time) |
-| 0x07 | ? | raw bytes only (seen from one base, every 4 s, full rate, length 10: base ID 3 + 1 byte, then the 4-byte tail) | unknown |
+| 0x07 | base timing (name probable) | only length 10; payload L-2 = 8 bytes, no tail: base ID (3, confirmed), sequence (+1 per packet, wraps, confirmed), byte 4 (raw, unknown), offset to the base's slot cycle in ~4 ms units (`offset_dsu`, probable; `offset_ms` = x4), local channel (probable, matches the beacon), byte 7 (raw, unknown). Other lengths are misread headers: raw. Seen from one base, at the start of a 4 s superframe | partly |
 | 0x33, 0x34 | wayside status (0x33 always half rate, 0x34 always full rate, same body) | WIU address (40 bits = 12 decimal digits `7 RRR LLL GGG SS`), TTL 1, vital message type 6, version 5, time mod 16 (4), sequence 8, device status | layout confirmed; signal code names inferred |
 | 0x70 | unicast | radio header `src 3 dst 3 seq 1 frag 1 len 1`; on first packets (frag 0) the network header `src 3 dst 3 seq 2 ?? 2 len 2`, then `$HS,` handshake (`03 id 03 len address`) or `18 00 00 ?? ?? ?? ??`, destination address NUL, source address NUL, EMP header (`04 | type 2 | version 1 | flags 1 | length 3 | number 4 | Unix time 4`) | headers probable; addresses and EMP layout confirmed; frag meaning unknown |
 | others | | raw bytes only | unknown |
@@ -156,6 +157,10 @@ version) is built from the stored packets at start-up, and live packets are appl
   Other columns (`notes`) and `#` lines are skipped. `scripts/wayside-positions.py` makes such a file from
   mileposts: it fits milepost → position along one subdivision from the FRA Highway-Rail Crossing Inventory and the
   OSM rail lines, and writes an error estimate per wayside. The file is site data: keep it out of the repository.
+- **Lines** (`itc_lines`): per railroad and line, what rising group numbers mean (north, ...), which way signal 1
+  faces, milepost equations, from `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token), a
+  TSV with `railroad line rising falling first_signal [equations status evidence]`. Site data: keep it out of the
+  repository. The train model reads it ([design.md](design.md), Train model).
 - **Map**: each wayside with a position is a point on the map, coloured by its signals (proceed, restricting, stop,
   dark, unknown, not heard), with a popup (name, milepost, devices, last change). Points are hidden while no ITC
   decoder is live. The parser reads no holds, direction or
