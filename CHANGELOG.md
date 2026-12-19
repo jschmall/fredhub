@@ -5,7 +5,7 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
-## Unreleased
+## 0.12.0 - 2026-12-18
 
 ### Added
 - Web UI: a new shell (the first step of the UI redesign, docs/ui-design.md): left navigation in three groups
