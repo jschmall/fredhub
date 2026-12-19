@@ -5,6 +5,7 @@
 //! inferred (our reading) or unknown. Bytes without a documented meaning stay raw, and the
 //! whole payload is always kept, so nothing is lost by parsing.
 
+use super::codes;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -150,8 +151,8 @@ pub struct Time {
 pub enum Device {
     /// 2 bits, received order: 01 normal, 10 reverse, 00 in transit, 11 error.
     Switch { bits: u8, state: F<&'static str> },
-    /// 5 bits; the meaning of the code is railroad-specific (inferred, see docs).
-    Signal { code: u8, reading: F<&'static str> },
+    /// 5 bits; the name of the code comes from the railroad's table (`unknown` without one).
+    Signal { code: u8, reading: F<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -170,7 +171,8 @@ pub struct Wayside {
     /// Device status bytes as received.
     pub status: F<String>,
     /// Status read with the layout implied by its length (2 bytes: 2 signals; 3 bytes:
-    /// 1 switch + 3 signals). Sites with other layouts need [`decode_status`] with their own.
+    /// 1 switch + 3 signals; probable) when the status fits it, else with a layout detected from
+    /// this status alone (inferred). The hub reads it again with each wayside's own layout.
     pub devices: F<Vec<Device>>,
 }
 
@@ -272,11 +274,18 @@ pub fn type_name(ty: u8) -> &'static str {
         0x04 => "acq",
         0x05 => "cntl",
         0x06 => "time",
-        0x31..=0x38 => "wayside",
+        WAYSIDE_HR | WAYSIDE_FR => "wayside",
         0x70 => "unicast",
         _ => "raw",
     }
 }
+
+/// Wayside status at half rate. The only wayside link types seen: 0x33 is always sent at half
+/// rate and 0x34 at full rate, with the same body (types 0x30-0x32 and 0x35-0x38 in older notes
+/// were misread headers of these two).
+pub const WAYSIDE_HR: u8 = 0x33;
+/// Wayside status at full rate.
+pub const WAYSIDE_FR: u8 = 0x34;
 
 /// Parse a link payload (CRC and, for types other than 0x01-0x05 and 0x70, the 4-byte tail
 /// already removed, as [`super::ItcPacket::payload`] gives it).
@@ -294,7 +303,7 @@ pub fn parse(ty: u8, p: &[u8]) -> Message {
         0x04 => Message::Acq(ids(Confidence::Probable)),
         0x05 => Message::Cntl(ids(Confidence::Confirmed)),
         0x06 => time(p).map_or(Message::Raw, Message::Time),
-        0x31..=0x38 => wayside(p).map_or(Message::Raw, Message::Wayside),
+        WAYSIDE_HR | WAYSIDE_FR => wayside(p).map_or(Message::Raw, Message::Wayside),
         0x70 => unicast(p).map_or(Message::Raw, |u| Message::Unicast(Box::new(u))),
         _ => Message::Raw,
     }
@@ -343,16 +352,101 @@ fn time(p: &[u8]) -> Option<Time> {
     })
 }
 
+/// A wayside's device layout: how many switches (2 bits each, first) and signals (5 bits each).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Layout {
+    pub switches: usize,
+    pub signals: usize,
+}
+
+impl Layout {
+    pub const fn new(switches: usize, signals: usize) -> Self {
+        Layout { switches, signals }
+    }
+    pub fn bits(self) -> usize {
+        self.switches * 2 + self.signals * 5
+    }
+
+    /// Whether a status fits: its length is the layout's bits rounded up to bytes, the unused
+    /// bits after the last device are zero, and no switch reads `11` (error).
+    pub fn fits(self, status: &[u8]) -> bool {
+        let n = status.len() * 8;
+        let k = self.bits();
+        if self.signals == 0 || k > n || n - k >= 8 {
+            return false;
+        }
+        let bit = |i: usize| status[i / 8] >> (7 - i % 8) & 1;
+        (k..n).all(|i| bit(i) == 0) && (0..self.switches).all(|s| bit(2 * s) & bit(2 * s + 1) == 0)
+    }
+}
+
+/// The layout implied by the status length on the line where it was confirmed: 2 bytes =
+/// 2 signals, 3 bytes = 1 switch + 3 signals. Other sites differ (group 055 there sends
+/// 2 switches + 4 signals in 3 bytes).
+pub fn default_layout(status_len: usize) -> Option<Layout> {
+    match status_len {
+        2 => Some(Layout::new(0, 2)),
+        3 => Some(Layout::new(1, 3)),
+        _ => None,
+    }
+}
+
+/// Find a layout that fits every status of one wayside (all of one length): up to 4 switches
+/// and 8 signals, unused bits zero, no switch in error. Among those that fit, the one whose
+/// signal codes are most often named in the railroad's table wins (a trailing signal that is
+/// always 0 is spare bits, and codes outside the table are rare); on a tie, the default layout
+/// for the length, then the fewer devices. `None` when nothing fits or the statuses differ in
+/// length.
+pub fn detect_layout(railroad: u16, statuses: &[&[u8]]) -> Option<Layout> {
+    let len = statuses.first()?.len();
+    if len == 0 || statuses.iter().any(|s| s.len() != len) {
+        return None;
+    }
+    let table = codes::table(railroad);
+    let named = |c: u8| table.is_some_and(|t| t.aspect(c).is_some());
+    let mut best: Option<(f64, bool, usize, Layout)> = None;
+    for sw in 0..=4 {
+        for sig in 1..=8 {
+            let l = Layout::new(sw, sig);
+            if !statuses.iter().all(|s| l.fits(s)) {
+                continue;
+            }
+            let (mut hit, mut all) = (0usize, 0usize);
+            for s in statuses {
+                for g in 0..sig {
+                    all += 1;
+                    hit += named(signal_code(s, sw * 2 + 5 * g)) as usize;
+                }
+            }
+            let score = hit as f64 / all as f64;
+            let key = (score, default_layout(len) == Some(l), usize::MAX - sw - sig, l);
+            let better = match &best {
+                None => true,
+                Some(b) => (key.0, key.1, key.2) > (b.0, b.1, b.2),
+            };
+            if better {
+                best = Some(key);
+            }
+        }
+    }
+    best.map(|b| b.3)
+}
+
+fn signal_code(status: &[u8], start: usize) -> u8 {
+    let bit = |i: usize| status[i / 8] >> (7 - i % 8) & 1;
+    (0..5).fold(0u8, |v, j| v | bit(start + j) << j)
+}
+
 /// Read device status: an MSB-first bit stream; each field is read lowest bit first.
-/// Switches (2 bits) come first, then signals (5 bits).
-pub fn decode_status(status: &[u8], switches: usize, signals: usize) -> Option<Vec<Device>> {
-    if switches * 2 + signals * 5 > status.len() * 8 {
+/// Switches (2 bits) come first, then signals (5 bits). Signal names come from the railroad's
+/// code table ([`codes`]); a code without a name reads `unknown` with confidence unknown.
+pub fn decode_status(status: &[u8], layout: Layout, railroad: u16) -> Option<Vec<Device>> {
+    if layout.bits() > status.len() * 8 {
         return None;
     }
     let bit = |i: usize| status[i / 8] >> (7 - i % 8) & 1;
-    let field = |start: usize, n: usize| (0..n).fold(0u8, |v, j| v | bit(start + j) << j);
     let mut out = Vec::new();
-    for s in 0..switches {
+    for s in 0..layout.switches {
         // the received pair, first bit first (01 = normal)
         let bits = bit(2 * s) << 1 | bit(2 * s + 1);
         let state = match bits {
@@ -366,30 +460,29 @@ pub fn decode_status(status: &[u8], switches: usize, signals: usize) -> Option<V
             state: conf(state),
         });
     }
-    for g in 0..signals {
-        let code = field(switches * 2 + 5 * g, 5);
+    for g in 0..layout.signals {
+        let code = signal_code(status, layout.switches * 2 + 5 * g);
         out.push(Device::Signal {
             code,
-            reading: F {
-                v: signal_reading(code),
-                c: Confidence::Inferred,
-            },
+            reading: signal_reading(railroad, code),
         });
     }
     Some(out)
 }
 
-/// Signal code readings inferred from train passages at one railroad (not in any document).
-pub fn signal_reading(code: u8) -> &'static str {
-    match code {
-        15 => "stop",
-        14 => "restricting",
-        30 => "dark",
-        8 => "approach",
-        6 => "middle",
-        3 => "clear",
-        9 | 11 | 12 => "diverging",
-        _ => "unknown",
+/// The name of a signal code from the railroad's table, with its status as the confidence;
+/// `unknown` (confidence unknown) for a code or railroad without a name.
+pub fn signal_reading(railroad: u16, code: u8) -> F<String> {
+    match codes::table(railroad).and_then(|t| t.aspect(code)) {
+        Some((a, st)) => F {
+            v: a.to_string(),
+            c: match st {
+                codes::Status::Confirmed => Confidence::Confirmed,
+                codes::Status::Inferred => Confidence::Inferred,
+                codes::Status::Unknown => Confidence::Unknown,
+            },
+        },
+        None => unk("unknown".to_string()),
     }
 }
 
@@ -405,19 +498,18 @@ fn wayside(p: &[u8]) -> Option<Wayside> {
     let num = |r: std::ops::Range<usize>| digits[r].parse::<u16>().unwrap_or(0);
     let w = u16::from_be_bytes([p[5], p[6]]);
     let status = &p[8..];
-    let (sw, sig) = match status.len() {
-        2 => (0, 2),
-        3 => (1, 3),
-        _ => (0, 0),
-    };
-    let devices = if sw + sig > 0 {
-        decode_status(status, sw, sig).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let railroad = num(1..4);
+    // the length's default layout if this status fits it, else one that fits this status alone
+    let layout = default_layout(status.len())
+        .filter(|l| l.fits(status))
+        .map(|l| (l, Confidence::Probable))
+        .or_else(|| detect_layout(railroad, &[status]).map(|l| (l, Confidence::Inferred)));
+    let devices = layout
+        .and_then(|(l, _)| decode_status(status, l, railroad))
+        .unwrap_or_default();
     Some(Wayside {
         address: conf(digits.clone()),
-        railroad: conf(num(1..4)),
+        railroad: conf(railroad),
         line: conf(num(4..7)),
         group: conf(num(7..10)),
         ss: conf(num(10..12) as u8),
@@ -429,11 +521,7 @@ fn wayside(p: &[u8]) -> Option<Wayside> {
         status: conf(hex(status)),
         devices: F {
             v: devices,
-            c: if sig > 0 {
-                Confidence::Confirmed
-            } else {
-                Confidence::Unknown
-            },
+            c: layout.map_or(Confidence::Unknown, |(_, c)| c),
         },
     })
 }
@@ -643,15 +731,66 @@ mod tests {
         assert_eq!(codes, vec![15, 15, 15]);
         assert!(matches!(&w.devices.v[0], Device::Switch { state, .. } if state.v == "normal"));
         // dark: 5e f7 80 -> 30, 30, 30
-        let d = decode_status(&unhex("5ef780"), 1, 3).unwrap();
+        let d = decode_status(&unhex("5ef780"), Layout::new(1, 3), 802).unwrap();
         assert!(d[1..]
             .iter()
             .all(|x| matches!(x, Device::Signal { code: 30, .. })));
         // 2 bytes: 73 80 -> 14, 14
-        let d = decode_status(&unhex("7380"), 0, 2).unwrap();
+        let d = decode_status(&unhex("7380"), Layout::new(0, 2), 802).unwrap();
         assert!(d
             .iter()
             .all(|x| matches!(x, Device::Signal { code: 14, .. })));
+    }
+
+    #[test]
+    fn only_0x33_and_0x34_are_wayside_types() {
+        let a: u64 = 780_299_910_003;
+        let mut p = a.to_be_bytes()[3..].to_vec();
+        p.extend([0x82, 0x07, 0x4f, 0x7d, 0xef, 0x00]);
+        assert!(matches!(parse(0x33, &p), Message::Wayside(_)));
+        assert!(matches!(parse(0x34, &p), Message::Wayside(_)));
+        for t in [0x30, 0x31, 0x32, 0x35, 0x36, 0x37, 0x38] {
+            assert_eq!(parse(t, &p), Message::Raw, "type {t:#x}");
+            assert_eq!(type_name(t), "raw");
+        }
+    }
+
+    #[test]
+    fn layouts_fit_and_are_detected() {
+        let s = |h: &str| unhex(h);
+        // 1 switch + 3 signals: 17 bits, the last 7 must be zero
+        assert!(Layout::new(1, 3).fits(&s("5ef780")));
+        // 2 switches + 4 signals in 3 bytes: does not fit the 3-byte default
+        assert!(!Layout::new(1, 3).fits(&s("5f7bde")));
+        assert!(Layout::new(2, 4).fits(&s("5f7bde")));
+        assert_eq!(detect_layout(802, &[&s("5f7bde")]), Some(Layout::new(2, 4)));
+        // the default wins over a spare trailing signal (1+4 also fits 5ef780)
+        assert_eq!(detect_layout(802, &[&s("5ef780")]), Some(Layout::new(1, 3)));
+        assert_eq!(detect_layout(802, &[&s("7600"), &s("1080")]), Some(Layout::new(0, 2)));
+        // 4 bytes: 3 switches + 5 signals all at stop beats 6 signals with unnamed codes
+        assert_eq!(detect_layout(802, &[&s("57def7bc")]), Some(Layout::new(3, 5)));
+        // a switch in error does not fit
+        assert!(!Layout::new(1, 3).fits(&s("fef780")));
+        assert_eq!(detect_layout(802, &[&s("7600"), &s("5ef780")]), None);
+        // the parser reads a 3-byte status that does not fit 1+3 with the detected layout
+        let a: u64 = 780_299_905_503;
+        let mut p = a.to_be_bytes()[3..].to_vec();
+        p.extend([0x82, 0x07, 0x4f, 0x5f, 0x7b, 0xde]);
+        let Message::Wayside(w) = parse(0x34, &p) else {
+            panic!()
+        };
+        assert_eq!(w.devices.v.len(), 6);
+        assert_eq!(w.devices.c, Confidence::Inferred);
+    }
+
+    #[test]
+    fn unknown_codes_have_no_name() {
+        assert_eq!(signal_reading(802, 15).v, "stop");
+        assert_eq!(signal_reading(802, 15).c, Confidence::Inferred);
+        for (rr, code) in [(802, 1), (802, 0), (802, 31), (999, 15)] {
+            let r = signal_reading(rr, code);
+            assert_eq!((r.v.as_str(), r.c), ("unknown", Confidence::Unknown), "{rr} {code}");
+        }
     }
 
     #[test]

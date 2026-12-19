@@ -51,6 +51,9 @@ CREATE INDEX IF NOT EXISTS itc_packets_type ON itc_packets(link_type, ts_ms);
 /// lives on in sightings and visits).
 pub const SHORT_TYPES: &str = "1, 3, 5";
 
+/// `link_type` filter value for both wayside types (0x33 half rate, 0x34 full rate).
+pub const ANY_WAYSIDE: i64 = -1;
+
 const CH0: i64 = 217_587_500;
 
 fn channel_of(hz: i64) -> i64 {
@@ -343,7 +346,7 @@ impl Db {
             [raw_cutoff_ms],
         )?;
         n += tx.execute(
-            "DELETE FROM itc_packets WHERE link_type BETWEEN 49 AND 56 AND ts_ms < ?1
+            "DELETE FROM itc_packets WHERE link_type IN (51, 52) AND ts_ms < ?1
              AND id NOT IN (SELECT packet_id FROM itc_wayside_changes WHERE packet_id IS NOT NULL)",
             [raw_cutoff_ms],
         )?;
@@ -387,7 +390,7 @@ impl Db {
         let pat = id.map(id_bytes);
         let mut st = self.conn.prepare(&format!(
             "SELECT {RAW_COLS} FROM {RAW_FROM}
-             WHERE (?1 IS NULL OR p.link_type = ?1) AND p.ts_ms >= ?2 AND p.id >= ?3 AND p.id < ?4
+             WHERE (?1 IS NULL OR p.link_type = ?1 OR (?1 = -1 AND p.link_type IN (51, 52))) AND p.ts_ms >= ?2 AND p.id >= ?3 AND p.id < ?4
                AND (?5 IS NULL OR instr(p.payload, ?5) > 0)
              ORDER BY p.id DESC"
         ))?;

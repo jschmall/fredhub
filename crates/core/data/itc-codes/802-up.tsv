@@ -1,0 +1,27 @@
+# ITC wayside signal codes: Union Pacific (railroad number 802 in the WIU address 7RRRLLLGGGSS).
+# Source: our own receive-only observations of one UP line (2026-12), signal codes read against train passages.
+# No public document names UP's codes, and no ITCMon file was used. See docs/itc-railroads.md.
+# status: confirmed = an aspect seen with the code (two people or two days) or a public document;
+#         inferred = from the order of codes as trains pass; unknown = seen, meaning not known (shown as its number).
+# A code that is not in this file is unknown too. Never add a guess as inferred.
+railroad	802
+name	UP
+code	aspect	status	evidence
+3	clear	inferred	last in the order 14 > 8 > 6 > 3 after a train
+6	middle	inferred	between approach and clear in the order after a train
+8	approach	inferred	next after stop or restricting once a train has passed the next signal
+9	diverging	inferred	never seen with the switch normal
+11	diverging	inferred	never seen with the switch normal
+12	diverging	inferred	never seen with the switch normal
+14	restricting	inferred	at intermediate signals behind a train (restricting or stop and proceed)
+15	stop	inferred	at control point signals behind a train, and on routes not set
+30	dark	inferred	all signals of a site at once (approach lighting off)
+1	-	unknown	rare
+2	-	unknown	rare
+4	-	unknown	rare
+5	-	unknown	rare
+7	-	unknown	rare
+10	-	unknown	rare
+13	-	unknown	rare
+16	-	unknown	rare
+31	-	unknown	rare

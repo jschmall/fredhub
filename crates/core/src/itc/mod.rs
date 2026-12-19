@@ -16,6 +16,7 @@
 //! }
 //! ```
 
+pub mod codes;
 pub mod conv;
 pub mod crc;
 pub mod demod;
