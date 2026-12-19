@@ -203,3 +203,4 @@ included but runs only by hand until the project is published.
 - Train positions: plan (Doppler along the track, PTC/ITC radio, defect detectors) and a signal survey
   in [positioning.md](positioning.md).
 - ITC wayside signals per railroad: what is known, to-dos and how to help in [itc-railroads.md](itc-railroads.md).
+- ITC receiver in `crates/core` (PHY, FEC, link messages): [itc.md](itc.md).

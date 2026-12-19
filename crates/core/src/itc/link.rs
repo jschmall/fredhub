@@ -1,0 +1,737 @@
+//! ITC link-layer messages: typed views of a packet's payload.
+//!
+//! Every field carries the confidence the protocol notes give it (`docs/itc.md`):
+//! confirmed (every message agrees or a document states it), probable (strong evidence),
+//! inferred (our reading) or unknown. Bytes without a documented meaning stay raw, and the
+//! whole payload is always kept, so nothing is lost by parsing.
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    Confirmed,
+    Probable,
+    Inferred,
+    Unknown,
+}
+
+/// A value with its confidence.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct F<T> {
+    pub v: T,
+    pub c: Confidence,
+}
+
+fn conf<T>(v: T) -> F<T> {
+    F {
+        v,
+        c: Confidence::Confirmed,
+    }
+}
+fn prob<T>(v: T) -> F<T> {
+    F {
+        v,
+        c: Confidence::Probable,
+    }
+}
+fn unk<T>(v: T) -> F<T> {
+    F {
+        v,
+        c: Confidence::Unknown,
+    }
+}
+
+/// Lower-case hex of bytes.
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn hexs(b: &[u8]) -> F<String> {
+    unk(hex(b))
+}
+
+fn u24(b: &[u8]) -> u32 {
+    (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32
+}
+
+/// Radio class by ID prefix (DETAILED §6): 48 base, 49 UP locomotive, 83 Amtrak locomotive,
+/// 4c21 UP wayside radio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RadioKind {
+    Base,
+    UpLoco,
+    AmtrakLoco,
+    UpWayside,
+    Other,
+}
+
+pub fn radio_kind(id: u32) -> RadioKind {
+    match id >> 16 {
+        0x48 => RadioKind::Base,
+        0x49 => RadioKind::UpLoco,
+        0x83 => RadioKind::AmtrakLoco,
+        0x4c if id >> 8 == 0x4c21 => RadioKind::UpWayside,
+        _ => RadioKind::Other,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Radio {
+    /// 24-bit radio ID, as 6 hex digits.
+    pub id: String,
+    pub kind: RadioKind,
+    /// Byte offset in the payload.
+    pub offset: usize,
+}
+
+fn radio(id: u32, offset: usize) -> Radio {
+    Radio {
+        id: format!("{id:06x}"),
+        kind: radio_kind(id),
+        offset,
+    }
+}
+
+/// Radio IDs found by their documented prefixes (non-overlapping, left to right). The docs say
+/// these link types name radios but give no field positions, so positions are only offsets.
+pub fn scan_radios(p: &[u8]) -> Vec<Radio> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 3 <= p.len() {
+        let id = u24(&p[i..]);
+        if radio_kind(id) != RadioKind::Other {
+            out.push(radio(id, i));
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Channel number -> centre frequency: 217.5875 MHz + n x 25 kHz.
+pub fn channel_hz(n: u32) -> u64 {
+    217_587_500 + 25_000 * n as u64
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RadioIds {
+    pub radios: F<Vec<Radio>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Beacon {
+    pub base_id: F<String>,
+    pub lat: F<f64>,
+    pub lon: F<f64>,
+    pub local_channel: F<u8>,
+    pub rate: F<u8>,
+    pub util: F<u8>,
+    /// The byte before the channel list (0x30 = count 6 in the upper bits).
+    pub list_byte: F<u8>,
+    pub channels: F<Vec<u8>>,
+    /// Bytes after the channel list.
+    pub rest: F<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Time {
+    pub radio: F<String>,
+    /// UTC as ISO 8601 (from yy mm dd hh mm ss bytes).
+    pub utc: F<String>,
+    pub rest: F<String>,
+}
+
+/// One device in a wayside status array.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "device", rename_all = "lowercase")]
+pub enum Device {
+    /// 2 bits, received order: 01 normal, 10 reverse, 00 in transit, 11 error.
+    Switch { bits: u8, state: F<&'static str> },
+    /// 5 bits; the meaning of the code is railroad-specific (inferred, see docs).
+    Signal { code: u8, reading: F<&'static str> },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Wayside {
+    /// WIU address, 12 decimal digits 7 RRR LLL GGG SS.
+    pub address: F<String>,
+    pub railroad: F<u16>,
+    pub line: F<u16>,
+    pub group: F<u16>,
+    pub ss: F<u8>,
+    pub ttl: F<bool>,
+    pub vital_type: F<u8>,
+    pub version: F<u8>,
+    pub time_mod16: F<u8>,
+    pub sequence: F<u8>,
+    /// Device status bytes as received.
+    pub status: F<String>,
+    /// Status read with the layout implied by its length (2 bytes: 2 signals; 3 bytes:
+    /// 1 switch + 3 signals). Sites with other layouts need [`decode_status`] with their own.
+    pub devices: F<Vec<Device>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "form", rename_all = "snake_case")]
+pub enum UnicastForm {
+    /// `$HS,` handshake: `03 | radio ID 3 | 03 | len | address`.
+    Handshake {
+        radio: F<String>,
+        address: F<String>,
+        truncated: bool,
+    },
+    /// `18 00 00 xx xx xx xx`, destination address NUL, source address NUL, then EMP.
+    Addressed {
+        prefix: F<String>,
+        dst: F<String>,
+        src: F<String>,
+        truncated: bool,
+        emp: Option<Emp>,
+    },
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Emp {
+    pub version: F<u8>,
+    pub message_type: F<u16>,
+    pub message_version: F<u8>,
+    pub flags: F<u8>,
+    pub data_len: F<u32>,
+    pub number: F<u32>,
+    pub time_unix: F<u32>,
+    /// Bytes after the header that this packet holds (body and possibly HMAC).
+    pub rest: F<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Network {
+    pub src: F<String>,
+    pub dst: F<String>,
+    pub seq: F<u16>,
+    pub unknown: F<String>,
+    pub len: F<u16>,
+    pub form: UnicastForm,
+}
+
+/// An ITC address found in the payload text.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Address {
+    pub text: String,
+    pub offset: usize,
+    /// Runs to the end of the packet: may be cut short.
+    pub truncated: bool,
+}
+
+/// A locomotive named by an `l.<rr>.<rr>+<number>` address, credited to the non-base end.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Loco {
+    pub radio: String,
+    pub railroad: String,
+    pub number: String,
+    /// Address without the onboard application (`l.up.up+1234`).
+    pub address: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Unicast {
+    pub src: F<String>,
+    pub dst: F<String>,
+    pub seq: F<u8>,
+    pub frag: F<u8>,
+    pub len: F<u8>,
+    /// Network header and form; first packets (frag 0) only.
+    pub network: Option<Network>,
+    pub addresses: F<Vec<Address>>,
+    pub loco: Option<F<Loco>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Message {
+    Qstat(RadioIds),
+    Beacon(Beacon),
+    Ack(RadioIds),
+    Acq(RadioIds),
+    Cntl(RadioIds),
+    Time(Time),
+    Wayside(Wayside),
+    Unicast(Box<Unicast>),
+    /// Every other type, and payloads too short or not in the documented form.
+    Raw,
+}
+
+pub fn type_name(ty: u8) -> &'static str {
+    match ty {
+        0x01 => "qstat",
+        0x02 => "beacon",
+        0x03 => "ack",
+        0x04 => "acq",
+        0x05 => "cntl",
+        0x06 => "time",
+        0x31..=0x38 => "wayside",
+        0x70 => "unicast",
+        _ => "raw",
+    }
+}
+
+/// Parse a link payload (CRC and, for types other than 0x01-0x05 and 0x70, the 4-byte tail
+/// already removed, as [`super::ItcPacket::payload`] gives it).
+pub fn parse(ty: u8, p: &[u8]) -> Message {
+    let ids = |c: Confidence| RadioIds {
+        radios: F {
+            v: scan_radios(p),
+            c,
+        },
+    };
+    match ty {
+        0x01 => Message::Qstat(ids(Confidence::Confirmed)),
+        0x02 => beacon(p).map_or(Message::Raw, Message::Beacon),
+        0x03 => Message::Ack(ids(Confidence::Probable)),
+        0x04 => Message::Acq(ids(Confidence::Probable)),
+        0x05 => Message::Cntl(ids(Confidence::Confirmed)),
+        0x06 => time(p).map_or(Message::Raw, Message::Time),
+        0x31..=0x38 => wayside(p).map_or(Message::Raw, Message::Wayside),
+        0x70 => unicast(p).map_or(Message::Raw, |u| Message::Unicast(Box::new(u))),
+        _ => Message::Raw,
+    }
+}
+
+fn beacon(p: &[u8]) -> Option<Beacon> {
+    if p.len() < 16 || p[0] != 0x88 {
+        return None; // type 0x02 packets without the 0x88 tag exist; their layout is unknown
+    }
+    let i32be = |b: &[u8]| i32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f64 / 600_000.0;
+    let n = (p[15] >> 3) as usize;
+    let list_end = (16 + n).min(p.len());
+    Some(Beacon {
+        base_id: conf(format!("{:06x}", u24(&p[1..]))),
+        lat: conf(i32be(&p[4..])),
+        lon: conf(i32be(&p[8..])),
+        local_channel: conf(p[12]),
+        rate: conf(p[13]),
+        util: prob(p[14]),
+        list_byte: prob(p[15]),
+        channels: conf(p[16..list_end].to_vec()),
+        rest: hexs(&p[list_end..]),
+    })
+}
+
+fn time(p: &[u8]) -> Option<Time> {
+    if p.len() < 9 {
+        return None;
+    }
+    let t = &p[3..9];
+    if t[1] == 0 || t[1] > 12 || t[2] == 0 || t[2] > 31 || t[3] > 23 || t[4] > 59 || t[5] > 60 {
+        return None;
+    }
+    Some(Time {
+        radio: prob(format!("{:06x}", u24(p))),
+        utc: prob(format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+            2000 + t[0] as u32,
+            t[1],
+            t[2],
+            t[3],
+            t[4],
+            t[5]
+        )),
+        rest: hexs(&p[9..]),
+    })
+}
+
+/// Read device status: an MSB-first bit stream; each field is read lowest bit first.
+/// Switches (2 bits) come first, then signals (5 bits).
+pub fn decode_status(status: &[u8], switches: usize, signals: usize) -> Option<Vec<Device>> {
+    if switches * 2 + signals * 5 > status.len() * 8 {
+        return None;
+    }
+    let bit = |i: usize| status[i / 8] >> (7 - i % 8) & 1;
+    let field = |start: usize, n: usize| (0..n).fold(0u8, |v, j| v | bit(start + j) << j);
+    let mut out = Vec::new();
+    for s in 0..switches {
+        // the received pair, first bit first (01 = normal)
+        let bits = bit(2 * s) << 1 | bit(2 * s + 1);
+        let state = match bits {
+            0b01 => "normal",
+            0b10 => "reverse",
+            0b00 => "in_transit",
+            _ => "error",
+        };
+        out.push(Device::Switch {
+            bits,
+            state: conf(state),
+        });
+    }
+    for g in 0..signals {
+        let code = field(switches * 2 + 5 * g, 5);
+        out.push(Device::Signal {
+            code,
+            reading: F {
+                v: signal_reading(code),
+                c: Confidence::Inferred,
+            },
+        });
+    }
+    Some(out)
+}
+
+/// Signal code readings inferred from train passages at one railroad (not in any document).
+pub fn signal_reading(code: u8) -> &'static str {
+    match code {
+        15 => "stop",
+        14 => "restricting",
+        30 => "dark",
+        8 => "approach",
+        6 => "middle",
+        3 => "clear",
+        9 | 11 | 12 => "diverging",
+        _ => "unknown",
+    }
+}
+
+fn wayside(p: &[u8]) -> Option<Wayside> {
+    if p.len() < 9 {
+        return None;
+    }
+    let a = (0..5).fold(0u64, |v, i| v << 8 | p[i] as u64);
+    let digits = format!("{a:012}");
+    if digits.len() != 12 || !digits.starts_with('7') {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| digits[r].parse::<u16>().unwrap_or(0);
+    let w = u16::from_be_bytes([p[5], p[6]]);
+    let status = &p[8..];
+    let (sw, sig) = match status.len() {
+        2 => (0, 2),
+        3 => (1, 3),
+        _ => (0, 0),
+    };
+    let devices = if sw + sig > 0 {
+        decode_status(status, sw, sig).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Some(Wayside {
+        address: conf(digits.clone()),
+        railroad: conf(num(1..4)),
+        line: conf(num(4..7)),
+        group: conf(num(7..10)),
+        ss: conf(num(10..12) as u8),
+        ttl: conf(w >> 15 & 1 == 1),
+        vital_type: conf((w >> 9 & 0x3f) as u8),
+        version: conf((w >> 4 & 0x1f) as u8),
+        time_mod16: conf((w & 0xf) as u8),
+        sequence: conf(p[7]),
+        status: conf(hex(status)),
+        devices: F {
+            v: devices,
+            c: if sig > 0 {
+                Confidence::Confirmed
+            } else {
+                Confidence::Unknown
+            },
+        },
+    })
+}
+
+fn is_addr_char(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'+' || b == b'_' || b == b'-'
+}
+
+/// ITC addresses in a payload: printable runs that start `l.`, `w.`, `b.` or `c.`.
+pub fn scan_addresses(p: &[u8]) -> Vec<Address> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 2 < p.len() {
+        if matches!(p[i], b'l' | b'w' | b'b' | b'c')
+            && p[i + 1] == b'.'
+            && (i == 0 || !is_addr_char(p[i - 1]))
+        {
+            let end = p[i..]
+                .iter()
+                .position(|&b| !is_addr_char(b))
+                .map_or(p.len(), |n| i + n);
+            if end - i >= 4 {
+                out.push(Address {
+                    text: String::from_utf8_lossy(&p[i..end]).into_owned(),
+                    offset: i,
+                    truncated: end == p.len(),
+                });
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `l.<rr>.<rr>+<number>[.<app>]` -> (railroad, number, address without app).
+pub fn loco_address(text: &str) -> Option<(String, String, String)> {
+    let rest = text.strip_prefix("l.")?;
+    let (rr, tail) = rest.split_once('.')?;
+    let (rr2, num_app) = tail.split_once('+')?;
+    let number: String = num_app.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if rr.is_empty() || rr != rr2 || number.is_empty() {
+        return None;
+    }
+    Some((
+        rr.to_string(),
+        number.clone(),
+        format!("l.{rr}.{rr}+{number}"),
+    ))
+}
+
+fn cstr(p: &[u8]) -> (String, usize, bool) {
+    match p.iter().position(|&b| b == 0) {
+        Some(n) => (String::from_utf8_lossy(&p[..n]).into_owned(), n + 1, false),
+        None => (String::from_utf8_lossy(p).into_owned(), p.len(), true),
+    }
+}
+
+fn emp(p: &[u8]) -> Option<Emp> {
+    if p.len() < 17 || p[0] != 0x04 {
+        return None;
+    }
+    let u32be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    Some(Emp {
+        version: conf(p[0]),
+        message_type: conf(u16::from_be_bytes([p[1], p[2]])),
+        message_version: conf(p[3]),
+        flags: conf(p[4]),
+        data_len: conf(u24(&p[5..])),
+        number: conf(u32be(&p[8..])),
+        time_unix: conf(u32be(&p[12..])),
+        rest: hexs(&p[16..]),
+    })
+}
+
+fn network(p: &[u8]) -> Option<Network> {
+    if p.len() < 12 {
+        return None;
+    }
+    let body = &p[12..];
+    let form = if body.starts_with(b"$HS,") && body.len() >= 10 {
+        let n = body[9] as usize;
+        let a = &body[10..(10 + n).min(body.len())];
+        UnicastForm::Handshake {
+            radio: prob(format!("{:06x}", u24(&body[5..]))),
+            address: conf(String::from_utf8_lossy(a).into_owned()),
+            truncated: 10 + n > body.len(),
+        }
+    } else if body.len() >= 7 && body[..3] == [0x18, 0, 0] {
+        let (dst, n1, t1) = cstr(&body[7..]);
+        let (src, n2, t2) = if t1 {
+            (String::new(), 0, true)
+        } else {
+            cstr(&body[7 + n1..])
+        };
+        let after = 7 + n1 + n2;
+        UnicastForm::Addressed {
+            prefix: hexs(&body[..7]),
+            dst: conf(dst),
+            src: conf(src),
+            truncated: t1 || t2,
+            emp: if t1 || t2 { None } else { emp(&body[after..]) },
+        }
+    } else {
+        UnicastForm::Other
+    };
+    Some(Network {
+        src: prob(format!("{:06x}", u24(p))),
+        dst: prob(format!("{:06x}", u24(&p[3..]))),
+        seq: prob(u16::from_be_bytes([p[6], p[7]])),
+        unknown: hexs(&p[8..10]),
+        len: prob(u16::from_be_bytes([p[10], p[11]])),
+        form,
+    })
+}
+
+fn unicast(p: &[u8]) -> Option<Unicast> {
+    if p.len() < 9 {
+        return None;
+    }
+    let (src, dst) = (u24(p), u24(&p[3..]));
+    let addresses = scan_addresses(p);
+    let loco = addresses
+        .iter()
+        .filter(|a| !a.truncated)
+        .find_map(|a| loco_address(&a.text))
+        .and_then(|(railroad, number, address)| {
+            let end = [src, dst]
+                .into_iter()
+                .find(|&r| radio_kind(r) != RadioKind::Base)?;
+            Some(prob(Loco {
+                radio: format!("{end:06x}"),
+                railroad,
+                number,
+                address,
+            }))
+        });
+    Some(Unicast {
+        src: prob(format!("{src:06x}")),
+        dst: prob(format!("{dst:06x}")),
+        seq: prob(p[6]),
+        frag: unk(p[7]),
+        len: prob(p[8]),
+        network: if p[7] == 0 { network(&p[9..]) } else { None },
+        addresses: conf(addresses),
+        loco,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn beacon_fields() {
+        // made-up base and position, documented layout
+        let mut p = vec![0x88, 0x48, 0x01, 0x23];
+        p.extend(24_000_000i32.to_be_bytes()); // 40.0
+        p.extend((-72_000_000i32).to_be_bytes()); // -120.0
+        p.extend([0x66, 0x01, 0x05, 0x30, 1, 2, 3, 4, 5, 6, 0xaa, 0xbb, 0x28]);
+        let Message::Beacon(b) = parse(2, &p) else {
+            panic!()
+        };
+        assert_eq!(b.base_id.v, "480123");
+        assert_eq!((b.lat.v, b.lon.v), (40.0, -120.0));
+        assert_eq!(b.local_channel.v, 0x66);
+        assert_eq!(b.channels.v, vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(b.rest.v, "aabb28");
+        assert_eq!(channel_hz(102), 220_137_500);
+        assert_eq!(parse(2, &unhex("4901004800010000")), Message::Raw);
+    }
+
+    #[test]
+    fn wayside_fields_and_status() {
+        // made-up address 7 802 999 100 03, TTL 1, vital type 1, version 0, time 7, seq 0x4f
+        let a: u64 = 780_299_910_003;
+        let mut p = a.to_be_bytes()[3..].to_vec();
+        p.extend([0x82, 0x07, 0x4f, 0x7d, 0xef, 0x00]);
+        let Message::Wayside(w) = parse(0x33, &p) else {
+            panic!()
+        };
+        assert_eq!(w.address.v, "780299910003");
+        assert_eq!(
+            (w.railroad.v, w.line.v, w.group.v, w.ss.v),
+            (802, 999, 100, 3)
+        );
+        assert!(w.ttl.v);
+        assert_eq!((w.vital_type.v, w.version.v, w.time_mod16.v), (1, 0, 7));
+        assert_eq!(w.sequence.v, 0x4f);
+        let codes: Vec<u8> = w
+            .devices
+            .v
+            .iter()
+            .filter_map(|d| match d {
+                Device::Signal { code, .. } => Some(*code),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(codes, vec![15, 15, 15]);
+        assert!(matches!(&w.devices.v[0], Device::Switch { state, .. } if state.v == "normal"));
+        // dark: 5e f7 80 -> 30, 30, 30
+        let d = decode_status(&unhex("5ef780"), 1, 3).unwrap();
+        assert!(d[1..]
+            .iter()
+            .all(|x| matches!(x, Device::Signal { code: 30, .. })));
+        // 2 bytes: 73 80 -> 14, 14
+        let d = decode_status(&unhex("7380"), 0, 2).unwrap();
+        assert!(d
+            .iter()
+            .all(|x| matches!(x, Device::Signal { code: 14, .. })));
+    }
+
+    #[test]
+    fn time_fields() {
+        let Message::Time(t) = parse(6, &unhex("4800011a0c0a102d2e")) else {
+            panic!()
+        };
+        assert_eq!(t.utc.v, "2026-12-10T16:45:46Z");
+        assert_eq!(t.radio.v, "480001");
+    }
+
+    fn unicast_packet(src: u32, dst: u32, body: &[u8]) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.extend(&src.to_be_bytes()[1..]);
+        p.extend(&dst.to_be_bytes()[1..]);
+        p.extend([0x10, 0x00, body.len() as u8 + 12]);
+        p.extend(&src.to_be_bytes()[1..]);
+        p.extend(&dst.to_be_bytes()[1..]);
+        p.extend([0x00, 0x10, 0xaa, 0xbb, 0x00, body.len() as u8]);
+        p.extend(body);
+        p
+    }
+
+    #[test]
+    fn unicast_handshake() {
+        let mut hs = b"$HS,".to_vec();
+        hs.extend([0x03, 0x49, 0x00, 0x01, 0x03, 12]);
+        hs.extend(b"l.xx.xx+1234");
+        hs.extend([3, 3, 0, 0]);
+        let p = unicast_packet(0x490001, 0x480002, &hs);
+        let Message::Unicast(u) = parse(0x70, &p) else {
+            panic!()
+        };
+        let n = u.network.unwrap();
+        match n.form {
+            UnicastForm::Handshake {
+                address, truncated, ..
+            } => {
+                assert_eq!(address.v, "l.xx.xx+1234");
+                assert!(!truncated);
+            }
+            f => panic!("{f:?}"),
+        }
+        let l = u.loco.unwrap().v;
+        assert_eq!(
+            (l.radio.as_str(), l.railroad.as_str(), l.number.as_str()),
+            ("490001", "xx", "1234")
+        );
+    }
+
+    #[test]
+    fn unicast_addressed_with_emp() {
+        let mut b = vec![0x18, 0, 0, 1, 2, 3, 0xc0];
+        b.extend(b"l.xx.xx+55.mdm\0b.xx.mdm1\0");
+        b.extend([0x04, 0x04, 0x62, 0x02, 0x11, 0, 0, 0x0b]);
+        b.extend([0, 0, 0, 7, 0x60, 0, 0, 0, 0xde, 0xad]);
+        let p = unicast_packet(0x480002, 0x833001, &b);
+        let Message::Unicast(u) = parse(0x70, &p) else {
+            panic!()
+        };
+        let UnicastForm::Addressed { dst, src, emp, .. } = u.network.unwrap().form else {
+            panic!()
+        };
+        assert_eq!(
+            (dst.v.as_str(), src.v.as_str()),
+            ("l.xx.xx+55.mdm", "b.xx.mdm1")
+        );
+        let e = emp.unwrap();
+        assert_eq!(e.message_type.v, 1122);
+        assert_eq!((e.flags.v, e.data_len.v, e.number.v), (0x11, 11, 7));
+        assert_eq!(u.loco.unwrap().v.address, "l.xx.xx+55");
+        assert_eq!(u.addresses.v.len(), 2);
+    }
+
+    #[test]
+    fn radio_scan_and_truncated_address() {
+        let r = scan_radios(&unhex("07490a0b4800120000"));
+        let ids: Vec<_> = r.iter().map(|x| (x.id.as_str(), x.offset)).collect();
+        assert_eq!(ids, vec![("490a0b", 1), ("480012", 4)]);
+        let a = scan_addresses(b"\x00\x01b.up.ctc");
+        assert!(a[0].truncated);
+    }
+}
