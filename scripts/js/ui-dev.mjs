@@ -3,6 +3,8 @@
 // GET and HEAD reach the hub. No npm packages. Usage: scripts/ui-dev.sh HUB_URL [PORT] [--allow-writes]
 // [--records DIR]: serve /api/trains/{id} from DIR/{id}.json when the file is there (records of an
 // older hub run through a newer `train_page::detail`, see the ignored Rust test `prod_records_detail`).
+// [--api DIR]: serve GET /api/{path} from DIR/{path}.json when the file is there, query ignored (answers
+// of a newer hub's code on an older hub's data, e.g. the ignored Rust test `prod_equipment`).
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,6 +14,8 @@ const args = process.argv.slice(2);
 const writes = args.includes("--allow-writes");
 const recIdx = args.indexOf("--records");
 const records = recIdx >= 0 ? args.splice(recIdx, 2)[1] : null;
+const apiIdx = args.indexOf("--api");
+const apiDir = apiIdx >= 0 ? path.resolve(args.splice(apiIdx, 2)[1]) : null;
 const [hubArg, portArg] = args.filter((a) => !a.startsWith("--"));
 if (!hubArg) { console.error("usage: scripts/ui-dev.sh HUB_URL [PORT] [--allow-writes]"); process.exit(2); }
 const hub = new URL(hubArg.endsWith("/") ? hubArg : hubArg + "/");
@@ -30,6 +34,11 @@ const server = http.createServer((req, res) => {
   const rec = records && u.pathname.match(/^\/api\/trains\/(\d+)$/);
   if (rec && fs.existsSync(path.join(records, `${rec[1]}.json`))) {
     res.writeHead(200, { "content-type": "application/json" }).end(fs.readFileSync(path.join(records, `${rec[1]}.json`)));
+    return;
+  }
+  const file = apiDir && u.pathname.startsWith("/api/") && path.join(apiDir, path.normalize(decodeURIComponent(u.pathname.slice(5))) + ".json");
+  if (file && file.startsWith(apiDir + path.sep) && fs.existsSync(file)) {
+    res.writeHead(200, { "content-type": "application/json" }).end(fs.readFileSync(file));
     return;
   }
   if (u.pathname.startsWith("/api/")) {

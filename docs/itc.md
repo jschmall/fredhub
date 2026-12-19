@@ -189,7 +189,23 @@ API (read-only, JSON): `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/vis
 `/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=`, `/api/itc/line` (the station's line: waysides in milepost order
 with each signal's facing, see design.md), `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
 `type` is a number or a name such as `cntl`; `wayside` = 0x33 and 0x34; next page: `before` = `next_before`; a search by `id` without `since`
-looks at the last day). `/api/config` has `sources`: for
+looks at the last day).
+
+Locomotives and their trains (A9, 0.17.0). `/api/itc/locos` gives one row per binding (radio -> road number) with
+`now` (the open visit: heard within the visit gap, with its base and the train it is on), `serving_base` (the last base
+of the latest visit), `trains` (train records the radio is joined to) and `fits_notes` (records noting the radio "fits
+N trains: not joined"); radios heard with no number are in `without_number`. `/api/itc/locos/{radio}` adds to each
+visit its `link` to a train: `joined` (the model joined this visit), `fragment` (the radio is joined to a train whose
+span is no more than 60 min from this visit: one presence split into several visits, of which only the visit with the
+base handover joins), `fits` (with `n` and the noted records: a unit near all day) or `null` (on no train), and
+`record_id` (its own locos_only record); `trains` (each record with `id`, `anchor_ms`, `direction`, `visits_joined`,
+`fragments`), `fits`, `number_history` (the same road number on other radios), `now`, `serving_base`, `first_ms`,
+`packets`. These are read from the stored records: the join rules and the records are not changed by them.
+`/api/units` (A10) adds per EOT unit `trains` (records of class `train`), `records`, `last_train`, `hot_frames`,
+`last_polling_ms` and `min_pressure` / `max_pressure`; `/api/units/{addr}` adds `trains` (its records),
+`last_polling_ms` and `hot_frames`. There is no DPU units list (see ui-design.md, A10).
+
+`/api/config` has `sources`: for
 `eot`, `hot`, `itc` and `dpu`, whether a decoder of that kind sent stats in the last 5 minutes.
 
 ## Tests

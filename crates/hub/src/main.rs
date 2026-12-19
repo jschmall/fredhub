@@ -3,6 +3,7 @@
 mod active;
 mod db;
 mod dpu;
+mod equipment;
 mod itc;
 mod itc_store;
 mod tracks;
@@ -959,9 +960,10 @@ async fn api_pass(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Respon
     Ok(Json(serde_json::json!({ "pass": pass, "frames": frames })).into_response())
 }
 
+/// EOT units (A10): each with its trains, the last HOT polling and the brake pipe range.
 async fn api_units(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
-    let units = st.db.lock().unwrap().units(q.get(200))?;
-    Ok(Json(serde_json::to_value(units)?))
+    let units = st.db.lock().unwrap().equipment_units(q.get(200))?;
+    Ok(Json(Value::Array(units)))
 }
 
 async fn api_unit(
@@ -969,10 +971,18 @@ async fn api_unit(
     Path(addr): Path<i64>,
     Query(q): Query<Limit>,
 ) -> ApiResult<Json<Value>> {
-    let passes = st.db.lock().unwrap().unit_passes(addr, q.get(100))?;
-    Ok(Json(
-        serde_json::json!({ "unit_addr": addr, "passes": passes }),
-    ))
+    let (passes, trains, (poll, hot)) = {
+        let db = st.db.lock().unwrap();
+        (
+            db.unit_passes(addr, q.get(100))?,
+            db.unit_records(addr)?,
+            db.unit_polling(addr)?,
+        )
+    };
+    Ok(Json(serde_json::json!({
+        "unit_addr": addr, "passes": passes, "trains": trains,
+        "last_polling_ms": poll, "hot_frames": hot,
+    })))
 }
 
 async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
@@ -1729,10 +1739,12 @@ fn bad_request(msg: &str) -> Response {
     (StatusCode::BAD_REQUEST, msg.to_owned()).into_response()
 }
 
-/// Locomotives: every radio ID -> road number binding, newest first.
+/// Locomotives: every radio ID -> road number binding, newest first, with `now`,
+/// `serving_base` and `trains` (A9); radios heard without a number in `without_number`.
 async fn api_itc_locos(State(st): State<St>) -> ApiResult<Json<Value>> {
-    let locos = st.db.lock().unwrap().itc_locos()?;
-    Ok(Json(serde_json::json!({ "locos": locos })))
+    let now = chrono::Utc::now().timestamp_millis();
+    let v = st.db.lock().unwrap().equipment_locos(now, st.itc_gap_ms)?;
+    Ok(Json(v))
 }
 
 async fn api_itc_loco(
@@ -1742,7 +1754,12 @@ async fn api_itc_loco(
 ) -> ApiResult<Response> {
     let radio = radio.to_ascii_lowercase();
     Ok(
-        match st.db.lock().unwrap().itc_loco(&radio, q.limit(100))? {
+        match st.db.lock().unwrap().equipment_loco(
+            &radio,
+            q.limit(200),
+            chrono::Utc::now().timestamp_millis(),
+            st.itc_gap_ms,
+        )? {
             Some(v) => Json(v).into_response(),
             None => StatusCode::NOT_FOUND.into_response(),
         },

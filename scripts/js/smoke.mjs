@@ -33,7 +33,8 @@ const CH = chrome();
 if (!CH) { console.log("SKIP smoke: no Chromium (set CHROME)"); process.exit(0); }
 
 const OLD = ["#/dashboard", "#/live", "#/eot", "#/hot", "#/dpu", "#/passes", "#/units", "#/locos", "#/record/1", "#/train/1?view=old", "#/no-such-page"];
-const NEW = ["#/", "#/trains", "#/train/1", "#/trains?kind=dpu", "#/equipment/locos", "#/equipment/eot", "#/equipment/dpu", "#/loco/000000",
+const NEW = ["#/", "#/trains", "#/train/1", "#/trains?kind=dpu", "#/equipment/locos", "#/equipment/eot", "#/equipment/dpu", "#/loco/000000", "#/eot/1",
+  "#/equipment/locos?radio=000000", "#/equipment/eot?unit=1", "#/equipment/locos?view=old", "#/eot/1?view=old",
   "#/waysides", "#/wayside/1", "#/itc", "#/decoders", "#/raw/eot", "#/raw/eot?by=pass", "#/raw/hot", "#/raw/dpu", "#/raw/itc", "#/raw/probe"];
 const routes = opt("--routes") ? opt("--routes").split(",") : [...NEW, ...OLD];
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "fredhub-smoke-"));

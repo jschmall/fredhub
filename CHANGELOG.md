@@ -5,6 +5,34 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## 0.17.0 - 2026-12-19
+
+### Added
+- Web UI: the Equipment page (`#/equipment/locos`, `/eot`, `/dpu`): every unit the site has heard, the list and the
+  selected unit side by side (a phone opens the unit's own page, `#/loco/{radio}` or `#/eot/{addr}`). Locomotives:
+  road number ("no number yet" for a radio heard without one), "now" while on an active train (a dot while heard on
+  no train), radio, last heard and serving base, visits, trains, where the number came from; filters Heard 24 h /
+  All / Imported, not heard, railroad, search by road number or radio ID. The locomotive's detail: railroad, number
+  source, its radio bindings over time and the same number on other radios (numbers are reused), first heard,
+  packets, and its days as one timeline: one row per train (the visit with the base handover and the visits of the
+  same presence that did not hand over, linked to the Train page), "fits N trains" once for a unit near all day, and
+  runs of visits on no train. EOT units: last heard, trains, polling by HOT, brake pipe range; the detail lists the
+  unit's train records and latest passes. Each tab stays while its decoder is down (chip dashed, "not live now");
+  "now" needs ITC live; the HOT polling column is left out while HOT is down and no listed unit was polled. DPU
+  units are not listed: the tab says why (addresses not shown to stay with one unit). The pages before 0.17.0 stay
+  at `?view=old`.
+- Hub: `/api/itc/locos` adds `now` (the open visit, with its base and train), `serving_base`, `trains` and
+  `fits_notes` per binding, and `without_number` (radios heard with no road number) (A9).
+- Hub: `/api/itc/locos/{radio}` links each visit to a train by radio and time, not only by the joined visit:
+  `link` is `joined`, `fragment` (the radio is joined to a train no more than 60 min away: one presence split into
+  several visits), `fits` (the model noted the radio fits N trains) or null, with `record_id` (the visit's own
+  locos_only record); adds `trains` (with `visits_joined` and `fragments`), `fits`, `number_history`, `now`,
+  `serving_base`, `first_ms`, `packets`. The join rules and the stored records do not change (A9).
+- Hub: `/api/units` adds `trains`, `records`, `last_train`, `hot_frames`, `last_polling_ms`, `min_pressure` and
+  `max_pressure` per unit; `/api/units/{addr}` adds `trains`, `last_polling_ms` and `hot_frames` (A10).
+- Development: `scripts/ui-dev.sh HUB --api DIR` serves `/api/{path}` from `DIR/{path}.json` when the file is
+  there (answers of the new code on an older hub's data, from the ignored test `prod_equipment`).
+
 ## 0.16.0 - 2026-12-19
 
 ### Added

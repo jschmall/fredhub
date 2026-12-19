@@ -480,9 +480,13 @@ Each item is small and lands in the release of the page that needs it. Backward 
 - **A8. ITC network stats**: `GET /api/itc/stats?hours=`: packets per link type per 10 min, per channel the packets a
   minute, CRC fails, floor and gate duty (from fredd's `itc_channels` stats, which the hub receives but does not
   keep), base distance from the station.
-- **A9. Locomotives**: `/api/itc/locos` adds `now` (an open visit) and `serving_base`; `/api/itc/locos/{radio}` adds
-  the train records its visits joined (`id`, `anchor_ms`, direction).
-- **A10. Equipment**: `/api/units` adds trains and last polling; `/api/dpu/units` only if DPU addresses are stable.
+- **A9. Locomotives** (built in 0.17.0; fields in itc.md): `/api/itc/locos` adds `now` (an open visit) and `serving_base`; `/api/itc/locos/{radio}` adds
+  the train records its visits joined (`id`, `anchor_ms`, direction), linked by radio and time: a visit within 60 min
+  of a train the radio is joined to is a fragment of that train; a radio that "fits N trains" is shown as that.
+- **A10. Equipment** (built in 0.17.0): `/api/units` adds trains and last polling; `/api/dpu/units` only if DPU addresses are stable.
+  Not built (Session 12 decision): in the first 9 days of DPU data, few DPU trains a day were heard, most of the
+  addresses only once, and an address heard again was a remote in two trains and the lead in a third, so an address
+  cannot yet be shown to stay with one unit. The DPU tab says so; check again when weeks of data are kept.
 - **A11. Wayside history in one call**: `GET /api/itc/waysides/history?line=&since=`: the changes of every wayside of
   a line (instead of 50 calls to `/api/itc/waysides/{wiu}`).
 - **A12. Record class and search** (built in 0.15.0): a `class` field (`train`, `locos_only`, `polling`, `idle`, `dpu_only`) so the
@@ -504,7 +508,7 @@ links to "all trains" open the old list inside the new shell.
 | 9 | 0.14.0 | **Live, full view**: map restyle, train bands, line diagram (also in table view while ITC is live, open question 2) | A7 | Positions vs the replay's wayside times; full ↔ table switch when a source goes down (simulated stats gap); screenshots light/dark |
 | 10 | 0.15.0 | **Trains** list (done) | A1, A5, A12 | Rust: sort/filters/since-until/class/CSV on a fixture DB and the replay DB; JS: row renderer for each source subset (16 combinations) and hidden columns; screenshots |
 | 11 | 0.16.0 | **Train** page incl. time-and-position chart (done) | A5 (the rest) | Replay test record (`replay_train`) rendered: chart points match `waysides[]`; every section hidden / shown per source subset; prod-copy check through `ui-dev.sh` |
-| 12 | 0.17.0 | **Equipment** (locomotives, EOT units; DPU units only if addresses prove stable) | A9, A10 | Rust: loco trains link; JS: binding history; screenshots |
+| 12 | 0.17.0 | **Equipment** (done: locomotives, EOT units; DPU units not listed, see A10) | A9, A10 | Rust: loco trains link; JS: binding history; screenshots |
 | 13 | 0.18.0 | **Waysides** (lanes, table, detail) | A11 | Rust: history call vs the per-WIU call; lanes match the change list; screenshots |
 | 14 | 0.19.0 | **ITC network** | A8 | Rust: stats buckets from a fixture; channel stats kept across restarts; screenshots |
 | 15 | 0.20.0 | **Decoders and Raw data**; remove the old pages (`js/legacy/`, `css/legacy.css`) and dead code | `itc_packet` topic | Rust: topic filter; JS: tail throttle; final pass of every route, both themes, both widths; README screenshots renewed from the demo DB |
@@ -528,6 +532,18 @@ The join rules were not changed in 0.16.0. What the real records show:
   wayside's block clear, so a late clear there stretches "In range" (and the list's span filter) by hours.
 - 9 of 30 `train` records are tracks that never reach the station (`not_at_station`); one head at the station is
   extrapolated past the end waysides.
+
+### Notes from Session 12 (Equipment, prod records of about 20 h, 0.16.0)
+
+The Equipment page links visits to trains by radio and time; the records are as the model stores them.
+
+- Of 150 locos_only records, 66 are fragments of a train the same radio is joined to (within 60 min of its span),
+  10 belong to radios the model noted as "fits N trains" (one radio fits 12 trains in one long visit), and 74 are
+  on no train of that radio: visits hours away from its trains, all overlapping two or more other train spans.
+- The busiest radios have no road number (up to 45 visits a day each). They come in pairs whose IDs differ only in
+  the first byte (`49…` and `83…`, same last two bytes): one device under two address forms, or not a locomotive.
+  Worth a look before a radio without a number joins a train.
+- 4 radios have more than one binding; the binding history shows them.
 
 ## Open questions for the owner
 

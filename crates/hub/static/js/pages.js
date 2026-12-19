@@ -11,6 +11,7 @@ import { viewTrains, viewRecord, viewTrain, viewPasses, viewUnits, viewLocos, vi
 import { renderLive } from "./pages/live.js";
 import { renderTrains } from "./pages/trains.js";
 import { renderTrain } from "./pages/train.js";
+import { renderEquipment, renderUnitPage } from "./pages/equipment.js";
 
 /** A card for a page that is not built yet. */
 export const placeholder = (title, ...lines) =>
@@ -64,25 +65,21 @@ export const PAGES = {
   "train-lookup": { title: "Train", render: (p, q, el) => trainLookup(p, el) },
   equipment: {
     title: "Equipment",
+    // the pages before 0.17.0 stay at ?view=old until Session 15
     render: (p, q, el) => {
+      if (q.view !== "old") return renderEquipment(el, p.tab, q);
       if (p.tab === "eot") return legacy("units", () => viewUnits())(p, q, el);
-      if (p.tab === "dpu") {
-        el.innerHTML = placeholder("DPU units",
-          "DPU units get their own list only if their radio addresses prove stable per unit (checked across a week of data).",
-          `Until then, distributed power is shown with each train: <a href="#/trains?kind=dpu">DPU trains</a>.`);
-        return;
-      }
       return legacy("locos", () => viewLocos())(p, q, el);
     },
   },
   loco: {
     title: "Locomotive",
-    render: (p, q, el) => {
-      el.innerHTML = placeholder(`Locomotive ${p.radio || ""}`, "The locomotive page comes with the Equipment redesign.",
-        `For now, see the <a href="#/equipment/locos">locomotive list</a>.`);
-    },
+    render: (p, q, el) => (p.radio ? renderUnitPage(el, "loco", p.radio) : location.replace("#/equipment/locos")),
   },
-  "eot-unit": { title: "EOT unit", render: (p, q, el) => legacy("unit", () => viewUnit(p.addr))(p, q, el) },
+  "eot-unit": {
+    title: "EOT unit",
+    render: (p, q, el) => (q.view === "old" ? legacy("unit", () => viewUnit(p.addr))(p, q, el) : renderUnitPage(el, "eot", p.addr)),
+  },
   waysides: { title: "Waysides", render: (p, q, el) => legacy("waysides", () => viewWaysides())(p, q, el) },
   wayside: { title: "Wayside", render: (p, q, el) => legacy("waysides", () => viewWaysides())(p, q, el) },
   itc: {
