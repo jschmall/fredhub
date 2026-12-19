@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub · Equipment (mockup)</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+.split { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); gap: 14px; align-items: start; }
+tr.sel td { background: var(--accent-bg); }
+.hand { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
+.hand b { font-weight: 600; border: 1px solid color-mix(in srgb, var(--src-itc) 40%, var(--line)); color: var(--src-itc); border-radius: 4px; padding: 0 5px; }
+@media (max-width: 1000px) { .split { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body data-page="equip">
+<main>
+  <div class="top"><h1>Equipment</h1><span class="sub">every unit the site has heard</span></div>
+  <div class="split">
+    <section class="card">
+      <nav class="tabs"><a class="on">Locomotives<span class="n">101</span> <span class="s itc">ITC</span></a><a>EOT units<span class="n">38</span> <span class="s eot">EOT</span></a><a>DPU units<span class="n">12</span> <span class="s dpu">DPU</span></a></nav>
+      <div class="filters"><input class="input" placeholder="Road number or radio ID"><span class="chip on">Heard 24 h</span><span class="chip">All</span><span class="chip">Imported, not heard</span>
+        <span class="chip">Railroad: all</span></div>
+      <div class="scroll"><table class="cards">
+        <thead><tr><th>Road number</th><th>Radio</th><th>Last heard</th><th class="num">Visits</th><th class="num">Trains</th><th>Number from</th></tr></thead><tbody>
+        <tr class="row sel"><td class="c1"><span class="road mid"><span class="rr">XR</span>4417</span> <span class="state passing" style="padding:0 7px">now</span></td><td class="mono" data-l="radio">49ff12</td><td data-l="last">14:32 · base 48ff12</td><td class="num" data-l="visits">9</td><td class="num" data-l="trains">7</td><td data-l="from">live handshake</td></tr>
+        <tr class="row"><td class="c1"><span class="road mid"><span class="rr">XR</span>7035</span> <span class="state approaching" style="padding:0 7px">now</span></td><td class="mono" data-l="radio">49ff70</td><td data-l="last">14:32 · base 48ff12</td><td class="num" data-l="visits">4</td><td class="num" data-l="trains">3</td><td data-l="from">live handshake</td></tr>
+        <tr class="row"><td class="c1"><span class="road mid"><span class="rr">XR</span>6021</span></td><td class="mono" data-l="radio">49ff60</td><td data-l="last">13:24</td><td class="num" data-l="visits">12</td><td class="num" data-l="trains">10</td><td data-l="from">import</td></tr>
+        <tr class="row"><td class="c1"><span class="road mid"><span class="rr">XR</span>3307</span></td><td class="mono" data-l="radio">49ff07</td><td data-l="last">14:31 · base 48ff10</td><td class="num" data-l="visits">1</td><td class="num" data-l="trains">0</td><td data-l="from">live handshake</td></tr>
+        <tr class="row"><td class="c1"><span class="road mid"><span class="rr">XA</span>0142</span> <span class="muted" style="font-size:12px">passenger</span></td><td class="mono" data-l="radio">83ff02</td><td data-l="last">yesterday 18:02</td><td class="num" data-l="visits">6</td><td class="num" data-l="trains">6</td><td data-l="from">import</td></tr>
+        <tr class="row"><td class="c1"><span class="none">no number yet</span></td><td class="mono" data-l="radio">49ff9c</td><td data-l="last">11:50</td><td class="num" data-l="visits">2</td><td class="num" data-l="trains">1</td><td data-l="from"><span class="none">—</span></td></tr>
+        </tbody></table></div>
+    </section>
+
+    <section class="card">
+      <header><span class="road mid"><span class="rr">XR</span>4417</span> <span class="right">radio 49ff12</span></header>
+      <div class="body stack" style="gap:12px">
+        <dl class="kv"><dt>Railroad</dt><dd>XR (from the address l.xr.xr+4417)</dd><dt>Number from</dt><dd>live handshake, confirmed · import agrees</dd>
+          <dt>Radio bindings</dt><dd>this radio was XR 4417 since 3 Dec · before: not heard</dd><dt>First heard</dt><dd>3 Dec 09:14</dd><dt>Packets</dt><dd>1,204 · sightings 9,812</dd></dl>
+        <div>
+          <div class="muted" style="font-size:12px;margin-bottom:6px">Visits (base handover)</div>
+          <table><tbody>
+            <tr><td>Today 13:20–now</td><td><div class="hand"><b>48ff10</b>→<b>48ff11</b>→<b>48ff12</b></div></td><td><a href="train.html">train ◀ 14:29</a></td></tr>
+            <tr><td>Wed 16 Dec 08:02</td><td><div class="hand"><b>48ff12</b>→<b>48ff11</b>→<b>48ff10</b></div></td><td><a href="train.html">train ▶ 08:31</a></td></tr>
+            <tr><td>Mon 14 Dec 21:40</td><td><div class="hand"><b>48ff11</b></div></td><td class="muted">not on a train</td></tr>
+          </tbody></table>
+        </div>
+        <div class="muted" style="font-size:12px">Road numbers are reused over the years: a lookup elsewhere must use the number and the date.</div>
+      </div>
+    </section>
+  </div>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

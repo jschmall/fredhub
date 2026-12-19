@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub · Live, table view (mockup)</title>
+<link rel="stylesheet" href="shell.css">
+</head>
+<body data-page="live-table" data-down="hot">
+<main>
+  <div class="top">
+    <h1>Live</h1><span class="sub">Example Sub · station at MP 112.6</span>
+    <div class="right"><span class="state passing">1 passing</span><span class="state approaching">1 approaching</span></div>
+  </div>
+
+  <div class="stack">
+    <div class="banner"><b>Table view.</b>
+      <span>The HOT decoder has sent nothing since 13:05 PST. The map and the line diagram come back when EOT, HOT and ITC are all live.
+      Hidden now: head-end link, polling units, HOT commands. <a href="decoders.html">Decoders →</a></span></div>
+
+    <section class="card">
+      <header>Passing now <span class="right">updates live</span></header>
+      <div class="scroll"><table class="cards">
+        <thead><tr><th>State</th><th>Locomotives</th><th>Direction</th><th class="num">Speed</th><th class="num">Length</th><th>EOT</th><th class="num">Brake pipe</th><th>DPU</th><th>Waysides</th><th></th></tr></thead>
+        <tbody>
+        <tr class="row new"><td class="c1"><span class="state passing">Passing</span> <span class="muted">head at station 14:29:40</span></td>
+          <td><span class="road mid"><span class="rr">XR</span>4417</span> <span class="more">XR 4402 · XR 8810 · XR 2291</span></td>
+          <td><span class="dir">◀ South</span></td>
+          <td class="num" data-l="speed">47 <span class="err">±4 mph</span> <span class="dis" title="Doppler (EOT) says 61 mph">≠ 61</span></td>
+          <td class="num" data-l="length">1.6 <span class="err">±0.3 mi</span></td>
+          <td data-l="EOT">13579</td><td class="num" data-l="BP">88 psi</td><td data-l="DPU">N6 · 1 remote</td>
+          <td data-l="waysides"><span class="dots"><i></i><i></i><i></i><i></i><i></i><i></i></span></td><td class="hide-n"><a href="train.html">Open →</a></td></tr>
+        <tr class="row"><td class="c1"><span class="state approaching">Approaching</span> <span class="muted">2.7 mi out · ~3 min</span></td>
+          <td><span class="road mid"><span class="rr">XR</span>7035</span> <span class="more">XR 1166</span></td>
+          <td><span class="dir">▶ North</span></td>
+          <td class="num" data-l="speed">52 <span class="err">±6 mph</span></td>
+          <td class="num" data-l="length"><span class="none" title="measured when the train clears the blocks at the station">—</span></td>
+          <td data-l="EOT"><span class="none" title="EOT decoder live; no EOT unit heard for this train yet">not heard yet</span></td><td class="num" data-l="BP"><span class="none">—</span></td><td data-l="DPU"><span class="none">—</span></td>
+          <td data-l="waysides"><span class="dots"><i></i><i></i><i></i></span></td><td class="hide-n"><a href="train.html">Open →</a></td></tr>
+        </tbody></table></div>
+    </section>
+
+    <section class="card">
+      <header>Locomotives heard, not on a train <span class="right"><span class="s itc">ITC</span></span></header>
+      <table class="cards"><thead><tr><th>Locomotive</th><th>Radio</th><th>Serving base</th><th>Heard</th></tr></thead><tbody>
+        <tr class="row"><td class="c1"><span class="road"><span class="rr">XR</span>5120</span></td><td class="mono" data-l="radio">49ff31</td><td data-l="base">48ff12</td><td data-l="heard">14:26 · 6 min ago</td></tr>
+        <tr class="row"><td class="c1"><span class="road"><span class="rr">XR</span>3307</span> <span class="cf possible">parked</span></td><td class="mono" data-l="radio">49ff07</td><td data-l="base">48ff10</td><td data-l="heard">since 06:10</td></tr>
+      </tbody></table>
+    </section>
+
+    <section class="card">
+      <header>Earlier today <span class="right"><a href="trains.html">All trains →</a></span></header>
+      <div class="scroll"><table class="cards">
+        <thead><tr><th>Head at station</th><th>Direction</th><th>Locomotives</th><th class="num">Speed</th><th class="num">Length</th><th>EOT</th><th>DPU</th></tr></thead>
+        <tbody>
+        <tr class="row"><td class="c1"><b>13:05</b></td><td><span class="dir">▶ North</span></td><td><span class="road"><span class="rr">XR</span>6021</span> <span class="more">+2</span></td><td class="num" data-l="speed">38 <span class="err">±3</span></td><td class="num" data-l="length">1.2 <span class="err">±0.2 mi</span></td><td data-l="EOT">24680</td><td data-l="DPU">—</td></tr>
+        <tr class="row"><td class="c1"><b>11:48</b></td><td><span class="dir">◀ South</span></td><td><span class="road"><span class="rr">XR</span>2290</span> <span class="more">+1</span></td><td class="num" data-l="speed">44 <span class="err">±5</span></td><td class="num" data-l="length"><span class="none" title="block clearing not seen">—</span></td><td data-l="EOT"><span class="cf possible">11223</span></td><td data-l="DPU">N8</td></tr>
+        </tbody></table></div>
+    </section>
+  </div>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

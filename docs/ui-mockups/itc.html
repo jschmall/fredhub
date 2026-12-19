@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub · ITC network (mockup)</title>
+<link rel="stylesheet" href="shell.css">
+<style>.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } @media (max-width: 1000px) { .two { grid-template-columns: 1fr; } }</style>
+</head>
+<body data-page="itc">
+<main>
+  <div class="top"><h1>ITC network</h1><span class="sub">220 MHz PTC radio: bases, channels and traffic</span>
+    <div class="right"><span class="seg"><button>1 h</button><button class="on">24 h</button><button>7 d</button></span></div></div>
+  <div class="stack">
+    <div class="tiles">
+      <div class="tile"><small>Packets / min</small><b>874</b><div class="x">CRC fail 3.1% · gate duty 41%</div></div>
+      <div class="tile"><small>Bases heard</small><b>9</b><div class="x">3 within 10 mi</div></div>
+      <div class="tile"><small>Channels active</small><b>7 / 9</b><div class="x">220.11–221.76 MHz</div></div>
+      <div class="tile"><small>Locomotives now</small><b>6</b><div class="x">2 on trains at the station</div></div>
+      <div class="tile"><small>Receiver offset</small><b>+38 Hz</b><div class="x">from beacons · FREDD_PPM ok</div></div>
+    </div>
+
+    <section class="card">
+      <header>Traffic by link type <span class="right">packets per 10 min, stacked</span></header>
+      <div class="body">
+        <svg class="chart" viewBox="0 0 1000 180" width="100%" aria-label="Packet rate (made-up)">
+          <g class="grid"><line x1="40" x2="995" y1="150" y2="150"/><line x1="40" x2="995" y1="100" y2="100"/><line x1="40" x2="995" y1="50" y2="50"/></g>
+          <text x="34" y="153" text-anchor="end">0</text><text x="34" y="103" text-anchor="end">5k</text><text x="34" y="53" text-anchor="end">10k</text>
+          <path d="M40 150 L40 110 C200 112 300 100 400 104 S600 70 700 80 S900 105 995 98 L995 150Z" fill="var(--src-itc)" opacity=".55"/>
+          <path d="M40 110 C200 112 300 100 400 104 S600 70 700 80 S900 105 995 98 L995 82 C900 90 800 60 700 62 S500 86 400 88 S200 96 40 94Z" fill="var(--src-eot)" opacity=".45"/>
+          <path d="M40 94 S200 96 400 88 S600 50 700 62 S900 90 995 82 L995 74 C900 80 800 50 700 52 S500 78 400 80 S200 88 40 86Z" fill="var(--asp-approach)" opacity=".6"/>
+          <path d="M40 86 S200 88 400 80 S600 42 700 52 S900 80 995 74 L995 70 C900 76 800 46 700 47 S500 74 400 76 S200 84 40 82Z" fill="var(--src-hot)" opacity=".7"/>
+          <text x="40" y="172">15:00</text><text x="500" y="172">03:00</text><text x="960" y="172">14:30</text>
+        </svg>
+        <div class="legend"><span style="color:var(--src-itc)">■ CNTL</span><span style="color:var(--src-eot)">■ wayside (0x33/0x34)</span><span style="color:var(--asp-approach)">■ QSTAT</span><span style="color:var(--src-hot)">■ beacon, TIME, timing, unicast, ACK, ACQ</span></div>
+      </div>
+    </section>
+
+    <div class="two">
+      <section class="card">
+        <header>Bases <span class="right">from beacons</span></header>
+        <div class="scroll"><table class="cards"><thead><tr><th>Base</th><th>Channel</th><th class="num">Distance</th><th class="num">Beacons 24 h</th><th>Utilisation</th><th>Last</th></tr></thead><tbody>
+          <tr class="row"><td class="c1 mono"><b>48ff10</b></td><td data-l="ch">220.4125</td><td class="num" data-l="dist">4.2 mi</td><td class="num" data-l="beacons">1,410</td><td class="hide-n"><div class="bar"><i style="width:22%"></i></div></td><td data-l="last">14:32:05</td></tr>
+          <tr class="row"><td class="c1 mono"><b>48ff11</b></td><td data-l="ch">220.9625</td><td class="num" data-l="dist">1.1 mi</td><td class="num" data-l="beacons">1,436</td><td class="hide-n"><div class="bar"><i style="width:41%"></i></div></td><td data-l="last">14:32:06</td></tr>
+          <tr class="row"><td class="c1 mono"><b>48ff12</b></td><td data-l="ch">221.3375</td><td class="num" data-l="dist">6.8 mi</td><td class="num" data-l="beacons">1,388</td><td class="hide-n"><div class="bar"><i style="width:35%"></i></div></td><td data-l="last">14:32:01</td></tr>
+          <tr class="row"><td class="c1 mono"><b>48ff20</b></td><td data-l="ch">221.7625</td><td class="num" data-l="dist">23 mi</td><td class="num" data-l="beacons">83</td><td class="hide-n"><div class="bar"><i style="width:9%"></i></div></td><td data-l="last" class="muted">11:02</td></tr>
+        </tbody></table></div>
+      </section>
+      <section class="card">
+        <header>Channels <span class="right">fredd-itc · 9 channels</span></header>
+        <div class="scroll"><table class="cards"><thead><tr><th>MHz</th><th class="num">Pkts / min</th><th>Last hour</th><th class="num">Level</th><th class="num">RS fixed</th></tr></thead><tbody>
+          <tr class="row"><td class="c1"><b>220.4125</b></td><td class="num" data-l="ppm">212</td><td class="hide-n"><svg class="spark" viewBox="0 0 110 22"><polyline points="0,14 10,12 20,13 30,9 40,10 50,6 60,8 70,11 80,9 90,7 100,10 110,9" fill="none" stroke="var(--src-itc)" stroke-width="1.5"/></svg></td><td class="num" data-l="level">−44 dBFS</td><td class="num" data-l="RS">4%</td></tr>
+          <tr class="row"><td class="c1"><b>220.9625</b></td><td class="num" data-l="ppm">341</td><td class="hide-n"><svg class="spark" viewBox="0 0 110 22"><polyline points="0,8 10,9 20,6 30,7 40,5 50,4 60,6 70,3 80,5 90,6 100,4 110,5" fill="none" stroke="var(--src-itc)" stroke-width="1.5"/></svg></td><td class="num" data-l="level">−38 dBFS</td><td class="num" data-l="RS">2%</td></tr>
+          <tr class="row"><td class="c1"><b>221.3375</b></td><td class="num" data-l="ppm">255</td><td class="hide-n"><svg class="spark" viewBox="0 0 110 22"><polyline points="0,12 10,11 20,12 30,10 40,12 50,9 60,10 70,8 80,9 90,11 100,10 110,8" fill="none" stroke="var(--src-itc)" stroke-width="1.5"/></svg></td><td class="num" data-l="level">−47 dBFS</td><td class="num" data-l="RS">6%</td></tr>
+          <tr class="row"><td class="c1"><b>221.7625</b></td><td class="num" data-l="ppm">3</td><td class="hide-n"><svg class="spark" viewBox="0 0 110 22"><polyline points="0,20 20,20 30,18 40,20 70,20 80,19 110,20" fill="none" stroke="var(--src-itc)" stroke-width="1.5"/></svg></td><td class="num" data-l="level">−61 dBFS</td><td class="num" data-l="RS">18%</td></tr>
+        </tbody></table></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <header>Link types <span class="right">last 24 h · confidence of the parsing, from docs/itc.md</span></header>
+      <div class="scroll"><table class="cards"><thead><tr><th>Type</th><th>Name</th><th class="num">Packets</th><th>Share</th><th>Parsed</th><th></th></tr></thead><tbody>
+        <tr class="row"><td class="mono c1">0x05</td><td>CNTL</td><td class="num" data-l="n">512,410</td><td class="hide-n"><div class="bar"><i style="width:46%"></i></div></td><td>radio IDs</td><td><a href="raw.html">packets →</a></td></tr>
+        <tr class="row"><td class="mono c1">0x33 / 0x34</td><td>wayside status</td><td class="num" data-l="n">458,002</td><td class="hide-n"><div class="bar"><i style="width:41%"></i></div></td><td>WIU, devices <span class="cf inferred">layouts</span></td><td><a href="raw.html">packets →</a></td></tr>
+        <tr class="row"><td class="mono c1">0x01</td><td>QSTAT</td><td class="num" data-l="n">78,330</td><td class="hide-n"><div class="bar"><i style="width:7%"></i></div></td><td>radio IDs</td><td><a href="raw.html">packets →</a></td></tr>
+        <tr class="row"><td class="mono c1">0x02</td><td>beacon</td><td class="num" data-l="n">30,120</td><td class="hide-n"><div class="bar"><i style="width:3%"></i></div></td><td>position, channels · <span class="cf probable">util</span></td><td><a href="raw.html">packets →</a></td></tr>
+        <tr class="row"><td class="mono c1">0x70</td><td>unicast</td><td class="num" data-l="n">16,004</td><td class="hide-n"><div class="bar"><i style="width:1.5%"></i></div></td><td>locomotive addresses</td><td><a href="raw.html">packets →</a></td></tr>
+        <tr class="row"><td class="mono c1">0x07</td><td>base timing</td><td class="num" data-l="n">6,912</td><td class="hide-n"><div class="bar"><i style="width:.6%"></i></div></td><td><span class="cf probable">name</span> · 2 bytes unknown</td><td><a href="raw.html">packets →</a></td></tr>
+      </tbody></table></div>
+    </section>
+  </div>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

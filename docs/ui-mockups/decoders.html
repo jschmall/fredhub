@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub · Decoders (mockup)</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+.srctiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.srctiles .tile { border-top: 3px solid var(--c); }
+.srctiles .tile b { font-size: 18px; }
+.srctiles .tile.down { border-top-style: dashed; } .srctiles .tile.down b { color: var(--bad); }
+@media (max-width: 760px) { .srctiles { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body data-page="dec" data-down="hot">
+<main>
+  <div class="top"><h1>Decoders</h1><span class="sub">receiver health; decides which fields the other pages show</span></div>
+  <div class="stack">
+    <div class="srctiles">
+      <div class="tile" style="--c:var(--src-eot)"><small>EOT <span class="s eot">EOT</span></small><b>live</b><div class="x">fredd-eot · 457.9375 · last stats 4 s ago</div></div>
+      <div class="tile down" style="--c:var(--src-hot)"><small>HOT <span class="s hot">HOT</span></small><b>not live</b><div class="x">fredd-hot · last stats 13:05 (87 min ago)</div></div>
+      <div class="tile" style="--c:var(--src-dpu)"><small>DPU <span class="s dpu">DPU</span></small><b>live · 457 band only</b><div class="x">452.925 / 452.950 ride on fredd-hot</div></div>
+      <div class="tile" style="--c:var(--src-itc)"><small>ITC <span class="s itc">ITC</span></small><b>live</b><div class="x">fredd-itc · 9 channels · last stats 6 s ago</div></div>
+    </div>
+    <div class="banner"><b>Table view.</b><span>The map and the line diagram need EOT, HOT and ITC live. Fields that need HOT are hidden on every page until it is back (a decoder counts as live while it has sent stats in the last 5 minutes).</span></div>
+
+    <section class="card">
+      <header>Channels <span class="right">stats every 10 s</span></header>
+      <div class="scroll"><table class="cards"><thead><tr><th>Decoder</th><th>Channel</th><th class="num">MHz</th><th class="num">Realtime</th><th class="num">Overflows</th><th class="num">Power (mean / peak)</th><th class="num">Frames 1 h</th><th>Input</th><th>Last stats</th></tr></thead><tbody>
+        <tr class="row"><td class="c1"><b>fredd-eot</b></td><td data-l="ch">eot</td><td class="num" data-l="MHz">457.9375</td><td class="num ok" data-l="rt">1.00</td><td class="num" data-l="ovf">0</td><td class="num" data-l="dBFS">−62 / −41</td><td class="num" data-l="frames">1,208</td><td class="hide-n muted">rtl_sdr serial A · 1.024 MS/s</td><td data-l="last">4 s</td></tr>
+        <tr class="row"><td class="c1"><b>fredd-eot</b></td><td data-l="ch">dpu</td><td class="num" data-l="MHz">457.925</td><td class="num ok" data-l="rt">1.00</td><td class="num" data-l="ovf">0</td><td class="num" data-l="dBFS">−61 / −52</td><td class="num" data-l="msgs">506</td><td class="hide-n muted">same SDR</td><td data-l="last">4 s</td></tr>
+        <tr class="row"><td class="c1"><b>fredd-eot</b></td><td data-l="ch">dpu</td><td class="num" data-l="MHz">457.950</td><td class="num ok" data-l="rt">1.00</td><td class="num" data-l="ovf">0</td><td class="num" data-l="dBFS">−62 / −61</td><td class="num" data-l="msgs">0</td><td class="hide-n muted">same SDR</td><td data-l="last">4 s</td></tr>
+        <tr class="row"><td class="c1"><b>fredd-hot</b></td><td data-l="ch">hot</td><td class="num" data-l="MHz">452.9375</td><td class="num bad" data-l="rt">—</td><td class="num" data-l="ovf">—</td><td class="num" data-l="dBFS">—</td><td class="num" data-l="frames">—</td><td class="hide-n muted">rtl_sdr serial B</td><td data-l="last" class="bad">87 min</td></tr>
+        <tr class="row"><td class="c1"><b>fredd-itc</b></td><td data-l="ch">itc ×9</td><td class="num" data-l="MHz">220.11–221.76</td><td class="num ok" data-l="rt">1.00</td><td class="num" data-l="ovf">2</td><td class="num" data-l="gate">gate 41%</td><td class="num" data-l="pkts">52,410</td><td class="hide-n muted">rtl_sdr serial C · 2.4 MS/s · +5 ppm</td><td data-l="last">6 s</td></tr>
+      </tbody></table></div>
+    </section>
+
+    <section class="card">
+      <header>What the pages show now</header>
+      <div class="scroll"><table><thead><tr><th>Field group</th><th>Needs</th><th>Now</th></tr></thead><tbody>
+        <tr><td>Road numbers, direction, wayside speed, block-clearing length, waysides, bases</td><td><span class="s itc">ITC</span></td><td class="ok">shown</td></tr>
+        <tr><td>EOT unit, brake pipe, motion, Doppler speed</td><td><span class="s eot">EOT</span></td><td class="ok">shown</td></tr>
+        <tr><td>Length from the EOT after the head, Doppler vs wayside speed</td><td><span class="s itc">ITC</span> + <span class="s eot">EOT</span></td><td class="ok">shown</td></tr>
+        <tr><td>Head-end link (HOT polls the EOT), polling units, HOT commands</td><td><span class="s hot">HOT</span></td><td class="bad">hidden</td></tr>
+        <tr><td>Distributed power (452 band)</td><td><span class="s hot">HOT</span> receiver</td><td class="bad">hidden</td></tr>
+        <tr><td>Map, line diagram, train positions</td><td><span class="s itc">ITC</span> + <span class="s eot">EOT</span> + <span class="s hot">HOT</span></td><td class="bad">table view</td></tr>
+      </tbody></table></div>
+    </section>
+  </div>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

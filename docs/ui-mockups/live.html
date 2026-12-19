@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub · Live (mockup)</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+.live { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr); gap: 14px; align-items: start; }
+.live .map { height: 470px; }
+.now { display: flex; flex-direction: column; gap: 12px; }
+.now h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); font-weight: 600; display: flex; }
+.now h3 span { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.loose { padding: 8px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.loose div { display: flex; gap: 8px; align-items: baseline; }
+.loose div .muted { margin-left: auto; font-size: 12px; }
+.strip { height: 170px; }
+@media (max-width: 1100px) { .live { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .live .map { height: 240px; } .live .map .key { display: none; } .now { order: -1; } .strip-card { display: none; } }
+</style>
+</head>
+<body data-page="live">
+<main>
+  <div class="top">
+    <h1>Live</h1><span class="sub">Example Sub · station at MP 112.6</span>
+    <div class="right"><span class="state passing">1 passing</span><span class="state approaching">1 approaching</span></div>
+  </div>
+
+  <div class="live">
+    <!-- map: made-up geography. Build: Leaflet, same layers and symbols. -->
+    <div class="map">
+      <svg viewBox="0 0 800 470" preserveAspectRatio="xMidYMid slice" aria-label="Map (made-up)">
+        <rect width="800" height="470" fill="var(--map-land)"/>
+        <path d="M0 330 C120 300 200 380 300 360 S470 410 560 440 L800 470 L0 470Z" fill="var(--map-water)"/>
+        <g stroke="var(--map-road)" stroke-width="5" fill="none"><path d="M0 200 C200 170 400 140 800 160"/><path d="M520 0 C510 150 540 300 600 470"/></g>
+        <g stroke="var(--map-rail)" stroke-width="1.6" fill="none" stroke-dasharray="1 0"><path d="M300 180 C330 100 360 60 420 0"/><path d="M560 300 C620 280 700 260 800 250"/></g>
+        <!-- base coverage + bases (ITC) -->
+        <g fill="var(--src-itc)" fill-opacity=".06" stroke="var(--src-itc)" stroke-opacity=".25" stroke-dasharray="3 4">
+          <circle cx="250" cy="70" r="120"/><circle cx="640" cy="250" r="130"/></g>
+        <!-- monitored line -->
+        <path id="ln" d="M20 80 L180 118 L300 178 L390 228 L470 252 L560 300 L660 358 L790 430" fill="none" stroke="var(--map-line)" stroke-width="4" stroke-linejoin="round"/>
+        <!-- train A (southbound, moving to lower right): body from rear to head -->
+        <path d="M318 188 L390 228 L468 251" fill="none" stroke="var(--accent)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" opacity=".9"/>
+        <path d="M468 251 l-14 -11 l2 18z" fill="var(--accent)" transform="rotate(-8 468 251) translate(10 2)"/>
+        <!-- train B (northbound, approaching from lower right) -->
+        <path d="M748 406 L660 358 L640 347" fill="none" stroke="var(--info)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>
+        <path d="M630 342 l16 4 l-10 12z" fill="var(--info)"/>
+        <!-- waysides: one symbol per wayside, the signals facing each way as two halves -->
+        <g stroke="var(--panel)" stroke-width="1.5">
+          <g transform="translate(110 101)"><rect x="-6" y="-12" width="12" height="12" rx="3" fill="var(--asp-clear)"/><rect x="-6" y="0" width="12" height="12" rx="3" fill="var(--asp-clear)"/></g>
+          <g transform="translate(240 148)"><rect x="-6" y="-12" width="12" height="12" rx="3" fill="var(--asp-clear)"/><rect x="-6" y="0" width="12" height="12" rx="3" fill="var(--asp-approach)"/></g>
+          <g transform="translate(350 204)"><rect x="-6" y="-12" width="12" height="12" rx="3" fill="var(--asp-clear)"/><rect x="-6" y="0" width="12" height="12" rx="1" fill="var(--asp-stop)"/></g>
+          <g transform="translate(432 240)"><rect x="-6" y="-12" width="12" height="12" rx="3" fill="var(--asp-clear)"/><rect x="-6" y="0" width="12" height="12" rx="1" fill="var(--asp-stop)"/></g>
+          <g transform="translate(515 276)"><rect x="-6" y="-12" width="12" height="12" rx="3" fill="var(--asp-clear)"/><rect x="-6" y="0" width="12" height="12" rx="3" fill="var(--asp-clear)"/></g>
+          <g transform="translate(610 329)"><rect x="-6" y="-12" width="12" height="12" rx="3" fill="var(--asp-clear)"/><rect x="-6" y="0" width="12" height="12" rx="3" fill="var(--asp-clear)"/></g>
+          <g transform="translate(705 383)"><rect x="-6" y="-12" width="12" height="12" rx="1" fill="var(--asp-stop)"/><rect x="-6" y="0" width="12" height="12" rx="3" fill="var(--asp-clear)"/></g>
+        </g>
+        <!-- station -->
+        <g transform="translate(410 268)"><circle r="7" fill="var(--panel)" stroke="var(--text)" stroke-width="2"/><circle r="2.5" fill="var(--text)"/></g>
+        <text x="422" y="286" class="lbl-m">station</text>
+        <!-- bases -->
+        <g color="var(--src-itc)"><g transform="translate(250 70)"><circle r="10" fill="var(--panel)" stroke="currentColor" stroke-width="1.5"/><path d="M0 5V-2M-4 5 0-2 4 5M-5-5a7 7 0 0 1 10 0" stroke="currentColor" fill="none" stroke-width="1.5"/></g>
+          <g transform="translate(640 250)"><circle r="10" fill="var(--panel)" stroke="currentColor" stroke-width="1.5"/><path d="M0 5V-2M-4 5 0-2 4 5M-5-5a7 7 0 0 1 10 0" stroke="currentColor" fill="none" stroke-width="1.5"/></g></g>
+        <text x="264" y="66" class="lbl-m">48ff10</text><text x="654" y="246" class="lbl-m">48ff12</text>
+        <!-- train labels -->
+        <g transform="translate(372 196)"><rect x="-4" y="-40" width="118" height="30" rx="6" fill="var(--panel)" stroke="var(--accent)"/>
+          <text x="6" y="-20" class="lbl" style="font-size:13px">◀ XR 4417 <tspan style="font-weight:500;fill:var(--muted)">+3</tspan></text></g>
+        <g transform="translate(600 376)"><rect x="-4" y="6" width="104" height="30" rx="6" fill="var(--panel)" stroke="var(--info)"/>
+          <text x="6" y="26" class="lbl" style="font-size:13px">XR 7035 ▶ <tspan style="font-weight:500;fill:var(--muted)">+1</tspan></text></g>
+        <text x="14" y="18" class="lbl-m">MP 122</text><text x="740" y="456" class="lbl-m">MP 104</text>
+      </svg>
+      <div class="ctl"><span class="seg"><button class="on">Map</button><button>Satellite</button></span><span class="seg"><button class="on">Bases</button></span></div>
+      <div class="key"><span><i class="asp clear"></i> proceed</span><span><i class="asp approach"></i> approach</span><span><i class="asp restricting"></i> restricting</span>
+        <span><i class="asp stop"></i> stop</span><span><i class="asp dark"></i> dark</span><span><i class="asp unknown"></i> unknown code</span><span style="color:var(--src-itc)">◉ ITC base</span></div>
+    </div>
+
+    <div class="now">
+      <h3>Passing now <span class="muted">updates live</span></h3>
+
+      <article class="tc arrive">
+        <div class="hd">
+          <div class="dirbig" title="South (falling mileposts)"><svg viewBox="0 0 24 24"><path d="M4 12 16 4v16z"/></svg></div>
+          <div>
+            <div class="road big"><span class="rr">XR</span>4417</div>
+            <div class="more"><span class="road"><span class="rr">XR</span>4402</span> · <span class="road"><span class="rr">XR</span>8810</span> · <span class="road"><span class="rr">XR</span>2291</span></div>
+          </div>
+          <div class="right"><span class="state passing">Passing</span><span class="muted" style="font-size:12px">head at station 14:29:40</span></div>
+        </div>
+        <div class="facts">
+          <div><small>Direction <span class="s itc">ITC</span></small><b>South</b></div>
+          <div><small>Speed <span class="s itc">ITC</span></small><b>47 <span class="err">±4 mph</span></b><span class="dis" title="Doppler (EOT) says 61 mph">≠ 61</span></div>
+          <div><small>Length <span class="s itc">ITC</span></small><b>1.6 <span class="err">±0.3 mi</span></b></div>
+          <div><small>EOT <span class="s eot">EOT</span></small><b>13579</b> <span class="muted">88 psi · moving</span></div>
+          <div><small>Head-end link <span class="s hot">HOT</span></small><b>polling 13579</b></div>
+          <div><small>Distributed power <span class="s dpu">DPU</span></small><b>N6</b> <span class="muted">· 1 remote</span></div>
+        </div>
+        <div class="ft"><span class="dots" title="waysides passed"><i></i><i></i><i></i><i></i><i></i><i></i><i class="o"></i><i class="o"></i></span> 6 waysides passed<a href="train.html">Open train →</a></div>
+      </article>
+
+      <article class="tc">
+        <div class="hd">
+          <div class="dirbig" title="North (rising mileposts)"><svg viewBox="0 0 24 24"><path d="M20 12 8 4v16z"/></svg></div>
+          <div>
+            <div class="road big"><span class="rr">XR</span>7035</div>
+            <div class="more"><span class="road"><span class="rr">XR</span>1166</span></div>
+          </div>
+          <div class="right"><span class="state approaching">Approaching</span><span class="muted" style="font-size:12px">2.7 mi out · ~3 min <span class="err">±1</span></span></div>
+        </div>
+        <div class="facts">
+          <div><small>Direction <span class="s itc">ITC</span></small><b>North</b></div>
+          <div><small>Speed <span class="s itc">ITC</span></small><b>52 <span class="err">±6 mph</span></b></div>
+          <div><small>Length</small><b class="none" title="measured when the train clears the blocks at the station">—</b></div>
+          <div><small>EOT</small><b class="none" title="EOT decoder live; no EOT unit heard for this train yet">not heard yet</b></div>
+          <div><small>Head-end link</small><b class="none" title="no HOT command heard yet">—</b></div>
+          <div><small>Distributed power</small><b class="none" title="no DPU messages for this train">—</b></div>
+        </div>
+        <div class="ft"><span class="dots"><i></i><i></i><i></i><i class="o"></i><i class="o"></i><i class="o"></i><i class="o"></i></span> 3 waysides passed<a href="train.html">Open train →</a></div>
+      </article>
+
+      <section class="card">
+        <header>Locomotives heard, not on a train <span class="right"><span class="s itc">ITC</span></span></header>
+        <div class="loose">
+          <div><span class="road"><span class="rr">XR</span>5120</span><span class="muted">base 48ff12 · 6 min ago</span></div>
+          <div><span class="road"><span class="rr">XR</span>3307</span><span class="cf possible">parked</span><span class="muted">base 48ff10 · all day</span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- line diagram: milepost axis, signals facing each way, trains as bars -->
+  <section class="card strip-card" style="margin-top:14px">
+    <header>Line <span class="muted" style="font-weight:400">· Example Sub, MP 104–122 · signals above face north, below face south</span><span class="right"><span class="s itc">ITC</span></span></header>
+    <svg class="strip" viewBox="0 0 1300 170" width="100%" aria-label="Line diagram (made-up)">
+      <line x1="40" x2="1260" y1="85" y2="85" stroke="var(--map-line)" stroke-width="3"/>
+      <g class="chart" font-size="10.5" fill="var(--muted)">
+        <text x="40" y="160">MP 104</text><text x="368" y="160">109</text><text x="696" y="160">114</text><text x="1024" y="160">119</text><text x="1222" y="160">122</text>
+      </g>
+      <!-- station MP 112.6 -->
+      <line x1="624" x2="624" y1="18" y2="146" stroke="var(--text)" stroke-dasharray="3 3" opacity=".5"/><text x="630" y="146" font-size="10.5" fill="var(--text)">station</text>
+      <!-- waysides: x = 40 + (mp-104)*67.8 -->
+      <g font-size="10" fill="var(--muted)" text-anchor="middle">
+        <!-- signals facing north (above) / south (below) -->
+        <g transform="translate(121 0)"><circle cy="55" r="6" fill="var(--asp-clear)"/><circle cy="115" r="6" fill="var(--asp-clear)"/><text y="30">105.2</text></g>
+        <g transform="translate(244 0)"><circle cy="55" r="6" fill="var(--asp-approach)"/><circle cy="115" r="6" fill="var(--asp-clear)"/><text y="30">107.0</text></g>
+        <g transform="translate(373 0)"><rect x="-6" y="49" width="12" height="12" rx="2" fill="var(--asp-stop)"/><circle cy="115" r="6" fill="var(--asp-clear)"/><text y="30">108.9</text></g>
+        <g transform="translate(488 0)"><circle cy="55" r="6" fill="var(--asp-clear)"/><circle cy="115" r="6" fill="var(--asp-clear)"/><text y="30">110.6</text></g>
+        <g transform="translate(610 0)"><circle cy="55" r="6" fill="var(--asp-clear)"/><rect x="-6" y="109" width="12" height="12" rx="2" fill="var(--asp-stop)"/><text y="30">CP Alder</text></g>
+        <g transform="translate(739 0)"><circle cy="55" r="6" fill="var(--asp-clear)"/><rect x="-6" y="109" width="12" height="12" rx="2" fill="var(--asp-stop)"/><text y="30">114.3</text></g>
+        <g transform="translate(861 0)"><circle cy="55" r="6" fill="var(--asp-clear)"/><circle cy="115" r="6" fill="var(--asp-approach)"/><text y="30">116.1</text></g>
+        <g transform="translate(990 0)"><circle cy="55" r="6" fill="none" stroke="var(--asp-unknown)" stroke-dasharray="2 2"/><text y="58" font-size="8" fill="var(--muted)">22</text><circle cy="115" r="6" fill="var(--asp-clear)"/><text y="30">118.0</text></g>
+        <g transform="translate(1139 0)"><circle cy="55" r="6" fill="none" stroke="var(--asp-dark)" stroke-width="2"/><circle cy="115" r="6" fill="var(--asp-clear)"/><text y="30">120.2</text></g>
+      </g>
+      <!-- train A southbound: head MP 112.1 (x 589), rear MP 113.7 (x 698) -->
+      <rect x="589" y="91" width="109" height="10" rx="3" fill="var(--accent)"/><path d="M589 91 l-10 5 l10 5z" fill="var(--accent)"/>
+      <text x="704" y="100" font-size="11" font-weight="700" fill="var(--text)">XR 4417 · 47 mph</text>
+      <!-- train B northbound: head MP 109.9 (x 440), rear MP 108.4 (x 338) -->
+      <rect x="338" y="69" width="102" height="10" rx="3" fill="var(--info)"/><path d="M440 69 l10 5 l-10 5z" fill="var(--info)"/>
+      <text x="332" y="76" font-size="11" font-weight="700" fill="var(--text)" text-anchor="end">XR 7035 · 52 mph</text>
+    </svg>
+  </section>
+
+  <section class="card" style="margin-top:14px">
+    <header>Earlier today <span class="right"><a href="trains.html">All trains →</a></span></header>
+    <div class="scroll"><table class="cards">
+      <thead><tr><th>Head at station</th><th>Direction</th><th>Locomotives</th><th class="num">Speed</th><th class="num">Length</th><th>EOT</th><th>DPU</th><th class="hide-n">Sources</th></tr></thead>
+      <tbody>
+      <tr class="row"><td class="c1"><b>13:05</b></td><td><span class="dir">▶ North</span></td><td><span class="road"><span class="rr">XR</span>6021</span> <span class="more">+2</span></td><td class="num" data-l="speed">38 <span class="err">±3</span></td><td class="num" data-l="length">1.2 <span class="err">±0.2 mi</span></td><td data-l="EOT">24680</td><td data-l="DPU">—</td><td class="hide-n"><span class="s eot">EOT</span> <span class="s hot">HOT</span> <span class="s itc">ITC</span></td></tr>
+      <tr class="row"><td class="c1"><b>11:48</b></td><td><span class="dir">◀ South</span></td><td><span class="road"><span class="rr">XR</span>2290</span> <span class="more">+1</span></td><td class="num" data-l="speed">44 <span class="err">±5</span></td><td class="num" data-l="length"><span class="none" title="block clearing not seen">—</span></td><td data-l="EOT"><span class="cf possible">11223</span></td><td data-l="DPU">N8</td><td class="hide-n"><span class="s eot">EOT</span> <span class="s dpu">DPU</span> <span class="s itc">ITC</span></td></tr>
+      <tr class="row"><td class="c1"><b>09:12</b></td><td><span class="dir">◀ South</span> <span class="dis" title="2 locomotive handovers say north">≠</span></td><td><span class="road"><span class="rr">XR</span>7790</span></td><td class="num" data-l="speed">29 <span class="err">±4</span></td><td class="num" data-l="length">0.4 <span class="err">±0.2 mi</span></td><td data-l="EOT">—</td><td data-l="DPU">—</td><td class="hide-n"><span class="s itc">ITC</span></td></tr>
+      </tbody></table></div>
+  </section>
+
+  <div class="legend" style="margin-top:12px"><span>Confidence:</span><span>47 confirmed</span><span class="cf probable">probable</span><span class="cf possible">possible</span><span class="cf inferred">inferred</span><span>1.6 <span class="err">±0.3</span> estimated</span><span class="none">— not recorded</span><span><span class="dis">≠</span> sources disagree</span></div>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

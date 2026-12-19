@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub · Trains (mockup)</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+td .sub { display: block; font-size: 11.5px; color: var(--muted); }
+th.g-itc { box-shadow: inset 0 2px 0 var(--src-itc); } th.g-eot { box-shadow: inset 0 2px 0 var(--src-eot); }
+th.g-hot { box-shadow: inset 0 2px 0 var(--src-hot); } th.g-dpu { box-shadow: inset 0 2px 0 var(--src-dpu); }
+</style>
+</head>
+<body data-page="trains">
+<main>
+  <div class="top">
+    <h1>Trains</h1><span class="sub">one row per train passage at the station, joined from every decoder</span>
+    <div class="right"><span class="seg"><button>Today</button><button class="on">24 h</button><button>3 d</button><button>7 d</button></span><button class="btn">CSV</button></div>
+  </div>
+
+  <section class="card">
+    <div class="filters">
+      <input class="input" placeholder="Road number, EOT unit or radio ID">
+      <span class="chip on">Trains <b>18</b></span>
+      <span class="chip">Locomotives only <b>6</b></span>
+      <span class="chip">Polling <b>4</b> <span class="s hot">HOT</span></span>
+      <span class="chip">Idle EOT <b>2</b></span>
+      <span class="chip">DPU only <b>1</b></span>
+      <span style="margin-left:auto" class="seg"><button class="on">Both ways</button><button>◀ South</button><button>▶ North</button></span>
+    </div>
+    <div class="scroll"><table class="cards">
+      <thead>
+        <tr class="grp hide-n"><th>Passage</th><th colspan="4" style="color:var(--src-itc)">ITC · waysides and locomotives</th><th colspan="3" style="color:var(--src-eot)">EOT</th><th style="color:var(--src-hot)">HOT</th><th style="color:var(--src-dpu)">DPU</th></tr>
+        <tr><th>Head at station</th>
+          <th class="g-itc">Direction</th><th class="g-itc">Locomotives</th><th class="g-itc num">Speed</th><th class="g-itc num">Length</th>
+          <th class="g-eot">Unit</th><th class="g-eot num">Brake pipe</th><th class="g-eot num">Doppler</th>
+          <th class="g-hot">Head end</th><th class="g-dpu">Power</th></tr>
+      </thead>
+      <tbody>
+        <tr class="day"><td colspan="10">Today · Friday 18 December</td></tr>
+        <tr class="row new"><td class="c1"><b>14:29</b> <span class="state passing" style="padding:0 7px">now</span></td>
+          <td><span class="dir">◀ South</span></td><td><span class="road"><span class="rr">XR</span>4417</span> <span class="more">+3</span></td>
+          <td class="num" data-l="speed">47 <span class="err">±4</span> <span class="dis" title="Doppler 61 mph: more than 10 mph and 3σ apart">≠</span></td><td class="num" data-l="length">1.6 <span class="err">±0.3</span></td>
+          <td data-l="EOT">13579</td><td class="num" data-l="BP">73–90</td><td class="num" data-l="Doppler">61</td><td data-l="HOT">polls 13579</td><td data-l="DPU">1 remote</td></tr>
+        <tr class="row"><td class="c1"><b>14:33</b> <span class="state approaching" style="padding:0 7px">soon</span></td>
+          <td><span class="dir">▶ North</span></td><td><span class="road"><span class="rr">XR</span>7035</span> <span class="more">+1</span></td>
+          <td class="num" data-l="speed">52 <span class="err">±6</span></td><td class="num" data-l="length"><span class="none">—</span></td>
+          <td data-l="EOT"><span class="none">—</span></td><td class="num hide-n"><span class="none">—</span></td><td class="num hide-n"><span class="none">—</span></td><td class="hide-n"><span class="none">—</span></td><td class="hide-n"><span class="none">—</span></td></tr>
+        <tr class="row"><td class="c1"><b>13:05</b></td>
+          <td><span class="dir">▶ North</span></td><td><span class="road"><span class="rr">XR</span>6021</span> <span class="more">+2</span></td>
+          <td class="num" data-l="speed">38 <span class="err">±3</span></td><td class="num" data-l="length">1.2 <span class="err">±0.2</span></td>
+          <td data-l="EOT">24680</td><td class="num" data-l="BP">88–90</td><td class="num" data-l="Doppler">40</td><td data-l="HOT">polls 24680</td><td data-l="DPU"><span class="none">—</span></td></tr>
+        <tr class="row"><td class="c1"><b>11:48</b></td>
+          <td><span class="dir">◀ South</span></td><td><span class="road"><span class="rr">XR</span>2290</span> <span class="more">+1</span></td>
+          <td class="num" data-l="speed">44 <span class="err">±5</span></td><td class="num" data-l="length"><span class="none" title="block clearing not seen at the station">—</span></td>
+          <td data-l="EOT"><span class="cf possible" title="joined by the delay after the head: 2 candidates were 70 s apart">11223</span></td><td class="num" data-l="BP">79–89</td><td class="num" data-l="Doppler"><span class="none" title="no clear pass (slow, stopped, or closest approach not heard)">—</span></td><td data-l="HOT"><span class="none">—</span></td><td data-l="DPU">2 remotes</td></tr>
+        <tr class="row"><td class="c1"><span class="muted">not at station</span></td>
+          <td><span class="none">—</span></td><td><span class="none">—</span></td><td class="num"><span class="none">—</span></td><td class="num"><span class="none">—</span></td>
+          <td data-l="EOT">31415 <span class="sub">idle · parked train?</span></td><td class="num" data-l="BP">0–2</td><td class="num hide-n"><span class="none">—</span></td><td data-l="HOT">polls 31415</td><td class="hide-n"><span class="none">—</span></td></tr>
+        <tr class="row"><td class="c1"><b>09:12</b></td>
+          <td><span class="dir">◀ South</span> <span class="dis" title="wayside sequence (15 waysides) says south; 2 locomotive handovers say north">≠</span></td><td><span class="road"><span class="rr">XR</span>7790</span></td>
+          <td class="num" data-l="speed">29 <span class="err">±4</span></td><td class="num" data-l="length">0.4 <span class="err">±0.2</span></td>
+          <td data-l="EOT"><span class="none" title="no EOT presence fits this train">—</span></td><td class="num hide-n"><span class="none">—</span></td><td class="num hide-n"><span class="none">—</span></td><td class="hide-n"><span class="none">—</span></td><td class="hide-n"><span class="none">—</span></td></tr>
+        <tr class="day"><td colspan="10">Yesterday · Thursday 17 December</td></tr>
+        <tr class="row"><td class="c1"><b>22:41</b></td>
+          <td><span class="dir">▶ North</span></td><td><span class="road"><span class="rr">XR</span>8812</span> <span class="more">+2</span> <span class="cf probable" title="1 of 3 by base handover only"></span></td>
+          <td class="num" data-l="speed">55 <span class="err">±4</span></td><td class="num" data-l="length">1.9 <span class="err">±0.3</span></td>
+          <td data-l="EOT">27182</td><td class="num" data-l="BP">86–90</td><td class="num" data-l="Doppler">57</td><td data-l="HOT">polls 27182</td><td data-l="DPU">1 remote</td></tr>
+        <tr class="row"><td class="c1"><b>19:20</b></td>
+          <td><span class="dir">◀ South</span></td><td><span class="road"><span class="rr">XR</span>1166</span> <span class="more">+1</span></td>
+          <td class="num" data-l="speed">41 <span class="err">±5</span></td><td class="num" data-l="length">0.9 <span class="err">±0.3</span></td>
+          <td data-l="EOT">16180</td><td class="num" data-l="BP">89–90</td><td class="num" data-l="Doppler">43</td><td data-l="HOT"><span class="none">—</span></td><td data-l="DPU"><span class="none">—</span></td></tr>
+      </tbody></table></div>
+    <div class="filters" style="border-top:1px solid var(--line);border-bottom:0"><span class="muted" style="font-size:12px">8 of 31 records · ambiguous joins: 3 locomotive radios fit 2 trains (listed on each train)</span><span style="margin-left:auto" class="seg"><button class="on">1</button><button>2</button><button>3</button><button>4</button></span></div>
+  </section>
+  <div class="legend" style="margin-top:12px"><span>Confidence:</span><span>confirmed</span><span class="cf probable">probable</span><span class="cf possible">possible</span><span class="cf inferred">inferred</span><span>± estimated</span><span class="none">— not recorded</span><span><span class="dis">≠</span> sources disagree</span><span>Columns of a decoder that is not live are hidden.</span></div>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

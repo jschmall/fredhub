@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub · Waysides (mockup)</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+.sigs { display: inline-flex; gap: 4px; align-items: center; }
+.lane text { font-size: 10.5px; fill: var(--muted); }
+</style>
+</head>
+<body data-page="ways">
+<main>
+  <div class="top"><h1>Waysides</h1><span class="sub">signals and switches by WIU, from ITC wayside status</span>
+    <div class="right"><span class="seg"><button class="on">Example Sub</button><button>Other lines (3)</button></span></div></div>
+  <div class="stack">
+    <section class="card">
+      <header>Signal history <span class="muted" style="font-weight:400">· last 2 h, one lane per signal; trains appear as the drop to stop and the recovery behind them</span>
+        <span class="right"><span class="seg"><button>30 min</button><button class="on">2 h</button><button>12 h</button></span></span></header>
+      <div class="body scroll">
+        <svg class="lane" viewBox="0 0 1200 236" width="100%" style="min-width:700px" aria-label="Aspect history (made-up)">
+          <text x="0" y="16">Signal 1202 ◀</text><text x="0" y="40">Signal 1180 ◀</text><text x="0" y="64">Signal 1161 ◀</text><text x="0" y="88">Signal 1143 ◀</text>
+          <text x="0" y="112">CP Alder ◀</text><text x="0" y="136">CP Alder ▶</text><text x="0" y="160">Signal 1106 ▶</text><text x="0" y="184">Signal 1089 ▶</text><text x="0" y="208">Signal 1070 ▶</text>
+          <g>
+            <!-- each lane: clear (green), stop (red), restricting, approach -->
+            <rect x="110" y="6" width="1090" height="14" fill="var(--asp-clear)" opacity=".75"/><rect x="760" y="6" width="54" height="14" fill="var(--asp-stop)"/><rect x="814" y="6" width="40" height="14" fill="var(--asp-approach)"/>
+            <rect x="110" y="30" width="1090" height="14" fill="var(--asp-clear)" opacity=".75"/><rect x="818" y="30" width="54" height="14" fill="var(--asp-stop)"/><rect x="872" y="30" width="40" height="14" fill="var(--asp-approach)"/>
+            <rect x="110" y="54" width="1090" height="14" fill="var(--asp-clear)" opacity=".75"/><rect x="869" y="54" width="54" height="14" fill="var(--asp-restricting)"/><rect x="923" y="54" width="40" height="14" fill="var(--asp-approach)"/>
+            <rect x="110" y="78" width="1090" height="14" fill="var(--asp-clear)" opacity=".75"/><rect x="917" y="78" width="54" height="14" fill="var(--asp-stop)"/><rect x="971" y="78" width="40" height="14" fill="var(--asp-approach)"/>
+            <rect x="110" y="102" width="1090" height="14" fill="var(--asp-clear)" opacity=".75"/><rect x="967" y="102" width="54" height="14" fill="var(--asp-stop)"/><rect x="1021" y="102" width="40" height="14" fill="var(--asp-approach)"/>
+            <rect x="110" y="126" width="1090" height="14" fill="var(--asp-clear)" opacity=".75"/><rect x="420" y="126" width="62" height="14" fill="var(--asp-stop)"/><rect x="482" y="126" width="38" height="14" fill="var(--asp-approach)"/>
+            <rect x="110" y="150" width="1090" height="14" fill="var(--asp-clear)" opacity=".75"/><rect x="372" y="150" width="60" height="14" fill="var(--asp-stop)"/><rect x="1015" y="150" width="60" height="14" fill="var(--asp-stop)"/><rect x="1075" y="150" width="40" height="14" fill="var(--asp-approach)"/>
+            <rect x="110" y="174" width="1090" height="14" fill="var(--asp-clear)" opacity=".75"/><rect x="322" y="174" width="60" height="14" fill="var(--asp-stop)"/><rect x="1120" y="174" width="60" height="14" fill="var(--asp-stop)"/>
+            <rect x="110" y="198" width="1090" height="14" fill="var(--panel)" stroke="var(--asp-dark)" stroke-dasharray="3 3"/><text x="600" y="209">dark (code 30) all period</text>
+          </g>
+          <text x="110" y="232">12:35</text><text x="640" y="232">13:35</text><text x="1160" y="232">14:35</text>
+        </svg>
+      </div>
+    </section>
+
+    <section class="card">
+      <header>Waysides <span class="right">52 heard · 48 with a position · <span class="s itc">ITC</span></span></header>
+      <div class="filters"><input class="input" placeholder="Name, milepost or WIU address"><span class="chip on">Heard 24 h</span><span class="chip">Changed now</span><span class="chip">Layout mismatch <b>1</b></span><span class="chip">No position <b>4</b></span></div>
+      <div class="scroll"><table class="cards">
+        <thead><tr><th class="num">Milepost</th><th>Name</th><th>WIU</th><th>Signals now</th><th>Switches</th><th>Layout</th><th>Last change</th><th class="num">Changes 24 h</th></tr></thead><tbody>
+          <tr class="row"><td class="num c1"><b>120.2</b></td><td>Signal 1202</td><td class="mono hide-n">7 999 001 120 03</td><td><span class="sigs"><i class="asp clear"></i><i class="asp dark"></i></span></td><td><span class="none">—</span></td><td class="hide-n">2 signals <span class="cf inferred"></span></td><td data-l="changed">14:22</td><td class="num hide-n">22</td></tr>
+          <tr class="row"><td class="num c1"><b>118.0</b></td><td>Signal 1180</td><td class="mono hide-n">7 999 001 118 03</td><td><span class="sigs"><i class="asp clear"></i><i class="asp unknown" title="code 22: not in the code table"></i><span class="muted" style="font-size:11px">22</span></span></td><td><span class="none">—</span></td><td class="hide-n">2 signals <span class="cf inferred"></span></td><td data-l="changed">14:24</td><td class="num hide-n">18</td></tr>
+          <tr class="row new"><td class="num c1"><b>112.4</b></td><td>CP Alder</td><td class="mono hide-n">7 999 001 112 03</td><td><span class="sigs"><i class="asp clear"></i><i class="asp stop"></i><i class="asp stop"></i></span></td><td><span class="sw">N</span></td><td class="hide-n">1 switch + 3 signals · confirmed</td><td data-l="changed">14:29 <span class="muted">just now</span></td><td class="num hide-n">31</td></tr>
+          <tr class="row"><td class="num c1"><b>107.9</b></td><td>CP Siding South</td><td class="mono hide-n">7 999 001 107 03</td><td><span class="sigs"><i class="asp stop"></i><i class="asp stop"></i><i class="asp diverging"></i><i class="asp stop"></i></span></td><td><span class="sw">N</span> <span class="sw r">R</span></td><td class="hide-n">2 switches + 4 signals <span class="dis" title="2 statuses do not fit the imported layout">mismatch</span></td><td data-l="changed">13:58</td><td class="num hide-n">40</td></tr>
+          <tr class="row"><td class="num c1"><span class="none">—</span></td><td><span class="none">no name</span></td><td class="mono hide-n">7 999 014 015 03</td><td><span class="sigs"><i class="asp stop"></i><i class="asp stop"></i><i class="asp clear"></i></span></td><td><span class="sw">N</span><span class="sw">N</span><span class="sw">N</span></td><td class="hide-n">3 switches + 5 signals <span class="cf inferred"></span></td><td data-l="changed">11:41</td><td class="num hide-n">1</td></tr>
+        </tbody></table></div>
+    </section>
+    <div class="legend"><span><i class="asp clear"></i> clear</span><span><i class="asp approach"></i> approach / middle</span><span><i class="asp diverging"></i> diverging</span><span><i class="asp restricting"></i> restricting</span><span><i class="asp stop"></i> stop</span><span><i class="asp dark"></i> dark</span><span><i class="asp unknown"></i> code not in the table (shown as its number)</span><span><span class="sw">N</span> <span class="sw r">R</span> switch normal / reverse</span><span>Aspect names come from the railroad's code table and are <span class="cf inferred">inferred</span> unless marked confirmed.</span></div>
+  </div>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub · Raw data (mockup)</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+tr.open td { background: var(--panel-2); border-bottom: 0; }
+tr.detail td { background: var(--panel-2); white-space: normal; }
+.hex { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
+.hex b { color: var(--src-itc); font-weight: 600; }
+</style>
+</head>
+<body data-page="raw">
+<main>
+  <div class="top"><h1>Raw data</h1><span class="sub">every decoded frame, message and packet, newest first</span>
+    <div class="right"><span class="chip on">● live</span><button class="btn">Pause</button></div></div>
+  <section class="card">
+    <nav class="tabs"><a>EOT frames <span class="s eot">EOT</span></a><a>HOT frames <span class="s hot">HOT</span></a><a>DPU messages <span class="s dpu">DPU</span></a><a class="on">ITC packets <span class="s itc">ITC</span></a><a>Probes</a></nav>
+    <div class="filters">
+      <input class="input" placeholder="Radio ID, WIU address or loco address">
+      <span class="seg"><button class="on">All</button><button>Wayside</button><button>Unicast</button><button>Beacon</button><button>CNTL</button><button>QSTAT</button><button>Other</button></span>
+      <span class="chip">Channel: all</span><span class="chip">Since: 1 h</span>
+      <span class="muted" style="margin-left:auto;font-size:12px">874 / min · raw CNTL, QSTAT, ACK kept 7 days</span>
+    </div>
+    <div class="scroll"><table class="cards"><thead><tr><th>Time</th><th>MHz</th><th>Rate</th><th>Type</th><th>Summary</th><th class="num">Level</th><th class="num">Offset</th><th class="num">RS</th></tr></thead><tbody>
+      <tr class="row new"><td class="c1 mono">14:32:07.412</td><td data-l="MHz">220.9625</td><td data-l="rate">FR</td><td data-l="type"><b>wayside</b> 0x34</td><td class="c1">CP Alder · <i class="asp clear"></i> <i class="asp stop"></i> <i class="asp stop"></i> <span class="sw">N</span></td><td class="num hide-n">−38</td><td class="num hide-n">+41</td><td class="num hide-n">0</td></tr>
+      <tr class="row open"><td class="c1 mono">14:32:06.980</td><td data-l="MHz">220.9625</td><td data-l="rate">FR</td><td data-l="type"><b>unicast</b> 0x70</td><td class="c1">49ff12 → 48ff12 · <span class="road"><span class="rr">XR</span>4417</span> $HS handshake</td><td class="num hide-n">−42</td><td class="num hide-n">+37</td><td class="num hide-n">1</td></tr>
+      <tr class="detail"><td colspan="8">
+        <dl class="kv" style="font-size:12.5px"><dt>Radio header</dt><dd>src 49ff12 · dst 48ff12 · seq 4 · frag 0 · len 48 <span class="cf probable">probable</span></dd>
+          <dt>Address</dt><dd class="mono">l.xr.xr+4417 <span class="cf">confirmed</span></dd>
+          <dt>Payload</dt><dd class="hex"><b>49ff12 48ff12</b> 04 00 30 ·· 24 48 53 2c 03 <b>6c 2e 78 72 2e 78 72 2b 34 34 31 37</b> 00 00 ··</dd>
+          <dt>Decoder</dt><dd>header errors 0 · sync errors 1 · RS corrected 1 of 4 blocks · CRC ok</dd></dl></td></tr>
+      <tr class="row"><td class="c1 mono">14:32:06.501</td><td data-l="MHz">220.4125</td><td data-l="rate">FR</td><td data-l="type"><b>cntl</b> 0x05</td><td class="c1">base 48ff10 · names 49ff07</td><td class="num hide-n">−44</td><td class="num hide-n">+39</td><td class="num hide-n">2</td></tr>
+      <tr class="row"><td class="c1 mono">14:32:05.002</td><td data-l="MHz">220.4125</td><td data-l="rate">HR</td><td data-l="type"><b>beacon</b> 0x02</td><td class="c1">base 48ff10 · ch 220.4125 · util 22% <span class="cf probable"></span></td><td class="num hide-n">−44</td><td class="num hide-n">+38</td><td class="num hide-n">0</td></tr>
+      <tr class="row"><td class="c1 mono">14:32:04.770</td><td data-l="MHz">221.3375</td><td data-l="rate">FR</td><td data-l="type"><b>qstat</b> 0x01</td><td class="c1">base 48ff12 · names 49ff70, 49ff11</td><td class="num hide-n">−47</td><td class="num hide-n">+40</td><td class="num hide-n">0</td></tr>
+      <tr class="row"><td class="c1 mono">14:32:04.115</td><td data-l="MHz">220.9625</td><td data-l="rate">FR</td><td data-l="type"><b>0x4b</b></td><td class="c1"><span class="cf unknown">unknown type · 18 bytes raw</span></td><td class="num hide-n">−51</td><td class="num hide-n">+44</td><td class="num hide-n">3</td></tr>
+    </tbody></table></div>
+    <div class="filters" style="border-top:1px solid var(--line);border-bottom:0"><span class="muted" style="font-size:12px">paged by id · newest first</span><button class="btn" style="margin-left:auto">Older →</button></div>
+  </section>
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

@@ -265,3 +265,4 @@ included but runs only by hand until the project is published.
 - ITC receiver in `crates/core` (PHY, FEC, link messages): [itc.md](itc.md).
 - ITC in fredd and the hub (0.10.0): one RTL at 2.4 MS/s for nine channels, `itc_packet` messages, stored in
   `itc_packets` with their own retention. Storage design, API and pages for the packets come next.
+- UI redesign (design for approval, then one page per release from 0.12.0): [ui-design.md](ui-design.md), mockups in `ui-mockups/`.
