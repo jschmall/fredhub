@@ -5,7 +5,7 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
-## Unreleased
+## 0.20.0 - 2026-12-19
 
 ### Added
 - Web UI: the Decoders page (`#/decoders`): one tile per source (EOT, HOT, DPU, ITC: live or not, since when,
