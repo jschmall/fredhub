@@ -588,6 +588,30 @@ fn late_heard_heads_are_retimed_and_lone_clears_are_not_the_rear() {
 }
 
 #[test]
+fn no_head_extrapolated_past_a_skipped_wayside() {
+    let wiu = |g: i64| format!("7{RR}{LN}{g:03}03");
+    // northbound, the station at continuous milepost 107 (between groups 13 at 106 and 14 at 108)
+    let from = |first: i64| {
+        let mut inp = inputs(vec![]);
+        run(&mut inp, true, 34.0, T0, 150);
+        inp.changes
+            .retain(|c| (first..=20).any(|g| c.wiu == wiu(g)));
+        let recs = build(&inp);
+        with_track(&recs)[0].clone()
+    };
+    // NOT changed: the track starts at group 14, 1 mile past the station, no wayside between:
+    // the head is extrapolated back to the station
+    let r = from(14);
+    assert_eq!(r["at_station"]["method"], "extrapolated");
+    assert!((r["at_station"]["head_ms"].as_i64().unwrap() - T0).abs() < 20_000);
+    // the track starts at group 15: group 14 lies between it and the station and was not
+    // dropped, so the train started past the station: no head time at the station
+    let r = from(15);
+    assert!(r["at_station"].is_null(), "{:#}", r["at_station"]);
+    assert_eq!(r["none"]["at_station"], "not_at_station");
+}
+
+#[test]
 fn parts_that_do_not_fit_stay_apart() {
     let mut inp = inputs(vec![]);
     run(&mut inp, true, 34.0, T0, 150);

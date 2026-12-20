@@ -700,8 +700,10 @@ pub struct AtStation {
 }
 
 /// Time the head passes the station's milepost: interpolated between the passages on either
-/// side, or extrapolated a few miles past the end of the track.
-pub fn at_station(t: &Track, mp: f64) -> Option<AtStation> {
+/// side, or extrapolated a few miles past the end of the track, but only when no wayside of the
+/// line (`line_mps`: their continuous mileposts) lies between that end and the station: the train
+/// would have dropped it, so it never reached the station (it started or stopped in between).
+pub fn at_station(t: &Track, mp: f64, line_mps: &[f64]) -> Option<AtStation> {
     let ps = &t.passages;
     for i in 0..ps.len() - 1 {
         let (Some(a), Some(b)) = (ps[i].mp, ps[i + 1].mp) else {
@@ -732,7 +734,9 @@ pub fn at_station(t: &Track, mp: f64) -> Option<AtStation> {
         let d = (mp - me).abs();
         // the station lies on the far side of the end passage from its neighbour
         let ahead = (mp - me).signum() != (ps[n].mp.unwrap() - me).signum();
-        if d <= EXTRAPOLATE_MI && ahead {
+        let (lo, hi) = (me.min(mp), me.max(mp));
+        let skipped = line_mps.iter().any(|&w| w > lo + 0.05 && w < hi - 0.05);
+        if d <= EXTRAPOLATE_MI && ahead && !skipped {
             let dt = d / v * MS_PER_MPH_MILE;
             let head = if e == 0 {
                 ps[e].drop_ms - dt as i64
@@ -748,6 +752,16 @@ pub fn at_station(t: &Track, mp: f64) -> Option<AtStation> {
         }
     }
     None
+}
+
+/// Continuous mileposts of the waysides of a line that have one.
+fn line_mps(inp: &Inputs, li: usize) -> Vec<f64> {
+    let l = &inp.lines[li];
+    inp.waysides
+        .iter()
+        .filter(|w| w.railroad == l.railroad && w.line == l.line)
+        .filter_map(|w| w.milepost.map(|m| l.cont(m)))
+        .collect()
 }
 
 /// Wayside speed near the station: the passages around it, widened until they span
@@ -947,7 +961,7 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
     for (i, t) in trk.iter().enumerate() {
         let station = st
             .filter(|s| s.line == t.line)
-            .and_then(|s| at_station(t, s.mp));
+            .and_then(|s| at_station(t, s.mp, &line_mps(inp, t.line)));
         recs.push(Rec {
             track: Some(i),
             station,

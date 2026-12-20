@@ -49,6 +49,10 @@ The JSON message format has its own `schema` number, raised only when it changes
   point per whole milepost, no subdivision column, so only points of the railroad and state that snap to the
   line in milepost order are kept), `--mileposts-for approx` uses them only for approximate (`~`) mileposts;
   `--test` checks the reader on made-up rows.
+- Train model: a head time at the station is extrapolated past the end of a track only when no wayside of the
+  line lies between that end and the station (the train would have dropped it: it started or stopped in
+  between). Copy of prod's data: one of 2 extrapolated heads goes (a train that came out of the control point
+  2 miles past the station); the other tracks that never reach the station start or end beyond it.
 - Hub: ITC model version 4 and train model version 2: the visits, wayside history and train records are
   built again from the stored data at the first start.
 
