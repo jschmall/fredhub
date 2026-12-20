@@ -317,6 +317,18 @@ path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
 .leaflet-tooltip.station-lbl { background: none; border: 0; box-shadow: none; color: var(--text); font-size: 11px; font-weight: 600;
   text-shadow: 0 0 3px var(--panel), 0 0 3px var(--panel); padding: 0; }
 .leaflet-tooltip.station-lbl::before { display: none; }
+/* map credits: hidden behind the (i) button (js/map-credits.js), shown to its left when open */
+.leaflet-bottom.leaflet-right { display: flex; flex-direction: row-reverse; align-items: flex-end; }
+.leaflet-container .leaflet-control-attribution { display: none; background: var(--panel); color: var(--muted);
+  border: 1px solid var(--line); border-radius: 6px; margin: 0 6px 10px 0; padding: 3px 7px; line-height: 1.4;
+  max-width: min(520px, calc(100vw - 80px)); box-shadow: var(--shadow); }
+.leaflet-container.credits-open .leaflet-control-attribution { display: block; }
+.leaflet-container .leaflet-control-attribution a { color: var(--accent); }
+.leaflet-container .credits-btn { width: 24px; height: 24px; margin: 0 10px 10px 0; padding: 0; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted); box-shadow: var(--shadow); cursor: pointer;
+  font: italic 700 14px/22px Georgia, "Times New Roman", serif; text-align: center; }
+.leaflet-container .credits-btn:hover, .leaflet-container.credits-open .credits-btn { color: var(--text); }
+.leaflet-container .credits-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .map-ctl { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
 .map-ctl .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; overflow: hidden; box-shadow: var(--shadow); }
 .map-ctl button { font: inherit; font-size: 12px; border: 0; background: none; color: var(--muted); padding: 5px 10px; cursor: pointer; min-height: 30px; }

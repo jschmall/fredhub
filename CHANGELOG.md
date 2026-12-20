@@ -8,6 +8,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 ## Unreleased
 
 ### Changed
+- Web UI: the map credits (OpenStreetMap, Esri, CARTO, Leaflet) fold behind an (i) button at the bottom right
+  of the map: one click shows them with their links, the next hides them.
 - ITC parser: an ID found at payload byte 3 of a CNTL or byte 6 of an ACK is no longer read as a radio. That
   byte belongs to the sender (it takes nearly all 256 values, with the two bytes after it), so `49…` / `83…`
   read as locomotives and `48…` as a base there; no bound radio is ever at those places. The hub drops them

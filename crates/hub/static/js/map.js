@@ -3,6 +3,7 @@
 // facing each way, by aspect), ITC bases with their ping, the station, and each active train as
 // a band from rear to head with an arrow and a label. One long-lived Leaflet map, moved into the
 // page's slot (showMap) and parked when the page goes.
+import { addCreditsToggle } from "./map-credits.js";
 import { sources, config } from "./store.js";
 import { api } from "./api.js";
 import { esc, num, ago, fmtTime as clock, withStation } from "./fmt.js";
@@ -75,6 +76,7 @@ export async function initMap() {
   M.basesOn = localStorage.getItem("fredhub-bases") !== "0";
   if (!M.basesOn) M.beacons.remove();
   addControls(map);
+  addCreditsToggle(map, L);
   const station = L.divIcon({ className: "station-mk", html: "<i></i>", iconSize: [16, 16] });
   L.marker([cfg.lat, cfg.lon], { icon: station, keyboard: false, zIndexOffset: 500 }).addTo(map)
     .bindTooltip(esc(cfg.station_label || "station"), { permanent: true, direction: "right", offset: [8, 0], className: "station-lbl" });
