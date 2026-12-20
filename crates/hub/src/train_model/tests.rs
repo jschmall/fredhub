@@ -219,6 +219,42 @@ fn joins_track_eot_and_loco() {
 }
 
 #[test]
+fn fragments_of_a_joined_radio_join_its_train() {
+    let mut inp = inputs(vec![]);
+    run(&mut inp, true, 34.0, T0, 150);
+    // joined: hands over at the train's head time (visit ends T0 + 10 min)
+    let mut joined = visit(1, "49f001", "100", &[("48f001", T0 - 40 * MIN), ("48f002", T0 + 3 * MIN)]);
+    joined.end_ms = T0 + 10 * MIN;
+    inp.visits.push(joined);
+    // the same radio heard again at one base 25 min later: a fragment of the same presence
+    let mut frag = visit(2, "49f001", "100", &[("48f002", T0 + 35 * MIN)]);
+    frag.end_ms = T0 + 50 * MIN;
+    inp.visits.push(frag);
+    // NOT fragments: the same radio 4 h later (another time on the line), and a visit 20 min
+    // later that hands over between two bases (a passage of its own)
+    inp.visits.push(visit(3, "49f001", "100", &[("48f002", T0 + 4 * 60 * MIN)]));
+    inp.visits.push(visit(4, "49f001", "100", &[("48f002", T0 + 30 * MIN), ("48f001", T0 + 40 * MIN)]));
+    // another radio heard at one base during the train, not joined to it: stays apart
+    inp.visits.push(visit(5, "49f005", "500", &[("48f002", T0 + 5 * MIN)]));
+    let recs = build(&inp);
+    let t = with_track(&recs);
+    assert_eq!(t.len(), 1);
+    let r = t[0];
+    assert_eq!(r["locos"].as_array().unwrap().len(), 1, "{r:#}");
+    assert_eq!(r["fragments"][0]["visit_id"], 2);
+    let parts: Vec<&str> = r["parts"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect();
+    assert!(parts.contains(&"visit:1") && parts.contains(&"visit:2"), "{parts:?}");
+    // the fragment does not widen the span
+    assert!(r["span"]["end_ms"].as_i64().unwrap() < T0 + 35 * MIN);
+    let own: Vec<i64> = recs
+        .iter()
+        .filter(|r| crate::train_list::class(r) == "locos_only")
+        .map(|r| r["locos"][0]["visit_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(own, vec![3, 4, 5]);
+}
+
+#[test]
 fn parts_that_do_not_fit_stay_apart() {
     let mut inp = inputs(vec![]);
     run(&mut inp, true, 34.0, T0, 150);
@@ -684,6 +720,7 @@ fn replay_train() {
         }
     }
     let recs = build(&inp);
+    eprintln!("METRICS replay 12-10: {}", metrics(&recs));
     let ours: Vec<&Value> = recs
         .iter()
         .filter(|r| r["unit_addr"] == e["unit_addr"])
@@ -1200,6 +1237,151 @@ fn prod_copy() {
             r["length"]["eot"]["miles"].to_string(), locos.join(","), r["dpu"]["train_key"],
             r["notes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect::<Vec<_>>()
         );
+    }
+}
+
+/// The tuning counts of a set of records (one line): classes, locos_only records that are
+/// fragments of a train the same radio is joined to (within 60 min of its span), "fits N"
+/// notes, train records that reach the station, and spans stretched by late block clears
+/// (the track's last wayside counts a clear more than 30 min after its head).
+pub(crate) fn metrics(recs: &[Value]) -> String {
+    use std::collections::BTreeMap;
+    let class = |r: &Value| crate::train_list::class(r);
+    let span = |r: &Value| {
+        (
+            r["span"]["start_ms"].as_i64().unwrap_or(0),
+            r["span"]["end_ms"].as_i64().unwrap_or(0),
+        )
+    };
+    // radio -> spans of the train records it is joined to
+    let mut joined: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
+    for r in recs.iter().filter(|r| class(r) == "train") {
+        for l in r["locos"].as_array().into_iter().flatten() {
+            if let Some(id) = l["radio_id"].as_str() {
+                joined.entry(id.into()).or_default().push(span(r));
+            }
+        }
+    }
+    let lo: Vec<&Value> = recs.iter().filter(|r| class(r) == "locos_only").collect();
+    let frag = lo
+        .iter()
+        .filter(|r| {
+            let (a, b) = span(r);
+            r["locos"].as_array().into_iter().flatten().any(|l| {
+                joined
+                    .get(l["radio_id"].as_str().unwrap_or(""))
+                    .is_some_and(|v| v.iter().any(|&(x, y)| a <= y + 60 * MIN && b >= x - 60 * MIN))
+            })
+        })
+        .count();
+    let mut fits_recs = 0;
+    let mut fits_radios: BTreeMap<String, usize> = BTreeMap::new();
+    for r in recs {
+        let mut any = false;
+        for note in r["notes"].as_array().into_iter().flatten() {
+            let t = note.as_str().unwrap_or("");
+            if let Some(rest) = t.strip_prefix("locomotive radio ") {
+                if let Some((radio, tail)) = rest.split_once(" fits ") {
+                    let k: usize = tail.split(' ').next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                    let e = fits_radios.entry(radio.into()).or_default();
+                    *e = (*e).max(k);
+                    any = true;
+                }
+            }
+        }
+        fits_recs += usize::from(any);
+    }
+    let fits_max = fits_radios.values().max().copied().unwrap_or(0);
+    let trains: Vec<&Value> = recs.iter().filter(|r| class(r) == "train").collect();
+    let tracks: Vec<&&Value> = trains.iter().filter(|r| r["waysides"].is_array()).collect();
+    let at_st = tracks.iter().filter(|r| r["at_station"]["head_ms"].is_i64()).count();
+    let extrap = tracks
+        .iter()
+        .filter(|r| r["at_station"]["method"] == "extrapolated")
+        .count();
+    let (mut stretched, mut late, mut clears) = (0, 0, 0);
+    for r in &tracks {
+        let ws = r["waysides"].as_array().unwrap();
+        // the track's part of the span ends at its last wayside's clear (if used)
+        let last = ws.last().unwrap();
+        let used = last["clear_rear"].as_bool().unwrap_or(true);
+        if let (Some(h), Some(c), true) = (last["head_ms"].as_i64(), last["clear_ms"].as_i64(), used) {
+            if c > h + 30 * MIN {
+                stretched += 1;
+            }
+        }
+        let d: Vec<f64> = ws
+            .iter()
+            .filter_map(|w| Some((w["clear_ms"].as_i64()? - w["head_ms"].as_i64()?) as f64 / 1000.0))
+            .collect();
+        let lim = crate::waysides_page::late_clear_s(&d);
+        clears += d.len();
+        late += d.iter().filter(|x| **x > lim).count();
+    }
+    format!(
+        "records {} | train {} (tracks {}, at station {}, extrapolated {}) | locos_only {} (fragments {}) | \
+         ambiguous: {} records note {} radios, max fits {} | late clears {} of {} | spans stretched {}",
+        recs.len(),
+        trains.len(),
+        tracks.len(),
+        at_st,
+        extrap,
+        lo.len(),
+        frag,
+        fits_recs,
+        fits_radios.len(),
+        fits_max,
+        late,
+        clears,
+        stretched
+    )
+}
+
+/// The tuning counts of a prod-copy database made by `prod_copy` (FREDHUB_PRODCOPY_DB):
+/// rebuilds every record over its data with the current rules and prints [`metrics`].
+/// FREDHUB_STATION ("lat,lon") as for `prod_copy`.
+#[test]
+#[ignore]
+fn prod_copy_metrics() {
+    let (Ok(path), Ok(st)) = (
+        std::env::var("FREDHUB_PRODCOPY_DB"),
+        std::env::var("FREDHUB_STATION"),
+    ) else {
+        eprintln!("SKIP: FREDHUB_PRODCOPY_DB or FREDHUB_STATION not set");
+        return;
+    };
+    let st: Vec<f64> = st.split(',').map(|s| s.parse().unwrap()).collect();
+    let mut d = Db::open(&path, 120_000).unwrap();
+    // a new ITC model version rebuilds the visits from the stored packets first
+    let mut cur = d.itc_model_prepare().unwrap();
+    while let (c, 1..) = d.itc_model_catch_up(cur, 5000, 600_000).unwrap() {
+        cur = c;
+    }
+    let (lo, hi): (i64, i64) = d
+        .conn
+        .query_row("SELECT MIN(ts_ms), MAX(ts_ms) FROM itc_packets", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    let q = |sql: &str| -> i64 { d.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    eprintln!(
+        "ITC model: {} visits (>= 3 sightings) of {} radios, {} radios without a road number; {} sightings",
+        q("SELECT COUNT(*) FROM itc_visits WHERE sightings >= 3"),
+        q("SELECT COUNT(DISTINCT radio_id) FROM itc_visits WHERE sightings >= 3"),
+        q("SELECT COUNT(DISTINCT radio_id) FROM itc_visits v WHERE sightings >= 3
+           AND NOT EXISTS (SELECT 1 FROM itc_locos l WHERE l.radio_id = v.radio_id)"),
+        q("SELECT COUNT(*) FROM itc_sightings")
+    );
+    d.clear_train_records().unwrap();
+    let db = std::sync::Mutex::new(d);
+    let t0 = std::time::Instant::now();
+    let n = rebuild(&db, lo - 6 * 3_600_000, hi + 3_600_000, 900_000, Some(720.0), Some((st[0], st[1])))
+        .unwrap();
+    eprintln!("prod copy: {n} records in {:.2} s", t0.elapsed().as_secs_f64());
+    let recs = db.lock().unwrap().train_records(0, 100_000).unwrap();
+    eprintln!("METRICS prod copy: {}", metrics(&recs));
+    if let Ok(out) = std::env::var("FREDHUB_PRODCOPY_RECS") {
+        std::fs::write(out, serde_json::to_string(&recs).unwrap()).unwrap();
     }
 }
 

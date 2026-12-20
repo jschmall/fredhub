@@ -13,6 +13,11 @@ The JSON message format has its own `schema` number, raised only when it changes
   read as locomotives and `48…` as a base there; no bound radio is ever at those places. The hub drops them
   too when an older fredd still sends them. On a copy of prod's data (26 h): radios without a road number
   20 → 8, visits 294 → 240; the test recordings still give 120 of 120 locomotive addresses.
+- Train model: a locomotive visit heard at one base only (no handover), of a radio joined to a train whose
+  waysides or joined visit it overlaps or comes within 60 min of, is a fragment of that train's presence: it
+  joins that train (record field `fragments`, its part `visit:ID`) instead of a "Locomotives only" record of
+  its own, and does not widen the train's span. A visit with a handover of its own, or further away, stays
+  apart. Copy of prod's data: locos_only records 151 → 88; 12-10 replay 5 → 2.
 - Hub: ITC model version 4 and train model version 2: the visits, wayside history and train records are
   built again from the stored data at the first start.
 

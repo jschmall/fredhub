@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
 /// Bump to rebuild every record from the stored data at start-up.
-pub const MODEL_VERSION: i64 = 1;
+pub const MODEL_VERSION: i64 = 2;
 
 pub const SCHEMA: &str = "
 -- Per railroad line: what rising group numbers mean, which way signal 1 faces, milepost
@@ -117,6 +117,11 @@ const MIN_PASSAGES: usize = 3;
 const SHUTTLE_SPAN_MS: i64 = 90 * MIN;
 /// Doppler and wayside speed further apart than this (and than 3 sigma) disagree.
 const SPEED_FLAG_MPH: f64 = 10.0;
+/// A visit of a radio joined to a train, without a handover of its own, no further than this
+/// from that train (its waysides and the radio's joined visit), is a fragment of the same
+/// presence (the sightings split by a quiet spell): it joins the train, not a record of its
+/// own. The same window as the Equipment page's `fragment` link.
+const FRAGMENT_GAP_MS: i64 = crate::equipment::FRAGMENT_GAP_MS;
 
 // ---------------------------------------------------------------- inputs
 
@@ -697,6 +702,8 @@ struct Rec {
     eot_early: bool,
     locos: Vec<(usize, usize, &'static str, Option<bool>, bool)>, // visit, handover index, confidence, rising, shuttles
     visit: Option<usize>,
+    /// Visits of a joined radio without a handover near the train (see [`FRAGMENT_GAP_MS`]).
+    fragments: Vec<usize>,
     dpu: Option<(usize, &'static str)>,
     notes: Vec<String>,
 }
@@ -958,6 +965,47 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
         }
     }
 
+    // fragments: a radio's other visits near the train it is joined to, heard at one base
+    // (no handover of their own), join that train instead of a record of their own
+    for (vi, v) in inp.visits.iter().enumerate() {
+        if visit_taken[vi] || v.sightings < MIN_SIGHTINGS {
+            continue;
+        }
+        let handover = v.bases.windows(2).any(|w| w[0].base_id != w[1].base_id);
+        if handover {
+            continue; // it moved between bases: a passage of its own
+        }
+        let mut best: Option<(i64, usize)> = None;
+        for (ri, r) in recs.iter().enumerate() {
+            let mut span: Option<(i64, i64)> = None;
+            let mut add = |a: i64, b: i64| {
+                span = Some(span.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+            };
+            let mut mine = false;
+            for &(j, ..) in &r.locos {
+                if inp.visits[j].radio_id == v.radio_id {
+                    add(inp.visits[j].start_ms, inp.visits[j].end_ms);
+                    mine = true;
+                }
+            }
+            if !mine {
+                continue;
+            }
+            if let Some(t) = r.track.map(|i| &trk[i]) {
+                add(t.passages[0].drop_ms, t.passages.last().unwrap().drop_ms);
+            }
+            let (a, b) = span.unwrap();
+            let gap = (a - v.end_ms).max(v.start_ms - b).max(0);
+            if gap <= FRAGMENT_GAP_MS && best.map_or(true, |(g, _)| gap < g) {
+                best = Some((gap, ri));
+            }
+        }
+        if let Some((_, ri)) = best {
+            recs[ri].fragments.push(vi);
+            visit_taken[vi] = true;
+        }
+    }
+
     // records for the EOT presences and visits not joined
     for (k, taken) in eot_taken.iter().enumerate() {
         if !taken {
@@ -1163,6 +1211,19 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
         locos.push(json!({"radio_id": vis.radio_id, "visit_id": vis.id,
             "railroad": vis.loco.as_ref().map(|x| x.0.clone()), "number": vis.loco.as_ref().map(|x| x.1.clone()),
             "handover": Value::Null, "source": "itc", "confidence": "confirmed"}));
+    }
+    // fragments of a joined radio's presence: parts of this train (never shown apart), but
+    // they do not widen its span (a radio is heard long after its train)
+    if !r.fragments.is_empty() {
+        let mut fr = Vec::new();
+        for &vi in &r.fragments {
+            let vis = &inp.visits[vi];
+            keys.push(format!("visit:{}", vis.id));
+            fr.push(json!({"radio_id": vis.radio_id, "visit_id": vis.id, "start_ms": vis.start_ms,
+                "end_ms": vis.end_ms, "base": vis.bases.first().map(|b| b.base_id.clone()),
+                "source": "itc", "confidence": "possible"}));
+        }
+        v["fragments"] = Value::Array(fr);
     }
     for vis in &visits {
         keys.push(format!("visit:{}", vis.id));
