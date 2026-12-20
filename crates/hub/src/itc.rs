@@ -1113,6 +1113,15 @@ pub fn redecode_wayside(tx: &Transaction, wiu: &str) -> Result<()> {
     Ok(())
 }
 
+/// A wayside's stored state: status, devices, since, layout, last heard.
+type WaysideState = (
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+);
+
 /// Update a wayside's latest state; record a change when its device status differs. The hub
 /// reads the devices itself, with the wayside's own layout (see [`choose_layout`]).
 /// Apply a wayside status; a change returns the `wayside` live message.
@@ -1135,13 +1144,7 @@ fn wayside(
            grp = COALESCE(grp, ?4), ss = COALESCE(ss, ?5)",
     )?
     .execute(params![wiu, n("railroad"), n("line"), n("group"), n("ss")])?;
-    let (old_status, old_devices, since, old_layout, last): (
-        Option<String>,
-        Option<String>,
-        Option<i64>,
-        Option<String>,
-        Option<i64>,
-    ) = tx
+    let (old_status, old_devices, since, old_layout, last): WaysideState = tx
         .prepare_cached(
             "SELECT status, devices, since_ms, layout, last_ms FROM itc_waysides WHERE wiu = ?1",
         )?
@@ -1615,7 +1618,8 @@ pub(crate) mod tests {
         feed(&mut d, t + 1_020_000, 0x33, wsm(&b));
         // a change first heard in a single packet (its burst missed)
         feed(&mut d, t + 1_500_000, 0x33, wsm(&c));
-        let rows: Vec<(i64, Option<i64>, Option<i64>, Option<i64>)> = d
+        type Row = (i64, Option<i64>, Option<i64>, Option<i64>);
+        let rows: Vec<Row> = d
             .conn
             .prepare(
                 "SELECT ts_ms, prev_ms, burst_n, burst_ms FROM itc_wayside_changes ORDER BY ts_ms",
