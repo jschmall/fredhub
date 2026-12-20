@@ -5,7 +5,7 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
-## Unreleased
+## 0.21.0 - 2026-12-19
 
 ### Changed
 - Web UI: the map credits (OpenStreetMap, Esri, CARTO, Leaflet) fold behind an (i) button at the bottom right
