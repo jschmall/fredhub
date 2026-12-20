@@ -32,10 +32,14 @@ function chrome() {
 const CH = chrome();
 if (!CH) { console.log("SKIP smoke: no Chromium (set CHROME)"); process.exit(0); }
 
-const OLD = ["#/dashboard", "#/live", "#/eot", "#/hot", "#/dpu", "#/passes", "#/units", "#/locos", "#/record/1", "#/train/1?view=old", "#/no-such-page"];
-const NEW = ["#/", "#/trains", "#/train/1", "#/trains?kind=dpu", "#/equipment/locos", "#/equipment/eot", "#/equipment/dpu", "#/loco/000000", "#/eot/1",
-  "#/equipment/locos?radio=000000", "#/equipment/eot?unit=1", "#/equipment/locos?view=old", "#/eot/1?view=old",
-  "#/waysides", "#/wayside/1", "#/itc", "#/decoders", "#/raw/eot", "#/raw/eot?by=pass", "#/raw/hot", "#/raw/dpu", "#/raw/itc", "#/raw/probe"];
+// old routes: the pages before 0.12.0, and those kept at ?view=old (and the old DPU and passes lists) until 0.20.0
+const OLD = ["#/dashboard", "#/live", "#/map", "#/eot", "#/hot", "#/dpu", "#/dpu/1", "#/passes", "#/pass/1", "#/units", "#/unit/1", "#/locos",
+  "#/record/1", "#/train/1/1800000000000", "#/train/1?view=old", "#/trains?view=old", "#/trains?kind=dpu", "#/equipment/locos?view=old",
+  "#/equipment/eot?view=old", "#/eot/1?view=old", "#/waysides?view=old", "#/raw/eot?by=pass", "#/no-such-page"];
+const NEW = ["#/", "#/trains", "#/train/1", "#/equipment/locos", "#/equipment/eot", "#/equipment/dpu", "#/loco/000000", "#/eot/1",
+  "#/equipment/locos?radio=000000", "#/equipment/eot?unit=1", "#/waysides", "#/wayside/1", "#/itc", "#/itc?range=1h", "#/decoders",
+  "#/raw/eot", "#/raw/eot?pass=1", "#/raw/hot", "#/raw/dpu", "#/raw/dpu?by=train", "#/raw/dpu?train=1", "#/raw/itc", "#/raw/itc?type=0x05",
+  "#/raw/itc?type=wayside&channel=220.1375", "#/raw/probe"];
 const routes = opt("--routes") ? opt("--routes").split(",") : [...NEW, ...OLD];
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "fredhub-smoke-"));
 const run = (url, extra) => execFileSync(CH, ["--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", `--user-data-dir=${profile}`,

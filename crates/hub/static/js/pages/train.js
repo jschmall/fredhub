@@ -6,7 +6,6 @@
 
 import { api, onLive } from "../api.js";
 import { sources, config } from "../store.js";
-import { setRoute } from "../legacy/common.js";
 import { burstChart } from "../charts.js";
 import { visibility, trainTitle, pageHtml } from "../train-model.js";
 
@@ -42,7 +41,6 @@ export async function renderTrain(page, id, q = {}) {
   el = page;
   el.dataset.page = "train";
   el.dataset.id = String(id);
-  setRoute("train", id);
   try {
     rec = await load(id);
   } catch (e) {

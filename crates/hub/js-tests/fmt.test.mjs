@@ -92,3 +92,18 @@ test("escaping, durations, ago", () => {
   assert.equal(f.ago(T - 5 * 60_000, T), "5 min ago");
   assert.equal(f.ago(T - 3 * 86400_000, T), "3 d ago");
 });
+
+test("texts that name the station use FREDHUB_STATION_LABEL", async () => {
+  const F = await import("../static/js/fmt.js");
+  assert.equal(F.withStation("Head at station"), "Head at station");
+  F.setStationLabel("Example Hill");
+  assert.equal(F.withStation("Head at station"), "Head at Example Hill");
+  assert.equal(F.withStation("near the station"), "near Example Hill");
+  assert.match(F.noneMark("not_at_station"), /did not pass Example Hill/);
+  F.setStationLabel("my-station");
+  assert.equal(F.withStation("Handover near the station"), "Handover near my-station");
+  assert.equal(F.withStation("At station"), "At my-station");
+  F.setStationLabel("");
+  assert.equal(F.stationName(), "station");
+  assert.equal(F.withStation("near the station"), "near the station");
+});

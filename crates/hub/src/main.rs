@@ -7,6 +7,7 @@ mod equipment;
 mod itc;
 mod itc_stats;
 mod itc_store;
+mod raw;
 mod tracks;
 mod train_list;
 mod train_model;
@@ -184,7 +185,7 @@ struct AppState {
     /// The active trains as last sent: id -> (fingerprint, train), for the `train` messages.
     active: Mutex<BTreeMap<i64, (String, Value)>>,
     /// Every stored ITC packet, for sockets that asked for the `itc_packet` topic.
-    packets: broadcast::Sender<String>,
+    packets: broadcast::Sender<std::sync::Arc<raw::LivePacket>>,
     /// Live messages sent, by kind; train model update counts and time (`/api/stats`).
     live_counts: Mutex<BTreeMap<String, u64>>,
     model_stats: Mutex<ModelStats>,
@@ -490,7 +491,26 @@ async fn main() -> Result<()> {
         ));
     }
 
-    let app = Router::new()
+    let app = app(state);
+    let listener = tokio::net::TcpListener::bind(&args.http)
+        .await
+        .with_context(|| format!("bind http {}", args.http))?;
+    eprintln!(
+        "fredhub {}: udp {} http {} db {}",
+        env!("CARGO_PKG_VERSION"),
+        args.udp,
+        args.http,
+        args.db
+    );
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown())
+        .await?;
+    Ok(())
+}
+
+/// The HTTP routes: the API, the old paths that moved, and the embedded web UI.
+fn app(state: St) -> Router {
+    Router::new()
         .route(
             "/",
             get(|h: HeaderMap| async move { static_file("index.html", &h) }),
@@ -506,10 +526,14 @@ async fn main() -> Result<()> {
         .route("/api/trains/lookup", get(api_train_lookup))
         .route("/api/trains/active", get(api_trains_active))
         .route("/api/trains/{id}", get(api_train_record))
-        .route("/api/trains/{unit}/{start_ms}", get(api_train))
-        .route("/api/frames", get(api_frames))
+        // removed in 0.20.0 with the pages that used them: 410 with the replacement
+        .route(
+            "/api/trains/{unit}/{start_ms}",
+            get(|| gone("/api/trains/lookup?part=eot:UNIT:START_MS")),
+        )
+        .route("/api/frames", get(|| gone("/api/raw/eot and /api/raw/hot")))
+        .route("/api/bursts", get(|| gone("/api/raw/eot and /api/raw/hot")))
         .route("/api/passes", get(api_passes))
-        .route("/api/bursts", get(api_bursts))
         .route("/api/passes/{id}", get(api_pass))
         .route("/api/units", get(api_units))
         .route("/api/units/{addr}", get(api_unit))
@@ -539,6 +563,7 @@ async fn main() -> Result<()> {
         .route("/api/itc/waysides/{wiu}", get(api_itc_wayside))
         .route("/api/itc/packets", get(api_itc_packets))
         .route("/api/itc/stats", get(api_itc_stats))
+        .route("/api/raw/{kind}", get(api_raw))
         .route(
             "/api/ingest",
             post(api_ingest).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -548,21 +573,16 @@ async fn main() -> Result<()> {
         .route("/metrics", get(metrics))
         .route("/healthz", get(|| async { "ok" }))
         .fallback(static_fallback)
-        .with_state(state);
-    let listener = tokio::net::TcpListener::bind(&args.http)
-        .await
-        .with_context(|| format!("bind http {}", args.http))?;
-    eprintln!(
-        "fredhub {}: udp {} http {} db {}",
-        env!("CARGO_PKG_VERSION"),
-        args.udp,
-        args.http,
-        args.db
-    );
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
-        .await?;
-    Ok(())
+        .with_state(state)
+}
+
+/// An endpoint removed in 0.20.0: 410 Gone, naming what replaces it.
+async fn gone(instead: &'static str) -> Response {
+    (
+        StatusCode::GONE,
+        format!("removed in fredhub 0.20.0; use {instead}\n"),
+    )
+        .into_response()
 }
 
 async fn shutdown() {
@@ -722,7 +742,11 @@ fn itc_packet(st: &AppState, now: i64, msg: &mut Value) -> Result<()> {
             .unwrap()
             .entry("itc_packet".into())
             .or_default() += 1;
-        let _ = st.packets.send(out.to_string());
+        let _ = st.packets.send(std::sync::Arc::new(raw::LivePacket {
+            link_type: msg["link_type"].as_i64().unwrap_or(-1),
+            channel_hz: msg["channel_hz"].as_i64().unwrap_or(0),
+            text: out.to_string(),
+        }));
     }
     if let Some(b) = itc_packet_beacon(msg) {
         itc_beacon(st, now, &b)?;
@@ -961,48 +985,9 @@ impl Limit {
     }
 }
 
-async fn api_frames(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
-    let frames = st.read().recent_frames(q.get(100))?;
-    Ok(Json(serde_json::to_value(frames)?))
-}
-
 async fn api_passes(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
     let passes = st.read().recent_passes(q.get(50))?;
     Ok(Json(serde_json::to_value(passes)?))
-}
-
-#[derive(Deserialize)]
-struct PageQuery {
-    page: Option<i64>,
-    per_page: Option<i64>,
-    /// "eot" (default) or "hot".
-    kind: Option<String>,
-}
-
-/// Live page: the latest unit passes with frames of one kind (EOT or HOT), newest first,
-/// each with its newest frames of that kind.
-async fn api_bursts(State(st): State<St>, Query(q): Query<PageQuery>) -> ApiResult<Json<Value>> {
-    let per_page = q.per_page.unwrap_or(10).clamp(1, 100);
-    let page = q.page.unwrap_or(1).max(1);
-    let kind = if q.kind.as_deref() == Some("hot") {
-        "hot"
-    } else {
-        "eot"
-    };
-    let db = st.read();
-    let total = db.pass_count_kind(kind)?;
-    let mut groups = Vec::new();
-    for (p, last_ms) in db.passes_page_kind(kind, per_page, (page - 1) * per_page)? {
-        let frames = db.pass_frames_kind(p.id, kind, 200)?;
-        groups.push(serde_json::json!({ "pass": p, "last_ms": last_ms, "frames": frames }));
-    }
-    Ok(Json(serde_json::json!({
-        "page": page,
-        "per_page": per_page,
-        "total": total,
-        "pages": ((total + per_page - 1) / per_page).max(1),
-        "groups": groups,
-    })))
 }
 
 async fn api_pass(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
@@ -1668,27 +1653,6 @@ async fn api_trains_active(State(st): State<St>) -> ApiResult<Json<Value>> {
 }
 
 /// One train with its bursts, for the detail view.
-async fn api_train(
-    State(st): State<St>,
-    Path((unit, start_ms)): Path<(i64, i64)>,
-) -> ApiResult<Response> {
-    let (track_m, _) = track_distance(&st);
-    let db = st.read();
-    let gap = st.cfg.train_gap_ms;
-    let passes: Vec<db::Pass> = db
-        .passes_between(start_ms - gap, i64::MAX)?
-        .into_iter()
-        .filter(|p| p.unit_addr == unit)
-        .collect();
-    let Some(t) = trains::group(&passes, gap)
-        .into_iter()
-        .find(|t| t.start_ms == start_ms)
-    else {
-        return Ok(StatusCode::NOT_FOUND.into_response());
-    };
-    Ok(Json(train_json(&db, &t, track_m, true)?).into_response())
-}
-
 /// Newest frames found on fredd probe channels.
 async fn api_probe(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
     let rows = st.read().probe_frames(q.get(100))?;
@@ -1805,21 +1769,6 @@ impl ItcQuery {
     }
 }
 
-/// A link type given as a number (decimal or 0x hex) or a name (cntl, wayside, unicast, ...).
-fn parse_link_type(s: &str) -> Option<i64> {
-    let s = s.trim().to_ascii_lowercase();
-    if let Some(h) = s.strip_prefix("0x") {
-        return i64::from_str_radix(h, 16).ok();
-    }
-    if let Ok(n) = s.parse() {
-        return Some(n);
-    }
-    if s == "wayside" {
-        return Some(crate::itc_store::ANY_WAYSIDE);
-    }
-    (0..=255).find(|&t| itc::type_name(t) == s && s != "raw")
-}
-
 fn bad_request(msg: &str) -> Response {
     (StatusCode::BAD_REQUEST, msg.to_owned()).into_response()
 }
@@ -1932,7 +1881,7 @@ async fn api_itc_wayside(
 /// Stored packets, newest first. Next page: `before` = the last `id` of this one.
 async fn api_itc_packets(State(st): State<St>, Query(q): Query<ItcQuery>) -> ApiResult<Response> {
     let ty = match q.link_type.as_deref().filter(|s| !s.is_empty()) {
-        Some(s) => match parse_link_type(s) {
+        Some(s) => match raw::parse_link_type(s) {
             Some(t) => Some(t),
             None => return Ok(bad_request("type: a link type number or name")),
         },
@@ -1947,6 +1896,19 @@ async fn api_itc_packets(State(st): State<St>, Query(q): Query<ItcQuery>) -> Api
         .then(|| packets.last().and_then(|p| p["id"].as_i64()))
         .flatten();
     Ok(Json(serde_json::json!({ "packets": packets, "next_before": next })).into_response())
+}
+
+/// Raw data page: stored frames, messages or packets of one kind, newest first, paged by id.
+async fn api_raw(
+    State(st): State<St>,
+    Path(kind): Path<String>,
+    Query(q): Query<raw::RawQuery>,
+) -> ApiResult<Response> {
+    let gap = st.cfg.train_gap_ms;
+    Ok(match raw::query(&st.read(), &kind, &q, gap)? {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => bad_request(&e),
+    })
 }
 
 #[derive(Deserialize)]
@@ -2054,6 +2016,11 @@ async fn api_decoders(State(st): State<St>) -> Json<Value> {
 struct LiveQuery {
     /// Extra topics, comma-separated: `itc_packet` (every stored ITC packet, ~15 a second).
     topics: Option<String>,
+    /// With `itc_packet`: only these link types (numbers or names, comma-separated).
+    #[serde(rename = "type")]
+    link_type: Option<String>,
+    /// With `itc_packet`: only this channel (MHz, Hz or channel number).
+    channel: Option<String>,
 }
 
 async fn api_live(
@@ -2061,21 +2028,24 @@ async fn api_live(
     Query(q): Query<LiveQuery>,
     ws: WebSocketUpgrade,
 ) -> Response {
+    let topics = match raw::Topics::parse(
+        q.topics.as_deref(),
+        q.link_type.as_deref(),
+        q.channel.as_deref(),
+    ) {
+        Ok(t) => t,
+        Err(e) => return bad_request(&e),
+    };
     let rx = st.live.subscribe();
-    let packets = q
-        .topics
-        .as_deref()
-        .unwrap_or("")
-        .split(',')
-        .any(|t| t.trim() == "itc_packet")
-        .then(|| st.packets.subscribe());
-    ws.on_upgrade(move |socket| live(socket, rx, packets))
+    let packets = topics.itc_packet.then(|| st.packets.subscribe());
+    ws.on_upgrade(move |socket| live(socket, rx, packets, topics))
 }
 
 async fn live(
     mut socket: WebSocket,
     mut rx: broadcast::Receiver<String>,
-    mut packets: Option<broadcast::Receiver<String>>,
+    mut packets: Option<broadcast::Receiver<std::sync::Arc<raw::LivePacket>>>,
+    topics: raw::Topics,
 ) {
     loop {
         let pk = async {
@@ -2091,7 +2061,10 @@ async fn live(
                 Err(_) => break,
             },
             msg = pk => match msg {
-                Ok(text) => if socket.send(WsMessage::Text(text.into())).await.is_err() { break },
+                Ok(p) if topics.wants(&p) => {
+                    if socket.send(WsMessage::Text(p.text.clone().into())).await.is_err() { break }
+                }
+                Ok(_) => continue,
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => break,
             },
@@ -2995,6 +2968,78 @@ mod tests {
             Config::from_args(&Args::parse_from(["fredhub", "--timezone", "PST; drop"])).is_err()
         );
         assert!(Config::from_args(&Args::parse_from(["fredhub", "--timezone", "/x"])).is_err());
+    }
+
+    /// The routes removed in 0.20.0 with the pages before it: old API paths answer 410 naming
+    /// what replaces them, the old pages' files are gone, the moved paths still redirect, and the
+    /// new Raw data endpoint answers.
+    #[tokio::test]
+    async fn removed_routes_redirect_or_name_their_replacement() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, super::app(state(""))).await });
+        let r = tokio::task::spawn_blocking(move || {
+            let agent = ureq::AgentBuilder::new().redirects(0).build();
+            let get = |p: &str| match agent.get(&format!("http://{addr}{p}")).call() {
+                Ok(r) => (
+                    r.status(),
+                    r.header("location").map(str::to_owned),
+                    r.into_string().unwrap_or_default(),
+                ),
+                Err(ureq::Error::Status(c, r)) => (
+                    c,
+                    r.header("location").map(str::to_owned),
+                    r.into_string().unwrap_or_default(),
+                ),
+                Err(e) => panic!("{p}: {e}"),
+            };
+            [
+                "/map",
+                "/api/bursts?kind=eot&page=1",
+                "/api/frames?limit=5",
+                "/api/trains/13579/1800000000000",
+                "/css/legacy.css",
+                "/js/legacy/common.js",
+                "/",
+                "/api/raw/eot",
+                "/api/raw/itc?type=0x05&channel=220.1375",
+                "/api/raw/eot?type=cntl",
+                "/api/raw/nope",
+            ]
+            .map(|p| (p, get(p)))
+        })
+        .await
+        .unwrap();
+        let by = |p: &str| r.iter().find(|x| x.0 == p).unwrap().1.clone();
+        assert_eq!(by("/map").0, 308);
+        assert_eq!(by("/map").1.as_deref(), Some("./"));
+        for (p, instead) in [
+            ("/api/bursts?kind=eot&page=1", "/api/raw/eot"),
+            ("/api/frames?limit=5", "/api/raw/eot"),
+            ("/api/trains/13579/1800000000000", "/api/trains/lookup"),
+        ] {
+            let (code, _, body) = by(p);
+            assert_eq!(code, 410, "{p}");
+            assert!(body.contains(instead), "{p}: {body}");
+        }
+        assert_eq!(by("/css/legacy.css").0, 404);
+        assert_eq!(by("/js/legacy/common.js").0, 404);
+        let (code, _, index) = by("/");
+        assert_eq!(code, 200);
+        assert!(
+            !index.contains("legacy"),
+            "index.html still loads an old page file"
+        );
+        let (code, _, body) = by("/api/raw/eot");
+        assert_eq!(code, 200);
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            (v["kind"].as_str(), v["items"].as_array().map(Vec::len)),
+            (Some("eot"), Some(0))
+        );
+        assert_eq!(by("/api/raw/itc?type=0x05&channel=220.1375").0, 200);
+        assert_eq!(by("/api/raw/eot?type=cntl").0, 400);
+        assert_eq!(by("/api/raw/nope").0, 400);
     }
 
     #[tokio::test]

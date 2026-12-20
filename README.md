@@ -1,24 +1,25 @@
 # fredhub
 
 Decode railroad **end-of-train (EOT)** and **head-of-train (HOT)** telemetry with a software-defined
-radio, and follow passing trains in a web dashboard.
+radio, and follow passing trains in a web UI.
 
 The device on the last car of a train (the "FRED") reports brake-pipe pressure, motion, marker light and
 battery state to the locomotive on **457.9375 MHz**. The locomotive answers on **452.9375 MHz** with status
 requests and emergency brake commands. fredhub decodes both, groups them into trains, estimates their speed and keeps a history of every unit it hears.
 
-![Live page](docs/screenshots/live.png)
+![Trains page (demo data)](docs/screenshots/trains.png)
 
 ## What's inside
 
 - **fredd**: the decoder. Reads an SDR (RTL-SDR, Airspy and others through SoapySDR, rtl_tcp) or audio
   (an rtlsdr-airband UDP stream, WAV), decodes EOT and HOT frames and sends them out as JSON.
 - **fredhub**: the web hub. Collects frames from one or more decoders, groups them into train passes and
-  shows a live feed, per-unit history and brake-pressure graphs. Also serves a JSON API and Prometheus metrics.
+  joins them with the ITC and DPU data into one record per train, and shows the trains passing now, the history,
+  equipment, waysides, the ITC network, decoder health and the raw data. Also serves a JSON API and Prometheus metrics.
 
 Both run as Docker containers (amd64 and arm64).
 
-![Train pass](docs/screenshots/pass.png)
+![Train page (demo data)](docs/screenshots/train.png)
 
 ## Hardware
 
@@ -37,7 +38,7 @@ cp docker-compose.example.yml docker-compose.yml   # set your station name, SDR 
 docker compose up -d --build
 ```
 
-Open `http://<host>:8080`. The Decoders panel shows whether fredd is receiving; frames appear as trains pass.
+Open `http://<host>:8080`. The Decoders page shows whether fredd is receiving; frames appear on Raw data and trains on Live as they pass.
 
 ## Configuration
 
@@ -150,40 +151,45 @@ The hub receives frames on UDP port 5550 and serves the web UI, `/api/*`, `/metr
 
 ### Pages
 
-A sidebar leads to the **Dashboard** (summary tiles, the map, the last 24 hours of trains), **Trains**,
-**EOT decodes** and **HOT decodes** (every unit pass with its bursts and frames, including RF level and
-carrier offset), **Distributed power** (trains with remote-controlled locomotives), **Passes**, **Units** and **Decoders** (every figure each decoder reports, probe channels,
-and a notice when a decoder goes silent). The theme follows the system or can be set to light or dark;
-the map follows it.
+The sidebar has three groups (on a phone: a tab bar with Live, Trains, Equipment, Waysides and More):
 
-### Trains, map and speed
+- **Live**: the trains passing now (approaching, passing, leaving), with the map and a line diagram while
+  the EOT, HOT and ITC decoders are all live (*full view*), else as cards and tables (*table view*), and
+  the trains earlier today.
+- **Trains**: one row per train passage, joined from every decoder (road numbers, direction, speed, length,
+  EOT unit, brake pipe, head-end link, distributed power), with filters, search and a CSV export.
+  **Train**: one passage with what each decoder added, a time-and-position chart and the evidence.
+- **Equipment**: the locomotives (ITC radios and road numbers) and EOT units heard, each with its trains.
+- **Waysides**: the signals and switches of the line now and over time, and the trains that passed them.
+- **ITC network**: the 220 MHz bases, channels and packet rates around the station.
+- **Decoders**: each fredd instance (live or not, since when, realtime, overflows, CPU, frequency, gain and
+  PPM), fredd-itc's receiver (noise floor, gate duty, CRC fails per channel), what is stored, the probe
+  matches, and which field groups the other pages show now.
+- **Raw data**: every stored EOT and HOT frame, DPU message, ITC packet and probe frame, newest first, with
+  filters (unit, pass, link type, channel, ID) and an optional live tail (at most 10 rows a second).
 
-The **Trains** page groups each unit's passes into one entry per stay in range (a train on a main line
-can be heard for an hour or more) and sorts them into:
+A field that needs a decoder that is not live is left out rather than shown empty; past records keep what
+was recorded. Times are shown in `FREDHUB_TIMEZONE` (else the browser's zone), and the station is named
+by `FREDHUB_STATION_LABEL`. The theme follows the system or can be set to light or dark; the map follows it.
 
-- **Trains**: EOT units heard moving, with the transmitters heard under that address. Besides the
-  rear unit (8-frame bursts about once a minute), a second transmitter with short bursts and a carrier a
-  few hundred Hz away is often heard; it is shown separately.
-- **Locomotives polling**: HOT commands to an EOT that was never heard (the rear of the train is out of range).
-- **Idle units**: EOT units that (almost) never report motion: parked trains, units not on a train.
+### Speed and the map
 
-A single frame that needed error correction from a unit not heard otherwise is held back until a second
-frame confirms the unit; most such frames are noise.
-
-**Speed** comes from the Doppler shift of the rear unit's carrier: about 3 Hz per mph, flipping sign as
-the train passes closest to the antenna. The hub fits that step using the distance to the track and
-shows a speed only when the fit is clear. Slow or stopped trains, or trains whose closest approach was
-not heard, show no speed rather than a guess.
+**Speed** comes from the waysides a train passes (ITC) and from the Doppler shift of the rear unit's carrier
+(EOT): about 3 Hz per mph, flipping sign as the train passes closest to the antenna. The hub fits that step
+using the distance to the track and shows a speed only when the fit is clear. Slow or stopped trains, or
+trains whose closest approach was not heard, show no speed rather than a guess. A single frame that needed
+error correction from a unit not heard otherwise is held back until a second frame confirms the unit; most
+such frames are noise.
 
 With `FREDHUB_LAT` / `FREDHUB_LON` set, the hub fetches the railway lines around you from OpenStreetMap
-(Overpass API) once a month and caches them next to the database (`railways.json`). The dashboard map
-shows them with the OpenRailwayMap overlay, the nearest track and its distance, which the speed estimate
-then uses. Backgrounds, each in a light and a dark style: OpenStreetMap (dark is a colour-inverted
-version), Esri light/dark gray, and CARTO Positron/Dark Matter. CARTO needs a free key
-(`FREDHUB_CARTO_KEY`); the key is visible in the browser's tile requests, so restrict it to your hub's
-address in the CARTO dashboard. This sends your position to the Overpass server, and your browser loads
-map tiles for the area from the chosen tile service and openrailwaymap.org; `FREDHUB_MAP=off` avoids both. The
-hub's own pages and `/api/config` show the position, so put the hub behind access control if that matters.
+(Overpass API) once a month and caches them next to the database (`railways.json`). The Live page's map
+shows them, the nearest track and its distance, which the speed estimate then uses. Backgrounds, each in a
+light and a dark style: OpenStreetMap (dark is a colour-inverted version), Esri light/dark gray, and CARTO
+Positron/Dark Matter. CARTO needs a free key (`FREDHUB_CARTO_KEY`); the key is visible in the browser's tile
+requests, so restrict it to your hub's address in the CARTO dashboard. This sends your position to the
+Overpass server, and your browser loads map tiles for the area from the chosen tile service;
+`FREDHUB_MAP=off` avoids both. The hub's own pages and `/api/config` show the position, so put the hub
+behind access control if that matters.
 
 ## Output
 
@@ -290,12 +296,22 @@ stats message of an ITC fredd adds `itc_packets`, `itc_crc_fail`, `itc_gate_duty
 `itc_offset_hz`, the mean carrier offset of the last 64 beacons (the base stations are GPS-locked, so this is the
 SDR's frequency error left after `FREDD_PPM`).
 
+Every fredd stats message also carries, since 0.20.0, `cpu_pct` (CPU time of the fredd process per second, in %
+of one core; Linux) and, for an SDR input, `sample_rate`, `gain_db` (null = auto) and `ppm`.
+
+Stored frames, messages and packets: `GET /api/raw/{eot,hot,dpu,itc,probe}`, newest first, `limit` (100, at most
+500) and `before` (the previous page's `next_before`); filters `since`/`until` (ms), `unit` and `pass` (EOT, HOT),
+`train` (the id of a DPU train's first message) and `addr` (DPU), `type` (ITC link types, numbers or names such as
+`cntl`, `wayside`), `channel` (MHz such as `220.1375`, Hz, or an ITC channel number) and `id` (a radio ID, WIU or
+address in an ITC packet). The live socket sends stored ITC packets only when asked: `/api/live?topics=itc_packet`,
+optionally with `type=` and `channel=` (as above), so a client gets only the packets it shows.
+
 ### Probe channels
 
 `FREDD_PROBE` adds channels that fredd listens to for anything with EOT or HOT framing, to find out what
 is sent there. Matches are sent as `"type":"probe"` with `probe_as` (`eot` or `hot`, the framing that
 matched) and `inverted` (mark and space tones swapped). Their fields are decoded as if the frame were
-EOT or HOT and may mean something else. The hub lists them under "Probe channels" and at `/api/probe`.
+EOT or HOT and may mean something else. The hub lists them on Decoders ("Probe matches"), on Raw data ("Probes") and at `/api/probe`.
 With `FREDD_RECORD_DIR` and `FREDD_RECORD_CHANNELS=probe`, fredd also saves each transmission heard on
 the probe channels as a WAV file.
 

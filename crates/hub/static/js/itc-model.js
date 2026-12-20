@@ -6,7 +6,7 @@
 // means something now: the locomotives now and the packet rate of the last minutes. The
 // receiver's own numbers (CRC fails, floor, gate duty, offset) are fredd-itc's last report.
 
-import { esc, num, fmtTime, fmtDateTime, ago } from "./fmt.js";
+import { esc, num, fmtTime, fmtDateTime, ago, withStation } from "./fmt.js";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -196,7 +196,7 @@ export function basesHtml(stats, v, now = Date.now()) {
 <td data-l="last" class="${now - (b.last_ms ?? 0) > H ? "muted" : ""}">${b.last_ms != null ? esc(fmtTime(b.last_ms, { seconds: false })) : "—"}</td></tr>`;
   }).join("");
   const note = rare.length ? `<div class="body muted" style="font-size:12px">${rare.length} more base ID${rare.length > 1 ? "s" : ""} heard ${RARE} times or fewer without a beacon (most likely misread radio IDs): ${rare.map((b) => esc(b.base_id)).join(", ")}</div>` : "";
-  return `<div class="scroll${staleCls(v)}"><table class="cards itc-bases"><thead><tr><th>Base</th><th>Channel</th><th class="num">Distance</th><th class="num">Beacons</th><th>Utilisation <span class="cf probable">probable</span></th><th>Base timing</th><th>Link types</th><th>Last</th></tr></thead><tbody>${rows}</tbody></table></div>${note}`;
+  return `<div class="scroll${staleCls(v)}"><table class="cards itc-bases"><thead><tr><th>Base</th><th>Channel</th><th class="num" title="${esc(withStation("from the station"))}">Distance</th><th class="num">Beacons</th><th>Utilisation <span class="cf probable">probable</span></th><th>Base timing</th><th>Link types</th><th>Last</th></tr></thead><tbody>${rows}</tbody></table></div>${note}`;
 }
 
 /** The channels table: stored packet counts, and fredd-itc's counters while it reports. */

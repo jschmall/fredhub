@@ -1,14 +1,17 @@
-"use strict";
 // The Live page's map (0.14.0 restyle, docs/ui-design.md "Map styling"): muted base tiles or
 // satellite imagery, OSM rail thin, the station's line thick, waysides as two halves (signals
 // facing each way, by aspect), ITC bases with their ping, the station, and each active train as
 // a band from rear to head with an arrow and a label. One long-lived Leaflet map, moved into the
 // page's slot (showMap) and parked when the page goes.
-import { sources } from "./store.js";
-import { cfg, esc, clock, ago, api, num } from "./legacy/common.js";
+import { sources, config } from "./store.js";
+import { api } from "./api.js";
+import { esc, num, ago, fmtTime as clock, withStation } from "./fmt.js";
+
+/** The hub settings (/api/config), as the shell last read them. */
+const cfg = new Proxy({}, { get: (_, k) => config.current?.[k] });
 import { linePoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine } from "./line-view.js";
 
-// ---- map (dashboard) ----
+// ---- map ----
 export const TILES = {
   carto: {
     name: "CARTO", maxNativeZoom: 20,
@@ -318,11 +321,11 @@ export function setTrains(trains, label = () => "") {
   }
 }
 
-/** Put the (single, long-lived) map into `slot` on the dashboard. */
+/** Put the (single, long-lived) map into `slot` on the Live page. */
 export async function showMap(slot) {
   if (!slot) return;
   if (!cfg.map) {
-    slot.innerHTML = `<section><div class="empty">No map: set <code>FREDHUB_LAT</code> and <code>FREDHUB_LON</code> (and leave <code>FREDHUB_MAP</code> on) to show the railway lines around the station.</div></section>`;
+    slot.innerHTML = `<section class="card placeholder"><div class="body">No map: set <code>FREDHUB_LAT</code> and <code>FREDHUB_LON</code> (and leave <code>FREDHUB_MAP</code> on) to show the railway lines around ${esc(withStation("the station"))}.</div></section>`;
     return;
   }
   slot.appendChild($mapbox);

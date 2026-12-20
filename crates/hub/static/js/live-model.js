@@ -4,7 +4,7 @@
 // train" and "Earlier today". Pure: no DOM, no fetch; `src` is the source store (or any object
 // with visible / isLive / chipLive), so node --test can render with any subset of sources.
 
-import { esc, num, fmtTime, fmtMph, fmtValue, disagreeBadge, noneMark, srcChip, ago, dayKey, REASONS } from "./fmt.js";
+import { esc, num, fmtTime, fmtMph, fmtValue, disagreeBadge, noneMark, srcChip, ago, dayKey, REASONS, withStation, stationName } from "./fmt.js";
 
 // ---------------------------------------------------------------- state
 
@@ -84,7 +84,7 @@ export function heldHtml(held, src) {
   const one = (t) => {
     const dir = t.direction?.value ? `${esc(t.direction.value)}bound ` : "";
     const mi = t.distance_mi != null ? ` ${num(t.distance_mi, 0)} mi out` : "";
-    return `a ${dir}wayside track${mi} (${esc(REASONS[t.hidden] || t.hidden)})`;
+    return `a ${dir}wayside track${mi} (${esc(withStation(REASONS[t.hidden] || t.hidden))})`;
   };
   return `<p class="held-note">Not shown: ${held.map(one).join("; ")}.</p>`;
 }
@@ -166,7 +166,7 @@ export function stateParts(t, src) {
     if (t.eta_s != null) bits.push(`${minutes(t.eta_s)}${t.eta_error_s >= 60 ? ` <span class="err">±${Math.round(t.eta_error_s / 60)}</span>` : ""}`);
     line = bits.join(" · ");
   } else if ((t.state === "passing" || t.state === "leaving") && t.head_ms != null && itc) {
-    line = `head at station ${fmtTime(t.head_ms)}`;
+    line = `${esc(withStation("head at station"))} ${fmtTime(t.head_ms)}`;
   } else if (t.state === "leaving" && t.clear_ms != null && t.eot?.closest && src.visible("eot")) {
     line = `EOT passed ${fmtTime(t.clear_ms)}`;
   } else if (t.state === "heard") {
@@ -369,15 +369,16 @@ export function earlierHtml(records, src) {
       + `<td data-l="EOT">${e ? e.unit : noneMark(t.none?.eot)}</td><td data-l="DPU">${d ? d.notch : noneMark()}</td>`
       + `<td data-l="sources">${(t.sources || []).map(chip).join(" ")}</td></tr>`;
   }).join("");
-  return `<div class="scroll"><table class="cards"><thead><tr><th>Head at station</th><th>Direction</th><th>Locomotives</th><th class="num">Speed</th><th class="num">Length</th><th>EOT</th><th>DPU</th><th>Sources</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll"><table class="cards"><thead><tr><th>${esc(withStation("Head at station"))}</th><th>Direction</th><th>Locomotives</th><th class="num">Speed</th><th class="num">Length</th><th>EOT</th><th>DPU</th><th>Sources</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** Empty "Passing now": "No trains near the station. Last: XR 6021 north at 13:05." */
-export function emptyText(last, src, label = "station") {
-  if (!last) return `No trains near the ${esc(label)}.`;
+export function emptyText(last, src, label = stationName()) {
+  const near = label === "station" ? "the station" : esc(label);
+  if (!last) return `No trains near ${near}.`;
   const n = trainName(last, src, { past: true });
   const name = n.unnamed ? "a train" : n.text ? esc(n.text) : esc(plainRoad(n.lead));
   const dir = last.direction?.value ? ` ${esc(last.direction.value)}bound` : "";
   const at = last.at_station?.head_ms ?? last.anchor_ms;
-  return `No trains near the ${esc(label)}. Last: ${name}${dir} at ${fmtTime(at, { seconds: false })}.`;
+  return `No trains near ${near}. Last: ${name}${dir} at ${fmtTime(at, { seconds: false })}.`;
 }

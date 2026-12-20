@@ -7,7 +7,7 @@
 // while the record has a value from it (its chip then dashed: "not live now"). A section that
 // is shown but has no value says why ("—" with the reason, the API's `none`, A5).
 
-import { esc, num, fmtTime, fmtDate, fmtValue, fmtMph, noneMark, srcChip, disagreeBadge, dur, REASONS, LEGEND } from "./fmt.js";
+import { esc, num, fmtTime, fmtDate, fmtValue, fmtMph, noneMark, srcChip, disagreeBadge, dur, REASONS, LEGEND, withStation } from "./fmt.js";
 import { NAMES } from "./sources.js";
 import { locosInOrder, roadHtml } from "./live-model.js";
 import { risingMileposts } from "./trains-model.js";
@@ -99,7 +99,7 @@ export function tilesHtml(r, vis, store) {
   const tiles = [];
   const chip = (s) => srcChip(s, store.isLive(s));
   const tile = (label, s, body, cfx = "") =>
-    `<div class="tile" data-tile="${esc(label)}"><small>${esc(label)} ${s ? chip(s) : ""}</small><b>${body}</b>${cfx ? `<div class="cfx">${cfx}</div>` : ""}</div>`;
+    `<div class="tile" data-tile="${esc(label)}"><small>${esc(withStation(label))} ${s ? chip(s) : ""}</small><b>${body}</b>${cfx ? `<div class="cfx">${cfx}</div>` : ""}</div>`;
   if (vis.itc.show) {
     const a = r.at_station;
     tiles.push(a?.head_ms != null
@@ -298,7 +298,7 @@ export function aspectChange(w) {
 
 export function locosHtml(r) {
   const l = locosInOrder(r);
-  if (!l.length) return `<div class="body">${why(r, "locos")} <span class="muted">${esc(REASONS[r.none?.locos] || "")}</span></div>`;
+  if (!l.length) return `<div class="body">${why(r, "locos")} <span class="muted">${esc(withStation(REASONS[r.none?.locos] || ""))}</span></div>`;
   const other = new Set((r.direction?.sources || []).filter((s) => s.radio_id && r.direction?.value && s.value !== r.direction.value).map((s) => s.radio_id));
   const rows = l.map((x) => {
     const h = x.handover;
@@ -307,7 +307,7 @@ export function locosHtml(r) {
     const dis = other.has(x.radio_id) ? ` ${disagreeBadge("dir", "its visit as a whole runs the other way")}` : "";
     return `<tr class="row"><td class="c1">${roadHtml(x)}</td><td class="mono" data-l="radio">${esc(x.radio_id)}</td><td data-l="handover">${ho}</td><td data-l="joined">${conf}${dis}</td></tr>`;
   }).join("");
-  return `<div class="scroll"><table class="cards"><thead><tr><th>Road number</th><th>Radio</th><th>Handover near the station</th><th>Joined</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll"><table class="cards"><thead><tr><th>Road number</th><th>Radio</th><th>${esc(withStation("Handover near the station"))}</th><th>Joined</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 const EVIDENCE = {
@@ -319,7 +319,7 @@ const EVIDENCE = {
 /** The direction's evidence table and "N of M sources agree". */
 export function directionHtml(r) {
   const d = r.direction;
-  if (!d?.value) return { head: "", body: `<div class="body">${why(r, "direction")} <span class="muted">${esc(REASONS[r.none?.direction] || "")}</span></div>` };
+  if (!d?.value) return { head: "", body: `<div class="body">${why(r, "direction")} <span class="muted">${esc(withStation(REASONS[r.none?.direction] || ""))}</span></div>` };
   const byRadio = new Map((r.locos || []).map((l) => [l.radio_id, plainRoad(l)]));
   const name = (radio) => esc(byRadio.get(radio) || `radio ${radio}`);
   const arrow = dirArrow(r);
@@ -340,7 +340,7 @@ export function directionHtml(r) {
 
 export function waysidesHtml(r) {
   const ws = [...(r.waysides || [])].sort((a, b) => (a.head_ms ?? 0) - (b.head_ms ?? 0));
-  if (!ws.length) return `<div class="body">${why(r, "waysides")} <span class="muted">${esc(REASONS[r.none?.waysides] || "")}</span></div>`;
+  if (!ws.length) return `<div class="body">${why(r, "waysides")} <span class="muted">${esc(withStation(REASONS[r.none?.waysides] || ""))}</span></div>`;
   const rows = ws.map((w) => {
     const clear = w.clear_ms != null ? esc(fmtTime(w.clear_ms)) : noneMark(w.none?.clear || "no_block_clear_heard");
     const leg = w.leg?.mph != null ? `${num(w.leg.mph, 0)} <span class="err">±${num(w.leg.error_mph, 0)}</span>` : noneMark(w.none?.leg);
@@ -368,7 +368,7 @@ export function brakeSvg(bursts) {
 }
 
 export function eotHtml(r) {
-  if (!r.eot) return { head: "", body: `<div class="body">${why(r, "eot")} <span class="muted">${esc(REASONS[r.none?.eot] || "")}</span></div>` };
+  if (!r.eot) return { head: "", body: `<div class="body">${why(r, "eot")} <span class="muted">${esc(withStation(REASONS[r.none?.eot] || ""))}</span></div>` };
   const tx = r.transmitters || [];
   const settled = tx.reduce((n, t) => n + (t.settled_bursts || 0), 0);
   const keyup = tx.filter((t) => t.keyup_only).reduce((n, t) => n + (t.bursts || 0), 0);
@@ -466,7 +466,7 @@ export function reasonsList(r, vis) {
     // the EOT's own reason covers its values with the same reason
     if (s === "eot" && k !== "eot" && r.none.eot === code && seen.has("eot")) continue;
     if (k === "eot") seen.add("eot");
-    out.push({ key: k, label, code, text: REASONS[code] || words(code) });
+    out.push({ key: k, label: withStation(label), code, text: withStation(REASONS[code] || words(code)) });
   }
   return out;
 }

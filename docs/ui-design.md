@@ -593,6 +593,25 @@ road number that come in pairs `49…` / `83…`:
   locomotive radio is heard in more than one link type or position within a day. The change belongs in the parser's
   radio ID search (crates/core `link.rs`), with a MODEL_VERSION bump so the visits are rebuilt.
 
+### Notes from Session 15 (Decoders, Raw data, a copy of prod's stored packets of 72 h, 0.19.0)
+
+The join rules were not changed in 0.20.0.
+
+- **Raw data cost** (887,216 packets): the `itc_packet` topic filter costs 4-6 ns a packet (the whole copy in 5 ms),
+  so a filtered live socket costs the hub nothing that matters. Raw pages: 1-5 ms each, also 20 pages back by type
+  (24 ms). Unfiltered, channel and ID pages took 70 ms each because `id_at` read `MIN(id), MAX(id)` in one query
+  (a table scan); fixed in 0.20.0 (3 ms; 20 pages back 1.5 s → 41 ms). A rare type (0x07, newest 220k packets
+  back) takes 57 ms for its first page: the id-ordered scan reads back to it.
+- **Live tail**: throttled to 10 rows a second (burst 10, queue 50, 300 rows kept). At 300 packets a second for
+  10 s the page showed 10 rows a second, counted 2,105 as skipped, and its longest frame was 33 ms.
+- **Mileposts of wayside groups 95 and 96** (between 94 at MP 284.21 and 97 at MP 296.23), estimated from the
+  records' passage times (`scripts/wayside-mileposts.py`): left out. 13 trains passed 94 and 97 in 8 days; no
+  train passed at a steady speed (the 94→97 average was 57-96 mph while the legs either side were 22-41 mph: the
+  head times at 94 and 97 are not precise enough). Without the speed check, 95 has 2 trains (MP 286.1 and 287.7)
+  and 96 has 9 (MP 290.6 to 295.4, spread 4.9 mi). The signals' drop times are no better: a drop is a block change
+  (the train entering the block ahead, or another route), not the head at the signal. Rerun the script after
+  the tuning session sharpens the head times.
+
 ## Open questions for the owner
 
 All approved as recommended by the owner on 2026-12-18.

@@ -4,7 +4,7 @@
 // Pure: no DOM, no Leaflet, no fetch. `line` is a /api/itc/line response; trains are
 // /api/trains/active records (position.mp_cont, rear_position.mp_cont, position.rising_mileposts).
 
-import { esc, num } from "./fmt.js";
+import { esc, num, withStation } from "./fmt.js";
 
 /** A train whose length is not known yet is drawn this long behind its head, dashed. */
 export const STUB_MI = 0.3;
@@ -17,9 +17,9 @@ export function noLineText(line) {
   const why = {
     no_line_data: "no line data imported (lines.tsv and waysides-import.tsv go in through the import API)",
     no_station: "the station position is not set (FREDHUB_LAT / FREDHUB_LON)",
-    no_wayside_positions: "no imported wayside has a position near the station",
+    no_wayside_positions: withStation("no imported wayside has a position near the station"),
   }[line?.reason] || "the line data could not be read";
-  return `The map and the line diagram need the station's line: ${why}. Showing the table view.`;
+  return `${withStation("The map and the line diagram need the station's line")}: ${why}. Showing the table view.`;
 }
 
 /**

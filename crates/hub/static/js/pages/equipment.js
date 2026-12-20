@@ -7,7 +7,6 @@
 import { api, onLive } from "../api.js";
 import { esc, LEGEND } from "../fmt.js";
 import { sources, config } from "../store.js";
-import { setRoute } from "../legacy/common.js";
 import {
   view, locoRows, filterLocos, railroads, filterUnits, locoTableHtml, unitTableHtml, tabsHtml,
   locoDetailHtml, unitDetailHtml, LOCO_FILTERS, UNIT_FILTERS, DPU_NOTE,
@@ -153,7 +152,6 @@ export async function renderEquipment(page, tab, q = {}) {
   stop();
   el = page;
   el.dataset.page = "equipment";
-  setRoute("equipment", tab);
   st = { tab: ["locos", "eot", "dpu"].includes(tab) ? tab : "locos", q: q.q || "", f: q.f || "24h", rr: q.rr || "", radio: q.radio || null, unit: q.unit || null };
   document.getElementById("page-sub").textContent = "every unit the site has heard";
   el.innerHTML = `<div class="split">
@@ -183,7 +181,6 @@ export async function renderUnitPage(page, kind, id) {
   stop();
   el = null;
   page.dataset.page = kind === "loco" ? "loco" : "eot-unit";
-  setRoute(kind === "loco" ? "loco" : "unit", id);
   const v0 = () => view(sources, { units: [] });
   if (kind === "loco") {
     let d;

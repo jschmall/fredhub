@@ -11,7 +11,6 @@
 import { api, onLive, onLiveState } from "../api.js";
 import { esc, num, LEGEND } from "../fmt.js";
 import { config, sources, live } from "../store.js";
-import { setRoute } from "../legacy/common.js";
 import { showMap, setLine, setTrains, refreshWaysides, M } from "../map.js";
 import {
   fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
@@ -176,7 +175,6 @@ function tick() {
 
 export async function renderLive(page) {
   stop();
-  setRoute("live");
   el = page;
   el.dataset.page = "live";
   el.className = "stack";

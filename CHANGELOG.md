@@ -5,6 +5,65 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Added
+- Web UI: the Decoders page (`#/decoders`): one tile per source (EOT, HOT, DPU, ITC: live or not, since when,
+  which fredd; DPU per band), the table-view banner, one card per fredd instance (live or not, up since, input,
+  sample rate, gain, PPM, centre, CPU, overflows and reconnects, the carrier offset from ITC beacons; per
+  channel: MHz, realtime, power or gate duty, frames since start, check fails, last stats), fredd-itc's receiver
+  over the last hour (packets, CRC fail, gate duty, offset; per channel the floor, gate duty, CRC fails per
+  10 min and share), what is stored (the old Dashboard's counters, linked to Raw data), the newest probe matches,
+  and "What the pages show now" (each field group shown, hidden or table view). A source that is not live and has
+  nothing to show is left out and named once ("Not set up"). A stopped fredd's figures are its last report,
+  greyed; one switched off (`FREDD_ENABLED=false`) says so.
+- Web UI: the Raw data page (`#/raw/{eot,hot,dpu,itc,probe}`): stored rows newest first, 100 a page ("Older →"),
+  filters in the route (`#/raw/itc?type=0x05&channel=220.1375&id=…`, `#/raw/eot?unit=&pass=`,
+  `#/raw/dpu?train=&addr=&channel=`, `since`, `until`). EOT frames folded into bursts; ITC packets with a
+  one-line summary per link type (wayside address with its aspects and switches, unicast source → destination
+  and road number, beacon base, channel and use, CNTL/QSTAT/ACK radio IDs) that opens to the parsed fields with
+  their confidence, the payload with the IDs in bold and the decoder's error counts; DPU messages in words, and
+  the DPU trains (`#/raw/dpu?by=train`, the page before 0.20.0 at `#/dpu`). An opt-in live tail per tab
+  (off by default), throttled to 10 rows a second; rows beyond that are counted as skipped, so a busy ITC channel
+  cannot freeze the browser (300 packets a second for 10 s: 10 rows a second shown, longest frame 33 ms). A tab
+  is shown while its decoder is live or something of it is stored; the tail only for a live decoder.
+- Hub: `GET /api/raw/{kind}` (eot, hot, dpu, itc, probe): one page newest first (`limit`, `before`,
+  `next_before`) with the filters above; a filter the kind does not take is refused (400).
+- Hub: the live socket's `itc_packet` topic takes `type=` (link types, numbers or names, `wayside` = 0x33 and
+  0x34) and `channel=` (MHz, Hz or ITC channel number), and sends only the packets that match.
+- fredd: the stats message carries `cpu_pct` (CPU of the fredd process, % of one core, Linux) and, for an SDR
+  input, `sample_rate`, `gain_db` (null = auto) and `ppm`. The Decoders page leaves them out for an older fredd.
+- `scripts/demo-feed.py`: made-up decoder traffic (stats, EOT, HOT, DPU, ITC) for a local hub, for screenshots.
+- `scripts/wayside-mileposts.py`: estimates the milepost of waysides without one from the records' passage times
+  between two known waysides (steady-speed trains only; median, spread, trains; `--test` runs on made-up data).
+
+### Changed
+- Web UI: every page names the station by `FREDHUB_STATION_LABEL` ("Head at Hilltop", "At Hilltop", "No trains near
+  Hilltop", the reasons for a missing value, the Trains sort and the ITC base distance) instead of "station".
+- Web UI: the Decoders nav entry counts the decoders that reported and are not live now.
+- README: the pages, the Raw data API and the new stats fields; screenshots renewed from the demo database.
+
+### Fixed
+- Hub: finding the first ITC packet after a time read the whole packet table (`MIN(id), MAX(id)` in one query):
+  70 ms at 0.9 M packets on every unfiltered `/api/itc/packets` and Raw data page, now under 1 ms (a copy of
+  prod's packets: first page 72 → 3 ms, 20 pages back 1.5 s → 41 ms).
+
+### Removed
+- Web UI: the pages from before the redesign (`js/legacy/`, `css/legacy.css`) and the old Dashboard. Their
+  routes land on the new page for the same thing: `?view=old` on Trains, Train, Equipment, EOT unit and Waysides
+  → the page itself; `#/trains?kind=dpu` and `#/dpu` → `#/raw/dpu?by=train`; `#/raw/eot?by=pass` and `#/passes`
+  → `#/raw/eot`; `#/pass/{id}` → `#/raw/eot?pass={id}`; `#/train/{unit}/{start}` → the record holding it, else
+  `#/eot/{unit}`; `#/dpu/{id}` → the record holding it, else `#/raw/dpu?train={id}`.
+- Hub API (used only by the old pages; each now answers 410 Gone naming its replacement):
+  `GET /api/bursts` (EOT/HOT unit passes with frames: use `/api/raw/eot` and `/api/raw/hot`),
+  `GET /api/frames` (newest frames: `/api/raw/eot`, `/api/raw/hot`),
+  `GET /api/trains/{unit}/{start_ms}` (an EOT presence: `/api/trains/lookup?part=eot:UNIT:START_MS`).
+  No field of the other endpoints was removed: the ones the old pages read are also read by a new page, a script
+  or the prod-copy recipe, or documented to stay until 1.0 (the top-level EOT-presence pair of `/api/trains`).
+
+### Docs
+- design.md: the cost note no longer names the development machine.
+
 ## 0.19.0 - 2026-12-19
 
 ### Added

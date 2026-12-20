@@ -8,7 +8,7 @@
 // recorded nothing on the page has its group left out. In an active row, the cells of a
 // decoder that is not live stay empty.
 
-import { esc, num, fmtTime, fmtValue, noneMark, srcChip, dayKey, fmtDate, disagreeBadge } from "./fmt.js";
+import { esc, num, fmtTime, fmtValue, noneMark, srcChip, dayKey, fmtDate, disagreeBadge, withStation } from "./fmt.js";
 import { locosInOrder, roadHtml } from "./live-model.js";
 
 /** Record classes, in the order of the filter chips (A12). */
@@ -167,7 +167,7 @@ export function firstCell(r, state) {
     : state === "passing" || state === "leaving" ? ` <span class="state passing">now</span>`
       : state ? ` <span class="state heard">now</span>` : "";
   if (what === "head") return t + badge;
-  const label = r.class === "train" && r.waysides ? "not at station" : what === "eot" ? "EOT closest" : "first heard";
+  const label = r.class === "train" && r.waysides ? withStation("not at station") : what === "eot" ? "EOT closest" : "first heard";
   return `${t} <span class="muted sub">${label}</span>${badge}`;
 }
 
@@ -203,7 +203,7 @@ export function tableHtml(rows, src, active = new Map(), now = Date.now()) {
   const { groups } = columns(src, rows, active);
   const ncol = 1 + groups.reduce((n, g) => n + g.cols.length, 0);
   const grp = `<tr class="grp hide-n"><th>Passage</th>${groups.map((g) => `<th colspan="${g.cols.length}" class="g-${g.src}">${srcChip(g.src, g.live)} ${esc(g.label.replace(/^[A-Z]+( · )?/, ""))}</th>`).join("")}</tr>`;
-  const head = `<tr><th>At station</th>${groups.flatMap((g) => g.cols.map((c) => `<th class="g-${g.src}${c.num ? " num" : ""}">${esc(c.label)}</th>`)).join("")}</tr>`;
+  const head = `<tr><th>${esc(withStation("At station"))}</th>${groups.flatMap((g) => g.cols.map((c) => `<th class="g-${g.src}${c.num ? " num" : ""}">${esc(c.label)}</th>`)).join("")}</tr>`;
   let body = "", day = null;
   for (const r of rows) {
     const k = dayKey(r.anchor_ms);

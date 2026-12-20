@@ -21,22 +21,35 @@ const withQuery = (path, query) => {
 /** The new hash for a route of an older version (or an unknown one), else null. */
 export function redirectFor(hash) {
   const { parts: [a, b, c], query } = parse(hash);
+  // the pages before 0.20.0 were kept at ?view=old: the page itself now
+  if (query.view === "old") {
+    const { view, ...rest } = query;
+    return withQuery(`#/${[a, b, c].filter((x) => x != null).map(enc).join("/")}`, rest);
+  }
   switch (a) {
     case undefined: return null;
     case "dashboard": case "live": case "map": return "#/";
     case "eot": return b == null ? "#/raw/eot" : c == null ? null : "#/raw/eot";
     case "hot": return "#/raw/hot";
-    case "passes": return "#/raw/eot?by=pass";
-    case "pass": return b == null ? "#/raw/eot?by=pass" : `#/raw/eot?pass=${enc(b)}`;
+    case "passes": return "#/raw/eot";
+    case "pass": return b == null ? "#/raw/eot" : `#/raw/eot?pass=${enc(b)}`;
     case "units": return "#/equipment/eot";
     case "unit": return b == null ? "#/equipment/eot" : `#/eot/${enc(b)}`;
     case "locos": return "#/equipment/locos";
     case "equipment": return ["locos", "eot", "dpu"].includes(b) && c == null ? null : "#/equipment/locos";
-    case "dpu": return b == null ? "#/trains?kind=dpu" : null; // dpu/{id}: looked up (see resolve)
+    case "dpu": return b == null ? "#/raw/dpu?by=train" : null; // dpu/{id}: looked up (see resolve)
     case "record": return b == null ? "#/trains" : withQuery(`#/train/${enc(b)}`, query);
     case "train": return b == null ? "#/trains" : null;
-    case "raw": return ["eot", "hot", "dpu", "itc", "probe"].includes(b) ? null : "#/raw/eot";
-    case "trains": case "loco": case "waysides": case "wayside": case "itc": case "decoders": return null;
+    case "raw":
+      if (!["eot", "hot", "dpu", "itc", "probe"].includes(b)) return "#/raw/eot";
+      // the passes list of the page before 0.20.0
+      if (query.by === "pass") { const { by, ...rest } = query; return withQuery(`#/raw/${b}`, rest); }
+      return null;
+    case "trains":
+      // the DPU trains list of the page before 0.20.0
+      if (query.kind === "dpu") return "#/raw/dpu?by=train";
+      return null;
+    case "loco": case "waysides": case "wayside": case "itc": case "decoders": return null;
     default: return "#/";
   }
 }
@@ -60,7 +73,7 @@ export function resolve(hash) {
     case "trains": return page("trains");
     case "train":
       return c != null
-        ? page("train-lookup", { part: `eot:${b}:${c}`, t: +c || undefined, fallback: null, unit: b, start: c })
+        ? page("train-lookup", { part: `eot:${b}:${c}`, t: +c || undefined, fallback: `#/eot/${enc(b)}` })
         : page("train", { id: b });
     case "dpu": return page("train-lookup", { part: `dpu:${b}`, fallback: `#/raw/dpu?train=${enc(b)}` });
     case "equipment": return page("equipment", { tab: b });

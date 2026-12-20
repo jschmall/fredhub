@@ -272,7 +272,7 @@ updates then built different tracks for one train, with other record ids and loc
   `eta_ms`, `distance_mi`, `hidden`, `last_ms` (as in `/api/trains/active`).
 
 Computed when the record is read: older records get it too and the model version does not change.
-`/api/trains/{unit}/{start_ms}` is unchanged.
+`/api/trains/{unit}/{start_ms}` (an EOT presence) was removed in 0.20.0: it answers 410 and names the lookup below.
 
 `/api/trains/lookup?part=&id=&t=` gives `{id, anchor_ms}` of the record holding a part (`eot:{unit}:{start_ms}`,
 `dpu:{id}`, `visit:{id}`, ...); else, for a record `id` that went away, the record holding its train now; else
@@ -356,7 +356,7 @@ previous bucket), `last_ms` (the newest packet), `locos_now` (radios with a visi
 - `receiver`: per fredd-itc, its last stats: `station`, `ms`, `packets`, `crc_fail`, `offset_hz`, `offset_beacons`,
   `gate_duty`, `channels`.
 
-Cost on a copy of prod's stored packets (805,992 packets, 23 h, 13 base IDs, 9 channels; dev01): 1.6 ms for 1 h,
+Cost on a copy of prod's stored packets (805,992 packets, 23 h, 13 base IDs, 9 channels; a development machine): 1.6 ms for 1 h,
 8.9 ms for 24 h (38 kB), 9.5 ms for 7 days (94 kB); counting the copy's packets at start-up took 3.9 s.
 
 **Read connections** (0.19.0). The GET handlers read through a pool of 3 read-only connections to the database file
@@ -377,7 +377,8 @@ projects onto: `railroad`, `line`, `rising` / `falling` direction names, `statio
 **Browser code** (0.12.0): native ES modules from `crates/hub/static/` (no build step), embedded in the binary by
 `crates/hub/build.rs` and served with an ETag. `js/fmt.js` formats (time in the station's zone, units, errors,
 confidence marks), `js/router.js` maps every route of older versions to its new place, `js/sources.js` holds the
-hide rule; the pages before the redesign live in `js/legacy/` until their replacement lands. Tests:
+hide rule, and one module per page in `js/pages/` with its pure part beside it (`js/*-model.js`); the pages before
+the redesign were removed in 0.20.0. Tests:
 `scripts/js-test.sh` (node, no packages; `--smoke URL` opens every route in headless Chromium);
 `scripts/ui-dev.sh HUB_URL` serves the static files against a hub's API (read-only).
 

@@ -162,10 +162,21 @@ export const REASONS = {
   no_dpu_state: "no state message heard from this unit",
 };
 
+let stationLabel = "station";
+/** The station's name from FREDHUB_STATION_LABEL (/api/config `station_label`), default "station". */
+export function setStationLabel(l) { stationLabel = l && String(l).trim() ? String(l).trim() : "station"; }
+export const stationName = () => stationLabel;
+/**
+ * A text that names the station, with the label in its place: "Head at station" ->
+ * "Head at Hilltop", "near the station" -> "near Hilltop". Unchanged while no label is set.
+ */
+export const withStation = (s) => (stationLabel === "station" ? String(s)
+  : String(s).replace(/\b(?:the )?station\b/g, () => stationLabel));
+
 /** "—" in the faint colour; with a reason, a dotted underline and the reason on hover or tap. */
 export function noneMark(reason) {
   if (!reason) return `<span class="none">—</span>`;
-  const text = REASONS[reason] || words(reason);
+  const text = withStation(REASONS[reason] || words(reason));
   return `<span class="none" title="${esc(text)}" tabindex="0">—</span>`;
 }
 

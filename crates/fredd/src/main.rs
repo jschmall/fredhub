@@ -521,6 +521,13 @@ fn main() -> Result<()> {
         input: input_name.clone(),
         freq_hz,
         center_hz: freq_hz.map(|_| tuning.center_hz),
+        // the SDR settings, for the hub's Decoders page (IQ inputs only)
+        radio: freq_hz.map(|_| {
+            serde_json::json!({
+                "sample_rate": tuning.sample_rate, "gain_db": tuning.gain_db, "ppm": tuning.ppm,
+            })
+        }),
+        cpu: CpuMeter::new(),
         audio_rate,
         started,
         last: Instant::now(),
@@ -984,6 +991,9 @@ struct Reporter {
     input: String,
     freq_hz: Option<u32>,
     center_hz: Option<u32>,
+    /// `sample_rate`, `gain_db` (null = auto) and `ppm` of an IQ input.
+    radio: Option<serde_json::Value>,
+    cpu: CpuMeter,
     audio_rate: f64,
     started: Instant,
     last: Instant,
@@ -1031,8 +1041,16 @@ impl Reporter {
             "power_mean_dbfs": power.map(|p| r1(p.mean_dbfs)),
             "power_peak_dbfs": power.map(|p| r1(p.peak_dbfs)),
         });
-        if let (Some(serde_json::Value::Object(m)), Some(o)) = (extra, msg.as_object_mut()) {
-            o.extend(m);
+        if let Some(o) = msg.as_object_mut() {
+            if let Some(serde_json::Value::Object(r)) = &self.radio {
+                o.extend(r.clone());
+            }
+            if let Some(c) = self.cpu.percent() {
+                o.insert("cpu_pct".into(), c.into());
+            }
+            if let Some(serde_json::Value::Object(m)) = extra {
+                o.extend(m);
+            }
         }
         let line = msg.to_string();
         eprintln!("fredd stats: {line}");
@@ -1043,9 +1061,50 @@ impl Reporter {
     }
 }
 
+/// CPU time of the whole fredd process per wall-clock second since the last reading, in % of
+/// one core (Linux `/proc/self/stat`; None elsewhere and for the first reading).
+struct CpuMeter {
+    last: Option<(Instant, f64)>,
+}
+
+impl CpuMeter {
+    fn new() -> Self {
+        CpuMeter { last: None }
+    }
+
+    fn percent(&mut self) -> Option<f64> {
+        let now = Instant::now();
+        let cpu_s = std::fs::read_to_string("/proc/self/stat")
+            .ok()
+            .and_then(|s| proc_cpu_s(&s, 100.0))?;
+        let prev = self.last.replace((now, cpu_s));
+        let (t0, c0) = prev?;
+        let wall = now.duration_since(t0).as_secs_f64();
+        (wall > 0.5).then(|| ((cpu_s - c0) / wall * 1000.0).round() / 10.0)
+    }
+}
+
+/// utime + stime of a `/proc/<pid>/stat` line, in seconds (`hz` clock ticks a second; 100 on
+/// every Linux build fredd runs on).
+fn proc_cpu_s(stat: &str, hz: f64) -> Option<f64> {
+    // the command name (field 2) is in parentheses and may hold spaces
+    let rest = &stat[stat.rfind(')')? + 2..];
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    // fields 14 and 15 of the line = 12 and 13 after the name
+    let ticks: f64 = f.get(11)?.parse::<f64>().ok()? + f.get(12)?.parse::<f64>().ok()?;
+    Some(ticks / hz)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proc_cpu_reads_utime_and_stime() {
+        let line = "1234 (fredd x) S 1 1234 1234 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 9 0 1 2 3";
+        assert_eq!(proc_cpu_s(line, 100.0), Some(3.0));
+        assert_eq!(proc_cpu_s("garbage", 100.0), None);
+    }
 
     #[test]
     fn reconnect_backoff_doubles_to_a_minute() {

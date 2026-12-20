@@ -251,10 +251,16 @@ pub fn insert(
 /// after (packets are stored in arrival order, so their times rise with the id, give or take the
 /// few seconds fredd holds a packet).
 pub fn id_at(conn: &Connection, ts_ms: i64) -> Result<i64> {
-    let bounds: (Option<i64>, Option<i64>) =
-        conn.query_row("SELECT MIN(id), MAX(id) FROM itc_packets", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
+    if ts_ms <= 0 {
+        return Ok(0);
+    }
+    // two subqueries: SQLite reads MIN and MAX from the key only one aggregate at a time
+    // (`SELECT MIN(id), MAX(id)` scans the whole table: 70 ms at 0.9 M packets)
+    let bounds: (Option<i64>, Option<i64>) = conn.query_row(
+        "SELECT (SELECT MIN(id) FROM itc_packets), (SELECT MAX(id) FROM itc_packets)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     let (Some(mut lo), Some(max)) = bounds else {
         return Ok(0);
     };
@@ -385,6 +391,19 @@ impl Db {
         before: Option<i64>,
         limit: i64,
     ) -> Result<Vec<Value>> {
+        self.itc_packets_on(link_type, None, since, id, before, limit)
+    }
+
+    /// As [`Db::itc_packets`], on one channel (Hz) only when `channel_hz` is given.
+    pub fn itc_packets_on(
+        &self,
+        link_type: Option<i64>,
+        channel_hz: Option<i64>,
+        since: Option<i64>,
+        id: Option<&str>,
+        before: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<Value>> {
         let since = match (since, id) {
             (Some(s), _) => s,
             (None, Some(_)) => {
@@ -400,7 +419,8 @@ impl Db {
             }
             (None, None) => 0,
         };
-        let first = if link_type.is_some() {
+        // with a link type the type index finds the rows; the id bound only helps without one
+        let first = if link_type.is_some() && since == 0 {
             0
         } else {
             id_at(&self.conn, since)?
@@ -410,6 +430,7 @@ impl Db {
             "SELECT {RAW_COLS} FROM {RAW_FROM}
              WHERE (?1 IS NULL OR p.link_type = ?1 OR (?1 = -1 AND p.link_type IN (51, 52))) AND p.ts_ms >= ?2 AND p.id >= ?3 AND p.id < ?4
                AND (?5 IS NULL OR instr(p.payload, ?5) > 0)
+               AND (?6 IS NULL OR p.channel = ?6)
              ORDER BY p.id DESC"
         ))?;
         let mut rows = st.query(params![
@@ -417,7 +438,8 @@ impl Db {
             since,
             first,
             before.unwrap_or(i64::MAX),
-            pat
+            pat,
+            channel_hz.map(channel_of)
         ])?;
         let mut out = Vec::new();
         while let Some(r) = rows.next()? {

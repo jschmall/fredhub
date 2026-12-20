@@ -9,7 +9,6 @@
 import { api, onLive } from "../api.js";
 import { esc, fmtTime } from "../fmt.js";
 import { sources, config } from "../store.js";
-import { setRoute } from "../legacy/common.js";
 import {
   RANGES, FILTERS, rangeOf, view, notLiveText, lanesModel, lanesSvg, lanesLegend, tableRows, filterRows,
   filterCounts, tableHtml, detailHtml, label,
@@ -180,7 +179,6 @@ export async function renderWaysides(page, q = {}) {
   stop();
   el = page;
   el.dataset.page = "waysides";
-  setRoute("waysides");
   st = { line: q.line || "", range: rangeOf(q.range).key, f: q.f || "24h", q: q.q || "", wiu: q.wiu || null };
   document.getElementById("page-sub").textContent = "signals and switches by WIU, from ITC wayside status";
   el.innerHTML = `<div class="top ws-top"><div class="right" id="ws-lines"></div></div>
@@ -210,7 +208,6 @@ export async function renderWaysidePage(page, wiu) {
   stop();
   el = page;
   el.dataset.page = "wayside";
-  setRoute("waysides");
   const get = async () => {
     const now = Date.now();
     const p = new URLSearchParams({ wiu, since: String(now - DETAIL_MS), until: String(now) });

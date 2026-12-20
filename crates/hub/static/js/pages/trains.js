@@ -6,9 +6,8 @@
 // search keeps its focus. A `train` message on the live socket reloads the list, at most every 5 s.
 
 import { api, onLive } from "../api.js";
-import { esc, LEGEND, fmtDateTime } from "../fmt.js";
+import { esc, LEGEND, fmtDateTime, withStation } from "../fmt.js";
 import { sources, config } from "../store.js";
-import { setRoute } from "../legacy/common.js";
 import {
   CLASSES, RANGES, activeStates, columns, tableHtml, stateFromQuery, queryOf, apiParams, chipsHtml, footerText, pagerHtml,
 } from "../trains-model.js";
@@ -70,7 +69,7 @@ function drawTop() {
     ? `<span class="trains-range"><label>From <input type="datetime-local" id="tr-since" value="${localInput(st.since ?? Date.now() - 86_400_000)}"></label>`
       + `<label>to <input type="datetime-local" id="tr-until" value="${localInput(st.until)}"></label></span>`
     : "";
-  const sort = `<span class="seg" title="Order"><button data-sort="anchor"${st.sort === "anchor" ? ` class="on"` : ""}>At station</button><button data-sort="end"${st.sort === "end" ? ` class="on"` : ""}>Last heard</button></span>`;
+  const sort = `<span class="seg" title="Order"><button data-sort="anchor"${st.sort === "anchor" ? ` class="on"` : ""}>${esc(withStation("At station"))}</button><button data-sort="end"${st.sort === "end" ? ` class="on"` : ""}>Last heard</button></span>`;
   document.getElementById("page-right").innerHTML = `${custom}<span class="seg">${seg}</span>${sort}<a class="btn" id="tr-csv" download="fredhub-trains.csv" href="api/trains?${apiParams(st, Date.now(), { csv: true })}">CSV</a>`;
 }
 
@@ -160,9 +159,8 @@ export async function renderTrains(page, q) {
   stop();
   el = page;
   el.dataset.page = "trains";
-  setRoute("trains");
   st = stateFromQuery(q);
-  document.getElementById("page-sub").textContent = "one row per train passage at the station, joined from every decoder";
+  document.getElementById("page-sub").textContent = withStation("one row per train passage at the station, joined from every decoder");
   el.innerHTML = `<section class="card">
     <div class="filters"><input class="input" id="tr-q" type="search" style="min-width:270px" placeholder="Road number, EOT unit or radio ID" value="${esc(st.q)}" aria-label="Search">
       <span id="tr-chips"></span><span style="margin-left:auto" class="seg" id="tr-dir"></span></div>

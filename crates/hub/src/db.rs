@@ -580,54 +580,6 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn recent_frames(&self, limit: i64) -> Result<Vec<Frame>> {
-        self.frames_where("ORDER BY id DESC LIMIT ?1", params![limit])
-    }
-
-    /// Newest `limit` frames of one kind (`"eot"` / `"hot"`) in a pass, newest first.
-    pub fn pass_frames_kind(&self, pass_id: i64, kind: &str, limit: i64) -> Result<Vec<Frame>> {
-        self.frames_where(
-            "WHERE pass_id = ?1 AND kind = ?2 ORDER BY ts_ms DESC, id DESC LIMIT ?3",
-            params![pass_id, kind, limit],
-        )
-    }
-
-    /// Passes holding frames of `kind`, ordered by their newest frame of that kind,
-    /// with that time.
-    pub fn passes_page_kind(
-        &self,
-        kind: &str,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<(Pass, i64)>> {
-        let cond = if kind == "hot" {
-            "hot_frames > 0"
-        } else {
-            "frames > 0"
-        };
-        let mut st = self.conn.prepare(&format!(
-            "SELECT {PASS_COLS}, (SELECT MAX(ts_ms) FROM frames f WHERE f.pass_id = passes.id AND f.kind = ?1) AS last
-             FROM passes WHERE {cond} AND {CORROBORATED} ORDER BY last DESC, id DESC LIMIT ?2 OFFSET ?3"
-        ))?;
-        let rows = st.query_map(params![kind, limit, offset], |r| {
-            Ok((pass_row(r)?, r.get(12)?))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub fn pass_count_kind(&self, kind: &str) -> Result<i64> {
-        let cond = if kind == "hot" {
-            "hot_frames > 0"
-        } else {
-            "frames > 0"
-        };
-        Ok(self.conn.query_row(
-            &format!("SELECT COUNT(*) FROM passes WHERE {cond} AND {CORROBORATED}"),
-            [],
-            |r| r.get(0),
-        )?)
-    }
-
     pub fn pass_frames(&self, pass_id: i64) -> Result<Vec<Frame>> {
         self.frames_where("WHERE pass_id = ?1 ORDER BY ts_ms", params![pass_id])
     }
@@ -791,9 +743,6 @@ mod tests {
         let t = db.totals().unwrap();
         assert_eq!((t.frames, t.passes, t.units), (4, 3, 2));
         assert_eq!(db.pass_frames(a1.pass_id).unwrap().len(), 2);
-        let recent = db.pass_frames_kind(a1.pass_id, "eot", 1).unwrap();
-        assert_eq!(recent[0].id, a2.id);
-        assert_eq!(db.pass_count_kind("eot").unwrap(), 3);
         let page2: Vec<i64> = db.passes_page(2, 2).unwrap().iter().map(|p| p.id).collect();
         assert_eq!(page2, vec![a1.pass_id]);
         assert_eq!(db.prune(100_000).unwrap(), 2);
@@ -824,30 +773,6 @@ mod tests {
         assert_eq!((p.frames, p.hot_frames, p.min_pressure), (1, 1, Some(70)));
         let t = db.totals().unwrap();
         assert_eq!((t.frames, t.hot_frames), (2, 2));
-        // per-kind pages: unit 7 had its HOT after its EOT; unit 9 opened with HOT
-        let hot: Vec<(i64, i64)> = db
-            .passes_page_kind("hot", 10, 0)
-            .unwrap()
-            .iter()
-            .map(|(p, t)| (p.unit_addr, *t))
-            .collect();
-        assert_eq!(hot, vec![(9, 3_000), (7, 2_000)]);
-        let eot: Vec<(i64, i64)> = db
-            .passes_page_kind("eot", 10, 0)
-            .unwrap()
-            .iter()
-            .map(|(p, t)| (p.unit_addr, *t))
-            .collect();
-        assert_eq!(eot, vec![(9, 4_000), (7, 1_000)]);
-        assert_eq!(
-            (
-                db.pass_count_kind("eot").unwrap(),
-                db.pass_count_kind("hot").unwrap()
-            ),
-            (2, 2)
-        );
-        let f = db.pass_frames_kind(h2.pass_id, "hot", 10).unwrap();
-        assert_eq!((f.len(), f[0].id), (1, h2.id));
     }
 
     #[test]

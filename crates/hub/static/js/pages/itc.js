@@ -5,7 +5,6 @@
 import { api } from "../api.js";
 import { esc } from "../fmt.js";
 import { sources } from "../store.js";
-import { setRoute } from "../legacy/common.js";
 import { RANGES, rangeOf, view, pageHtml } from "../itc-model.js";
 
 let el = null;
@@ -51,7 +50,6 @@ export async function renderItc(page, q = {}) {
   el = page;
   el.dataset.page = "itc";
   el.classList.add("itc-page");
-  setRoute("itc");
   range = rangeOf(q.range).key;
   stats = null;
   document.getElementById("page-sub").textContent = "220 MHz PTC radio: bases, channels and traffic";
