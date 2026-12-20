@@ -35,6 +35,11 @@ kept, like the crossings. `--mileposts-for approx` uses them only for waysides w
 approximate (a leading `~`); the others keep the crossings-only fit. `--test` checks the reader
 on made-up rows.
 
+`--fetched DIR` reads a folder written by `scripts/fetch-rail-data.py fetch`: its `crossings.json`
+(unless `--crossings`) and `mileposts.csv` (unless `--mileposts`). That milepost file carries the
+subdivision of the nearest NTAD main line (`NTAD_SUBDIV`); `--mileposts-subdiv REGEX` keeps only the
+points whose `NTAD_SUBDIV` matches, before the snap and order filters.
+
 Downloads are cached beside the output (`--cache DIR`). Only the standard library is used.
 """
 
@@ -92,15 +97,18 @@ def fra_crossings(a, cache):
     return out, path
 
 
-def fra_mileposts(path, railroad, state):
-    """FRA milepost points (CSV) of one railroad (and state FIPS code): one dict per point, in
-    the crossings' shape (kind "milepost"). Rows without a milepost or position are skipped."""
+def fra_mileposts(path, railroad, state, subdiv=""):
+    """FRA milepost points (CSV) of one railroad (and state FIPS code, and NTAD subdivision regex
+    when given): one dict per point, in the crossings' shape (kind "milepost"). Rows without a
+    milepost or position are skipped."""
     out = []
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
             if (r.get("RAILROAD") or "").strip().upper() != railroad.upper():
                 continue
             if state and (r.get("STFIPS") or "").strip().lstrip("0") != state.lstrip("0"):
+                continue
+            if subdiv and not re.search(subdiv, r.get("NTAD_SUBDIV") or "", re.I):
                 continue
             try:
                 mp = float(r["MILEPOST"])
@@ -337,6 +345,9 @@ def main():
     ap.add_argument("--mileposts", help="FRA milepost points CSV (Rail Mileposts layer), added to the fit")
     ap.add_argument("--mileposts-for", choices=("all", "approx"), default="all",
                     help="waysides the milepost points are used for: all, or only approximate (~) mileposts")
+    ap.add_argument("--fetched", help="folder from fetch-rail-data.py: crossings.json and mileposts.csv")
+    ap.add_argument("--mileposts-subdiv", default="",
+                    help="keep milepost points whose NTAD_SUBDIV (fetch-rail-data.py) matches this regex")
     ap.add_argument("--test", action="store_true", help="check the milepost reader on made-up rows and exit")
     ap.add_argument("--osm", help="Overpass JSON already downloaded (railway=rail ways with geometry)")
     ap.add_argument("--cache", help="download cache folder (default: beside the output)")
@@ -348,6 +359,10 @@ def main():
         self_test()
         return
     a = ap.parse_args()
+    if a.fetched:
+        a.crossings = a.crossings or os.path.join(a.fetched, "crossings.json")
+        if not a.mileposts and os.path.exists(os.path.join(a.fetched, "mileposts.csv")):
+            a.mileposts = os.path.join(a.fetched, "mileposts.csv")
     eqs = []
     for e in a.equation:
         hi, lo = (float(x) for x in e.split("="))
@@ -368,8 +383,10 @@ def main():
     print(f"crossings: {len(xs)} from {xpath}; rail ways: {len(ways)} from {opath}", file=sys.stderr)
     keep_x = None
     if a.mileposts:
-        mps = fra_mileposts(a.mileposts, a.railroad, a.state)
-        print(f"milepost points: {len(mps)} of {a.railroad} from {a.mileposts}", file=sys.stderr)
+        mps = fra_mileposts(a.mileposts, a.railroad, a.state, a.mileposts_subdiv)
+        print(f"milepost points: {len(mps)} of {a.railroad}"
+              + (f" on NTAD subdivision /{a.mileposts_subdiv}/" if a.mileposts_subdiv else "")
+              + f" from {a.mileposts}", file=sys.stderr)
         if a.mileposts_for == "approx":
             keep_x = fit_points([dict(c) for c in xs], g, eqs, a.max_snap_m, a.max_scale_dev)
         xs = xs + mps
@@ -459,9 +476,9 @@ def self_test():
     """The milepost reader on made-up rows (railroad XX, state 99)."""
     import tempfile
     rows = (
-        '"the_geom","OBJECTID","COLLDATE","RAILROAD","MILEPOST","SOURCE","LAT","STFIPS","LONG","STCYFIPS","STATEAB"\n'
+        '"the_geom","OBJECTID","COLLDATE","RAILROAD","MILEPOST","SOURCE","LAT","STFIPS","LONG","STCYFIPS","STATEAB","NTAD_SUBDIV"\n'
         '"POINT (-100.1 45.1)","1,001",,"XX","120","T","45.1","99","-100.1","99001","ZZ"\n'
-        '"POINT (-100.2 45.2)","1002",,"xx","121.5","T","45.2","99","-100.2","99001","ZZ"\n'
+        '"POINT (-100.2 45.2)","1002",,"xx","121.5","T","45.2","99","-100.2","99001","ZZ","EXAMPLE (XX)"\n'
         '"POINT (-100.3 45.3)","1003",,"YY","122","T","45.3","99","-100.3","99001","ZZ"\n'
         '"POINT (-100.4 45.4)","1004",,"XX","123","T","45.4","98","-100.4","98001","YY"\n'
         '"POINT (0 0)","1005",,"XX","124","T","0","99","0","99001","ZZ"\n'
@@ -474,6 +491,7 @@ def self_test():
         assert [(p["id"], p["mp"], p["lat"]) for p in got] == [("MP1001", 120.0, 45.1), ("MP1002", 121.5, 45.2)], got
         assert len(fra_mileposts(f.name, "XX", "")) == 3
         assert fra_mileposts(f.name, "XX", "099")[0]["kind"] == "milepost"
+        assert [p["id"] for p in fra_mileposts(f.name, "XX", "99", "example")] == ["MP1002"]
         a, b, c = ({"kind": k} for k in ("milepost", "At Grade", "milepost"))
         assert source(a, c) == "fra-mileposts+osm" and source(a, b) == "fra-crossings+mileposts+osm"
         assert source(b, b) == "fra-crossings+osm"

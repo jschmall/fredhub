@@ -5,6 +5,17 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Added
+- `scripts/fetch-rail-data.py` (development tool; the hub does not run it): `fetch` gets one line's public data into a
+  folder: FRA crossings and FRA milepost points through the Socrata API, NTAD rail lines and their nodes through the
+  BTS ArcGIS service. Paging, retries, a cache and a manifest (source, query, time, rows per file). Milepost points get
+  the subdivision of the nearest NTAD main line. `sidings` compares NTAD siding ends with the control points of a
+  wayside import file. `--test` runs the unit tests (made-up responses, no network).
+- `scripts/wayside-positions.py`: `--fetched DIR` reads that folder; `--mileposts-subdiv REGEX` keeps the milepost
+  points of one NTAD subdivision.
+
 ## 0.21.0 - 2026-12-19
 
 ### Changed

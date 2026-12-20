@@ -163,6 +163,13 @@ version) is built from the stored packets at start-up, and live packets are appl
   Other columns (`notes`) and `#` lines are skipped. `scripts/wayside-positions.py` makes such a file from
   mileposts: it fits milepost → position along one subdivision from the FRA Highway-Rail Crossing Inventory and the
   OSM rail lines, and writes an error estimate per wayside. The file is site data: keep it out of the repository.
+  `scripts/fetch-rail-data.py fetch` gets a line's public inputs on demand, on the development machine (the hub never
+  fetches them): the FRA crossings (Socrata m2f8-22s6), the FRA milepost points (Socrata ugux-y9xm, the table behind the
+  map view q97d-bh4x, whose CSV export and ArcGIS source are not reliable), and the NTAD rail network lines and nodes
+  (BTS ArcGIS, paged), with a manifest (source, query, time, rows) and a cache. Each milepost point gets the subdivision
+  of the nearest NTAD main line; `wayside-positions.py --fetched DIR --mileposts-subdiv REGEX` reads the folder.
+  `fetch-rail-data.py sidings DIR --waysides FILE` lists NTAD siding ends with estimated mileposts against the control
+  points of an import file (a check for missing or misplaced control points; NTAD nodes are topology, not waysides).
 - **Lines** (`itc_lines`): per railroad and line, what rising group numbers mean (north, ...), which way signal 1
   faces, milepost equations, from `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token), a
   TSV with `railroad line rising falling first_signal [equations status evidence]`. Site data: keep it out of the
