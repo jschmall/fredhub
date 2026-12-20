@@ -117,6 +117,10 @@ const MIN_PASSAGES: usize = 3;
 const SHUTTLE_SPAN_MS: i64 = 90 * MIN;
 /// Doppler and wayside speed further apart than this (and than 3 sigma) disagree.
 const SPEED_FLAG_MPH: f64 = 10.0;
+/// A visit that shuttles (see [`shuttles`]) for at least this long is a unit working near the
+/// station (a local or yard unit): when its handovers fit more than one train, it is a candidate
+/// for none (it would fit every train that passes while it is near).
+const LOCAL_UNIT_MS: i64 = 3 * 60 * MIN;
 /// A visit of a radio joined to a train, without a handover of its own, no further than this
 /// from that train (its waysides and the radio's joined visit), is a fragment of the same
 /// presence (the sightings split by a quiet spell): it joins the train, not a record of its
@@ -960,6 +964,8 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
 
     // locomotive handovers near the head time, in the track's direction
     let mut visit_taken = vec![false; inp.visits.len()];
+    // local units that fit several trains: the note goes on their own record
+    let mut local_fits: HashMap<usize, usize> = HashMap::new();
     for (vi, v) in inp.visits.iter().enumerate() {
         if v.sightings < MIN_SIGHTINGS {
             continue;
@@ -1004,6 +1010,9 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
                 visit_taken[vi] = true;
             }
             Ok(None) => {}
+            Err(n) if shuttle && v.end_ms - v.start_ms >= LOCAL_UNIT_MS => {
+                local_fits.insert(vi, n);
+            }
             Err(n) => {
                 for x in &per_rec {
                     recs[x.1].notes.push(format!(
@@ -1069,8 +1078,20 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
         // a radio without a road number may be a false ID: it joins trains, but is no record alone
         let v = &inp.visits[vi];
         if !taken && v.sightings >= MIN_SIGHTINGS && v.loco.is_some() {
+            let notes = local_fits
+                .get(&vi)
+                .map(|n| {
+                    vec![format!(
+                        "locomotive radio {} fits {n} trains: not joined (heard for {:.0} h, back and forth \
+                         between bases: a local or yard unit)",
+                        v.radio_id,
+                        (v.end_ms - v.start_ms) as f64 / 3_600_000.0
+                    )]
+                })
+                .unwrap_or_default();
             recs.push(Rec {
                 visit: Some(vi),
+                notes,
                 ..Default::default()
             });
         }

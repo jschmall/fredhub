@@ -374,6 +374,83 @@ fn only_rear_clears_give_length_and_span() {
 }
 
 #[test]
+fn a_local_unit_is_no_candidate_for_every_train() {
+    let notes = |r: &Value| -> Vec<String> {
+        r["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap().to_owned())
+            .collect()
+    };
+    // three northbound trains two hours apart; a unit shuttling between the two bases for 6 h
+    // (a handover each way every 10 min) has a handover that fits each of them
+    let mut inp = inputs(vec![]);
+    for k in 0..3 {
+        run(&mut inp, true, 34.0, T0 + k * 120 * MIN, 150);
+    }
+    let hops: Vec<(&str, i64)> = (0..36)
+        .map(|i| {
+            (
+                if i % 2 == 0 { "48f001" } else { "48f002" },
+                T0 - 60 * MIN + i * 10 * MIN,
+            )
+        })
+        .collect();
+    inp.visits.push(visit(7, "49f007", "700", &hops));
+    let recs = build(&inp);
+    let t = with_track(&recs);
+    assert_eq!(t.len(), 3);
+    for r in &t {
+        assert_eq!(r["locos"], json!([]), "{r:#}");
+        assert!(notes(r).is_empty(), "{:?}", notes(r));
+    }
+    let own: Vec<&Value> = recs
+        .iter()
+        .filter(|r| crate::train_list::class(r) == "locos_only")
+        .collect();
+    assert_eq!(own.len(), 1);
+    let n = notes(own[0]);
+    assert!(
+        n[0].contains("fits 3 trains") && n[0].contains("local or yard unit"),
+        "{n:?}"
+    );
+    assert_eq!(crate::equipment::fits_note(&n[0]), Some(("49f007", 3)));
+
+    // NOT changed: the same unit near one train only still joins it (possible: it shuttles)
+    let mut inp = inputs(vec![]);
+    run(&mut inp, true, 34.0, T0, 150);
+    inp.visits.push(visit(7, "49f007", "700", &hops));
+    let recs = build(&inp);
+    let t = with_track(&recs);
+    assert_eq!(t[0]["locos"][0]["radio_id"], "49f007");
+    assert_eq!(t[0]["locos"][0]["confidence"], "possible");
+
+    // NOT changed: a short visit that fits two trains is noted on both
+    let mut inp = inputs(vec![]);
+    run(&mut inp, true, 34.0, T0, 150);
+    run(&mut inp, true, 40.0, T0 + 12 * MIN, 150);
+    inp.visits.push(visit(
+        8,
+        "49f008",
+        "800",
+        &[("48f001", T0 - 20 * MIN), ("48f002", T0 + 11 * MIN)],
+    ));
+    let recs = build(&inp);
+    let t = with_track(&recs);
+    assert_eq!(t.len(), 2, "{recs:#?}");
+    for r in &t {
+        assert!(
+            notes(r)
+                .iter()
+                .any(|n| n == "locomotive radio 49f008 fits 2 trains: not joined"),
+            "{:?}",
+            notes(r)
+        );
+    }
+}
+
+#[test]
 fn parts_that_do_not_fit_stay_apart() {
     let mut inp = inputs(vec![]);
     run(&mut inp, true, 34.0, T0, 150);
@@ -1398,7 +1475,7 @@ pub(crate) fn metrics(recs: &[Value]) -> String {
         .count();
     let mut fits_recs = 0;
     let mut fits_radios: BTreeMap<String, usize> = BTreeMap::new();
-    for r in recs {
+    for r in recs.iter().filter(|r| class(r) == "train") {
         let mut any = false;
         for note in r["notes"].as_array().into_iter().flatten() {
             let t = note.as_str().unwrap_or("");

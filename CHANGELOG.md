@@ -25,6 +25,11 @@ The JSON message format has its own `schema` number, raised only when it changes
   the track has no intermediate clear. A late clear no longer stretches the span, "In range" or the Live
   page's newest evidence. Each wayside of a record says `clear_rear` and `control_point`. Copy of prod's
   data: spans stretched by a late clear 1 → 0, records with a block length 14 → 13.
+- Train model: a locomotive visit that hands over back and forth between bases (the shuttle rule) for 3 h
+  or more is a unit working near the station: when its handovers fit more than one train it joins none, and
+  the note "fits N trains: not joined" (with "a local or yard unit") goes on its own record instead of on every
+  train it fits. With one train only it still joins it (possible), as before. Copy of prod's data: train
+  records noting an ambiguous radio 15 → 4, largest "fits N" 15 → 2.
 - Hub: ITC model version 4 and train model version 2: the visits, wayside history and train records are
   built again from the stored data at the first start.
 
