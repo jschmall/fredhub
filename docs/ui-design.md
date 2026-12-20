@@ -612,6 +612,34 @@ The join rules were not changed in 0.20.0.
   (the train entering the block ahead, or another route), not the head at the signal. Rerun the script after
   the tuning session sharpens the head times.
 
+### Notes from Session 16 (join tuning, 0.21.0; the 12-10 replay and a copy of prod's data of 26 h of packets)
+
+Counts on the copy, before → after all six rules: records 210 → 147; locos_only 151 → 88 (fragments of a
+joined radio within 60 min 78 → 15: 7 hand over between bases themselves, 8 lie more than 60 min from the
+radio's joined visit and the track); train records noting an ambiguous radio 15 → 4 (largest "fits N" 15 → 2);
+spans stretched by a late clear 1 → 0; heads at the station 18 → 17 of 29 tracks (extrapolated 2 → 1). The
+replay: records 9 → 6, locos_only 5 → 2.
+
+- **Wayside packets.** A wayside repeats a new status every 4 s for 120 s (536 of about 680 bursts last 110 to
+  129 s), then about every 15 min. 88 % of the changes are heard at the start of their burst; about 3 % are first
+  heard in a single packet (the burst missed), 1 in 3 at the far wayside of group 96. Intermediate clears of
+  19-22 min in trains of any speed are such keepalives (the last transmission + 15 min), not the rear. The
+  status's sequence byte counts seconds and its 4-bit time field is the transmit time: neither says when the
+  state changed, so a missed burst start is a window, not a correction.
+- **Milepost estimates of groups 95 and 96.** `scripts/wayside-mileposts.py` used imported mileposts as
+  distances, but the line has a milepost equation between groups 94 and 97: every 94 → 97 speed came out 2.4
+  times too high (S15's "coarse head times") and its 96 estimates fell inside the equation's gap. With the
+  equation (and heads first heard late left out), 96 has 8 trains, spread 1.8 mi (7 within 1.1 mi); 95 has
+  none left (both of its heads were keepalives). Neither is trusted (spread under 1 mi, 5 trains), so both stay
+  without a position.
+- **FRA milepost points** (the Rail Mileposts layer): 115 points of the railroad snap to the line in milepost
+  order; on the control points they agree with the crossing fit to a median of 24 m (along the line −21 m,
+  one outlier of 206 m). Used for the approximate (`~`) intermediates only (moved 0-33 m).
+- **Tracks that never reach the station**: mostly trains that start (or end) at a yard or control point beyond
+  the station. Two look like one train split by a stop of more than 30 min, 20 groups apart; not joined.
+- **Local units**: the radio that fit 15 trains had one visit of 26 h with 182 handovers between the same two
+  bases. Spans of train records can still be wide when a long visit joins a track (largest 26 h on the copy).
+
 ## Open questions for the owner
 
 All approved as recommended by the owner on 2026-12-18.

@@ -57,9 +57,9 @@ apart as `tail` (the HMAC for the wayside types; unknown for the others), leavin
 |---|---|---|---|
 | 0x01 | QSTAT | radio IDs found by prefix (48 base, 49 UP loco, 83 Amtrak loco, 4c21 UP wayside radio), with offsets | IDs confirmed; field positions not documented |
 | 0x02 | beacon | `88` tag, base ID 3, lat and lon (int32 BE / 600000), local channel, rate, util, list byte, channel list, rest | position, channels confirmed; util, list byte probable; rest unknown. Type 0x02 without the `88` tag: raw |
-| 0x03 | ACK | radio IDs as for QSTAT | probable |
+| 0x03 | ACK | radio IDs as for QSTAT, without byte 6 (the sender's field, see below) | probable |
 | 0x04 | ACQ | radio IDs as for QSTAT | probable |
-| 0x05 | CNTL | radio IDs as for QSTAT | IDs confirmed |
+| 0x05 | CNTL | radio IDs as for QSTAT, without byte 3 (the sender's field, see below) | IDs confirmed |
 | 0x06 | TIME | radio ID 3, then yy mm dd hh mm ss (UTC) | probable (matches receive time) |
 | 0x07 | base timing (name probable) | only length 10; payload L-2 = 8 bytes, no tail: base ID (3, confirmed), sequence (+1 per packet, wraps, confirmed), byte 4 (raw, unknown), offset to the base's slot cycle in ~4 ms units (`offset_dsu`, probable; `offset_ms` = x4), local channel (probable, matches the beacon), byte 7 (raw, unknown). Other lengths are misread headers: raw. Seen from one base, at the start of a 4 s superframe | partly |
 | 0x33, 0x34 | wayside status (0x33 always half rate, 0x34 always full rate, same body) | WIU address (40 bits = 12 decimal digits `7 RRR LLL GGG SS`), TTL 1, vital message type 6, version 5, time mod 16 (4), sequence 8, device status | layout confirmed; signal code names inferred |
@@ -140,12 +140,17 @@ version) is built from the stored packets at start-up, and live packets are appl
   serving bases. An ACQ, ACK or unicast packet (registration traffic) moves the serving base at once. CNTL and QSTAT
   move it only after 3 in a row from the new base, because a base still names a locomotive for a while after it left.
   Radio IDs are found by prefix, so a few are false (seen once or twice): the API hides visits with fewer than 3
-  sightings by default. The busiest false ones (pairs `49…` / `83…` with the same last two bytes) are one
+  sightings by default. The busiest false ones were pairs `49…` / `83…` with the same last two bytes: one
   varying byte of CNTL and ACK packets, after the sender's ID, read with the two bytes that follow it (ui-design.md, notes from Session 14).
+  Since 0.21.0 the parser (and the hub, for an older fredd's fields) reads no ID at payload byte 3 of a CNTL or byte 6 of
+  an ACK: no bound radio is ever there.
 - **Waysides** (`itc_waysides`, `itc_wayside_changes`): one row per WIU address (railroad, line, group, SS from the
   address; name, subdivision, milepost, position and a layout override from an import, below), with the latest
   device status and a history of changes (the first state too). A change is a status that differs from the last one,
-  whatever the link type (0x33 and 0x34 carry the same status for one wayside). A message older than the current state
+  whatever the link type (0x33 and 0x34 carry the same status for one wayside). A wayside repeats a new status every 4 s
+  for 120 s after a change, then about every 15 min; each change stores the wayside's packet before it (`prev_ms`) and the
+  transmissions heard with the new status within 130 s (`burst_n`, `burst_ms`; 0x33 and 0x34 of one count once), so the
+  train model can tell a change heard as it happened from one first heard in a keepalive (design.md, Train model). A message older than the current state
   (a late relay) does not change it. Devices keep the code (signals) or bits (switches). A signal also gets the
   name from the railroad's code table with its status, but never for an unknown code. The history is read again
   from its stored statuses when an import changes the layout, when a new status rules out the detected layout, and

@@ -188,17 +188,30 @@ is the same.
   signal faces. Unknown codes are neither. A change that drops signals facing both ways is not a passage.
   Passages are chained in group order (next wayside 1-6 groups on, 10 s-30 min later, at most 90 mph between
   mileposts); tracks of fewer than 3 passages are dropped (signals also drop when a route is set).
+  *Head times* (0.21.0): a wayside repeats a new state every 4 s for 120 s, then about every 15 min. A change
+  heard in fewer than 3 transmissions with no other change soon after was first heard in a later keepalive: it
+  may have happened any time since the wayside's previous packet; a burst heard over less than 120 s may have
+  started up to the difference earlier (`head_window_s`). Chaining allows for that window; a head whose window
+  is wider than 8 s is placed at constant speed between the nearest well-timed passages on either side, inside
+  its window (`head_heard_ms` keeps the time first heard). Changes stored before 0.21.0, after a silence of more
+  than 1,000 s or less than 130 s old are taken as heard.
 - *Line data* (`itc_lines`, site data from `fredhub --import-lines FILE` or `POST /api/itc/lines/import`):
   per railroad and line, the name of the direction of rising and falling group numbers, which way signal 1
   faces (the others face the other way), milepost equations (`back=ahead`; distances subtract the jump) and a
   status. Nothing of this is in code.
 - *Station*: projected onto the segments between waysides with a position and milepost (from
   `FREDHUB_LAT`/`LON`). Head at the station = interpolated between the passages on either side, or extrapolated
-  up to 3 miles past the end of a track.
+  up to 3 miles past the end of a track when no wayside of the line lies between that end and the station (it
+  would have dropped: the train started or stopped in between, `none.at_station` = `not_at_station`).
 - *Wayside speed*: between the passages around the station, widened to at least 3 miles; error from the
   milepost errors (`position_error_m`, default 0.2 mi) and 4 s per passage.
 - *Length*: block clearing, (signal behind back to proceed at wayside k - head at k+1) x speed, for the pairs
   at the station; and (EOT closest approach - head at the station) x speed. Both "estimated" with an error.
+  *Rear clears* (0.21.0): only a clear that is the rear passing gives the length, the rear and the end of the
+  track's part of the span (`waysides[].clear_rear`): at an intermediate signal unless later than 3 times the
+  track's median intermediate delay (at least 10 min); at a control point (`control_point`: a wayside with a
+  switch, whose signals rest at stop and clear for the next route) only within 1.5 times that median (at least
+  2 min more), never without an intermediate clear to compare with; never a clear first heard in a keepalive.
 - *Join*: an EOT presence joins the track whose head passed the station 1 min before to 15 min before its
   closest approach (Doppler fit, else the strongest burst when 10 dB over the median while moving), the best
   fit to the expected delay (block length / speed, else 90 s); a locomotive visit joins through a base
@@ -206,6 +219,10 @@ is the same.
   line); a DPU train joins the record it overlaps most in time (half its time at least, clearly better than
   the next). Two candidates closer than 60 s (or 0.2 overlap) are ambiguous: nothing is joined and the record
   says so in `notes`. Unjoined parts are records of their own (a visit only when the radio has a road number).
+  *Fragments* (0.21.0): a visit heard at one base only, of a radio joined to a train whose waysides or joined
+  visit it overlaps or comes within 60 min of, joins that train as a part (`fragments`, `visit:ID`) without
+  widening its span. *Local units* (0.21.0): a visit that shuttles between bases for 3 h or more and whose
+  handovers fit more than one train joins none; the note goes on its own record.
   *Early EOT join* (0.14.0): a moving train's EOT presence that no track took at its closest approach joins a
   track on its way to the station when the EOT is first heard while that track approaches (from 5 min before its
   first wayside until 5 min after its head reaches the station), with the head then at most 20 mi out on the side
