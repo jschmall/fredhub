@@ -974,7 +974,13 @@ mod tests {
     #[test]
     fn sender_field_is_not_a_radio() {
         // made-up CNTL: base 48aa01, sender field 49 00 2a, a locomotive at 12, a wayside radio at 16
-        let p = unhex(concat!("48aa01", "49002a", "000000000000", "49f0aa00", "4c21b0"));
+        let p = unhex(concat!(
+            "48aa01",
+            "49002a",
+            "000000000000",
+            "49f0aa00",
+            "4c21b0"
+        ));
         let ids = |ty| -> Vec<(String, usize)> {
             match parse(ty, &p) {
                 Message::Cntl(r) | Message::Ack(r) | Message::Qstat(r) => {
@@ -983,8 +989,15 @@ mod tests {
                 _ => panic!(),
             }
         };
-        let s = |v: &[(&str, usize)]| v.iter().map(|&(a, b)| (a.to_string(), b)).collect::<Vec<_>>();
-        assert_eq!(ids(0x05), s(&[("48aa01", 0), ("49f0aa", 12), ("4c21b0", 16)]));
+        let s = |v: &[(&str, usize)]| {
+            v.iter()
+                .map(|&(a, b)| (a.to_string(), b))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(0x05),
+            s(&[("48aa01", 0), ("49f0aa", 12), ("4c21b0", 16)])
+        );
         // the same bytes as a QSTAT keep byte 3 (the rule is CNTL and ACK only)
         assert_eq!(ids(0x01).len(), 4);
         // a base-looking sender field (48 ..) goes too
@@ -992,7 +1005,10 @@ mod tests {
         assert_eq!(packet_radios(0x05, &p).len(), 1);
         // made-up ACK: wayside sender 4c21b0, base 48aa02, sender field 83 00 2a at byte 6
         let p = unhex(concat!("4c21b0", "48aa02", "83002a"));
-        let r: Vec<_> = packet_radios(0x03, &p).into_iter().map(|x| x.offset).collect();
+        let r: Vec<_> = packet_radios(0x03, &p)
+            .into_iter()
+            .map(|x| x.offset)
+            .collect();
         assert_eq!(r, vec![0, 3]);
         assert!(!is_sender_field(0x05, 12) && !is_sender_field(0x04, 3));
     }

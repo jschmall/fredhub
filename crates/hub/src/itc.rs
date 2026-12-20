@@ -18,6 +18,12 @@ use serde_json::{json, Value};
 /// stored packets. Locomotive bindings and wayside registry rows are kept.
 pub const MODEL_VERSION: i64 = 4;
 
+/// A wayside repeats its status every 4 s for 120 s after a change (then about every 15 min):
+/// the transmissions of the new state within this time of its first packet are counted
+/// (`burst_n`, `burst_ms` of `itc_wayside_changes`), so the train model can tell a change heard
+/// as it happened from one first heard in a later keepalive.
+pub const BURST_MS: i64 = 130_000;
+
 pub const SCHEMA: &str = "
 -- Locomotive radio ID -> road number. One row per binding: a radio that is heard with a new
 -- number (or a number on a new radio) gets a new row; old rows keep their time range.
@@ -1129,23 +1135,37 @@ fn wayside(
            grp = COALESCE(grp, ?4), ss = COALESCE(ss, ?5)",
     )?
     .execute(params![wiu, n("railroad"), n("line"), n("group"), n("ss")])?;
-    let (old_status, old_devices, since, old_layout): (
+    let (old_status, old_devices, since, old_layout, last): (
         Option<String>,
         Option<String>,
         Option<i64>,
         Option<String>,
+        Option<i64>,
     ) = tx
         .prepare_cached(
-            "SELECT status, devices, since_ms, layout FROM itc_waysides WHERE wiu = ?1",
+            "SELECT status, devices, since_ms, layout, last_ms FROM itc_waysides WHERE wiu = ?1",
         )?
-        .query_row([wiu], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        .query_row([wiu], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
     tx.prepare_cached(
         "UPDATE itc_waysides SET first_ms = MIN(COALESCE(first_ms, ?2), ?2),
          last_ms = MAX(COALESCE(last_ms, ?2), ?2), messages = messages + 1 WHERE wiu = ?1",
     )?
     .execute(params![wiu, ts])?;
     // an older message than the state we hold (a late relay) does not change it
-    if since.is_some_and(|s| ts < s) || old_status.as_deref() == Some(status.as_str()) {
+    if since.is_some_and(|s| ts < s) {
+        return Ok(None);
+    }
+    if old_status.as_deref() == Some(status.as_str()) {
+        // the burst after a change: count its transmissions (0x33 and 0x34 of one count once)
+        if let Some(s) = since.filter(|s| ts - s <= BURST_MS) {
+            tx.prepare_cached(
+                "UPDATE itc_wayside_changes SET burst_n = burst_n + 1, burst_ms = ?3
+                 WHERE wiu = ?1 AND ts_ms = ?2 AND burst_ms IS NOT NULL AND ?3 - burst_ms > 1500",
+            )?
+            .execute(params![wiu, s, ts])?;
+        }
         return Ok(None);
     }
     let (layout, layout_c) = choose_layout(tx, wiu, rr, Some(&status))?;
@@ -1159,10 +1179,20 @@ fn wayside(
         None => json!([]),
     };
     tx.prepare_cached(
-        "INSERT INTO itc_wayside_changes (wiu, ts_ms, packet_id, link_type, status, devices, changed)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO itc_wayside_changes (wiu, ts_ms, packet_id, link_type, status, devices, changed,
+           prev_ms, burst_n, burst_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?2)",
     )?
-    .execute(params![wiu, ts, packet_id, link_type, status, dev_json, changed.to_string()])?;
+    .execute(params![
+        wiu,
+        ts,
+        packet_id,
+        link_type,
+        status,
+        dev_json,
+        changed.to_string(),
+        last.filter(|l| *l < ts)
+    ])?;
     tx.prepare_cached(
         "UPDATE itc_waysides SET link_type = ?2, status = ?3, devices = ?4, layout_c = ?5, since_ms = ?6,
          changes = changes + ?7, layout = ?8 WHERE wiu = ?1",
@@ -1566,6 +1596,48 @@ pub(crate) mod tests {
         assert_eq!(status(&[1], &[15, 15, 15]), "7def00");
         assert_eq!(status(&[1], &[30, 30, 30]), "5ef780");
         assert_eq!(status(&[], &[14, 14]), "7380");
+    }
+
+    #[test]
+    fn wayside_bursts_are_counted() {
+        let mut d = db();
+        let a = status(&[], &[3, 3]);
+        let b = status(&[], &[3, 15]);
+        let c = status(&[], &[3, 8]);
+        feed(&mut d, 0, 0x33, wsm(&a)); // a keepalive
+                                        // a change heard as it happened: every 4 s for 120 s, each also as 0x34 0.2 s later
+                                        // (one transmission), then a keepalive 15 min on (outside the burst)
+        let t = 600_000;
+        for k in 0..31 {
+            feed(&mut d, t + k * 4_000, 0x33, wsm(&b));
+            feed(&mut d, t + k * 4_000 + 200, 0x34, wsm(&b));
+        }
+        feed(&mut d, t + 1_020_000, 0x33, wsm(&b));
+        // a change first heard in a single packet (its burst missed)
+        feed(&mut d, t + 1_500_000, 0x33, wsm(&c));
+        let rows: Vec<(i64, Option<i64>, Option<i64>, Option<i64>)> = d
+            .conn
+            .prepare(
+                "SELECT ts_ms, prev_ms, burst_n, burst_ms FROM itc_wayside_changes ORDER BY ts_ms",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (0, None, Some(1), Some(0)),
+                (t, Some(0), Some(31), Some(t + 120_000)),
+                (
+                    t + 1_500_000,
+                    Some(t + 1_020_000),
+                    Some(1),
+                    Some(t + 1_500_000)
+                ),
+            ]
+        );
     }
 
     #[test]

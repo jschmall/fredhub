@@ -274,6 +274,7 @@ fn add_waysides(inp: &mut Inputs, ws: &[(i64, f64)]) {
             wiu,
             ts_ms: T - 3 * 3_600_000,
             signals: vec![3, 3],
+            ..Default::default()
         });
     }
 }
@@ -286,6 +287,7 @@ fn drop(inp: &mut Inputs, g: i64, rising: bool, t: i64) {
         wiu: format!("7{}{}{g:03}03", tm::RR, tm::LN),
         ts_ms: t,
         signals: s,
+        ..Default::default()
     });
 }
 

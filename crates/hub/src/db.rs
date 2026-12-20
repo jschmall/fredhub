@@ -311,6 +311,9 @@ impl Db {
             ("itc_waysides", "layout", "TEXT"),
             ("itc_waysides", "layout_override", "TEXT"),
             ("itc_waysides", "layout_override_c", "TEXT"),
+            ("itc_wayside_changes", "prev_ms", "INTEGER"),
+            ("itc_wayside_changes", "burst_n", "INTEGER"),
+            ("itc_wayside_changes", "burst_ms", "INTEGER"),
         ] {
             let has: bool = conn
                 .prepare(&format!(

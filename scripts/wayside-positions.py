@@ -27,10 +27,19 @@ Example (made-up subdivision "Example", state code 99, one milepost equation):
       --osm-name 'Example Subdivision' --equation 120.50=118.25 \
       --subdivision-name 'UP Example Sub' waysides.tsv -o waysides-import.tsv
 
+FRA milepost points (`--mileposts CSV`, the FRA "Rail Mileposts" layer as CSV: columns RAILROAD,
+MILEPOST, LAT, LONG, STFIPS, OBJECTID) add one point per whole milepost. That layer has no
+subdivision column and milepost numbers repeat on other lines, so only the points of
+`--railroad` (and `--state`, as STFIPS) that snap to the rail line and run in order along it are
+kept, like the crossings. `--mileposts-for approx` uses them only for waysides whose milepost is
+approximate (a leading `~`); the others keep the crossings-only fit. `--test` checks the reader
+on made-up rows.
+
 Downloads are cached beside the output (`--cache DIR`). Only the standard library is used.
 """
 
 import argparse
+import csv
 import heapq
 import json
 import math
@@ -81,6 +90,28 @@ def fra_crossings(a, cache):
         out.append({"id": r.get("crossingid", "?"), "mp": mp, "lat": lat, "lon": lon,
                     "kind": r.get("crossingposition", ""), "closed": r.get("crossingclosed", "")})
     return out, path
+
+
+def fra_mileposts(path, railroad, state):
+    """FRA milepost points (CSV) of one railroad (and state FIPS code): one dict per point, in
+    the crossings' shape (kind "milepost"). Rows without a milepost or position are skipped."""
+    out = []
+    with open(path, newline="") as f:
+        for r in csv.DictReader(f):
+            if (r.get("RAILROAD") or "").strip().upper() != railroad.upper():
+                continue
+            if state and (r.get("STFIPS") or "").strip().lstrip("0") != state.lstrip("0"):
+                continue
+            try:
+                mp = float(r["MILEPOST"])
+                lat, lon = float(r["LAT"]), float(r["LONG"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if lat == 0 or lon == 0:
+                continue
+            oid = (r.get("OBJECTID") or "?").replace(",", "")
+            out.append({"id": f"MP{oid}", "mp": mp, "lat": lat, "lon": lon, "kind": "milepost", "closed": ""})
+    return out
 
 
 def osm_lines(a, cache, bbox):
@@ -225,48 +256,14 @@ def linear(mp, eqs):
     return d
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("waysides", help="input TSV (wiu_address/wiu, milepost, ...)")
-    ap.add_argument("-o", "--output", required=True, help="import TSV to write")
-    ap.add_argument("--railroad", required=True, help="FRA railroad code, e.g. UP, BNSF")
-    ap.add_argument("--state", default="", help="FRA state code (two digits, e.g. 06), optional")
-    ap.add_argument("--subdivision", required=True, help="text the FRA subdivision field contains (any case)")
-    ap.add_argument("--subdivision-name", default="", help="subdivision name written to the output")
-    ap.add_argument("--osm-name", default="", help="regex on the OSM way name (default: usage=main/branch)")
-    ap.add_argument("--equation", action="append", default=[],
-                    help="milepost equation HIGH=LOW: the point where the mileposts jump from LOW to HIGH")
-    ap.add_argument("--crossings", help="FRA crossings JSON already downloaded")
-    ap.add_argument("--osm", help="Overpass JSON already downloaded (railway=rail ways with geometry)")
-    ap.add_argument("--cache", help="download cache folder (default: beside the output)")
-    ap.add_argument("--max-snap-m", type=float, default=150.0, help="drop crossings farther from the line")
-    ap.add_argument("--max-scale-dev", type=float, default=0.2,
-                    help="drop a crossing whose path/milepost scale to both neighbours is off by more than this")
-    ap.add_argument("--report", help="per-crossing report TSV (default: stderr summary only)")
-    a = ap.parse_args()
-    eqs = []
-    for e in a.equation:
-        hi, lo = (float(x) for x in e.split("="))
-        if hi < lo:
-            sys.exit(f"equation {e}: overlapping mileposts are not supported")
-        eqs.append((hi, lo))
-    cache = a.cache or os.path.dirname(os.path.abspath(a.output))
-    os.makedirs(cache, exist_ok=True)
-
-    xs, xpath = fra_crossings(a, cache)
-    if not xs:
-        sys.exit("no crossings with milepost and position")
-    lat0 = sum(c["lat"] for c in xs) / len(xs)
-    bbox = (min(c["lat"] for c in xs) - 0.05, min(c["lon"] for c in xs) - 0.05,
-            max(c["lat"] for c in xs) + 0.05, max(c["lon"] for c in xs) + 0.05)
-    ways, opath = osm_lines(a, cache, bbox)
-    g = Graph(ways, lat0)
-    print(f"crossings: {len(xs)} from {xpath}; rail ways: {len(ways)} from {opath}", file=sys.stderr)
-
+def fit_points(xs, g, eqs, max_snap_m, max_scale_dev):
+    """Snap the points to the line; drop far ones, those in an equation gap, duplicate
+    mileposts and those out of order. Returns the kept points by milepost, each with its
+    leave-one-out residual (`loo`) and the scale to the next one."""
     # snap, drop far ones and those in an equation gap
     for c in xs:
         c["d"] = linear(c["mp"], eqs)
-        c["snap"] = g.snap(c["lat"], c["lon"], a.max_snap_m)
+        c["snap"] = g.snap(c["lat"], c["lon"], max_snap_m)
         c["drop"] = "" if c["snap"] else "far from line"
         if c["d"] is None:
             c["drop"] = "milepost in equation gap"
@@ -291,24 +288,22 @@ def main():
         for i in range(1, len(keep) - 1):
             s1, s2 = scale(keep[i - 1], keep[i]), scale(keep[i], keep[i + 1])
             dev = min(abs(s1 - 1), abs(s2 - 1))
-            if dev > a.max_scale_dev and dev > worst:
+            if dev > max_scale_dev and dev > worst:
                 worst, wi = dev, i
         for i in (0, len(keep) - 1):
             if len(keep) > 2:
                 j = 1 if i == 0 else len(keep) - 2
                 dev = abs(scale(keep[min(i, j)], keep[max(i, j)]) - 1)
-                if dev > a.max_scale_dev and dev > worst:
+                if dev > max_scale_dev and dev > worst:
                     worst, wi = dev, i
         if wi is None:
             break
         keep[wi]["drop"] = "out of order along the line (scale %+.0f%%)" % (worst * 100)
         keep.pop(wi)
 
-    # leave-one-out residual of each kept crossing
+    # leave-one-out residual of each kept point
     def place(p, q, d):
-        pts, L = g.path(p["snap"], q["snap"])
-        f = (d - p["d"]) / (q["d"] - p["d"])
-        return g.walk(pts, f * L), L
+        return place_on(g, p, q, d)
 
     for i, c in enumerate(keep):
         c["loo"] = None
@@ -318,8 +313,73 @@ def main():
     for i, c in enumerate(keep[:-1]):
         c["scale_next"] = scale(c, keep[i + 1])
 
+    return keep
+
+
+def place_on(g, p, q, d):
+    pts, L = g.path(p["snap"], q["snap"])
+    f = (d - p["d"]) / (q["d"] - p["d"])
+    return g.walk(pts, f * L), L
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("waysides", help="input TSV (wiu_address/wiu, milepost, ...)")
+    ap.add_argument("-o", "--output", required=True, help="import TSV to write")
+    ap.add_argument("--railroad", required=True, help="FRA railroad code, e.g. UP, BNSF")
+    ap.add_argument("--state", default="", help="FRA state code (two digits, e.g. 06), optional")
+    ap.add_argument("--subdivision", required=True, help="text the FRA subdivision field contains (any case)")
+    ap.add_argument("--subdivision-name", default="", help="subdivision name written to the output")
+    ap.add_argument("--osm-name", default="", help="regex on the OSM way name (default: usage=main/branch)")
+    ap.add_argument("--equation", action="append", default=[],
+                    help="milepost equation HIGH=LOW: the point where the mileposts jump from LOW to HIGH")
+    ap.add_argument("--crossings", help="FRA crossings JSON already downloaded")
+    ap.add_argument("--mileposts", help="FRA milepost points CSV (Rail Mileposts layer), added to the fit")
+    ap.add_argument("--mileposts-for", choices=("all", "approx"), default="all",
+                    help="waysides the milepost points are used for: all, or only approximate (~) mileposts")
+    ap.add_argument("--test", action="store_true", help="check the milepost reader on made-up rows and exit")
+    ap.add_argument("--osm", help="Overpass JSON already downloaded (railway=rail ways with geometry)")
+    ap.add_argument("--cache", help="download cache folder (default: beside the output)")
+    ap.add_argument("--max-snap-m", type=float, default=150.0, help="drop crossings farther from the line")
+    ap.add_argument("--max-scale-dev", type=float, default=0.2,
+                    help="drop a crossing whose path/milepost scale to both neighbours is off by more than this")
+    ap.add_argument("--report", help="per-crossing report TSV (default: stderr summary only)")
+    if "--test" in sys.argv[1:]:
+        self_test()
+        return
+    a = ap.parse_args()
+    eqs = []
+    for e in a.equation:
+        hi, lo = (float(x) for x in e.split("="))
+        if hi < lo:
+            sys.exit(f"equation {e}: overlapping mileposts are not supported")
+        eqs.append((hi, lo))
+    cache = a.cache or os.path.dirname(os.path.abspath(a.output))
+    os.makedirs(cache, exist_ok=True)
+
+    xs, xpath = fra_crossings(a, cache)
+    if not xs:
+        sys.exit("no crossings with milepost and position")
+    lat0 = sum(c["lat"] for c in xs) / len(xs)
+    bbox = (min(c["lat"] for c in xs) - 0.05, min(c["lon"] for c in xs) - 0.05,
+            max(c["lat"] for c in xs) + 0.05, max(c["lon"] for c in xs) + 0.05)
+    ways, opath = osm_lines(a, cache, bbox)
+    g = Graph(ways, lat0)
+    print(f"crossings: {len(xs)} from {xpath}; rail ways: {len(ways)} from {opath}", file=sys.stderr)
+    keep_x = None
+    if a.mileposts:
+        mps = fra_mileposts(a.mileposts, a.railroad, a.state)
+        print(f"milepost points: {len(mps)} of {a.railroad} from {a.mileposts}", file=sys.stderr)
+        if a.mileposts_for == "approx":
+            keep_x = fit_points([dict(c) for c in xs], g, eqs, a.max_snap_m, a.max_scale_dev)
+        xs = xs + mps
+
+    keep = fit_points(xs, g, eqs, a.max_snap_m, a.max_scale_dev)
     loos = sorted(c["loo"] for c in keep if c["loo"] is not None)
-    print(f"kept {len(keep)} of {len(xs)} crossings (milepost {keep[0]['mp']}-{keep[-1]['mp']}); "
+    nm = sum(c["kind"] == "milepost" for c in keep)
+    if a.mileposts:
+        print(f"kept {nm} milepost points", file=sys.stderr)
+    print(f"kept {len(keep)} of {len(xs)} points (milepost {keep[0]['mp']}-{keep[-1]['mp']}); "
           f"leave-one-out residual median {loos[len(loos) // 2]:.0f} m, 90% {loos[int(len(loos) * 0.9)]:.0f} m",
           file=sys.stderr)
     if a.report:
@@ -357,34 +417,69 @@ def main():
         o["milepost"] = "%g" % mp
         mp_err = float(r.get("milepost_error_mi") or 0) * M_PER_MI
         d = linear(mp, eqs)
-        lo = max((c for c in keep if c["d"] <= d), key=lambda c: c["d"], default=None) if d is not None else None
-        hi = min((c for c in keep if c["d"] > d), key=lambda c: c["d"], default=None) if d is not None else None
+        pts = keep_x if keep_x is not None and not mps.startswith("~") else keep
+        lo = max((c for c in pts if c["d"] <= d), key=lambda c: c["d"], default=None) if d is not None else None
+        hi = min((c for c in pts if c["d"] > d), key=lambda c: c["d"], default=None) if d is not None else None
         if lo is None or hi is None:
             o["notes"] = "outside the crossings' milepost range" if d is not None else "milepost in equation gap"
             out.append(o)
             continue
-        (x, y), L = place(lo, hi, d)
+        (x, y), L = place_on(g, lo, hi, d)
         lat, lon = g.latlon(x, y)
         near = min(d - lo["d"], hi["d"] - d)
         sc = L / ((hi["d"] - lo["d"]) * M_PER_MI)
         fit = max(lo.get("loo") or 0, hi.get("loo") or 0, abs(sc - 1) * near * M_PER_MI)
         err = math.hypot(fit, mp_err)
         o.update(lat="%.6f" % lat, lon="%.6f" % lon,
-                 position_source=f"fra-crossings+osm ({lo['id']} MP {lo['mp']} - {hi['id']} MP {hi['mp']})",
+                 position_source=f"{source(lo, hi)} ({lo['id']} MP {lo['mp']} - {hi['id']} MP {hi['mp']})",
                  position_confidence=r.get("status", ""), position_error_m="%.0f" % err,
-                 notes=("nearest crossing %.2f mi; fit %.0f m; scale %.3f; milepost +-%.0f m"
-                        % (near, fit, sc, mp_err)))
+                 notes=("nearest %s %.2f mi; fit %.0f m; scale %.3f; milepost +-%.0f m"
+                        % ("point" if a.mileposts else "crossing", near, fit, sc, mp_err)))
         out.append(o)
     cols = ["wiu", "name", "subdivision", "milepost", "lat", "lon", "position_source", "position_confidence",
             "position_error_m", "switches", "signals", "layout_status", "notes"]
     with open(a.output, "w") as f:
         f.write("# fredhub wayside import; made by scripts/wayside-positions.py from the FRA crossing inventory"
-                " and OpenStreetMap\n")
+                + (" and milepost points" if a.mileposts else "") + " and OpenStreetMap\n")
         f.write("\t".join(cols) + "\n")
         for o in out:
             f.write("\t".join(str(o[k]).replace("\t", " ") for k in cols) + "\n")
     placed = [o for o in out if o["lat"]]
     print(f"waysides: {len(placed)} of {len(out)} placed -> {a.output}", file=sys.stderr)
+
+
+def source(lo, hi):
+    """Position source of a wayside placed between two points."""
+    k = {lo["kind"] == "milepost", hi["kind"] == "milepost"}
+    return {frozenset({False}): "fra-crossings+osm", frozenset({True}): "fra-mileposts+osm"}.get(
+        frozenset(k), "fra-crossings+mileposts+osm")
+
+
+def self_test():
+    """The milepost reader on made-up rows (railroad XX, state 99)."""
+    import tempfile
+    rows = (
+        '"the_geom","OBJECTID","COLLDATE","RAILROAD","MILEPOST","SOURCE","LAT","STFIPS","LONG","STCYFIPS","STATEAB"\n'
+        '"POINT (-100.1 45.1)","1,001",,"XX","120","T","45.1","99","-100.1","99001","ZZ"\n'
+        '"POINT (-100.2 45.2)","1002",,"xx","121.5","T","45.2","99","-100.2","99001","ZZ"\n'
+        '"POINT (-100.3 45.3)","1003",,"YY","122","T","45.3","99","-100.3","99001","ZZ"\n'
+        '"POINT (-100.4 45.4)","1004",,"XX","123","T","45.4","98","-100.4","98001","YY"\n'
+        '"POINT (0 0)","1005",,"XX","124","T","0","99","0","99001","ZZ"\n'
+        '"POINT (-100.6 45.6)","1006",,"XX","","T","45.6","99","-100.6","99001","ZZ"\n'
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as f:
+        f.write(rows)
+    try:
+        got = fra_mileposts(f.name, "XX", "99")
+        assert [(p["id"], p["mp"], p["lat"]) for p in got] == [("MP1001", 120.0, 45.1), ("MP1002", 121.5, 45.2)], got
+        assert len(fra_mileposts(f.name, "XX", "")) == 3
+        assert fra_mileposts(f.name, "XX", "099")[0]["kind"] == "milepost"
+        a, b, c = ({"kind": k} for k in ("milepost", "At Grade", "milepost"))
+        assert source(a, c) == "fra-mileposts+osm" and source(a, b) == "fra-crossings+mileposts+osm"
+        assert source(b, b) == "fra-crossings+osm"
+    finally:
+        os.unlink(f.name)
+    print("ok")
 
 
 if __name__ == "__main__":

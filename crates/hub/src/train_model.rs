@@ -192,11 +192,17 @@ pub struct Wayside {
 }
 
 /// A wayside state change: the signal codes in device order.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Change {
     pub wiu: String,
+    /// The first packet heard with the new state.
     pub ts_ms: i64,
     pub signals: Vec<u8>,
+    /// The wayside's last packet before it (any state), and the transmissions heard with the new
+    /// state within [`BURST_MS`] of `ts_ms` (count, last time). None: not recorded (before 0.21.0).
+    pub prev_ms: Option<i64>,
+    pub burst_n: Option<i64>,
+    pub burst_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -366,6 +372,13 @@ pub struct Passage {
     pub clear_rear: bool,
     /// A control point (a wayside with a switch).
     pub cp: bool,
+    /// When the drop was first heard (`drop_ms` is the head time: the same, or re-timed from the
+    /// neighbours when the drop may have come earlier, see [`retime_heads`]), and how much
+    /// earlier it may have come (ms; 0 = heard as it happened or not known).
+    pub heard_ms: i64,
+    pub window_ms: i64,
+    /// The clear was heard in its burst (not first in a later keepalive).
+    pub clear_sure: bool,
     pub signal: usize,
     pub from: u8,
     pub to: u8,
@@ -395,8 +408,50 @@ impl Track {
     }
 }
 
+/// A wayside's last packet before a change further back than this: its keepalives (about every
+/// 15 min) were not heard, or its unchanged packets are no longer stored; the change's time is
+/// then taken as it was heard.
+const KEEPALIVE_MS: i64 = 1_000_000;
+/// The transmissions of a full burst span 120 s; a shorter span heard means its start (or its
+/// end) was missed.
+const BURST_SPAN_MS: i64 = 116_000;
+/// A head time whose window is wider than this is re-timed from its neighbours.
+const RETIME_MS: i64 = 8_000;
+
+/// How much earlier than first heard a change may have happened, and whether it was heard in
+/// its burst. A wayside repeats a new state every 4 s for 120 s: a change heard in fewer than 3
+/// transmissions, with no other change soon after, was first heard in a later keepalive (or the
+/// burst's tail) and may have happened any time since the wayside's previous packet. A burst
+/// heard over a shorter span than 120 s may have started up to the difference earlier. Changes
+/// without burst data (before 0.21.0), after a long silence, or newer than a burst (`end`: the
+/// newest data) are taken as heard.
+fn change_window(c: &Change, next: Option<i64>, end: i64) -> (i64, bool) {
+    let (Some(prev), Some(n), Some(last)) = (c.prev_ms, c.burst_n, c.burst_ms) else {
+        return (0, true);
+    };
+    if c.ts_ms - prev > KEEPALIVE_MS
+        || next.is_some_and(|x| x - c.ts_ms < crate::itc::BURST_MS)
+        || end - c.ts_ms < crate::itc::BURST_MS
+    {
+        return (0, true);
+    }
+    if n < 3 {
+        return (c.ts_ms - prev, false);
+    }
+    (
+        (BURST_SPAN_MS - (last - c.ts_ms)).clamp(0, c.ts_ms - prev),
+        true,
+    )
+}
+
 /// Signal-level passages from the wayside changes (oldest first), per line.
 pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
+    let end = inp
+        .changes
+        .iter()
+        .map(|c| c.ts_ms.max(c.burst_ms.unwrap_or(0)))
+        .max()
+        .unwrap_or(0);
     let ws: HashMap<&str, &Wayside> = inp.waysides.iter().map(|w| (w.wiu.as_str(), w)).collect();
     let mut by_wiu: BTreeMap<&str, Vec<&Change>> = BTreeMap::new();
     for c in &inp.changes {
@@ -419,8 +474,9 @@ pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
         ch.sort_by_key(|c| c.ts_ms);
         // open passage per signal: index into `out`
         let mut open: HashMap<usize, usize> = HashMap::new();
-        for pair in ch.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
+        for k in 1..ch.len() {
+            let (a, b) = (ch[k - 1], ch[k]);
+            let (window_ms, sure) = change_window(b, ch.get(k + 1).map(|c| c.ts_ms), end);
             if a.signals.len() != b.signals.len() {
                 open.clear();
                 continue;
@@ -455,7 +511,11 @@ pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
                                 .map_or(MP_ERR_DEFAULT_MI, |e| (e / M_PER_MILE).clamp(0.05, 1.0)),
                             name: w.name.clone(),
                             drop_ms: b.ts_ms,
+                            heard_ms: b.ts_ms,
+                            // a lone drop: its time is the neighbours' (or as heard)
+                            window_ms,
                             clear_ms: None,
+                            clear_sure: false,
                             clear_rear: false,
                             cp: w.switches.is_some_and(|n| n > 0),
                             signal: i,
@@ -468,6 +528,7 @@ pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
                 } else if cf == Class::Occupied && ct == Class::Proceed {
                     if let Some(k) = open.remove(&i) {
                         out[k].2.clear_ms = Some(b.ts_ms);
+                        out[k].2.clear_sure = sure;
                     }
                 }
             }
@@ -485,6 +546,7 @@ pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
         }) {
             if m.2.clear_ms.is_none() {
                 m.2.clear_ms = p.2.clear_ms;
+                m.2.clear_sure = p.2.clear_sure;
             }
             continue;
         }
@@ -505,12 +567,15 @@ pub fn tracks(inp: &Inputs) -> Vec<Track> {
             } else {
                 q.group - p.group
             };
+            // as heard; a drop first heard late (see `change_window`) may have come earlier,
+            // so the leg may be shorter (p) or longer (q) by its window
             let dt = p.drop_ms - q.drop_ms;
-            if step <= 0 || step > LEG_MAX_GROUPS || !(LEG_MIN_MS..=LEG_MAX_MS).contains(&dt) {
+            let (dt_lo, dt_hi) = (dt - p.window_ms, dt + q.window_ms);
+            if step <= 0 || step > LEG_MAX_GROUPS || dt_hi < LEG_MIN_MS || dt_lo > LEG_MAX_MS {
                 return None;
             }
             if let (Some(a), Some(b)) = (p.mp, q.mp) {
-                let mph = (a - b).abs() / (dt as f64 / MS_PER_MPH_MILE);
+                let mph = (a - b).abs() / (dt_hi as f64 / MS_PER_MPH_MILE);
                 if mph > LEG_MAX_MPH {
                     return None;
                 }
@@ -534,9 +599,42 @@ pub fn tracks(inp: &Inputs) -> Vec<Track> {
     }
     out.retain(|t| t.passages.len() >= MIN_PASSAGES);
     for t in &mut out {
+        retime_heads(t);
         rear_clears(t);
     }
     out
+}
+
+/// Head times that may have come earlier than heard (a drop first heard in a keepalive, or a
+/// burst heard late): placed at constant speed between the nearest passages on either side whose
+/// time is known within [`RETIME_MS`], kept inside the window. Without such a pair, as heard.
+pub fn retime_heads(t: &mut Track) {
+    let ok: Vec<(usize, f64, i64)> = t
+        .passages
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.window_ms <= RETIME_MS)
+        .filter_map(|(i, p)| Some((i, p.mp?, p.drop_ms)))
+        .collect();
+    for i in 0..t.passages.len() {
+        let p = &t.passages[i];
+        let Some(mp) = p.mp.filter(|_| p.window_ms > RETIME_MS) else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (
+            ok.iter().rev().find(|x| x.0 < i),
+            ok.iter().find(|x| x.0 > i),
+        ) else {
+            continue;
+        };
+        if a.1 == b.1 {
+            continue;
+        }
+        let f = ((mp - a.1) / (b.1 - a.1)).clamp(0.0, 1.0);
+        let at = a.2 + (f * (b.2 - a.2) as f64) as i64;
+        let p = &mut t.passages[i];
+        p.drop_ms = at.clamp(p.heard_ms - p.window_ms, p.heard_ms);
+    }
 }
 
 /// Which block clears of a track are the rear passing. An intermediate signal clears when the
@@ -550,7 +648,7 @@ pub fn rear_clears(t: &mut Track) {
     let ints: Vec<f64> = t
         .passages
         .iter()
-        .filter(|p| !p.cp)
+        .filter(|p| !p.cp && p.clear_sure)
         .filter_map(delay)
         .collect();
     let late = crate::waysides_page::late_clear_s(&ints);
@@ -566,6 +664,8 @@ pub fn rear_clears(t: &mut Track) {
         .map(|m| (1.5 * m).max(m + 120.0));
     for p in &mut t.passages {
         p.clear_rear = match delay(p) {
+            // first heard in a later keepalive: it came some time before, not then
+            _ if !p.clear_sure => false,
             Some(d) if d < 0.0 => false,
             Some(d) if !p.cp => d <= late,
             Some(d) => expected.is_some_and(|e| d <= e),
@@ -1238,7 +1338,9 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
                 .map(|p| {
                     json!({"wiu": p.wiu, "group": p.group, "name": p.name, "milepost": p.milepost,
                     "head_ms": p.drop_ms, "clear_ms": p.clear_ms, "clear_rear": p.clear_ms.map(|_| p.clear_rear),
-                    "control_point": p.cp, "signal": p.signal + 1,
+                    "control_point": p.cp, "head_window_s": p.window_ms / 1000,
+                    "head_heard_ms": (p.heard_ms != p.drop_ms).then_some(p.heard_ms),
+                    "signal": p.signal + 1,
                     "from": p.from, "to": p.to, "source": "itc", "confidence": p.class_status})
                 })
                 .collect(),
@@ -1843,6 +1945,9 @@ impl Db {
                             .collect()
                     })
                     .unwrap_or_default(),
+                prev_ms: r.get(3)?,
+                burst_n: r.get(4)?,
+                burst_ms: r.get(5)?,
             })
         };
         // each wayside's state when the window opens: its last change before it. A drop is a
@@ -1852,7 +1957,7 @@ impl Db {
         let mut changes = Vec::new();
         {
             let mut before = self.conn.prepare_cached(
-                "SELECT wiu, ts_ms, devices FROM itc_wayside_changes WHERE wiu = ?1 AND ts_ms < ?2
+                "SELECT wiu, ts_ms, devices, prev_ms, burst_n, burst_ms FROM itc_wayside_changes WHERE wiu = ?1 AND ts_ms < ?2
                  ORDER BY ts_ms DESC, id DESC LIMIT 1",
             )?;
             for w in &waysides {
@@ -1862,7 +1967,8 @@ impl Db {
             }
         }
         let mut st = self.conn.prepare(
-            "SELECT wiu, ts_ms, devices FROM itc_wayside_changes WHERE ts_ms BETWEEN ?1 AND ?2 ORDER BY ts_ms, id",
+            "SELECT wiu, ts_ms, devices, prev_ms, burst_n, burst_ms FROM itc_wayside_changes
+             WHERE ts_ms BETWEEN ?1 AND ?2 ORDER BY ts_ms, id",
         )?;
         changes.extend(
             st.query_map(params![lo, hi], change)?

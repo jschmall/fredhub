@@ -60,6 +60,7 @@ pub(crate) fn inputs(equations: Vec<(f64, f64)>) -> Inputs {
             wiu: w.wiu.clone(),
             ts_ms: T0 - 3_600_000,
             signals: vec![3, 3],
+            ..Default::default()
         })
         .collect();
     Inputs {
@@ -109,6 +110,7 @@ pub(crate) fn run(inp: &mut Inputs, rising: bool, mph: f64, t_station: i64, clea
             wiu: w.wiu.clone(),
             ts_ms: at(w),
             signals: s.clone(),
+            ..Default::default()
         });
         if let Some(next) = ws.get(i + 1) {
             s[sig] = 8;
@@ -116,12 +118,14 @@ pub(crate) fn run(inp: &mut Inputs, rising: bool, mph: f64, t_station: i64, clea
                 wiu: w.wiu.clone(),
                 ts_ms: at(next) + clear_s * 1000,
                 signals: s.clone(),
+                ..Default::default()
             });
             s[sig] = 3;
             inp.changes.push(Change {
                 wiu: w.wiu.clone(),
                 ts_ms: at(next) + clear_s * 1000 + 600_000,
                 signals: s,
+                ..Default::default()
             });
         }
     }
@@ -311,6 +315,7 @@ fn only_rear_clears_give_length_and_span() {
                 wiu: wiu(20),
                 ts_ms: head + at,
                 signals: vec![3, 8],
+                ..Default::default()
             });
         }
         let recs = build(&inp);
@@ -448,6 +453,138 @@ fn a_local_unit_is_no_candidate_for_every_train() {
             notes(r)
         );
     }
+}
+
+#[test]
+fn change_windows() {
+    let c = |ts: i64, prev: Option<i64>, n: Option<i64>, last: Option<i64>| Change {
+        ts_ms: ts,
+        prev_ms: prev,
+        burst_n: n,
+        burst_ms: last,
+        ..Default::default()
+    };
+    let end = T0 + 3_600_000;
+    // heard as it happened: a full burst
+    assert_eq!(
+        change_window(
+            &c(T0, Some(T0 - 900_000), Some(31), Some(T0 + 120_000)),
+            None,
+            end
+        ),
+        (0, true)
+    );
+    // its start missed: the burst heard over 80 s may have begun up to 36 s earlier
+    assert_eq!(
+        change_window(
+            &c(T0, Some(T0 - 900_000), Some(21), Some(T0 + 80_000)),
+            None,
+            end
+        ),
+        (36_000, true)
+    );
+    // first heard in a keepalive: any time since the previous packet
+    assert_eq!(
+        change_window(&c(T0, Some(T0 - 900_000), Some(1), Some(T0)), None, end),
+        (900_000, false)
+    );
+    // NOT judged: no burst data (before 0.21.0), the previous packet long ago (keepalives not
+    // heard or not stored), another change right after, or too new for its burst to be complete
+    assert_eq!(
+        change_window(&c(T0, None, None, None), None, end),
+        (0, true)
+    );
+    assert_eq!(
+        change_window(&c(T0, Some(T0 - 7_200_000), Some(1), Some(T0)), None, end),
+        (0, true)
+    );
+    assert_eq!(
+        change_window(
+            &c(T0, Some(T0 - 900_000), Some(1), Some(T0)),
+            Some(T0 + 8_000),
+            end
+        ),
+        (0, true)
+    );
+    assert_eq!(
+        change_window(
+            &c(T0, Some(T0 - 900_000), Some(1), Some(T0)),
+            None,
+            T0 + 60_000
+        ),
+        (0, true)
+    );
+}
+
+#[test]
+fn late_heard_heads_are_retimed_and_lone_clears_are_not_the_rear() {
+    let wiu = |g: i64| format!("7{RR}{LN}{g:03}03");
+    let mut inp = inputs(vec![]);
+    run(&mut inp, true, 34.0, T0, 150);
+    // every change heard in its burst, the previous packet a minute before
+    for c in &mut inp.changes {
+        c.prev_ms = Some(c.ts_ms - 60_000);
+        c.burst_n = Some(31);
+        c.burst_ms = Some(c.ts_ms + 120_000);
+    }
+    let lone = |c: &mut Change, late: i64, since: i64| {
+        let real = c.ts_ms;
+        c.ts_ms += late;
+        c.prev_ms = Some(real - since);
+        c.burst_n = Some(1);
+        c.burst_ms = Some(c.ts_ms);
+    };
+    let on_time = |inp: &Inputs, g: i64| {
+        inp.changes
+            .iter()
+            .find(|c| c.wiu == wiu(g) && c.signals[1] == 15)
+            .unwrap()
+            .ts_ms
+    };
+    let (t16, t10) = (on_time(&inp, 16), on_time(&inp, 10));
+    for c in inp.changes.iter_mut() {
+        // group 16's drop first heard 150 s late in a keepalive (10 min after the one before);
+        // so was group 10's (the first wayside: no neighbour before it, so not re-timed)
+        if c.signals[1] == 15 && (c.wiu == wiu(16) || c.wiu == wiu(10)) {
+            lone(c, 150_000, 600_000);
+        }
+        // group 13's clear (the station pair) first heard in a keepalive
+        if c.wiu == wiu(13) && c.signals[1] == 8 {
+            lone(c, 0, 600_000);
+        }
+    }
+    let recs = build(&inp);
+    let r = with_track(&recs)[0].clone();
+    let w = |g: i64| {
+        r["waysides"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["group"] == g)
+            .unwrap()
+            .clone()
+    };
+    let h16 = w(16)["head_ms"].as_i64().unwrap();
+    assert!(
+        (h16 - t16).abs() < 5_000,
+        "re-timed {} s off",
+        (h16 - t16) / 1000
+    );
+    assert_eq!(w(16)["head_heard_ms"], t16 + 150_000);
+    assert_eq!(w(16)["head_window_s"], 750);
+    assert_eq!(
+        r["waysides"].as_array().unwrap().len(),
+        11,
+        "one track, as without the late drops"
+    );
+    assert_eq!(w(10)["head_ms"], t10 + 150_000, "first wayside: as heard");
+    assert!(w(10)["head_heard_ms"].is_null());
+    assert_eq!(w(15)["head_window_s"], 0);
+    assert_eq!(w(13)["clear_rear"], false);
+    assert_eq!(w(14)["clear_rear"], true);
+    // the length still comes from the station's other pairs
+    let b = r["length"]["block"]["miles"].as_f64().unwrap();
+    assert!((b - 1.42).abs() < 0.05, "{b}");
 }
 
 #[test]
@@ -599,11 +736,13 @@ fn a_signal_drop_alone_is_no_train() {
         wiu: w.clone(),
         ts_ms: T0,
         signals: vec![3, 15],
+        ..Default::default()
     });
     inp.changes.push(Change {
         wiu: w,
         ts_ms: T0 + MIN,
         signals: vec![3, 3],
+        ..Default::default()
     });
     assert!(tracks(&inp).is_empty());
     // unknown codes are neither proceed nor occupied
@@ -612,6 +751,7 @@ fn a_signal_drop_alone_is_no_train() {
         wiu: w,
         ts_ms: T0,
         signals: vec![3, 31],
+        ..Default::default()
     });
     assert!(passages(&inp).iter().all(|p| p.2.to != 31));
 }

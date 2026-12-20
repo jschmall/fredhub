@@ -30,6 +30,25 @@ The JSON message format has its own `schema` number, raised only when it changes
   the note "fits N trains: not joined" (with "a local or yard unit") goes on its own record instead of on every
   train it fits. With one train only it still joins it (possible), as before. Copy of prod's data: train
   records noting an ambiguous radio 15 → 4, largest "fits N" 15 → 2.
+- Hub: a wayside repeats a new state every 4 s for 120 s, then about every 15 min. Each wayside change now
+  stores the wayside's packet before it and the transmissions heard in the 130 s after (new columns
+  `prev_ms`, `burst_n`, `burst_ms` of `itc_wayside_changes`), so the train model knows how much earlier than
+  first heard it may have happened: 0 when its burst was heard, up to the missed part of a short burst, and
+  any time since the previous packet when it was first heard in a single packet (a keepalive: about 3 % of the
+  changes on a copy of prod's data, 1 in 3 at one far wayside).
+- Train model: sharper head times. A drop that may have come earlier is placed at constant speed between the
+  nearest well-timed passages on either side, inside its window (`head_ms`; `head_heard_ms` when it moved,
+  `head_window_s`); tracks chain across such a drop instead of splitting there; a block clear first heard in a
+  keepalive is not the rear. Copy of prod's data: 22 heads with a window over 8 s, 4 re-timed (38-166 s
+  earlier), 9 more clears not taken as the rear, one more passage kept in its track.
+- `scripts/wayside-mileposts.py`: applies the line's milepost equations (`--equation BACK=AHEAD`): without
+  them the speed across an equation was too high and no train passed the steady-speed check; spreads are in
+  real miles. Leaves out heads first heard late (`--max-window`, default 8 s). `--records FILE` reads records
+  from a file instead of a hub.
+- `scripts/wayside-positions.py`: `--mileposts CSV` adds the FRA milepost points (Rail Mileposts layer: one
+  point per whole milepost, no subdivision column, so only points of the railroad and state that snap to the
+  line in milepost order are kept), `--mileposts-for approx` uses them only for approximate (`~`) mileposts;
+  `--test` checks the reader on made-up rows.
 - Hub: ITC model version 4 and train model version 2: the visits, wayside history and train records are
   built again from the stored data at the first start.
 
