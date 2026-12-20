@@ -604,11 +604,11 @@ The join rules were not changed in 0.20.0.
   back) takes 57 ms for its first page: the id-ordered scan reads back to it.
 - **Live tail**: throttled to 10 rows a second (burst 10, queue 50, 300 rows kept). At 300 packets a second for
   10 s the page showed 10 rows a second, counted 2,105 as skipped, and its longest frame was 33 ms.
-- **Mileposts of wayside groups 95 and 96** (between 94 at MP 284.21 and 97 at MP 296.23), estimated from the
+- **Mileposts of wayside groups 95 and 96** (between 94 at MP 140.00 and 97 at MP 152.00; mileposts in this note are made up), estimated from the
   records' passage times (`scripts/wayside-mileposts.py`): left out. 13 trains passed 94 and 97 in 8 days; no
   train passed at a steady speed (the 94→97 average was 57-96 mph while the legs either side were 22-41 mph: the
-  head times at 94 and 97 are not precise enough). Without the speed check, 95 has 2 trains (MP 286.1 and 287.7)
-  and 96 has 9 (MP 290.6 to 295.4, spread 4.9 mi). The signals' drop times are no better: a drop is a block change
+  head times at 94 and 97 are not precise enough). Without the speed check, 95 has 2 trains (MP 141.9 and 143.5)
+  and 96 has 9 (MP 146.4 to 151.3, spread 4.9 mi). The signals' drop times are no better: a drop is a block change
   (the train entering the block ahead, or another route), not the head at the signal. Rerun the script after
   the tuning session sharpens the head times.
 

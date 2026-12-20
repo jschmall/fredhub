@@ -273,7 +273,7 @@ fn late_clear_json() -> Value {
     json!({"factor": LATE_FACTOR, "min_s": LATE_MIN_S})
 }
 
-/// "802:335" -> (Some(802), 335); "335" -> (None, 335).
+/// "802:999" -> (Some(802), 999); "999" -> (None, 999).
 pub fn parse_line(s: &str) -> Option<(Option<i64>, i64)> {
     match s.split_once(':') {
         Some((rr, l)) => Some((Some(rr.trim().parse().ok()?), l.trim().parse().ok()?)),

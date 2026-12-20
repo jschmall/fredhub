@@ -72,7 +72,7 @@ export function notLiveText(v, fmt = (ms) => fmtTime(ms, { seconds: false })) {
 export const isGeneric = (name) => /^\s*intermediate\b/i.test(String(name || ""));
 
 /**
- * A wayside's name for the page: its own name (a control point), else "MP 216.5" (generic
+ * A wayside's name for the page: its own name (a control point), else "MP 123.4" (generic
  * "intermediate" signals and unnamed ones), else "no name". `kind`: "intermediate" when the
  * import file says so.
  */

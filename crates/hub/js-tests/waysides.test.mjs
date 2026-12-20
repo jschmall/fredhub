@@ -51,7 +51,7 @@ const LIST = [
 
 test("labels: own names, generic intermediate signals by milepost, WIU parts", () => {
   assert.deepEqual(W.label({ name: "CP Test", milepost: 101 }), { text: "CP Test", kind: null, own: true });
-  assert.deepEqual(W.label({ name: "intermediate", milepost: 216.5 }), { text: "MP 216.5", kind: "intermediate", own: false });
+  assert.deepEqual(W.label({ name: "intermediate", milepost: 123.4 }), { text: "MP 123.4", kind: "intermediate", own: false });
   assert.deepEqual(W.label({ name: "Intermediate signal", milepost: 3 }), { text: "MP 3", kind: "intermediate", own: false });
   assert.equal(W.label({ name: "", milepost: 12.34 }).text, "MP 12.3");
   assert.equal(W.label({ name: null }).text, "no name");

@@ -173,11 +173,12 @@ fn with_track(recs: &[Value]) -> Vec<&Value> {
 
 #[test]
 fn milepost_equation() {
-    let l = line(vec![(288.72, 295.67)]);
-    assert_eq!(l.cont(250.0), 250.0);
-    assert!((l.cont(296.23) - 289.28).abs() < 1e-9);
-    // VP284 -> VP296 across the equation: 5.07 miles, not 12.02
-    assert!(((l.cont(296.23) - l.cont(284.21)) - 5.07).abs() < 1e-9);
+    // made-up equation: milepost 130.40 = 137.15 (6.75 miles of numbers skipped)
+    let l = line(vec![(130.40, 137.15)]);
+    assert_eq!(l.cont(100.0), 100.0);
+    assert!((l.cont(138.00) - 131.25).abs() < 1e-9);
+    // MP 126.50 -> MP 138.00 across the equation: 4.75 miles, not 11.50
+    assert!(((l.cont(138.00) - l.cont(126.50)) - 4.75).abs() < 1e-9);
 }
 
 #[test]

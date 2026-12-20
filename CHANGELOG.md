@@ -5,6 +5,12 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Docs
+- Tests, a code comment and ui-design.md used real mileposts and a real line number of the site; they now use
+  made-up values (the tests check the same logic with a made-up milepost equation).
+
 ## 0.20.0 - 2026-12-19
 
 ### Added

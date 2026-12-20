@@ -248,8 +248,8 @@ fn fast_update_keeps_the_record_and_its_id() {
 
 #[test]
 fn milepost_back_from_continuous() {
-    let l = tm::line(vec![(288.72, 295.67)]);
-    for mp in [250.0, 288.0, 295.67, 296.23, 310.0] {
+    let l = tm::line(vec![(130.40, 137.15)]); // made-up equation
+    for mp in [100.0, 130.0, 137.15, 138.00, 160.0] {
         assert!((l.uncont(l.cont(mp)) - mp).abs() < 1e-9, "{mp}");
     }
 }
