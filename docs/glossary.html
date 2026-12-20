@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fredhub terms explained</title>
+<meta name="claude:search" content="A plain-language glossary for fredhub, a web app that listens to railroad radio and shows trains, signals and equipment. It explains every railroad, radio and software term, page title, statistic and acronym the app shows, with a suggested simpler wording for each. Searchable and grouped by topic, like a field guide or a glossary.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#e6eef7);--soft:light-dark(#4a5b70,#9fb2c6);--line:light-dark(#dce5ee,#1f3149);--sky:light-dark(#4fb3e8,#1d5f86);--card:light-dark(#f3f8fc,#112238);--acc:#ff7a1a;--eot:#2f7fd9;--hot:#13a39a;--dpu:#d99a12;--itc:#8a5cd6}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-size:.92em}html{scroll-padding-top:72px;scroll-behavior:smooth}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+h1,h2,h3{font-family:Outfit,Inter,sans-serif;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,6vw,52px)}h2{font-size:clamp(26px,4vw,36px);margin:0 0 .4em}h3{font-size:20px;margin:1.2em 0 .3em}
+a{color:inherit}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{background:var(--sky);color:#0b1726;padding:36px 0 28px}
+:root[data-theme=dark] header,header{}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) header{color:#eef6fc}}
+:root[data-theme=dark] header{color:#eef6fc}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:32px;align-items:center}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.lede{font-size:18px;max-width:62ch;margin:.8em 0 0}
+.note{font-size:14px;opacity:.85;margin-top:1em;max-width:62ch}
+svg.train{width:100%;height:auto;background:light-dark(#ffffffd9,#0b1726cc);border-radius:14px}
+svg text{font:600 12px Inter,sans-serif;fill:var(--ink)}
+svg .s{font-weight:400;font-size:11px;fill:var(--soft)}
+nav.scroll{display:flex;gap:6px;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--bg);white-space:nowrap}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+nav a{flex:none;text-decoration:none;padding:8px 12px;border-radius:999px;font-size:14px;font-weight:500;border:1px solid var(--line);min-height:40px;display:inline-flex;align-items:center}
+nav a:hover,nav a:focus-visible{border-color:var(--acc);outline:none}
+section{padding:40px 0;border-bottom:1px solid var(--line)}
+.intro{color:var(--soft);max-width:70ch;margin:0 0 1.2em}
+.big{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
+.src{background:var(--card);border-radius:12px;padding:18px;border-top:5px solid var(--c)}
+.src h3{margin:0 0 .2em;font-size:24px}.src .f{font-size:13px;color:var(--soft)}
+.src p{margin:.5em 0 0}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 18px}
+input[type=search]{font:16px Inter,sans-serif;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);min-height:44px;flex:1 1 260px}
+input:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.chip{font:500 14px Inter,sans-serif;padding:8px 12px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--ink);min-height:44px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#count{font-size:14px;color:var(--soft)}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 10px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--soft);font-weight:600}
+td:first-child{font-weight:600;width:16%}
+td.pub{color:var(--acc);font-weight:500}
+:root td.pub{color:light-dark(#b84f00,#ff9d55)}
+td .g{display:block;font-weight:400;font-size:12px;color:var(--soft)}
+.grp td{background:var(--card);font-family:Outfit,sans-serif;font-size:19px;font-weight:600;padding-top:16px}
+.fix{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px}
+.fix div{background:var(--card);border-radius:12px;padding:14px 16px}
+.fix b{display:block}.fix s{color:var(--soft)}.fix span{color:light-dark(#b84f00,#ff9d55);font-weight:600}
+.fix small{display:block;color:var(--soft);margin-top:4px}
+ol li{margin:.4em 0}
+footer{padding:28px 0 48px;color:var(--soft);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;width:auto}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft);font-weight:400}.stack td:empty{display:none}.stack tr.grp td{padding-inline-start:0}.stack tr.grp td::before{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header>
+<div class="wrap hero">
+<div>
+<h1>fredhub, in plain words</h1>
+<p class="lede">fredhub listens to the radio signals that trains, track-side signal boxes and railroad radio towers send, and turns them into a live picture: which trains are near, how fast and how long they are, and what the signals show. This page explains every term it uses, as if you have never worked on a railroad.</p>
+<p class="note">Each entry has three parts: what the term means, where you see it in fredhub, and a simpler wording you could use when the project goes public. Based on fredhub 0.22.0. Example values come from a test receiver running 0.21.0 (the web pages are the same).</p>
+</div>
+<svg class="train" viewBox="0 0 640 300" role="img" aria-label="A freight train with its radio sources: the lead locomotive with HOT, a remote locomotive with DPU, the last car with EOT, a trackside signal box and an ITC radio tower, all heard by the fredhub receiver.">
+<line x1="10" y1="210" x2="630" y2="210" stroke="currentColor" stroke-width="3" opacity=".5"/>
+<!-- lead loco -->
+<rect x="40" y="168" width="78" height="38" rx="5" fill="var(--hot)"/><rect x="96" y="158" width="22" height="14" rx="2" fill="var(--hot)"/>
+<circle cx="56" cy="210" r="6" fill="var(--ink)"/><circle cx="102" cy="210" r="6" fill="var(--ink)"/>
+<text x="40" y="232">Lead locomotive</text><text class="s" x="40" y="247">HOT box in the cab</text><text class="s" x="40" y="261">DPU "lead"</text>
+<!-- cars -->
+<g fill="light-dark(#9fb2c6,#3a5170)">
+<rect x="124" y="176" width="60" height="30" rx="3"/><rect x="190" y="176" width="60" height="30" rx="3"/><rect x="342" y="176" width="60" height="30" rx="3"/><rect x="408" y="176" width="60" height="30" rx="3"/><rect x="474" y="176" width="60" height="30" rx="3"/></g>
+<!-- remote -->
+<rect x="256" y="168" width="80" height="38" rx="5" fill="var(--dpu)"/>
+<text x="250" y="232">Remote locomotive</text><text class="s" x="250" y="247">DPU "remote": driven</text><text class="s" x="250" y="261">by radio from the lead</text>
+<!-- EOT -->
+<rect x="540" y="176" width="54" height="30" rx="3" fill="light-dark(#9fb2c6,#3a5170)"/><rect x="594" y="180" width="12" height="20" rx="2" fill="var(--eot)"/><circle cx="600" cy="174" r="4" fill="#e23b3b"/>
+<text x="508" y="232">Last car</text><text class="s" x="508" y="247">EOT box ("FRED")</text><text class="s" x="508" y="261">with flashing red light</text>
+<!-- radio waves -->
+<g fill="none" stroke-width="2"><path d="M107 150a14 14 0 0 1 0-20M113 154a22 22 0 0 1 0-28" stroke="var(--hot)"/><path d="M296 160a14 14 0 0 1 0-20M302 164a22 22 0 0 1 0-28" stroke="var(--dpu)" transform="translate(-6 0)"/><path d="M606 166a14 14 0 0 0 0-20M612 170a22 22 0 0 0 0-28" stroke="var(--eot)" transform="translate(-10 0)"/></g>
+<!-- signal + WIU -->
+<rect x="216" y="86" width="5" height="88" fill="currentColor" opacity=".6"/><rect x="208" y="70" width="21" height="34" rx="4" fill="#222"/><circle cx="218.5" cy="80" r="5" fill="#e23b3b"/><circle cx="218.5" cy="94" r="5" fill="#333"/>
+<rect x="160" y="128" width="30" height="24" rx="2" fill="var(--itc)"/><text x="104" y="62">Trackside signal + box (WIU)</text><text class="s" x="104" y="44">reports signal colors and switches</text>
+<!-- tower -->
+<path d="M430 40l-18 120h36z" fill="none" stroke="var(--itc)" stroke-width="3"/><circle cx="430" cy="36" r="5" fill="var(--itc)"/>
+<path d="M444 30a18 18 0 0 1 0 14M452 24a28 28 0 0 1 0 26" fill="none" stroke="var(--itc)" stroke-width="2"/>
+<text x="462" y="64">ITC radio tower</text><text class="s" x="462" y="80">"base": relays train-control</text><text class="s" x="462" y="94">messages; sends beacons</text>
+<!-- receiver -->
+<rect x="20" y="20" width="58" height="34" rx="6" fill="var(--acc)"/><text x="28" y="42" style="fill:#fff">fredhub</text>
+<text class="s" x="20" y="70">your receiver</text><text class="s" x="20" y="84">only listens</text>
+</svg>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#sources">Four radio sources</a><a href="#pages">Pages</a><a href="#glossary">All terms</a><a href="#marks">Symbols and marks</a><a href="#stats">Statistics</a><a href="#codes">ITC codes</a><a href="#fixes">Top wording fixes</a>
+</nav>
+
+<main>
+<section id="sources"><div class="wrap">
+<h2>The four things fredhub listens to</h2>
+<p class="intro">Almost every term in fredhub comes from one of these four radio sources. Each has a color in the app, and the colored chips at the top of every page show which ones are working right now.</p>
+<div class="big" id="srcs"></div>
+<h3>How fredhub builds a "train" from them</h3>
+<ol>
+<li><b>Signals tell it where the front is.</b> When a train enters a stretch of track, the signal behind it turns red. fredhub hears the signal box report that, so it knows the front of the train just passed that point.</li>
+<li><b>Signals also tell it where the back is.</b> When the last car leaves that stretch, the signal changes back. The time between "front passed" and "back cleared", times the speed, gives the train's length.</li>
+<li><b>Two signal points give speed and direction.</b> The distance between two signal boxes (in mileposts) divided by the time between them gives speed; their order gives direction.</li>
+<li><b>The rear box adds detail.</b> The EOT box reports air-brake pressure and whether the train moves. Its radio pitch shifts as it passes (Doppler), which gives a second speed measurement.</li>
+<li><b>Locomotive radios add names.</b> Locomotives talk to ITC towers, so fredhub learns their numbers and which tower they move between.</li>
+<li><b>"Joining" glues it together.</b> fredhub matches all of these pieces by time and place into one record per train. When it is not sure, it says "possible" or "probable".</li>
+</ol>
+</div></section>
+
+<section id="pages"><div class="wrap">
+<h2>The pages, one by one</h2>
+<p class="intro">The menu has three groups: <b>Trains</b>, <b>Railroad</b> and <b>Receiver</b>. On a phone, a tab bar shows Live, Trains, Equipment and Waysides, and the rest is under More. There is no separate map, settings or about page: the map is part of Live, and settings are set on the server, not in the browser.</p>
+<div class="scroll"><table class="stack" id="ptab"><thead><tr><th>Page</th><th>What it is for</th><th>Terms you meet there</th><th>Simpler name</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section id="glossary"><div class="wrap">
+<h2>Every term, A to Z within each topic</h2>
+<p class="intro">Search, or pick a topic. The orange column is a suggested public-facing wording; where it says "keep", the term is already plain or is standard enough to keep with a tooltip.</p>
+<div class="tools">
+<input type="search" id="q" placeholder="Search terms, e.g. brake pipe, dBFS, joined" aria-label="Search terms">
+<span id="count"></span>
+</div>
+<div class="tools" id="chips" role="group" aria-label="Topic"></div>
+<div class="scroll"><table class="stack" id="gtab"><thead><tr><th>Term</th><th>What it means</th><th>Where you see it</th><th>Simpler public wording</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section id="marks"><div class="wrap">
+<h2>Symbols and confidence marks</h2>
+<p class="intro">fredhub is careful to say how sure it is. Every data page has a small key, but the meanings only appear on hover. These are the marks:</p>
+<div class="scroll"><table class="stack" id="mtab"><thead><tr><th>Mark</th><th>What it means</th><th>Simpler public wording</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section id="stats"><div class="wrap">
+<h2>Statistics and counters</h2>
+<p class="intro">These come from the hub's statistics feed (<code>/api/stats</code>) and the Decoders page. Only the "Stored" totals and the ITC packet total appear on a page; the rest are visible only to someone who reads the raw feed. Values in the examples are from a test receiver on 2026-12-20.</p>
+<div class="scroll"><table class="stack" id="stab"><thead><tr><th>Field</th><th>What it counts</th><th>Example</th><th>Shown on a page?</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section id="codes"><div class="wrap">
+<h2>ITC message types (the hex codes)</h2>
+<p class="intro">The ITC network sends several kinds of message, each with a type number written in hexadecimal ("0x" means hex). fredhub shows these numbers and short names on the ITC network and Raw data pages. The short names are fredhub's own, worked out by studying the traffic: the railroads do not publish them, so the full meanings below are best guesses where marked.</p>
+<div class="scroll"><table class="stack" id="ctab"><thead><tr><th>Code</th><th>Name in fredhub</th><th>What it is</th><th>Stored so far</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section id="fixes"><div class="wrap">
+<h2>The wording most worth fixing before going public</h2>
+<p class="intro">These are the places where the app shows developer language to visitors. Each has the current text, a suggestion, and the file where it lives (all under <code>crates/hub/static/js/</code>).</p>
+<div class="fix" id="fx"></div>
+<h3>General rules that would remove most of the jargon</h3>
+<ol>
+<li><b>Never show setting names to visitors.</b> Text like <code>FREDD_PPM</code> or <code>FREDHUB_LAT/LON</code> belongs on the Decoders page for the operator, or in the README. For visitors, say "not set up on this receiver".</li>
+<li><b>Spell out the brake abbreviations.</b> BP, ER, BC and MR mean nothing to most people. Use "train air line", "brake setting", "locomotive brakes" and "air tank", with the psi value.</li>
+<li><b>Hide hex and raw bytes behind a "Show technical details" fold.</b> Keep them for people who want them, out of the way for everyone else.</li>
+<li><b>Show the confidence words in plain sight once.</b> A short line such as "◐ probably right · ○ might be right · ◇ our best guess" under each table works better than hover-only text.</li>
+<li><b>Pick one spelling.</b> The UI mixes "Utilisation", "centre" and "colour" with American spelling elsewhere.</li>
+<li><b>Name things after what people see, not how they are measured.</b> "Front of train passed" instead of "head passes (the signal behind drops)"; "Back of train cleared" instead of "block clear behind the rear".</li>
+</ol>
+</div></section>
+</main>
+<footer><div class="wrap">Source: fredhub release 0.22.0 (2026-12-19) and a test receiver running 0.21.0. Railroad explanations are general North American practice; fields the project marks as unverified are marked the same way here.</div></footer>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const SRC=[
+['EOT','var(--eot)','End-of-train device · 457.9375 MHz','A box hung on the coupler of the last car, with a flashing red light. Railroads call it a FRED (flashing rear-end device); the name fredhub comes from it. It replaced the caboose. About once a minute, and whenever something changes, it radios the air pressure at the back of the train, whether the car is moving, its battery level and whether its light is on.'],
+['HOT','var(--hot)','Head-of-train device · 452.9375 MHz','The matching box in the lead locomotive\'s cab. It listens to the EOT, and it can talk back: it asks the EOT for its status ("polling"), and in an emergency it can tell the EOT to dump the air at the back so the whole train brakes at once.'],
+['DPU','var(--dpu)','Distributed power · 452/457 MHz','Long trains put extra locomotives in the middle or at the back. Nobody rides in them: the lead locomotive drives them by radio. The lead sends commands (throttle, brakes) and each remote answers with its status. Brand name: Locotrol. fredhub can hear these but cannot tell which real locomotive is talking.'],
+['ITC','var(--itc)','Interoperable Train Control · 220 MHz','The radio network behind PTC, the federally required safety system that can stop a train automatically. Radio towers ("bases") along the line relay messages between locomotives, signal boxes and the railroad office. fredhub reads the signal-box reports and locomotive messages from this network; this is where speed, length, direction and locomotive numbers come from.']
+];
+document.getElementById('srcs').innerHTML=SRC.map(s=>`<div class="src" style="--c:${s[1]}"><h3>${s[0]}</h3><div class="f">${s[2]}</div><p>${s[3]}</p></div>`).join('');
+
+const PG=[
+['Live','What is near the station right now: cards for each train, a map, a straight-line track diagram, locomotives heard without a train, and "Earlier today".','Approaching, Passing, Leaving, In range, Head at station, ETA "~3 min ±1", Line, Flip, MP, Locomotives heard, not on a train, Earlier today','Now'],
+['Trains','A list with one row per train that went by, with filters by date, direction and type, and a CSV download.','Passage, At station, Locomotives only, Polling, Idle EOT, DPU only, Brake pipe, Doppler, Head end, Power, ambiguous joins','Train log'],
+['Train','One train in detail: when its front and back passed, speed, length, locomotives, a time-and-position chart, and the evidence behind each value.','Head at station, Rear at station, interpolated, extrapolated, block clearing, RF peak, Doppler fit, Joined, handover, settled bursts, key 55, lead mode','Train details'],
+['Equipment','Lists of locomotives (from ITC) and rear-of-train boxes (EOT units). A DPU tab exists but only explains why DPU units cannot be listed.','Road number, Radio, Visits, fits N, Number from, live handshake, import, Radio bindings, sightings, Polled by HOT','Locomotives and rear devices'],
+['Waysides','Every trackside signal site fredhub has heard: what its signals show now, its switches, a history chart, and the trains that passed it.','Wayside, WIU, Milepost, subdivision, control point, Signals now, Switches N/R, Layout, mismatch, aspect, Signal history, Changes 24 h','Signals'],
+['ITC network','The 220 MHz train-control radio network: towers heard, channels, traffic volume, and message types.','Packets / min, CRC fail, gate duty, Bases heard, Channels active, Receiver offset, link type, CNTL, QSTAT, Utilisation probable, Base timing, Floor (dBFS)','Train-control radio'],
+['Decoders','The health of each radio receiver: is it running, is it keeping up, how much has been stored, and which parts of the other pages are hidden because a receiver is down.','live / late / not live / disabled, Input, MS/s, gain, ppm, CPU % of one core, Carrier offset, Overflows, Realtime, Power (mean / peak dBFS), Check failed, Probe matches, What the pages show now','Receiver status'],
+['Raw data','Every message as it was received, newest first, with a live scrolling view. One tab per source plus "Probes".','Live tail, frames, burst, BCH-fixed, Marker, Arm, Parity, Codes, Kind (poll/command/status), HR/FR, RS, Payload hex','Message log (advanced)']
+];
+document.querySelector('#ptab tbody').innerHTML=PG.map(p=>`<tr><td>${esc(p[0])}</td><td>${esc(p[1])}</td><td>${esc(p[2])}</td><td class="pub">${esc(p[3])}</td></tr>`).join('');
+
+const G={rail:'Railroad basics',brake:'Brakes and power',track:'Track and signals',itc:'ITC and PTC',app:'Page labels',radio:'Radio and signal',sw:'Software and data'};
+const T=[
+// railroad basics
+['rail','EOT / FRED','End-of-train device (flashing rear-end device). The radio box on the last car. See the top of this page.','Source chip, Trains and Train pages, Equipment, Raw data','Rear-of-train device'],
+['rail','EOT unit / unit address','The ID number an EOT box sends with every message. It belongs to the box, not to the train, so the same box shows up on different trains over time.','Equipment › EOT units, Trains "Unit" column','Rear device ID'],
+['rail','HOT','Head-of-train device: the box in the lead locomotive that talks to the EOT.','Source chip, "Head end" column, Raw data','Locomotive-to-rear link'],
+['rail','Head end','The front of the train: the lead locomotive or locomotives.','Trains column "Head end", Train card "Head end and power"','Front of train'],
+['rail','Head-end link / polling / polls 12345','The HOT in the locomotive asked EOT unit 12345 for its status. Proves that locomotive and that rear box belong to the same train, even if fredhub did not hear the rear box itself.','Live cards, Trains column, class chip "Polling"','Locomotive checked on rear device 12345'],
+['rail','Status request / EMERGENCY brake','The two HOT commands fredhub decodes. A status request (code 0x55) asks the EOT to report. An emergency command (0xAA) tells the EOT to vent the air at the back, so the brakes apply from both ends at once.','Raw data › HOT "Command"','keep'],
+['rail','Arm / armed','Before an EOT accepts an emergency command, it must be paired ("armed") with one HOT. This stops a passing train from braking yours. The Arm field shows the pairing state.','Raw data › EOT "Arm"','Paired with locomotive'],
+['rail','Marker / marker light','The flashing red light on the EOT, which marks the end of the train. The field says if it is on.','Raw data › EOT "Marker"','Rear light'],
+['rail','Battery (ok, low, very low)','The EOT box runs on a battery; it reports its level.','Raw data › EOT','keep'],
+['rail','Motion (moving / stopped)','The EOT has a motion sensor and reports whether the last car is moving.','Live cards, Train EOT card, Raw data','keep'],
+['rail','DPU / distributed power','Extra locomotives in the train, driven by radio from the lead. See the top of this page.','Source chip, Live "Distributed power", Trains "Power", Raw data','Helper locomotives'],
+['rail','Lead / remote','In DPU talk, the lead is the front locomotive that gives orders; a remote is a driverless locomotive further back that obeys and reports. "1 remote" means one helper was heard.','Live, Train "Head end and power", Raw data › DPU','Front locomotive / helper locomotive'],
+['rail','Locotrol','The brand name (originally Harris, now Wabtec) of the most common DPU radio system.','Docs only','keep, docs only'],
+['rail','Poll / command / status (DPU)','The three kinds of DPU message. Poll: the lead checks in, about every 20 s when nothing changes. Command: the lead changes throttle or brakes. Status: the remote reports back.','Raw data › DPU "Kind"','Check-in / order / report'],
+['rail','key 55 / train key','A number (byte 6 of the message) that the lead and its remotes share. fredhub uses it with the frequency to tell DPU trains apart. Nobody knows what it really stands for.','Train "DPU train: key 55 on 457.9250 MHz"','DPU group 55'],
+['rail','Locomotive / loco','The engine that pulls (or pushes) the train.','Live, Trains, Equipment','keep'],
+['rail','Road number','The number painted on the side of a locomotive, such as 4417. Together with the railroad initials it identifies the engine. Numbers are reused over the years.','Equipment, Train, Live','Locomotive number'],
+['rail','Reporting mark (XR, UP)','The initials of the railroad that owns a car or locomotive (UP = Union Pacific). XR in the app is a made-up example mark.','Labels such as "XR 4417"','keep'],
+['rail','Radio / radio ID','The address of the train-control radio inside a locomotive. It is not the road number; fredhub has to learn which radio sits in which locomotive.','Equipment "Radio" column, search box','Radio ID'],
+['rail','Number from (live handshake / import)','How fredhub learned a locomotive\'s road number. Live handshake: heard on the air when the locomotive logged on to the network. Import: from a list loaded into fredhub. "Import agrees": both match.','Equipment list and detail','Number source: heard / from list'],
+['rail','Radio bindings','Which radio IDs have been seen with this locomotive\'s number.','Equipment › Locomotive detail','Linked radio IDs'],
+['rail','Locomotives only','A locomotive was heard on the radio, but fredhub could not match it to a train (for example a light engine running alone).','Trains class chip','Locomotive without train'],
+['rail','parked / radio only','Tags on locomotives heard without a train. Parked: heard for over an hour without moving between towers. Radio only: no road number known yet.','Live "Locomotives heard, not on a train"','Standing still / number unknown'],
+['rail','Idle EOT / idle · parked train?','An EOT box that was heard but never moved, likely on a parked train.','Trains class chip and Unit column','Rear device not moving'],
+['rail','DPU only','Only DPU radio was heard for this record, nothing else.','Trains class chip','Helper radio only'],
+['rail','Train symbol','The railroad\'s own name for a scheduled train service. fredhub cannot get it from the radio; the docs list it as "not available".','Docs','keep, docs only'],
+['rail','local or yard unit','A locomotive that works around one area all day (switching cars) rather than running through. fredhub guesses this when one locomotive "fits" many trains.','Equipment "fits N trains… (a local or yard unit?)"','Works locally'],
+// brakes and power
+['brake','Brake pipe / BP','The air hose that runs the full length of the train. Railroad air brakes work backwards from what you might expect: full pressure (about 90 psi) means brakes off; lowering the pressure puts them on; zero means emergency stop. The EOT reports this pressure at the back of the train, which proves air reaches the whole train.','Live, Trains "Brake pipe", Train chart, Raw data','Train air line pressure'],
+['brake','psi / psig','Pounds per square inch, the unit for air pressure. psig means measured relative to the outside air (gauge pressure).','Everywhere pressure is shown','keep'],
+['brake','Automatic brake / auto brake · X psi reduction / released','The engineer\'s main brake for the whole train. It works by lowering the brake pipe pressure; "7 psi reduction" is a light brake, "released" means off.','Train "Head end and power", Raw data › DPU','Train brake'],
+['brake','Independent brake','A second brake handle that applies the brakes on the locomotives only, not the cars.','DPU docs, Raw data','Locomotive brake'],
+['brake','Bail-off','Releasing the locomotive\'s own brakes while the train brake stays on. Shown as "probably" in the protocol notes.','Docs','keep, docs only'],
+['brake','Equalizing reservoir / ER','A small air tank in the locomotive. The engineer sets its pressure, and the brake pipe follows it. In practice it shows the brake setting.','Raw data › DPU status "ER", Train card','Brake setting'],
+['brake','Brake cylinder / BC','The air cylinder that pushes the brake shoes against the wheels. Its pressure shows how hard the locomotive\'s brakes are on (0 = off, about 72 = full).','Raw data › DPU, Train card','Locomotive brake force'],
+['brake','Main reservoir / MR','The locomotive\'s main air tank, filled by its compressor (about 120 to 140 psi). It feeds the whole brake system.','Raw data › DPU, Train card','Air supply tank'],
+['brake','Brake pipe charging flow','How fast air flows into the brake pipe while the brakes release. Units unknown.','DPU docs','Air refill rate'],
+['brake','Throttle / notch / N1 to N8','Locomotive throttles have eight fixed steps called notches, N1 (lowest) to N8 (full power), plus idle. "N6" means notch 6.','Live "Distributed power", Train, Raw data','Power level 6 of 8'],
+['brake','Dynamic brake / dynamic / dynamic set-up','Slowing the train by turning the traction motors into generators, so the locomotive acts like a brake without using air. "Set-up" is the step just before it engages.','Train, Raw data › DPU "mode"','Engine braking'],
+['brake','Lead mode / remote mode','What the locomotive is doing: power, idle, dynamic set-up or dynamic braking. Codes 01/03 are probably "reverser centered" (out of gear).','Train, Raw data › DPU','Locomotive state'],
+['brake','Reverser','The forward / neutral / reverse lever. "Centered" is neutral.','DPU docs','Direction lever'],
+['brake','Engine state / governor','The diesel engine speed setting the remote reports. Shown as a code that matches the notch.','DPU docs','Engine speed'],
+['brake','Tractive effort','How hard the locomotive pulls. It rises with throttle and falls with speed. The unit may be thousands of pounds of force (klbf), but that is not proven.','Raw data › DPU, docs','Pulling force (estimate)'],
+['brake','throttle in effect','The throttle notch the remote is actually using, which normally equals the commanded notch.','Raw data › DPU status','Current power level'],
+// track and signals
+['track','Wayside','Anything beside the track: here it means a site with signals and maybe switches, with a radio box that reports their state.','Waysides page, Live, Train','Signal site'],
+['track','WIU (Wayside Interface Unit)','The radio box at a signal site. It reports what each signal shows and where each switch points. Its 12-digit address encodes railroad, line, group and site ("7 RRR LLL GGG SS").','Waysides "WIU" column, search box','Signal box ID'],
+['track','Signal','A trackside light that tells the train crew whether the track ahead is free. Shown as half-dots in the signal history: upper half for north-facing signals, lower half for south-facing.','Waysides, Train, Live map','keep'],
+['track','Aspect','What a signal is showing (which lights and colors). fredhub shows the meaning in words: clear, approach, restricting, stop and so on.','Waysides, Train "Signal behind the head", map popup','Signal shows'],
+['track','Clear','Green: go at normal speed; the track ahead is free.','Signal history legend, map key','keep'],
+['track','Approach / middle','Yellow (or a step between): be ready to stop at the next signal.','Legend, map key','Slow, next signal red'],
+['track','Diverging','The train will take a switch onto another track.','Legend','Turning onto another track'],
+['track','Restricting','Move slowly and be ready to stop short of anything in the way.','Legend, map key','Go very slowly'],
+['track','Stop','Red: do not pass.','Legend, map key','keep'],
+['track','Dark','The signal shows no light (switched off or lit only when a train comes).','Legend, map key','Off'],
+['track','unknown / unknown code','fredhub heard a signal code that is not in its table.','Legend, map key','keep'],
+['track','Code table / inferred ◇','Each railroad numbers its signal states differently. fredhub has a table for one railroad (UP, table 802), and every entry in it was worked out from watching traffic, not from a railroad document. "Inferred" marks names that come from that table.','Waysides footer note, legend','Best guess'],
+['track','Switch / N / R','A movable piece of track that sends a train one way or another. N = normal (the usual route, normally straight); R = reverse (the other route).','Waysides "Switches" column','Straight / turnout'],
+['track','Layout / 2 sw + 4 sig / mismatch / confirmed','How many switches and signals a site has. "Mismatch": a report did not fit the layout fredhub has on file. "Confirmed": they fit.','Waysides list and filter','2 switches, 4 signals · doesn\'t match records'],
+['track','Control point','A named signal site that has a switch, usually where trains can change tracks or pass each other.','Waysides "Name" column','Named junction'],
+['track','Milepost / MP','Mile markers along the track, counted from a fixed point. fredhub uses them as distances. "MP" labels the ticks on the line diagram.','Waysides, Train, Live line diagram','Mile marker'],
+['track','Subdivision','The railroad\'s name for one section of line, such as "River Sub".','Waysides, map popup','Line section'],
+['track','Block','A stretch of track between two signals. Only one train is allowed in a block at a time; the signal at its entrance shows red while a train is inside.','Behind "block clear"','Track section'],
+['track','Head passes (the signal behind drops)','The moment the front of a train passes a signal site. fredhub detects it because the signal behind the train turns red as the train enters the next block.','Train chart ●, Waysides history','Front of train passed'],
+['track','Block clear (behind the rear)','The moment the last car leaves a block, so its entrance signal can change back. This marks the back of the train.','Train chart ○, Waysides "Block clear"','Back of train cleared'],
+['track','Late block clear ◌','The signal stayed red much longer than usual (over 3 times the normal delay and at least 10 minutes), so something else held it, and fredhub does not use it.','Train chart, Waysides','Signal held (ignored)'],
+['track','Block clearing (length)','How fredhub measures length: time from "front at the next site" to "back clear at this site", multiplied by speed. "N pairs" says how many site pairs were used.','Train "Length" tile','keep, with "measured from signals"'],
+['track','Signal behind the head','The state of the signal just behind the front of the train, e.g. "clear → stop" as the train passed.','Train "Waysides passed", Wayside "Trains that passed"','Signal change'],
+['track','Leg speed','The average speed between the previous signal site and this one.','Train "Waysides passed"','Speed on this stretch'],
+['track','Line / line data','A map of one rail line, with its signal sites in milepost order. The Line card draws it as a straight bar with the trains on it.','Live "Line" card, Waysides line buttons','Track diagram'],
+['track','Flip (⇄)','Swaps the two ends of the line diagram.','Live "Line" card','Reverse view'],
+['track','Main line / nearest track','The main through route. "Nearest track N m" is the distance from the receiver to the closest rail line on the map.','Live map station tooltip','keep'],
+// ITC
+['itc','PTC (Positive Train Control)','A US safety system, required by law since 2020 on major lines, that can slow or stop a train automatically to prevent collisions and speeding.','ITC page, docs','Automatic train safety system'],
+['itc','ITC (Interoperable Train Control)','The shared 220 MHz radio network that PTC uses, built so all major railroads\' equipment can talk to each other.','Source chip, ITC network page','Train-control radio'],
+['itc','Base / base station / base ID','A fixed radio tower in the ITC network. Its ID is six hex digits, such as 48A1F2.','ITC page "Bases", Live map ◉','Radio tower'],
+['itc','Beacon','A short "I am here" message each tower sends, about every 18 seconds, with its channel and how busy it is.','ITC page, map popup "Beacons"','Tower check-in'],
+['itc','Own channel / Heard on','The channel a tower sends its beacon on / the channels fredhub heard it on.','Map popup','keep'],
+['itc','Serving base','The tower a locomotive is talking to right now.','Live "Locomotives heard, not on a train"','Current tower'],
+['itc','Handover','A locomotive switches from one tower to the next as it moves. The order of towers gives its direction; fredhub uses "handover near the station" to time it.','Train "Locomotives" table, Equipment "Visits by day"','Tower change'],
+['itc','Base order','Direction worked out from the order of towers a locomotive used.','Train "Direction" card','keep, as "from tower order"'],
+['itc','Visit / visit gap','One continuous period that a locomotive was heard. A gap of silence ends the visit.','Equipment "Visits", ITC "Locomotives now"','Time heard'],
+['itc','Utilisation (raw) / Utilisation probable','How busy a tower says it is, read from one byte in its beacon (0 to 255, shown as %). What the byte really measures is not proven.','ITC "Bases" table, map popup','How busy (estimate)'],
+['itc','Base timing · offset N ms · seq N','A tower message used to keep timing in step. fredhub shows its clock offset and sequence number; it is of interest only to radio researchers.','ITC "Bases" table','Hide, or "timing"'],
+['itc','Link type','The kind of ITC message, numbered in hex. See the ITC codes table on this page.','ITC page "Traffic by link type", Raw data','Message type'],
+['itc','Unicast','A message from one radio to one other radio (for example tower to locomotive), as opposed to a broadcast.','ITC page, Raw data','Direct message'],
+['itc','Wayside status (HR / FR)','A signal box report sent over ITC: this is how fredhub sees signals and switches.','ITC page, Raw data','Signal report'],
+['itc','Channel (217.5875 + n × 25 kHz)','ITC radio frequencies are numbered channels 25 kHz apart. "itc ×9" means the ITC receiver listens to nine channels.','ITC "Channels", Decoders','keep'],
+['itc','HR / FR (half rate / full rate)','Two ITC data speeds: half rate (16 kbit/s) and full rate (32 kbit/s).','Raw data › ITC "Rate"','Slow / fast'],
+['itc','HMAC','A digital signature at the end of signal-box messages, so trains can trust them. fredhub does not check it.','Docs','Hide'],
+['itc','TTL','Time to live: a counter in the WIU message header.','Docs','Hide'],
+['itc','ATCS','An older railroad signaling radio system at 896/935 MHz. Listed as possible future work.','Docs','keep, docs only'],
+['itc','Receiver offset / carrier offset (ITC beacons)','How far off-frequency fredhub\'s own receiver is, measured against the towers\' accurate signals. Above 150 Hz the app says "check FREDD_PPM".','ITC tile, Decoders','Tuning error'],
+// page labels
+['app','Live','The front page: what is near now.','Menu','Now'],
+['app','Station','The place where fredhub\'s receiver is. "At station" times are when a train passed that point.','Live, Trains, Train','Here / your location'],
+['app','Approaching','A train is coming toward the station; its front has not reached it yet. Hidden if more than 15 mi out, or if more than 3 mi out and hardly moving closer.','Live badges and counters','Coming'],
+['app','Passing','The front has passed the station; the back has not.','Live','Going by now'],
+['app','Leaving','The back of the train has passed.','Live','Gone by'],
+['app','In range (heard)','fredhub hears the train\'s EOT or DPU radio but has no position for it.','Live','Heard nearby'],
+['app','N not shown','Trains heard on signals but hidden, e.g. because they are parked or too far away.','Live header','N hidden (too far or parked)'],
+['app','~3 min ±1 / 2.7 mi out','Estimated arrival time with its error range, and distance from the station.','Live state line','keep'],
+['app','ETA','Estimated time of arrival.','Live','Arrives in'],
+['app','Head at station','The time the front of the train passed the station.','Train tile, Earlier today','Front passed'],
+['app','Rear at station (EOT)','The time the back of the train passed, from the EOT radio (strongest signal or Doppler).','Train tile','Back passed'],
+['app','EOT closest','The moment the rear box was nearest the station; used as the time when there is no front time.','Trains "At station"','Back passed'],
+['app','first heard / last heard','The first and last time anything from this train or device was received.','Many pages','keep'],
+['app','now / soon','Badges in the train list: the train is near now / approaching.','Trains','keep'],
+['app','Earlier today','Trains that already passed today.','Live','keep'],
+['app','Passage / record','fredhub\'s word for one train going by: one row in the train list.','Trains header, Train title "record ID"','Train'],
+['app','Interpolated / extrapolated','How the "at station" time was worked out. Interpolated: between two signal sites on either side. Extrapolated: projected past the last known site (up to 3 mi).','Train tiles, chart ╌','Calculated / estimated'],
+['app','Speed (±)','From signal sites (distance ÷ time) in mph, with its error. km/h shown small.','Live, Trains, Train','keep'],
+['app','Length (±)','Train length in miles, from block clearing.','Live, Trains, Train','keep'],
+['app','Direction / ▶ North / ◀ South / Both ways','Which way the train went. Names come from the line data; the arrow follows rising mileposts on the diagram.','Live, Trains filter','keep'],
+['app','Evidence / Says / Confidence / N of M sources agree','The Direction card lists each clue (signal order, tower handover, tower order), what direction each clue says, and how many agree.','Train "Direction" card','keep'],
+['app','≠ dir','This locomotive\'s whole visit ran the opposite way to the train.','Train "Locomotives" table','Opposite direction'],
+['app','Joined (possible / probable)','How confident fredhub is that this piece belongs to this train. "Joined while the train approached" = matched only because it was heard at the same time.','Train cards, Trains "Unit"','Matched (likely / maybe)'],
+['app','Ambiguous joins','Records where a piece (a locomotive or rear box) could belong to more than one train.','Trains footer, Train "Notes from the join"','Uncertain matches'],
+['app','Notes from the join / Why some values are missing','Explanations of how pieces were matched, and why a value is blank.','Train page','How we matched this train'],
+['app','fits N','A locomotive radio could belong to several trains, so it was not matched to any.','Equipment "Trains"','Could be one of N trains'],
+['app','Visits / Visits by day (base handover)','Times a locomotive was heard, by day, with the chain of towers it used (e.g. 48xxxx→48yyyy).','Equipment detail','keep'],
+['app','Packets · sightings','How many radio messages and separate visits a locomotive has.','Equipment detail','Messages · times seen'],
+['app','Passes · frames','For an EOT box: how many times it went by, and how many messages it sent.','Equipment › EOT detail','Times passed · messages'],
+['app','Transmitters (settled bursts N, key-up only M)','How many times the EOT transmitted a full message vs. only switched on its transmitter briefly. Used for the Doppler calculation.','Train EOT card','Hide'],
+['app','Show Doppler data','Shows the frequency shift measurements behind the Doppler speed.','Train EOT card','keep, in a details fold'],
+['app','Signals now / last known','What each signal at a site shows now, or the last state heard.','Waysides detail','keep'],
+['app','Changed now','Filter: sites that changed in the last 10 minutes.','Waysides filter','Recently changed'],
+['app','No position','Filter: sites fredhub cannot place on the map.','Waysides filter','Not on map'],
+['app','State since · N changes kept','When the current signal state began, and how many past changes are saved.','Waysides detail','keep'],
+['app','Full view / Table view','Full view = map and line diagram on, which needs the EOT, HOT and ITC receivers all working. Table view = one is down, so only tables are shown.','Top of every page, banner','Map on / Map paused'],
+['app','Hidden now','Fields hidden because the receiver they depend on is down. Past records keep their values, drawn with dashed chips.','Decoders "What the pages show now"','Paused while a receiver is down'],
+['app','Source chips (EOT, HOT, DPU, ITC)','The colored tags show which receivers sent a report in the last 5 minutes. Dashed = not working now.','Top of every page, beside fields','Receivers working'],
+['app','live / late / not live / disabled','Receiver states. Live: reported within 5 min. Late: missed more than 3 reports. Not live: silent over 5 min. Disabled: switched off in settings.','Decoders, top bar','Working / slow / down / off'],
+['app','connecting / live / offline','The browser\'s connection to the hub, with the time of the last update.','Corner of every page','keep'],
+['app','Live tail / Pause / N skipped','Raw data scrolls in new messages as they arrive. At most 10 rows per second are drawn; extra rows are counted as skipped.','Raw data','Live view'],
+['app','Probe / Probes / Probe matches','An experimental receiver channel that looks for signals that look like EOT or HOT messages on other frequencies. The fields may mean something else.','Decoders, Raw data','Experimental finds'],
+['app','Imported, not heard','Locomotives from a loaded list that fredhub has never heard.','Equipment filter','From list only'],
+// radio
+['radio','SDR (software-defined radio)','A radio receiver where a computer does the tuning and decoding in software.','Decoders, docs','Radio receiver'],
+['radio','RTL-SDR / RTL / rtlsdr:…','A cheap USB radio stick (originally a TV tuner) used as an SDR. A setup can run several, one per decoder.','Decoders "Input"','USB radio'],
+['radio','Airspy / HydraSDR / SoapySDR / rtl_tcp','Other receiver types and ways to connect one, mostly over the network.','README, Decoders "Input"','Hide on public pages'],
+['radio','MS/s (mega-samples per second)','How many measurements per second the radio takes. More = wider slice of spectrum. fredhub uses about 1 MS/s.','Decoders "Input"','Hide'],
+['radio','Gain (dB) / gain auto','The receiver\'s amplifier setting.','Decoders "Input"','Hide'],
+['radio','ppm / FREDD_PPM','Parts per million: the correction for a radio stick whose crystal runs slightly fast or slow. FREDD_PPM is the setting that holds it.','Decoders, ITC tile, error text','Tuning correction (hide setting name)'],
+['radio','Centre / center frequency','The middle of the slice of spectrum the radio listens to.','Decoders "Input"','keep (pick one spelling)'],
+['radio','MHz / kHz / Hz','Units of radio frequency: millions / thousands / cycles per second.','Everywhere','keep'],
+['radio','Channel','One frequency fredhub decodes: eot, hot, dpu, itc or probe.','Decoders, Raw data','keep'],
+['radio','dB / dBFS','Decibels, a log scale for signal strength. dBFS = relative to the loudest signal the receiver can handle, so values are negative and closer to 0 is stronger.','Raw data "Signal", Decoders "Power", ITC "Floor"','Signal strength'],
+['radio','Signal -32.1 dB · RF -40.2 · +140 Hz','Three numbers per message: the audio level, the radio signal level (dBFS) and how far off-frequency the transmitter was.','Raw data "Signal"','Strength (show one value)'],
+['radio','Power (mean / peak dBFS)','Average and highest signal level on a channel. A peak more than 10 dB above average means something transmitted ("a carrier keyed up").','Decoders channel table','Activity level'],
+['radio','Floor / noise floor','The background hiss level on a channel when nobody transmits.','ITC "Channels", Decoders','Background noise'],
+['radio','Carrier / key up','The carrier is the base radio wave. "Keying up" means switching a transmitter on.','Decoders, Train','Transmission'],
+['radio','Gate / gate duty','The ITC receiver only decodes a channel when a signal is present (a squelch "gate"). Gate duty is the share of time the gate was open.','ITC tiles and tables, Decoders','Time channel was active'],
+['radio','Realtime','Processing speed vs. incoming data. 1.000 = keeping up exactly. Green 0.98 to 1.02; below 0.9 means it is falling behind and losing data.','Decoders channel table','Keeping up (1.0 = yes)'],
+['radio','Overflows / reconnects','Overflows: the radio produced data faster than it was read, so some was lost. Reconnects: times the receiver had to reconnect.','Decoders','Dropped data / restarts'],
+['radio','Doppler / Doppler speed / Doppler fit','A moving transmitter sounds higher in pitch as it comes and lower as it goes, like a passing siren. About 3 Hz per mph for the EOT. fredhub fits a curve to this shift to get a speed and the exact moment of passing.','Trains "Doppler", Train EOT card','Speed from radio pitch'],
+['radio','RF peak','The moment the EOT signal was strongest, used as the passing time when the Doppler fit fails.','Train "Rear at station"','Strongest signal'],
+['radio','FM / NFM','Frequency modulation (narrow FM): how the EOT, HOT and DPU radios carry their tones.','Docs','Hide'],
+['radio','AFSK / FFSK','Sending data as two audio tones (like an old modem). EOT/HOT use 1200 and 1800 Hz; DPU uses 1300 and 2100 Hz.','Docs','Hide'],
+['radio','π/4-DQPSK','The digital modulation ITC uses.','Docs','Hide'],
+['radio','Baud / ksym/s / kbps','Data speeds: symbols per second and kilobits per second. EOT/HOT/DPU run at 1200 baud.','Docs','Hide'],
+['radio','Simplex','The lead and remote talk on one shared frequency, taking turns.','DPU docs','keep, docs only'],
+['radio','Burst','A group of messages from one EOT unit close together (gaps of 5 s or less), shown as one row in Raw data.','Raw data › EOT','Transmission'],
+['radio','IQ / SigMF / WAV','Formats for recorded radio. IQ is the raw radio samples, SigMF a standard way to label them, WAV an audio file. fredhub keeps the last 200 WAVs per channel.','Docs','keep, docs only'],
+['radio','Bias tee','Power sent up the antenna cable to an amplifier. A warning in the ops docs.','Docs only','Not public'],
+// software and data
+['sw','fredhub / hub','The web server that stores everything and serves the pages.','Title, docs','keep'],
+['sw','fredd / decoder / fredd-eot, fredd-hot, fredd-itc','The decoder programs that run the radio sticks and turn signals into messages. Each copy has a name. They send their results to the hub.','Decoders cards','Receiver'],
+['sw','Frame','One decoded EOT or HOT message.','Raw data, Decoders, Equipment','Message'],
+['sw','Packet','One decoded ITC message.','ITC page, Raw data','Message'],
+['sw','Message','One decoded DPU message.','Raw data, Decoders','keep'],
+['sw','Pass (#id)','One EOT unit heard continuously, ended by 2 minutes of silence. A pass counts if it has at least one fully clean message or two messages.','Raw data, Equipment','Time passed'],
+['sw','BCH / BCH-fixed / Check failed','BCH is an error-correcting code in EOT and HOT messages. "BCH-fixed": damaged bits were repaired. "Check failed": too damaged to use.','Raw data, Decoders "Check failed"','Repaired / damaged messages'],
+['sw','CRC / CRC fail','Cyclic redundancy check: a checksum that proves a message arrived intact. CRC fail % = share of messages that arrived damaged.','ITC tiles, Decoders, Raw data','Damaged %'],
+['sw','LRC','Longitudinal redundancy check: a second, simpler checksum on DPU messages.','Docs','Hide'],
+['sw','Parity (ok / failed)','The simplest checksum: one extra bit that catches single errors.','Raw data › HOT','Hide'],
+['sw','RS / Reed-Solomon / RS corrected','An error-correcting code on ITC messages. "RS corrected" = errors repaired.','Raw data › ITC','Hide'],
+['sw','header errors / sync errors','Damage found in the start of an ITC message.','Raw data › ITC detail','Hide'],
+['sw','Hex / 0x55 / Payload hex','Hexadecimal: base-16 numbers (0-9, A-F) used to show raw bytes. "0x" marks a hex number.','ITC page, Raw data, unknown values','Hide behind "technical details"'],
+['sw','Byte / bits','A byte is 8 bits; a bit is a single 0 or 1. The DPU fields are known by their byte position.','Raw data, docs','Hide'],
+['sw','Train model / join','The part of the hub that combines all pieces of evidence into train records. See "Statistics" below.','Docs, stats','Train matching'],
+['sw','CPU (% of one core)','How much processor time a decoder uses; 100% = one full processor core.','Decoders','Hide or "load"'],
+['sw','Websocket','A connection that lets the hub push updates to the browser instantly.','Docs, stats','Hide'],
+['sw','API / /api/stats / JSON','The hub\'s machine-readable data feeds, in JSON format.','Docs','keep, docs only'],
+['sw','Ingest / bearer token','A way for outside programs to send data into the hub, protected by a secret token. Used only for the old ITC feed.','Docs','Not public'],
+['sw','UDP / TCP','Network protocols the decoders use to send to the hub.','Decoders empty-state text','Hide'],
+['sw','CSV','A plain spreadsheet file. The Trains page can download one.','Trains button','Download spreadsheet'],
+['sw','Environment variable (FREDHUB_…, FREDD_…)','Settings given to the program when it starts. They appear in some error texts.','Error and empty-state texts','Never show to visitors'],
+['sw','SQLite','The database file where the hub stores everything.','Docs','keep, docs only'],
+['sw','Docker / container / compose','The packaging that runs each program. One container per decoder plus the hub.','Docs','keep, docs only'],
+['sw','OpenStreetMap (OSM) / OpenRailwayMap / CARTO / Esri / Leaflet','The map: Leaflet draws it, tiles come from OSM, OpenRailwayMap (rail lines), CARTO and Esri (satellite).','Live map, credits (i)','keep in credits'],
+['sw','Overpass','The OpenStreetMap query service fredhub asks about once a month for rail lines within 25 km.','Docs','keep, docs only'],
+['sw','FRA / NTAD / BTS','Federal Railroad Administration; the national rail lines dataset published by the Bureau of Transportation Statistics. Used by the 0.22.0 development scripts.','Docs, scripts','keep, docs only'],
+['sw','UTC / PST / PDT / IANA zone','Time zones. The hub shows local time, set by FREDHUB_TIMEZONE (an IANA name such as America/Chicago).','Timestamps, settings','keep'],
+['sw','Retention (7 days)','Raw ITC control traffic and no-change signal reports are deleted after 7 days, so counts are not lifetime totals.','Stats','keep, docs only'],
+['sw','?view=old','Links to the previous versions of the Train and Waysides pages.','Train, Waysides','Remove before public'],
+['sw','Version (0.21.0)','The software release. 0.21.0 runs now; 0.22.0 added only development scripts.','Sidebar','keep']
+];
+const tb=document.querySelector('#gtab tbody'),cnt=document.getElementById('count'),q=document.getElementById('q');
+let cur='all';
+const chips=document.getElementById('chips');
+chips.innerHTML=[['all','All topics'],...Object.entries(G)].map(([k,v])=>`<button class="chip" data-g="${k}" aria-pressed="${k==='all'}">${esc(v)}</button>`).join('');
+function draw(){
+ const s=q.value.trim().toLowerCase();
+ const rows=T.filter(r=>(cur==='all'||r[0]===cur)&&(!s||r.slice(1).join(' ').toLowerCase().includes(s)));
+ let html='',last='';
+ for(const r of rows){if(r[0]!==last){html+=`<tr class="grp"><td colspan="4">${esc(G[r[0]])}</td></tr>`;last=r[0]}
+  html+=`<tr><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td><td class="pub">${esc(r[4])}</td></tr>`}
+ tb.innerHTML=html||'<tr><td colspan="4">No term matches. Try a shorter word.</td></tr>';
+ cnt.textContent=rows.length+' of '+T.length+' terms';
+}
+chips.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cur=b.dataset.g;for(const c of chips.children)c.setAttribute('aria-pressed',c===b);draw()});
+q.addEventListener('input',draw);
+draw();
+addEventListener('claude:export',e=>e.detail.setRows('#gtab',T.map(r=>({Topic:G[r[0]],Term:r[1],Meaning:r[2],Where:r[3],'Public wording':r[4]}))));
+
+const M=[
+['◐ probable','fredhub is fairly sure (for example, the rear box passed closest just after the front of the train).','Probably'],
+['○ possible','A weak match: only heard at about the same time, nothing else confirms it.','Maybe'],
+['◇ inferred (code table)','A name from fredhub\'s own guessed table of signal codes, not from the railroad.','Best guess'],
+['47 ±4 estimated','A measured value with its likely error range: between 43 and 51.','About 47'],
+['— not measured','No value. Hover for the reason (for example "no track distance").','Not available'],
+['≠ sources disagree','Two methods gave different answers, for example signal speed and Doppler speed differ by more than 10 mph.','Sources differ'],
+['● ○ ◌ ╌ ◆ (train chart)','● front of train passed a signal site · ○ back of train cleared · ◌ late clear, ignored · ╌ projected · ◆ rear box closest to the station.','Use words in the chart key'],
+['Dashed chip','The receiver behind this value is not working now; past values still show.','Receiver down'],
+['"confirmed", "likely", "probably", "unknown" (DPU fields)','The protocol notes rate each DPU field. Only "confirmed" fields are proven by every message.','Hide unproven fields']
+];
+document.querySelector('#mtab tbody').innerHTML=M.map(m=>`<tr><td>${esc(m[0])}</td><td>${esc(m[1])}</td><td class="pub">${esc(m[2])}</td></tr>`).join('');
+
+const S=[
+['received','Every input the hub understood since it started: frames, probes, DPU and ITC messages, beacons, receiver reports.','445,210','No'],
+['rejected','Inputs the hub could not read.','0','No'],
+['totals.frames','EOT messages stored ("EOT frames").','93,231','Decoders › Stored'],
+['totals.hot_frames','HOT messages stored ("HOT commands").','26,957','Decoders › Stored'],
+['totals.dpu_messages','DPU messages stored.','14,652','Decoders › Stored'],
+['totals.probe_frames','Experimental probe finds stored.','136','Decoders › Stored'],
+['totals.passes','Times an EOT box went by (2 min silence ends a pass) with at least one clean or two total messages.','1,981','No'],
+['totals.units','Different EOT boxes ever heard on a real pass.','109','No'],
+['totals.last_frame_ms','Time of the newest stored EOT/HOT message (milliseconds since 1970).','—','No'],
+['itc_packets.total / by_type','ITC messages stored, total and per message type. Control traffic is deleted after 7 days.','1,445,269','Total only, Decoders › Stored'],
+['live_messages.*','Updates pushed to open browsers since start, by kind: decoder (receiver reports) 31,241 · train 2,624 · frame 2,108 · itc 14,555 · wayside 923 · dpu 313 · loco 308.','see left','No'],
+['train_model.full_*','The full rebuild re-matches the last day of evidence every 5 min. full_runs = 149 rebuilds, full_avg_ms = 239 ms each, full_first_ms = the first (slower) one.','239 ms avg','No'],
+['train_model.fast_*','The quick rebuild re-matches open trains (last 3 h) at most every 5 s after new evidence. fast_runs = 2,139, fast_avg_ms = 31 ms.','31 ms avg','No'],
+['train_model.refreshes','Times the "trains near now" list was recalculated for the Live page.','5,978','No'],
+['started_ms / version','When the hub started, and its software release.','0.21.0','Version in sidebar'],
+['Decoders › Realtime, Overflows, CPU, Since start, Check failed, Last stats','Per receiver: speed vs. incoming data, lost data, processor use, messages counted since start, damaged messages, time of the last report.','1.000 · 0','Decoders cards']
+];
+document.querySelector('#stab tbody').innerHTML=S.map(s=>`<tr><td><code>${esc(s[0])}</code></td><td>${esc(s[1])}</td><td>${esc(s[2])}</td><td>${esc(s[3])}</td></tr>`).join('');
+
+const C=[
+['0x01','QSTAT','Probably "queue status": a tower reports its message queue or link state. Meaning not proven.','102,284'],
+['0x02','beacon','A tower\'s "I am here" message, about every 18 s, with its channel and busy level.','45,477'],
+['0x03','ACK','Acknowledgement: "message received".','20,190'],
+['0x04','ACQ','Probably "acquisition": a radio asking to join or reach a tower. Meaning not proven.','795'],
+['0x05','CNTL','Control: network housekeeping between towers and radios. The busiest type.','703,015'],
+['0x06','TIME','A time message from a radio, with the UTC time.','11,572'],
+['0x07','base timing','A tower\'s timing message (offset and sequence).','1,116'],
+['0x33','wayside status (HR)','A signal box report at half rate: what the signals and switches show.','181,706'],
+['0x34','wayside status (FR)','The same report at full rate.','367,846'],
+['0x70','unicast','A message from one radio to another, e.g. tower to a locomotive, often with its road number.','11,266'],
+['0x0e, 0x59','(none)','Seen once each: almost certainly misread messages.','1 each']
+];
+document.querySelector('#ctab tbody').innerHTML=C.map(c=>`<tr><td><code>${esc(c[0])}</code></td><td>${esc(c[1])}</td><td>${esc(c[2])}</td><td>${esc(c[3])}</td></tr>`).join('');
+
+const F=[
+['no track distance (set FREDHUB_LAT/LON or FREDHUB_TRACK_DISTANCE_M)','Not available: receiver location not set up','fmt.js:129'],
+['check FREDD_PPM','Receiver tuning is off (operator note)','itc-model.js:120'],
+['Full view / Table view','Map on / Map paused (a receiver is down)','shell.js'],
+['head passes (the signal behind drops) · block clear behind the rear · late block clear','Front of train passed · Back of train cleared · Signal held (ignored)','train-model.js:273-279, waysides-model.js:264,272'],
+['joined while the train approached… not confirmed by its closest approach yet','Maybe this train (heard at the same time)','trains-model.js:116-121, live-model.js:200'],
+['ambiguous joins: N records list a part that fits more than one train','N trains have an uncertain match','trains-model.js:295'],
+['settled bursts N, key-up only M','Remove, or move into the Doppler details fold','train-model.js:382'],
+['key 55 · lead mode · ER / BC / MR · dynamic set-up','DPU group 55 · Locomotive state · Brake setting / Locomotive brakes / Air tank · Engine braking (ready)','train-model.js:416-424, raw-model.js:247-258'],
+['live handshake · import agrees · Radio bindings · sightings','Heard on air · Matches our list · Linked radio IDs · Times seen','equipment-model.js:62-69,279,285'],
+['Realtime 1.000 · Overflows · Check failed · Power (mean / peak dBFS) · gate % · % of one core','Keeping up · Dropped data · Damaged messages · Activity · Channel active % · Load','decoders-model.js:151-160,193'],
+['CNTL, QSTAT, ACK, ACQ, 0x33/0x34 · Utilisation probable · Base timing','Control, Status, Acknowledge, Join request, Signal reports · How busy (estimate) · hide timing','itc-model.js:23-26,43,116,199,226'],
+['BCH fixed N · code 0x55 · header 3 · Parity · Arm · RS corrected','Repaired · Status request · hide codes · Paired with locomotive · hide in details','raw-model.js:229,242,349'],
+['Switches N / R · 2 sw + 4 sig · mismatch','Straight / Turnout · 2 switches, 4 signals · Doesn\'t match records','waysides-model.js:122,137'],
+['N not shown','N hidden (parked or too far)','pages/live.js:96'],
+['Utilisation · centre · colour','Utilization · center · color','several files']
+];
+document.getElementById('fx').innerHTML=F.map(f=>`<div><b><s>${esc(f[0])}</s></b><span>${esc(f[1])}</span><small>${esc(f[2])}</small></div>`).join('');
+}
+</script>
+</body>
+</html>

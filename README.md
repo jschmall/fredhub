@@ -317,6 +317,8 @@ the probe channels as a WAV file.
 
 The frame formats are described in [docs/design.md](docs/design.md); the train-position plan is in
 [docs/positioning.md](docs/positioning.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+A plain-language glossary of every term, page label, statistic and acronym in the web UI, with suggested
+simpler wording, is in [docs/glossary.html](docs/glossary.html) (open it in a browser).
 
 ## Legal
 
