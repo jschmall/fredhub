@@ -112,6 +112,23 @@ pub fn scan_radios(p: &[u8]) -> Vec<Radio> {
     out
 }
 
+/// The byte right after the sender's ID that the radio search reads as an ID: payload byte 3 of
+/// a CNTL (after the base ID at 0..3) and byte 6 of an ACK. It takes nearly every value of its 256
+/// and comes with the two bytes after it, so `49 xx yy` / `83 xx yy` read as locomotives and
+/// `48 xx yy` as a base, but no bound radio is ever there (real radios: CNTL 0 and 12 + 4k).
+/// An ID found at this offset is not a radio.
+pub fn is_sender_field(ty: u8, offset: usize) -> bool {
+    matches!((ty, offset), (0x05, 3) | (0x03, 6))
+}
+
+/// Radio IDs of a QSTAT, ACK, ACQ or CNTL: [`scan_radios`] without the sender field
+/// ([`is_sender_field`]).
+pub fn packet_radios(ty: u8, p: &[u8]) -> Vec<Radio> {
+    let mut r = scan_radios(p);
+    r.retain(|x| !is_sender_field(ty, x.offset));
+    r
+}
+
 /// Channel number -> centre frequency: 217.5875 MHz + n x 25 kHz.
 pub fn channel_hz(n: u32) -> u64 {
     217_587_500 + 25_000 * n as u64
@@ -316,7 +333,7 @@ pub const WAYSIDE_FR: u8 = 0x34;
 pub fn parse(ty: u8, p: &[u8]) -> Message {
     let ids = |c: Confidence| RadioIds {
         radios: F {
-            v: scan_radios(p),
+            v: packet_radios(ty, p),
             c,
         },
     };
@@ -952,5 +969,31 @@ mod tests {
         assert_eq!(ids, vec![("490a0b", 1), ("480012", 4)]);
         let a = scan_addresses(b"\x00\x01b.up.ctc");
         assert!(a[0].truncated);
+    }
+
+    #[test]
+    fn sender_field_is_not_a_radio() {
+        // made-up CNTL: base 48aa01, sender field 49 00 2a, a locomotive at 12, a wayside radio at 16
+        let p = unhex(concat!("48aa01", "49002a", "000000000000", "49f0aa00", "4c21b0"));
+        let ids = |ty| -> Vec<(String, usize)> {
+            match parse(ty, &p) {
+                Message::Cntl(r) | Message::Ack(r) | Message::Qstat(r) => {
+                    r.radios.v.into_iter().map(|x| (x.id, x.offset)).collect()
+                }
+                _ => panic!(),
+            }
+        };
+        let s = |v: &[(&str, usize)]| v.iter().map(|&(a, b)| (a.to_string(), b)).collect::<Vec<_>>();
+        assert_eq!(ids(0x05), s(&[("48aa01", 0), ("49f0aa", 12), ("4c21b0", 16)]));
+        // the same bytes as a QSTAT keep byte 3 (the rule is CNTL and ACK only)
+        assert_eq!(ids(0x01).len(), 4);
+        // a base-looking sender field (48 ..) goes too
+        let p = unhex(concat!("48aa01", "48002a", "0000"));
+        assert_eq!(packet_radios(0x05, &p).len(), 1);
+        // made-up ACK: wayside sender 4c21b0, base 48aa02, sender field 83 00 2a at byte 6
+        let p = unhex(concat!("4c21b0", "48aa02", "83002a"));
+        let r: Vec<_> = packet_radios(0x03, &p).into_iter().map(|x| x.offset).collect();
+        assert_eq!(r, vec![0, 3]);
+        assert!(!is_sender_field(0x05, 12) && !is_sender_field(0x04, 3));
     }
 }

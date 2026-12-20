@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 /// Bump to rebuild the derived tables (sightings, visits, wayside state and history) from the
 /// stored packets. Locomotive bindings and wayside registry rows are kept.
-pub const MODEL_VERSION: i64 = 3;
+pub const MODEL_VERSION: i64 = 4;
 
 pub const SCHEMA: &str = "
 -- Locomotive radio ID -> road number. One row per binding: a radio that is heard with a new
@@ -254,8 +254,18 @@ pub fn bind_loco(
 fn packet_sightings(f: &Value) -> Vec<(String, Option<String>, Option<i64>)> {
     let mut out = Vec::new();
     match f["kind"].as_str().unwrap_or("") {
-        "qstat" | "ack" | "acq" | "cntl" => {
-            let radios = f["radios"]["v"].as_array().cloned().unwrap_or_default();
+        kind @ ("qstat" | "ack" | "acq" | "cntl") => {
+            let ty = match kind {
+                "cntl" => 0x05,
+                "ack" => 0x03,
+                _ => 0,
+            };
+            // fields from a fredd before 0.21.0 still hold the sender field: drop it here too
+            let mut radios = f["radios"]["v"].as_array().cloned().unwrap_or_default();
+            radios.retain(|r| {
+                let off = r["offset"].as_u64().unwrap_or(u64::MAX) as usize;
+                !fredhub_core::itc::link::is_sender_field(ty, off)
+            });
             // the base named first (lowest offset) is the sender: packets name one base
             let base = radios
                 .iter()

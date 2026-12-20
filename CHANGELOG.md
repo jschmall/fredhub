@@ -7,6 +7,15 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Changed
+- ITC parser: an ID found at payload byte 3 of a CNTL or byte 6 of an ACK is no longer read as a radio. That
+  byte belongs to the sender (it takes nearly all 256 values, with the two bytes after it), so `49…` / `83…`
+  read as locomotives and `48…` as a base there; no bound radio is ever at those places. The hub drops them
+  too when an older fredd still sends them. On a copy of prod's data (26 h): radios without a road number
+  20 → 8, visits 294 → 240; the test recordings still give 120 of 120 locomotive addresses.
+- Hub: ITC model version 4 and train model version 2: the visits, wayside history and train records are
+  built again from the stored data at the first start.
+
 ### Docs
 - Tests, a code comment and ui-design.md used real mileposts and a real line number of the site; they now use
   made-up values (the tests check the same logic with a made-up milepost equation).
