@@ -268,6 +268,7 @@ fn add_waysides(inp: &mut Inputs, ws: &[(i64, f64)]) {
             lat: Some(tm::lat_of(mp)),
             lon: Some(tm::LON),
             error_m: Some(160.0),
+            switches: Some(0),
         });
         inp.changes.push(Change {
             wiu,

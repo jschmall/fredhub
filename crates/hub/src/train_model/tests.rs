@@ -44,6 +44,7 @@ pub(crate) fn waysides(l: &Line) -> Vec<Wayside> {
                 lat: Some(lat_of(cont)),
                 lon: Some(LON),
                 error_m: Some(160.0),
+                switches: Some(0),
             }
         })
         .collect()
@@ -223,7 +224,12 @@ fn fragments_of_a_joined_radio_join_its_train() {
     let mut inp = inputs(vec![]);
     run(&mut inp, true, 34.0, T0, 150);
     // joined: hands over at the train's head time (visit ends T0 + 10 min)
-    let mut joined = visit(1, "49f001", "100", &[("48f001", T0 - 40 * MIN), ("48f002", T0 + 3 * MIN)]);
+    let mut joined = visit(
+        1,
+        "49f001",
+        "100",
+        &[("48f001", T0 - 40 * MIN), ("48f002", T0 + 3 * MIN)],
+    );
     joined.end_ms = T0 + 10 * MIN;
     inp.visits.push(joined);
     // the same radio heard again at one base 25 min later: a fragment of the same presence
@@ -232,18 +238,33 @@ fn fragments_of_a_joined_radio_join_its_train() {
     inp.visits.push(frag);
     // NOT fragments: the same radio 4 h later (another time on the line), and a visit 20 min
     // later that hands over between two bases (a passage of its own)
-    inp.visits.push(visit(3, "49f001", "100", &[("48f002", T0 + 4 * 60 * MIN)]));
-    inp.visits.push(visit(4, "49f001", "100", &[("48f002", T0 + 30 * MIN), ("48f001", T0 + 40 * MIN)]));
+    inp.visits
+        .push(visit(3, "49f001", "100", &[("48f002", T0 + 4 * 60 * MIN)]));
+    inp.visits.push(visit(
+        4,
+        "49f001",
+        "100",
+        &[("48f002", T0 + 30 * MIN), ("48f001", T0 + 40 * MIN)],
+    ));
     // another radio heard at one base during the train, not joined to it: stays apart
-    inp.visits.push(visit(5, "49f005", "500", &[("48f002", T0 + 5 * MIN)]));
+    inp.visits
+        .push(visit(5, "49f005", "500", &[("48f002", T0 + 5 * MIN)]));
     let recs = build(&inp);
     let t = with_track(&recs);
     assert_eq!(t.len(), 1);
     let r = t[0];
     assert_eq!(r["locos"].as_array().unwrap().len(), 1, "{r:#}");
     assert_eq!(r["fragments"][0]["visit_id"], 2);
-    let parts: Vec<&str> = r["parts"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect();
-    assert!(parts.contains(&"visit:1") && parts.contains(&"visit:2"), "{parts:?}");
+    let parts: Vec<&str> = r["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert!(
+        parts.contains(&"visit:1") && parts.contains(&"visit:2"),
+        "{parts:?}"
+    );
     // the fragment does not widen the span
     assert!(r["span"]["end_ms"].as_i64().unwrap() < T0 + 35 * MIN);
     let own: Vec<i64> = recs
@@ -252,6 +273,104 @@ fn fragments_of_a_joined_radio_join_its_train() {
         .map(|r| r["locos"][0]["visit_id"].as_i64().unwrap())
         .collect();
     assert_eq!(own, vec![3, 4, 5]);
+}
+
+#[test]
+fn only_rear_clears_give_length_and_span() {
+    let wiu = |g: i64| format!("7{RR}{LN}{g:03}03");
+    let build_with = |cps: &[i64], late: &[(i64, i64)], last_clear: Option<i64>| {
+        let mut inp = inputs(vec![]);
+        for w in &mut inp.waysides {
+            if cps.contains(&w.group) {
+                w.switches = Some(1);
+            }
+        }
+        run(&mut inp, true, 34.0, T0, 150);
+        // move a wayside's clear (and its later return to clear) by `by` ms
+        let drop = |inp: &Inputs, g: i64| {
+            inp.changes
+                .iter()
+                .find(|c| c.wiu == wiu(g) && c.signals[1] == 15)
+                .unwrap()
+                .ts_ms
+        };
+        for &(g, by) in late {
+            let d = drop(&inp, g);
+            for c in inp
+                .changes
+                .iter_mut()
+                .filter(|c| c.wiu == wiu(g) && c.ts_ms > d)
+            {
+                c.ts_ms += by;
+            }
+        }
+        // the last wayside (group 20) clears too
+        if let Some(at) = last_clear {
+            let head = drop(&inp, 20);
+            inp.changes.push(Change {
+                wiu: wiu(20),
+                ts_ms: head + at,
+                signals: vec![3, 8],
+            });
+        }
+        let recs = build(&inp);
+        with_track(&recs)[0].clone()
+    };
+    let rear = |r: &Value, g: i64| {
+        let ws = r["waysides"].as_array().unwrap();
+        let gs: Vec<_> = ws.iter().map(|w| w["group"].clone()).collect();
+        ws.iter()
+            .find(|w| w["group"] == g)
+            .unwrap_or_else(|| panic!("{g} not in {gs:?}"))["clear_rear"]
+            .clone()
+    };
+    let last_head = |r: &Value| {
+        r["waysides"].as_array().unwrap().last().unwrap()["head_ms"]
+            .as_i64()
+            .unwrap()
+    };
+
+    // not changed: intermediates clearing normally give the length and the span end
+    let r = build_with(&[], &[], Some(6 * MIN));
+    let b = r["length"]["block"]["miles"].as_f64().unwrap();
+    assert!((b - 1.42).abs() < 0.05, "{b}");
+    assert_eq!(rear(&r, 20), true);
+    assert_eq!(
+        r["span"]["end_ms"].as_i64().unwrap(),
+        last_head(&r) + 6 * MIN
+    );
+
+    // a late clear at the last wayside (2 h: a following train) does not stretch the span
+    let r = build_with(&[], &[], Some(120 * MIN));
+    assert_eq!(rear(&r, 20), false);
+    assert_eq!(r["span"]["end_ms"].as_i64().unwrap(), last_head(&r));
+    assert!(
+        r["waysides"].as_array().unwrap().last().unwrap()["clear_ms"].is_i64(),
+        "still shown"
+    );
+
+    // control points: one clearing as the intermediates do counts, one clearing 3 h later
+    // (the next route) does not; the station pair (groups 13 and 14) keeps its length
+    let r = build_with(&[12, 17], &[(17, 180 * MIN)], None);
+    assert_eq!(rear(&r, 12), true);
+    assert_eq!(rear(&r, 17), false);
+    assert_eq!(r["waysides"][0]["control_point"], false);
+    let b = r["length"]["block"]["miles"].as_f64().unwrap();
+    assert!((b - 1.42).abs() < 0.05, "{b}");
+
+    // the clears around the station all at control points that clear late: no length from them
+    let r = build_with(
+        &[12, 13, 14],
+        &[(12, 40 * MIN), (13, 40 * MIN), (14, 40 * MIN)],
+        None,
+    );
+    assert!(r["length"].get("block").is_none(), "{:#}", r["length"]);
+
+    // only control points: no intermediate clear to compare with, so none counts
+    let all: Vec<i64> = (10..=20).collect();
+    let r = build_with(&all, &[], None);
+    assert_eq!(rear(&r, 13), false);
+    assert!(r["length"].get("block").is_none());
 }
 
 #[test]
@@ -1270,7 +1389,10 @@ pub(crate) fn metrics(recs: &[Value]) -> String {
             r["locos"].as_array().into_iter().flatten().any(|l| {
                 joined
                     .get(l["radio_id"].as_str().unwrap_or(""))
-                    .is_some_and(|v| v.iter().any(|&(x, y)| a <= y + 60 * MIN && b >= x - 60 * MIN))
+                    .is_some_and(|v| {
+                        v.iter()
+                            .any(|&(x, y)| a <= y + 60 * MIN && b >= x - 60 * MIN)
+                    })
             })
         })
         .count();
@@ -1282,7 +1404,11 @@ pub(crate) fn metrics(recs: &[Value]) -> String {
             let t = note.as_str().unwrap_or("");
             if let Some(rest) = t.strip_prefix("locomotive radio ") {
                 if let Some((radio, tail)) = rest.split_once(" fits ") {
-                    let k: usize = tail.split(' ').next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                    let k: usize = tail
+                        .split(' ')
+                        .next()
+                        .and_then(|x| x.parse().ok())
+                        .unwrap_or(0);
                     let e = fits_radios.entry(radio.into()).or_default();
                     *e = (*e).max(k);
                     any = true;
@@ -1294,7 +1420,10 @@ pub(crate) fn metrics(recs: &[Value]) -> String {
     let fits_max = fits_radios.values().max().copied().unwrap_or(0);
     let trains: Vec<&Value> = recs.iter().filter(|r| class(r) == "train").collect();
     let tracks: Vec<&&Value> = trains.iter().filter(|r| r["waysides"].is_array()).collect();
-    let at_st = tracks.iter().filter(|r| r["at_station"]["head_ms"].is_i64()).count();
+    let at_st = tracks
+        .iter()
+        .filter(|r| r["at_station"]["head_ms"].is_i64())
+        .count();
     let extrap = tracks
         .iter()
         .filter(|r| r["at_station"]["method"] == "extrapolated")
@@ -1305,14 +1434,35 @@ pub(crate) fn metrics(recs: &[Value]) -> String {
         // the track's part of the span ends at its last wayside's clear (if used)
         let last = ws.last().unwrap();
         let used = last["clear_rear"].as_bool().unwrap_or(true);
-        if let (Some(h), Some(c), true) = (last["head_ms"].as_i64(), last["clear_ms"].as_i64(), used) {
+        if let (Some(h), Some(c), true) =
+            (last["head_ms"].as_i64(), last["clear_ms"].as_i64(), used)
+        {
             if c > h + 30 * MIN {
                 stretched += 1;
+                if std::env::var("FREDHUB_METRICS_DEBUG").is_ok() {
+                    let d: Vec<String> = ws
+                        .iter()
+                        .map(|w| {
+                            format!(
+                                "{}{}:{}{}",
+                                w["group"],
+                                if w["control_point"] == true { "cp" } else { "" },
+                                w["clear_ms"].as_i64().map_or("-".into(), |c| {
+                                    ((c - w["head_ms"].as_i64().unwrap()) / 1000).to_string()
+                                }),
+                                if w["clear_rear"] == false { "x" } else { "" }
+                            )
+                        })
+                        .collect();
+                    eprintln!("  stretched #{}: {}", r["id"], d.join(" "));
+                }
             }
         }
         let d: Vec<f64> = ws
             .iter()
-            .filter_map(|w| Some((w["clear_ms"].as_i64()? - w["head_ms"].as_i64()?) as f64 / 1000.0))
+            .filter_map(|w| {
+                Some((w["clear_ms"].as_i64()? - w["head_ms"].as_i64()?) as f64 / 1000.0)
+            })
             .collect();
         let lim = crate::waysides_page::late_clear_s(&d);
         clears += d.len();
@@ -1375,9 +1525,19 @@ fn prod_copy_metrics() {
     d.clear_train_records().unwrap();
     let db = std::sync::Mutex::new(d);
     let t0 = std::time::Instant::now();
-    let n = rebuild(&db, lo - 6 * 3_600_000, hi + 3_600_000, 900_000, Some(720.0), Some((st[0], st[1])))
-        .unwrap();
-    eprintln!("prod copy: {n} records in {:.2} s", t0.elapsed().as_secs_f64());
+    let n = rebuild(
+        &db,
+        lo - 6 * 3_600_000,
+        hi + 3_600_000,
+        900_000,
+        Some(720.0),
+        Some((st[0], st[1])),
+    )
+    .unwrap();
+    eprintln!(
+        "prod copy: {n} records in {:.2} s",
+        t0.elapsed().as_secs_f64()
+    );
     let recs = db.lock().unwrap().train_records(0, 100_000).unwrap();
     eprintln!("METRICS prod copy: {}", metrics(&recs));
     if let Ok(out) = std::env::var("FREDHUB_PRODCOPY_RECS") {

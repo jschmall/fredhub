@@ -240,8 +240,8 @@ fn loco_detail_links_fragments_and_fits() {
         assert_eq!(x["link"], "fragment", "visit {id}: {x}");
         assert_eq!(x["train"]["id"], f.a);
         assert!(x["gap_s"].as_i64().unwrap() <= 3600);
-        // the fragment is still its own locos_only record: the page groups, the model is unchanged
-        assert!(x["record_id"].is_i64(), "visit {id} has its record");
+        // the fragment has no locos_only record of its own (0.21.0): it is a part of the train
+        assert!(x["record_id"].is_null(), "visit {id}: {x}");
     }
     assert_eq!(visit_of(&v, 4)["link"], Value::Null);
     assert!(visit_of(&v, 4)["record_id"].is_i64());

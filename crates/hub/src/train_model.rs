@@ -182,6 +182,9 @@ pub struct Wayside {
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     pub error_m: Option<f64>,
+    /// Switches in the layout the hub reads it with (None: not known). A wayside with a switch
+    /// is a control point: its signals rest at stop and clear for the next route.
+    pub switches: Option<usize>,
 }
 
 /// A wayside state change: the signal codes in device order.
@@ -354,6 +357,11 @@ pub struct Passage {
     pub drop_ms: i64,
     /// The same signal back to proceed: the block behind is clear.
     pub clear_ms: Option<i64>,
+    /// Whether that clear is the rear passing (see [`rear_clears`]): only those give the length,
+    /// the rear and the end of the track's span.
+    pub clear_rear: bool,
+    /// A control point (a wayside with a switch).
+    pub cp: bool,
     pub signal: usize,
     pub from: u8,
     pub to: u8,
@@ -444,6 +452,8 @@ pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
                             name: w.name.clone(),
                             drop_ms: b.ts_ms,
                             clear_ms: None,
+                            clear_rear: false,
+                            cp: w.switches.is_some_and(|n| n > 0),
                             signal: i,
                             from: f,
                             to: t,
@@ -519,7 +529,45 @@ pub fn tracks(inp: &Inputs) -> Vec<Track> {
         }
     }
     out.retain(|t| t.passages.len() >= MIN_PASSAGES);
+    for t in &mut out {
+        rear_clears(t);
+    }
     out
+}
+
+/// Which block clears of a track are the rear passing. An intermediate signal clears when the
+/// tail leaves the block ahead; a clear later than 3 times the median delay of the track's
+/// intermediate clears (at least 10 min) is not the rear (a following train, a held route).
+/// A control point's signals rest at stop and clear for the next route, so its clear counts
+/// only within the delay the intermediates show (1.5 times their median, at least 2 min more);
+/// without an intermediate clear to compare with, it does not count.
+pub fn rear_clears(t: &mut Track) {
+    let delay = |p: &Passage| p.clear_ms.map(|c| (c - p.drop_ms) as f64 / 1000.0);
+    let ints: Vec<f64> = t
+        .passages
+        .iter()
+        .filter(|p| !p.cp)
+        .filter_map(delay)
+        .collect();
+    let late = crate::waysides_page::late_clear_s(&ints);
+    let usable: Vec<f64> = ints
+        .iter()
+        .copied()
+        .filter(|d| *d >= 0.0 && *d <= late)
+        .collect();
+    let mut sorted = usable.clone();
+    sorted.sort_by(f64::total_cmp);
+    let expected = sorted
+        .get(sorted.len() / 2)
+        .map(|m| (1.5 * m).max(m + 120.0));
+    for p in &mut t.passages {
+        p.clear_rear = match delay(p) {
+            Some(d) if d < 0.0 => false,
+            Some(d) if !p.cp => d <= late,
+            Some(d) => expected.is_some_and(|e| d <= e),
+            None => false,
+        };
+    }
 }
 
 /// Speed from two passages, mph, with its 1-sigma error.
@@ -666,7 +714,9 @@ pub fn block_length(
     let lo = around.0.saturating_sub(1);
     let hi = (around.0 + 2).min(t.passages.len());
     for p in t.passages[lo..hi].windows(2) {
-        let Some(c) = p[0].clear_ms else { continue };
+        let Some(c) = p[0].clear_ms.filter(|_| p[0].clear_rear) else {
+            continue;
+        };
         let d = (c - p[1].drop_ms) as f64 / 1000.0;
         if d > 0.0 && d < 20.0 * 60.0 {
             v.push((d, speed_mph * d / 3600.0));
@@ -1142,10 +1192,10 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
         sources.push("itc");
         let first = &t.passages[0];
         let last = t.passages.last().unwrap();
-        add(
-            first.drop_ms,
-            last.clear_ms.unwrap_or(last.drop_ms).max(last.drop_ms),
-        );
+        // a clear that is not the rear (late, or a control point's next route) does not
+        // stretch the span
+        let end = last.clear_ms.filter(|_| last.clear_rear);
+        add(first.drop_ms, end.unwrap_or(last.drop_ms).max(last.drop_ms));
         let status = t
             .passages
             .iter()
@@ -1166,7 +1216,8 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
                 .iter()
                 .map(|p| {
                     json!({"wiu": p.wiu, "group": p.group, "name": p.name, "milepost": p.milepost,
-                    "head_ms": p.drop_ms, "clear_ms": p.clear_ms, "signal": p.signal + 1,
+                    "head_ms": p.drop_ms, "clear_ms": p.clear_ms, "clear_rear": p.clear_ms.map(|_| p.clear_rear),
+                    "control_point": p.cp, "signal": p.signal + 1,
                     "from": p.from, "to": p.to, "source": "itc", "confidence": p.class_status})
                 })
                 .collect(),
@@ -1219,9 +1270,11 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
         for &vi in &r.fragments {
             let vis = &inp.visits[vi];
             keys.push(format!("visit:{}", vis.id));
-            fr.push(json!({"radio_id": vis.radio_id, "visit_id": vis.id, "start_ms": vis.start_ms,
+            fr.push(
+                json!({"radio_id": vis.radio_id, "visit_id": vis.id, "start_ms": vis.start_ms,
                 "end_ms": vis.end_ms, "base": vis.bases.first().map(|b| b.base_id.clone()),
-                "source": "itc", "confidence": "possible"}));
+                "source": "itc", "confidence": "possible"}),
+            );
         }
         v["fragments"] = Value::Array(fr);
     }
@@ -1508,7 +1561,7 @@ impl Db {
     /// Waysides with their line and position, as the model uses them.
     pub fn model_waysides(&self) -> Result<Vec<Wayside>> {
         let mut st = self.conn.prepare(
-            "SELECT wiu, railroad, line, grp, name, milepost, lat, lon, position_error_m FROM itc_waysides",
+            "SELECT wiu, railroad, line, grp, name, milepost, lat, lon, position_error_m, layout FROM itc_waysides",
         )?;
         let v = st
             .query_map([], |r| {
@@ -1522,6 +1575,9 @@ impl Db {
                     lat: r.get(6)?,
                     lon: r.get(7)?,
                     error_m: r.get(8)?,
+                    switches: r
+                        .get::<_, Option<String>>(9)?
+                        .and_then(|l| l.split(',').next()?.trim().parse().ok()),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

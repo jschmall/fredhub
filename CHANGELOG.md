@@ -18,6 +18,13 @@ The JSON message format has its own `schema` number, raised only when it changes
   joins that train (record field `fragments`, its part `visit:ID`) instead of a "Locomotives only" record of
   its own, and does not widen the train's span. A visit with a handover of its own, or further away, stays
   apart. Copy of prod's data: locos_only records 151 → 88; 12-10 replay 5 → 2.
+- Train model: block clears give the length, the rear and the end of a track's span only when they are the
+  rear passing: at an intermediate signal unless later than 3 times the track's median intermediate delay
+  (at least 10 min), at a control point (a wayside with a switch, whose signals rest at stop and clear for
+  the next route) only within 1.5 times that median (at least 2 min more), and never at a control point when
+  the track has no intermediate clear. A late clear no longer stretches the span, "In range" or the Live
+  page's newest evidence. Each wayside of a record says `clear_rear` and `control_point`. Copy of prod's
+  data: spans stretched by a late clear 1 → 0, records with a block length 14 → 13.
 - Hub: ITC model version 4 and train model version 2: the visits, wayside history and train records are
   built again from the stored data at the first start.
 

@@ -129,7 +129,10 @@ pub fn last_ms(r: &Value) -> i64 {
     let mut t: Vec<i64> = Vec::new();
     for w in r["waysides"].as_array().into_iter().flatten() {
         t.extend(w["head_ms"].as_i64());
-        t.extend(w["clear_ms"].as_i64());
+        // a clear that is not the rear (late, or a control point's next route) is not news of it
+        if w["clear_rear"] != false {
+            t.extend(w["clear_ms"].as_i64());
+        }
     }
     t.extend(r["eot"]["end_ms"].as_i64());
     t.extend(r["dpu"]["end_ms"].as_i64());
