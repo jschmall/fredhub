@@ -16,7 +16,7 @@ x-fredd: &fredd
     # - ./rec:/rec               # with FREDD_RECORD_DIR: /rec
 
 x-fredd-env: &fredd-env
-  FREDD_OUTPUT: "json:udp:fredhub:5550,json:stdout"
+  FREDD_OUTPUT: "json:udp:fredhub:5550"   # add ",json:stdout" to see every frame in `docker logs` (debugging)
   FREDD_STATION: "my-station"
   FREDD_GAIN: "auto"             # or a tuner gain in dB, e.g. 40.2
   FREDD_PPM: "0"

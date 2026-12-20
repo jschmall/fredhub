@@ -5,6 +5,13 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Changed
+- `docker-compose.example.yml`: the decoders send frames to the hub only, no longer also to stdout, where every frame
+  landed in the container log (hundreds of MB a day with ITC). Statistics and errors are still logged. Add
+  `,json:stdout` to `FREDD_OUTPUT` to see frames in `docker logs`.
+
 ## 0.22.0 - 2026-12-19
 
 ### Added

@@ -47,7 +47,7 @@ fredd is configured with environment variables (or the matching command-line opt
 | Variable | Default | Meaning |
 |---|---|---|
 | `FREDD_INPUT` | `rtlsdr:index=0` | where the signal comes from (examples below) |
-| `FREDD_OUTPUT` | `json:stdout` | where frames go: `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `json:stdout` (comma-separated) |
+| `FREDD_OUTPUT` | `json:stdout` | where frames go: `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `json:stdout` (comma-separated). In Docker, `json:stdout` writes every frame to the container log, which is a lot with ITC |
 | `FREDD_STATION` | | your station name, shown in the hub |
 | `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot`; empty for a dongle that only listens to `FREDD_DPU` or `FREDD_PROBE` channels; `itc` (alone) for the 220 MHz PTC radio |
 | `FREDD_ITC_CHANNELS` | nine channels 220.1125–221.7625 MHz | ITC channels to decode, Hz (comma-separated) |
