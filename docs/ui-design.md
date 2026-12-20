@@ -287,6 +287,11 @@ Purpose: the health and shape of the 220 MHz network around the site.
 - Channels: frequency, packets a minute, a sparkline of the last hour, noise floor, gate duty, CRC fail share.
 - Link types: type, name, count, share, what is parsed (with the confidence from docs/itc.md), link to Raw data.
 - Not live: last known values, greyed.
+- Built in 0.19.0 (Session 14) with ranges 1 h, 24 h and 7 d. The tiles leave out "Locomotives now" and use the
+  range's packet rate instead of the last minutes' while ITC is not live; the receiver tile and the channel columns
+  floor, gate duty and CRC fail show fredd-itc's last report, and are left out when there is none. Base IDs heard 10
+  times or fewer without a beacon are listed apart as probably misread. The utilisation bar is the beacon's util
+  byte (probable) out of 255. Link types are one row each (0x33 and 0x34 apart); their "packets →" link opens Raw data.
 
 ### 7. Decoders — `#/decoders`  ([mockup](ui-mockups/decoders.html))
 
@@ -477,7 +482,7 @@ Each item is small and lands in the release of the page that needs it. Backward 
   the station's line in milepost order, each signal's facing (from the line data's `first_signal` rule), milepost
   equations, the station milepost. Used by the line diagram, the map symbols and the Waysides lanes.
   Built in 0.14.0 as `GET /api/itc/line` (fields in design.md, "Line geometry").
-- **A8. ITC network stats**: `GET /api/itc/stats?hours=`: packets per link type per 10 min, per channel the packets a
+- **A8. ITC network stats** (built in 0.19.0; fields in design.md, "ITC network stats"): `GET /api/itc/stats?hours=`: packets per link type per 10 min, per channel the packets a
   minute, CRC fails, floor and gate duty (from fredd's `itc_channels` stats, which the hub receives but does not
   keep), base distance from the station.
 - **A9. Locomotives** (built in 0.17.0; fields in itc.md): `/api/itc/locos` adds `now` (an open visit) and `serving_base`; `/api/itc/locos/{radio}` adds
@@ -511,7 +516,7 @@ links to "all trains" open the old list inside the new shell.
 | 11 | 0.16.0 | **Train** page incl. time-and-position chart (done) | A5 (the rest) | Replay test record (`replay_train`) rendered: chart points match `waysides[]`; every section hidden / shown per source subset; prod-copy check through `ui-dev.sh` |
 | 12 | 0.17.0 | **Equipment** (done: locomotives, EOT units; DPU units not listed, see A10) | A9, A10 | Rust: loco trains link; JS: binding history; screenshots |
 | 13 | 0.18.0 | **Waysides** (done: lanes, table, detail) | A11 | Rust: history call vs the per-WIU call; lanes match the change list; screenshots |
-| 14 | 0.19.0 | **ITC network** | A8 | Rust: stats buckets from a fixture; channel stats kept across restarts; screenshots |
+| 14 | 0.19.0 | **ITC network** (done) | A8 | Rust: stats buckets from a fixture; channel stats kept across restarts; screenshots |
 | 15 | 0.20.0 | **Decoders and Raw data**; remove the old pages (`js/legacy/`, `css/legacy.css`) and dead code | `itc_packet` topic | Rust: topic filter; JS: tail throttle; final pass of every route, both themes, both widths; README screenshots renewed from the demo DB |
 
 ### Notes for the join tuning session (from Session 11, prod records of 24 h, 0.15.0)
@@ -562,6 +567,31 @@ The Waysides page shows the records' passages as they are; the record spans and 
   clear (up to 132 min). The page draws late clears apart (◌, "not the rear") in the lanes and in the detail.
 - **Waysides without a milepost**: 3 waysides of the line have no milepost and 2 waysides are on another line
   (no line data): their lanes have no facing and are left out of the train paths.
+
+### Notes from Session 14 (ITC network, a copy of prod's stored packets of 23 h, 0.18.0)
+
+The join rules were not changed in 0.19.0. The open question from Sessions 12 and 13, the busiest radios without a
+road number that come in pairs `49…` / `83…`:
+
+- **They are not radios.** Every packet that names one of them names it at one place only: payload byte 3 of an
+  18-byte CNTL (right after the base ID, bytes 0 to 2) or byte 6 of an 11-byte ACK (the sender at bytes 0 to 2 is a
+  `4c21…` wayside radio in 97% of them). Real locomotive radios are at bytes 0, 12, 16 and 20 and in every
+  link type (CNTL, QSTAT, unicast as source and destination, ACK, ACQ); the pair IDs are never in a unicast, a QSTAT or an
+  ACQ, never with a road number, and are heard about once per "visit" (the busiest: 51 visits, 88 sightings).
+- **The pair is one byte taking two of its 256 values.** In the 71,344 CNTL packets of 18 bytes from a base, byte 3
+  takes all 256 values about equally often (about 280 each), and the two bytes after it repeat (a few small values, such as
+  `00 2a` in a made-up example). Each of those repeats comes with every value of byte 3; the radio ID search reads `49 00 2a` and
+  `83 00 2a` as locomotives because 0x49 and 0x83 are locomotive prefixes (`48 00 2a` comes up too and is read as a
+  base, which is why base IDs heard a few times show up). The 11-byte ACKs are the same: byte 6 takes 210 values, the two
+  bytes after it are one value in 92% of them. So they are a field of the sender (a random-looking byte and a small
+  number), not a base or wayside function with its own address, and not two locomotives.
+- **Effect now:** in the copy, 18 radios without a number, the busiest all of this kind; 4 of 219 records name one
+  of them (the 3-sighting minimum hides most of their visits). They fill the Equipment page's "no number yet" list.
+- **Proposed rule (for the tuning session, not built):** take radio IDs of CNTL and ACK only from the positions where
+  real radios are (bytes 0, 12, 16, 20 of an 18-byte CNTL; for the 11-byte ACK, the bytes where bound radios are seen), or drop an ID that is
+  only ever seen at byte 3 of a CNTL or byte 6 of an ACK. A second check that holds for every pair seen: a
+  locomotive radio is heard in more than one link type or position within a day. The change belongs in the parser's
+  radio ID search (crates/core `link.rs`), with a MODEL_VERSION bump so the visits are rebuilt.
 
 ## Open questions for the owner
 

@@ -5,6 +5,7 @@ mod db;
 mod dpu;
 mod equipment;
 mod itc;
+mod itc_stats;
 mod itc_store;
 mod tracks;
 mod train_list;
@@ -152,7 +153,12 @@ fn healthcheck(http: &str) -> Result<()> {
 }
 
 struct AppState {
+    /// The connection that writes (ingest, models, imports, pruning).
     db: Mutex<Db>,
+    /// Read-only connections for the GET handlers ([`AppState::read`]); empty for an in-memory
+    /// database.
+    readers: Vec<Mutex<Db>>,
+    next_reader: std::sync::atomic::AtomicUsize,
     live: broadcast::Sender<String>,
     received: AtomicU64,
     rejected: AtomicU64,
@@ -353,6 +359,36 @@ impl Config {
 
 type St = Arc<AppState>;
 
+impl AppState {
+    /// A connection for reading: a free read-only one, else the next one in turn (a read waits
+    /// only for other reads, never for the train model's writes). The main connection when
+    /// there are no readers (an in-memory database).
+    fn read(&self) -> std::sync::MutexGuard<'_, Db> {
+        for r in &self.readers {
+            if let Ok(g) = r.try_lock() {
+                return g;
+            }
+        }
+        if self.readers.is_empty() {
+            return self.db.lock().unwrap();
+        }
+        let i = self.next_reader.fetch_add(1, Ordering::Relaxed) % self.readers.len();
+        self.readers[i].lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Read-only connections to `path` (none for an in-memory database).
+fn open_readers(path: &str, pass_gap_ms: i64) -> Result<Vec<Mutex<Db>>> {
+    let mut v = Vec::new();
+    for _ in 0..db::READERS {
+        match Db::open_reader(path, pass_gap_ms)? {
+            Some(d) => v.push(Mutex::new(d)),
+            None => break,
+        }
+    }
+    Ok(v)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
@@ -385,9 +421,14 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     let itc_cursor = db.itc_model_prepare()?;
+    let stats_cursor = db.itc_stats_prepare()?;
     let (live, _) = broadcast::channel(256);
+    let readers = open_readers(&args.db, args.pass_gap * 1000)
+        .with_context(|| format!("open database {} for reading", args.db))?;
     let state: St = Arc::new(AppState {
         db: Mutex::new(db),
+        readers,
+        next_reader: Default::default(),
         live,
         received: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
@@ -410,6 +451,10 @@ async fn main() -> Result<()> {
     {
         let st = state.clone();
         tokio::task::spawn_blocking(move || itc_catch_up(st, itc_cursor));
+    }
+    {
+        let st = state.clone();
+        std::thread::spawn(move || itc_stats_catch_up(st, stats_cursor));
     }
     {
         let st = state.clone();
@@ -493,6 +538,7 @@ async fn main() -> Result<()> {
         .route("/api/itc/waysides/history", get(api_itc_wayside_history))
         .route("/api/itc/waysides/{wiu}", get(api_itc_wayside))
         .route("/api/itc/packets", get(api_itc_packets))
+        .route("/api/itc/stats", get(api_itc_stats))
         .route(
             "/api/ingest",
             post(api_ingest).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -591,6 +637,11 @@ async fn ingest(sock: UdpSocket, st: St) {
                 Some(Incoming::Stats(msg)) => {
                     let key = decoder_key(&msg);
                     let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
+                    if msg["itc_channels"].is_array() {
+                        if let Err(e) = st.db.lock().unwrap().itc_rx_stats(&key, now, &msg) {
+                            eprintln!("fredhub: db insert failed: {e}");
+                        }
+                    }
                     st.decoders.lock().unwrap().insert(key, (now, msg));
                     source_state(&st, now);
                     publish(&st, "decoder", out.to_string());
@@ -878,6 +929,7 @@ async fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
             let mut db = st.db.lock().unwrap();
             db.prune_itc(cutoff, raw)
                 .and_then(|_| db.prune_itc_model(cutoff))
+                .and_then(|_| db.prune_itc_stats(now))
         };
         if let Err(e) = r {
             eprintln!("fredhub: ITC prune failed: {e}");
@@ -910,12 +962,12 @@ impl Limit {
 }
 
 async fn api_frames(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
-    let frames = st.db.lock().unwrap().recent_frames(q.get(100))?;
+    let frames = st.read().recent_frames(q.get(100))?;
     Ok(Json(serde_json::to_value(frames)?))
 }
 
 async fn api_passes(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
-    let passes = st.db.lock().unwrap().recent_passes(q.get(50))?;
+    let passes = st.read().recent_passes(q.get(50))?;
     Ok(Json(serde_json::to_value(passes)?))
 }
 
@@ -937,7 +989,7 @@ async fn api_bursts(State(st): State<St>, Query(q): Query<PageQuery>) -> ApiResu
     } else {
         "eot"
     };
-    let db = st.db.lock().unwrap();
+    let db = st.read();
     let total = db.pass_count_kind(kind)?;
     let mut groups = Vec::new();
     for (p, last_ms) in db.passes_page_kind(kind, per_page, (page - 1) * per_page)? {
@@ -954,7 +1006,7 @@ async fn api_bursts(State(st): State<St>, Query(q): Query<PageQuery>) -> ApiResu
 }
 
 async fn api_pass(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
-    let db = st.db.lock().unwrap();
+    let db = st.read();
     let Some(pass) = db.pass(id)? else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
@@ -964,7 +1016,7 @@ async fn api_pass(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Respon
 
 /// EOT units (A10): each with its trains, the last HOT polling and the brake pipe range.
 async fn api_units(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
-    let units = st.db.lock().unwrap().equipment_units(q.get(200))?;
+    let units = st.read().equipment_units(q.get(200))?;
     Ok(Json(Value::Array(units)))
 }
 
@@ -974,7 +1026,7 @@ async fn api_unit(
     Query(q): Query<Limit>,
 ) -> ApiResult<Json<Value>> {
     let (passes, trains, (poll, hot)) = {
-        let db = st.db.lock().unwrap();
+        let db = st.read();
         (
             db.unit_passes(addr, q.get(100))?,
             db.unit_records(addr)?,
@@ -989,7 +1041,7 @@ async fn api_unit(
 
 async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
     let (t, itc) = {
-        let db = st.db.lock().unwrap();
+        let db = st.read();
         (db.totals()?, db.itc_type_counts()?)
     };
     let by_type: serde_json::Map<String, Value> = itc
@@ -1206,7 +1258,7 @@ async fn api_config(State(st): State<St>) -> Json<Value> {
     v["version"] = env!("CARGO_PKG_VERSION").into();
     v["now_ms"] = now.into();
     let station = st.cfg.lat.zip(st.cfg.lon);
-    let (line, lines) = match st.db.lock().unwrap().line_info(station) {
+    let (line, lines) = match st.read().line_info(station) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("fredhub: line data: {e}");
@@ -1324,7 +1376,7 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
     let hours = q.hours.unwrap_or(24).clamp(1, 24 * 31);
     let now = chrono::Utc::now().timestamp_millis();
     let (track_m, _) = track_distance(&st);
-    let db = st.db.lock().unwrap();
+    let db = st.read();
     if st.trains_ready.load(Ordering::Acquire) && q.is_list() {
         let csv = q.format.as_deref() == Some("csv");
         let lq = train_list::Query {
@@ -1423,9 +1475,7 @@ async fn api_train_lookup(
     Query(q): Query<LookupQuery>,
 ) -> ApiResult<Response> {
     let hit = st
-        .db
-        .lock()
-        .unwrap()
+        .read()
         .train_record_lookup(q.part.as_deref(), q.id, q.t)?;
     Ok(match hit {
         Some((id, anchor_ms)) => {
@@ -1439,7 +1489,7 @@ async fn api_train_lookup(
 /// its locomotives' visits, as the Train page reads it ([`train_page::detail`]).
 async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
     let (track_m, _) = track_distance(&st);
-    let db = st.db.lock().unwrap();
+    let db = st.read();
     let Some(mut r) = db.train_record(id)? else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
@@ -1587,7 +1637,7 @@ fn train_model_loop(st: St) {
 /// Work out the active trains again and send a `train` message for each that is new,
 /// changed or gone.
 fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
-    let trains = match st.db.lock().unwrap().live_now(now, station) {
+    let trains = match st.read().live_now(now, station) {
         Ok((t, _)) => t,
         Err(e) => {
             eprintln!("fredhub: active trains failed: {e}");
@@ -1606,7 +1656,7 @@ fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
 async fn api_trains_active(State(st): State<St>) -> ApiResult<Json<Value>> {
     let now = chrono::Utc::now().timestamp_millis();
     let station = st.cfg.lat.zip(st.cfg.lon);
-    let (trains, locos) = st.db.lock().unwrap().live_now(now, station)?;
+    let (trains, locos) = st.read().live_now(now, station)?;
     Ok(Json(serde_json::json!({
         "now_ms": now,
         "model_ready": st.trains_ready.load(Ordering::Acquire),
@@ -1623,7 +1673,7 @@ async fn api_train(
     Path((unit, start_ms)): Path<(i64, i64)>,
 ) -> ApiResult<Response> {
     let (track_m, _) = track_distance(&st);
-    let db = st.db.lock().unwrap();
+    let db = st.read();
     let gap = st.cfg.train_gap_ms;
     let passes: Vec<db::Pass> = db
         .passes_between(start_ms - gap, i64::MAX)?
@@ -1641,7 +1691,7 @@ async fn api_train(
 
 /// Newest frames found on fredd probe channels.
 async fn api_probe(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
-    let rows = st.db.lock().unwrap().probe_frames(q.get(100))?;
+    let rows = st.read().probe_frames(q.get(100))?;
     Ok(Json(Value::Array(rows)))
 }
 
@@ -1650,7 +1700,7 @@ async fn api_dpu(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiResul
     let hours = q.hours.unwrap_or(24).clamp(1, 24 * 31);
     let from = chrono::Utc::now().timestamp_millis() - hours * 3_600_000;
     // a day more, so that a train already there at the start of the window is whole
-    let rows = st.db.lock().unwrap().dpu_since(from - 86_400_000)?;
+    let rows = st.read().dpu_since(from - 86_400_000)?;
     let mut list = dpu::group(&rows, st.cfg.train_gap_ms);
     list.retain(|t| t.end_ms >= from);
     list.sort_by_key(|t| std::cmp::Reverse(t.end_ms));
@@ -1660,7 +1710,7 @@ async fn api_dpu(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiResul
 /// One DPU train (by the id of its first message) with all its messages, oldest first.
 async fn api_dpu_train(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
     let gap = st.cfg.train_gap_ms;
-    let rows = st.db.lock().unwrap().dpu_train(id, gap)?;
+    let rows = st.read().dpu_train(id, gap)?;
     let Some(train) = dpu::group(&rows, gap).into_iter().next() else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
@@ -1669,8 +1719,41 @@ async fn api_dpu_train(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<R
 
 /// ITC base stations heard, with their positions.
 async fn api_itc(State(st): State<St>) -> ApiResult<Json<Value>> {
-    let bases = st.db.lock().unwrap().itc_bases()?;
+    let bases = st.read().itc_bases()?;
     Ok(Json(serde_json::json!({ "bases": bases })))
+}
+
+/// Count the stored ITC packets of the last [`itc_stats::KEEP_MS`] that the network stats have
+/// not seen (a database from before 0.19.0, or one an older release wrote to), in batches so
+/// live packets get the lock in between. New packets are counted as they are stored.
+fn itc_stats_catch_up(st: St, mut cursor: i64) {
+    let t0 = std::time::Instant::now();
+    let since = chrono::Utc::now().timestamp_millis() - itc_stats::KEEP_MS;
+    let mut total = 0;
+    loop {
+        let r = st
+            .db
+            .lock()
+            .unwrap()
+            .itc_stats_catch_up(cursor, 20_000, since);
+        match r {
+            Ok((_, 0)) => break,
+            Ok((c, n)) => {
+                cursor = c;
+                total += n;
+            }
+            Err(e) => {
+                eprintln!("fredhub: ITC stats catch-up failed at packet {cursor}: {e}");
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+        }
+    }
+    if total > 0 {
+        eprintln!(
+            "fredhub: ITC network stats counted from {total} stored packets in {:.1} s",
+            t0.elapsed().as_secs_f64()
+        );
+    }
 }
 
 /// Apply the stored ITC packets the model has not seen (a database from 0.10.0, or a new model
@@ -1745,7 +1828,7 @@ fn bad_request(msg: &str) -> Response {
 /// `serving_base` and `trains` (A9); radios heard without a number in `without_number`.
 async fn api_itc_locos(State(st): State<St>) -> ApiResult<Json<Value>> {
     let now = chrono::Utc::now().timestamp_millis();
-    let v = st.db.lock().unwrap().equipment_locos(now, st.itc_gap_ms)?;
+    let v = st.read().equipment_locos(now, st.itc_gap_ms)?;
     Ok(Json(v))
 }
 
@@ -1756,7 +1839,7 @@ async fn api_itc_loco(
 ) -> ApiResult<Response> {
     let radio = radio.to_ascii_lowercase();
     Ok(
-        match st.db.lock().unwrap().equipment_loco(
+        match st.read().equipment_loco(
             &radio,
             q.limit(200),
             chrono::Utc::now().timestamp_millis(),
@@ -1771,7 +1854,7 @@ async fn api_itc_loco(
 /// Locomotive visits with their base handover, newest first.
 async fn api_itc_visits(State(st): State<St>, Query(q): Query<ItcQuery>) -> ApiResult<Json<Value>> {
     let radio = q.radio.as_deref().map(str::to_ascii_lowercase);
-    let visits = st.db.lock().unwrap().itc_visits(
+    let visits = st.read().itc_visits(
         radio.as_deref(),
         q.since,
         q.until,
@@ -1784,13 +1867,13 @@ async fn api_itc_visits(State(st): State<St>, Query(q): Query<ItcQuery>) -> ApiR
 /// The station's line: waysides in milepost order with their signals' facing (A7).
 async fn api_itc_line(State(st): State<St>) -> ApiResult<Json<Value>> {
     let station = st.cfg.lat.zip(st.cfg.lon);
-    let mut v = st.db.lock().unwrap().line_geometry(station)?;
+    let mut v = st.read().line_geometry(station)?;
     v["station_label"] = st.cfg.station_label.clone().into();
     Ok(Json(v))
 }
 
 async fn api_itc_waysides(State(st): State<St>) -> ApiResult<Json<Value>> {
-    let w = st.db.lock().unwrap().itc_waysides()?;
+    let w = st.read().itc_waysides()?;
     Ok(Json(serde_json::json!({ "waysides": w })))
 }
 
@@ -1821,7 +1904,7 @@ async fn api_itc_wayside_history(
         return Ok(bad_request("since: before until"));
     }
     let station = st.cfg.lat.zip(st.cfg.lon);
-    let h = st.db.lock().unwrap().wayside_history(
+    let h = st.read().wayside_history(
         q.line.as_deref(),
         q.wiu.as_deref(),
         station,
@@ -1840,17 +1923,10 @@ async fn api_itc_wayside(
     Path(wiu): Path<String>,
     Query(q): Query<ItcQuery>,
 ) -> ApiResult<Response> {
-    Ok(
-        match st
-            .db
-            .lock()
-            .unwrap()
-            .itc_wayside(&wiu, q.since, q.limit(200))?
-        {
-            Some(v) => Json(v).into_response(),
-            None => StatusCode::NOT_FOUND.into_response(),
-        },
-    )
+    Ok(match st.read().itc_wayside(&wiu, q.since, q.limit(200))? {
+        Some(v) => Json(v).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
 }
 
 /// Stored packets, newest first. Next page: `before` = the last `id` of this one.
@@ -1865,14 +1941,30 @@ async fn api_itc_packets(State(st): State<St>, Query(q): Query<ItcQuery>) -> Api
     let limit = q.limit(100);
     let id = q.id.as_deref().map(str::to_ascii_lowercase);
     let packets = st
-        .db
-        .lock()
-        .unwrap()
+        .read()
         .itc_packets(ty, q.since, id.as_deref(), q.before, limit)?;
     let next = (packets.len() as i64 == limit)
         .then(|| packets.last().and_then(|p| p["id"].as_i64()))
         .flatten();
     Ok(Json(serde_json::json!({ "packets": packets, "next_before": next })).into_response())
+}
+
+#[derive(Deserialize)]
+struct StatsQuery {
+    hours: Option<i64>,
+}
+
+/// ITC network stats (A8): packets per link type per 10 min, per channel and per base.
+async fn api_itc_stats(
+    State(st): State<St>,
+    Query(q): Query<StatsQuery>,
+) -> ApiResult<Json<Value>> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let station = st.cfg.lat.zip(st.cfg.lon);
+    let v = st
+        .read()
+        .itc_stats(now, q.hours.unwrap_or(24), station, st.itc_gap_ms)?;
+    Ok(Json(v))
 }
 
 /// Seed the locomotive table from a TSV (as --import-locos). Needs the ingest token.
@@ -2012,7 +2104,7 @@ async fn live(
 }
 
 async fn metrics(State(st): State<St>) -> ApiResult<Response> {
-    let t = st.db.lock().unwrap().totals()?;
+    let t = st.read().totals()?;
     let body = format!(
         "# HELP fredhub_messages_received_total Messages accepted since start.\n\
          # TYPE fredhub_messages_received_total counter\n\
@@ -2259,6 +2351,8 @@ mod tests {
                 db.itc_model_prepare().unwrap();
                 db
             }),
+            readers: Vec::new(),
+            next_reader: Default::default(),
             live: super::broadcast::channel(16).0,
             received: Default::default(),
             rejected: Default::default(),
@@ -2278,6 +2372,163 @@ mod tests {
             live_counts: Default::default(),
             model_stats: Default::default(),
         })
+    }
+
+    /// GET handlers read through the read-only pool: one answers while another thread holds
+    /// the main connection's lock inside a write transaction (a train model update).
+    #[test]
+    fn reads_do_not_wait_for_the_writer() {
+        let dir = std::env::temp_dir().join(format!("fredhub-readers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.sqlite").to_string_lossy().into_owned();
+        let mut st = std::sync::Arc::into_inner(state("")).unwrap();
+        st.db = super::Mutex::new({
+            let mut db = super::Db::open(&path, 120_000).unwrap();
+            db.itc_model_prepare().unwrap();
+            db
+        });
+        st.readers = super::open_readers(&path, 120_000).unwrap();
+        assert_eq!(st.readers.len(), super::db::READERS);
+        let st = std::sync::Arc::new(st);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let w = {
+            let st = st.clone();
+            std::thread::spawn(move || {
+                let mut db = st.db.lock().unwrap();
+                let t = db.conn.transaction().unwrap();
+                t.execute("DELETE FROM itc_stat_buckets", []).unwrap();
+                tx.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                t.commit().unwrap();
+            })
+        };
+        rx.recv().unwrap();
+        let t0 = std::time::Instant::now();
+        for _ in 0..5 {
+            st.read().itc_stats(1_000_000, 24, None, 600_000).unwrap();
+            st.read().equipment_units(10).unwrap();
+        }
+        assert!(
+            t0.elapsed() < std::time::Duration::from_millis(500),
+            "{:?}",
+            t0.elapsed()
+        );
+        w.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Read times on a copy of a live hub's database (private) while full train model updates
+    /// run back to back: through the main connection's lock (as before 0.19.0) and through the
+    /// read-only pool. FREDHUB_BENCH_DB (a copy: the model writes to it), FREDHUB_STATION
+    /// ("lat,lon"), optional FREDHUB_BENCH_CALLS (50).
+    #[test]
+    #[ignore]
+    fn bench_reads_during_rebuild() {
+        let Ok(path) = std::env::var("FREDHUB_BENCH_DB") else {
+            return;
+        };
+        let station: Vec<f64> = std::env::var("FREDHUB_STATION")
+            .unwrap()
+            .split(',')
+            .map(|s| s.parse().unwrap())
+            .collect();
+        let station = Some((station[0], station[1]));
+        let calls: usize = std::env::var("FREDHUB_BENCH_CALLS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(50);
+        let mut st = std::sync::Arc::into_inner(state("")).unwrap();
+        st.db = super::Mutex::new(super::Db::open(&path, 120_000).unwrap());
+        st.readers = super::open_readers(&path, 120_000).unwrap();
+        let st = std::sync::Arc::new(st);
+        let now: i64 = st
+            .db
+            .lock()
+            .unwrap()
+            .conn
+            .query_row("SELECT MAX(ts_ms) FROM itc_packets", [], |r| r.get(0))
+            .unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let builder = {
+            let (st, stop) = (st.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut ms = Vec::new();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let t = std::time::Instant::now();
+                    super::train_model::update(
+                        &st.db,
+                        super::train_model::Update::Full,
+                        now,
+                        900_000,
+                        Some(720.0),
+                        station,
+                    )
+                    .unwrap();
+                    ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                }
+                ms
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let stats = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            format!(
+                "median {:.1} ms, max {:.1} ms",
+                v[v.len() / 2],
+                v[v.len() - 1]
+            )
+        };
+        for (label, pool) in [
+            ("main connection (0.18.0)", false),
+            ("read pool (0.19.0)", true),
+        ] {
+            let (mut units, mut itc) = (Vec::new(), Vec::new());
+            for k in 0..calls {
+                let t = std::time::Instant::now();
+                let u = if pool {
+                    st.read()
+                } else {
+                    st.db.lock().unwrap()
+                }
+                .equipment_units(200)
+                .unwrap();
+                std::hint::black_box(serde_json::to_string(&u).unwrap());
+                units.push(t.elapsed().as_secs_f64() * 1000.0);
+                let t = std::time::Instant::now();
+                let v = if pool {
+                    st.read()
+                } else {
+                    st.db.lock().unwrap()
+                }
+                .itc_stats(now, 24, station, 600_000)
+                .unwrap();
+                std::hint::black_box(v.to_string());
+                itc.push(t.elapsed().as_secs_f64() * 1000.0);
+                std::thread::sleep(std::time::Duration::from_millis(20 + (k as u64 * 37) % 60));
+            }
+            eprintln!(
+                "bench {label}: units {}; itc/stats 24 h {}",
+                stats(&mut units),
+                stats(&mut itc)
+            );
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut b = builder.join().unwrap();
+        eprintln!(
+            "bench: {} full updates meanwhile, {}",
+            b.len(),
+            stats(&mut b)
+        );
+        for h in [1, 24, 168] {
+            let t = std::time::Instant::now();
+            let v = st.read().itc_stats(now, h, station, 600_000).unwrap();
+            let n = v.to_string().len();
+            eprintln!(
+                "bench itc/stats {h} h: {:.1} ms, {n} bytes",
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+        }
     }
 
     fn beacon(ms: i64, channel: i64) -> serde_json::Value {

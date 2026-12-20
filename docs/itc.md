@@ -140,7 +140,8 @@ version) is built from the stored packets at start-up, and live packets are appl
   serving bases. An ACQ, ACK or unicast packet (registration traffic) moves the serving base at once. CNTL and QSTAT
   move it only after 3 in a row from the new base, because a base still names a locomotive for a while after it left.
   Radio IDs are found by prefix, so a few are false (seen once or twice): the API hides visits with fewer than 3
-  sightings by default.
+  sightings by default. The busiest false ones (pairs `49…` / `83…` with the same last two bytes) are one
+  varying byte of CNTL and ACK packets, after the sender's ID, read with the two bytes that follow it (ui-design.md, notes from Session 14).
 - **Waysides** (`itc_waysides`, `itc_wayside_changes`): one row per WIU address (railroad, line, group, SS from the
   address; name, subdivision, milepost, position and a layout override from an import, below), with the latest
   device status and a history of changes (the first state too). A change is a status that differs from the last one,
@@ -188,7 +189,8 @@ version) is built from the stored packets at start-up, and live packets are appl
 API (read-only, JSON): `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/visits?since=&until=&radio=&min_sightings=`,
 `/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=`, `/api/itc/waysides/history?line=&since=&until=&wiu=&changes=`
 (every wayside of a line with its changes, aspect lanes and the trains that passed, see design.md), `/api/itc/line` (the
-station's line: waysides in milepost order with each signal's facing, see design.md), `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
+station's line: waysides in milepost order with each signal's facing, see design.md), `/api/itc/stats?hours=` (A8, 0.19.0: packets per link type per 10 min, per channel and per base, fredd-itc's channel
+counters, the newest beacon and base timing of each base; see design.md, "ITC network stats"), `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
 `type` is a number or a name such as `cntl`; `wayside` = 0x33 and 0x34; next page: `before` = `next_before`; a search by `id` without `since`
 looks at the last day).
 

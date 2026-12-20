@@ -474,3 +474,14 @@ table.ws-passed td { font-size: 12.5px; padding: 5px 8px; }
 .ws-top:empty, .ws-top .right:empty { display: none; }
 .ws-list th, .ws-list td { padding: 7px 9px; }
 .banner[hidden] { display: none; }
+
+/* ITC network (#/itc) */
+.itc-page .itc-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 1500px) { .itc-page .itc-two { grid-template-columns: 1fr; } }
+.itc-page .stale { filter: grayscale(.85); opacity: .62; }
+.itc-page .tiles.stale .tile b { color: var(--muted); }
+.itc-page .tile.warn b { color: var(--warn); }
+.itc-page .last-known { font-weight: 400; font-size: 12px; color: var(--warn); margin-left: 6px; }
+.itc-page .chart.itc-traffic text { font-size: 10.5px; fill: var(--muted); }
+.itc-page .chart.itc-traffic .grid line { stroke: var(--line); }
+.itc-page table.itc-bases td, .itc-page table.itc-channels td { white-space: nowrap; }

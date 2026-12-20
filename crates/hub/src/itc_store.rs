@@ -72,7 +72,7 @@ fn hz_of(channel: i64) -> i64 {
     }
 }
 
-fn unhex(s: &str) -> Option<Vec<u8>> {
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 {
         return None;
     }
@@ -341,7 +341,9 @@ pub fn migrate(conn: &mut Connection) -> Result<bool> {
 impl Db {
     /// Store one `itc_packet` message (already validated), received at `rx_ms`. Returns its id.
     pub fn insert_itc_packet(&mut self, rx_ms: i64, ts_ms: i64, msg: &Value) -> Result<i64> {
-        insert(&self.conn, None, rx_ms, ts_ms, msg)
+        let id = insert(&self.conn, None, rx_ms, ts_ms, msg)?;
+        crate::itc_stats::count_new(&self.conn, id, ts_ms, msg)?;
+        Ok(id)
     }
 
     /// Stored ITC packets per link type, ascending type.

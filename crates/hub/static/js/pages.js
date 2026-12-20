@@ -13,6 +13,7 @@ import { renderTrains } from "./pages/trains.js";
 import { renderTrain } from "./pages/train.js";
 import { renderEquipment, renderUnitPage } from "./pages/equipment.js";
 import { renderWaysides, renderWaysidePage } from "./pages/waysides.js";
+import { renderItc } from "./pages/itc.js";
 
 /** A card for a page that is not built yet. */
 export const placeholder = (title, ...lines) =>
@@ -87,14 +88,7 @@ export const PAGES = {
     render: (p, q, el) => (q.view === "old" ? legacy("waysides", () => viewWaysides())(p, q, el) : renderWaysides(el, q)),
   },
   wayside: { title: "Wayside", render: (p, q, el) => (p.wiu ? renderWaysidePage(el, p.wiu) : location.replace("#/waysides")) },
-  itc: {
-    title: "ITC network",
-    render: async (p, q, el) => {
-      el.innerHTML = placeholder("ITC network",
-        "Bases, channels and packet rates by link type come with the ITC network page.",
-        `Until then the bases are on the <a href="#/">Live</a> map, and the receiver on <a href="#/decoders">Decoders</a>.`);
-    },
-  },
+  itc: { title: "ITC network", render: (p, q, el) => renderItc(el, q) },
   decoders: { title: "Decoders", render: (p, q, el) => legacy("decoders", () => viewDecoders())(p, q, el) },
   raw: {
     title: "Raw data",

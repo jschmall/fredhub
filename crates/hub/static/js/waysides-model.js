@@ -84,7 +84,7 @@ export function label(w) {
   return { text: "no name", kind, own: false };
 }
 
-/** "780233501203" -> "7 802 335 012 03" (the address parts). */
+/** "780299901203" -> "7 802 999 012 03" (the address parts). */
 export function wiuText(wiu) {
   const s = String(wiu || "");
   return /^\d{12}$/.test(s) ? `${s[0]} ${s.slice(1, 4)} ${s.slice(4, 7)} ${s.slice(7, 10)} ${s.slice(10)}` : s;

@@ -260,12 +260,40 @@ fn pass_row(r: &rusqlite::Row) -> rusqlite::Result<Pass> {
 
 const PASS_COLS: &str = "id, unit_addr, station, start_ms, end_ms, frames, min_pressure, max_pressure, last_pressure, moving_frames, hot_frames, clean_frames";
 
+/// Read-only connections the API's GET handlers use ([`Db::open_reader`]).
+pub const READERS: usize = 3;
+
 impl Db {
+    /// A read-only connection to the database file `path` (opened by [`Db::open`] first), for
+    /// the API's GET handlers. With WAL, a read here does not wait for a write transaction on the
+    /// main connection, such as a train model update; it reads the last committed state.
+    /// `None` for an in-memory database, which only one connection can see.
+    pub fn open_reader(path: &str, pass_gap_ms: i64) -> Result<Option<Self>> {
+        use rusqlite::OpenFlags;
+        if path.is_empty() || path == ":memory:" || path.contains("mode=memory") {
+            return Ok(None);
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_URI,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Some(Self { conn, pass_gap_ms }))
+    }
+
     pub fn open(path: &str, pass_gap_ms: i64) -> Result<Self> {
         let mut conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::itc::SCHEMA)?;
         conn.execute_batch(crate::itc_store::SCHEMA)?;
+        conn.execute_batch(crate::itc_stats::SCHEMA)?;
+        // network stats count every stored packet from the first one (older ones: itc_stats_catch_up)
+        conn.execute(
+            "INSERT OR IGNORE INTO itc_model (key, value) VALUES ('stats_cursor', 0)",
+            [],
+        )?;
         conn.execute_batch(crate::train_model::SCHEMA)?;
         // Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as they were).
         let mut added = Vec::new();

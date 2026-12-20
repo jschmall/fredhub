@@ -331,6 +331,41 @@ No such line or wayside: 404; `since` after `until`: 400. Cost on a copy of prod
 0.18.0): a day (51 waysides, 2,153 changes, 550 passages) 17 ms with the change lists and 13 ms without, against
 22 ms for the 51 per-WIU calls; 7 days (15,071 changes, the day repeated) 94 ms and 82 ms.
 
+**ITC network stats** (`/api/itc/stats?hours=`, A8, 0.19.0, `itc_stats.rs`): the ITC network page in one call.
+`hours` 1 to 192 (default 24); the range starts at the 10-minute bucket that holds `now - hours`. Two stored tables
+feed it, so the numbers stay across hub restarts: `itc_stat_buckets` (packets per 10 min by channel, link type and
+the base the packet names: a beacon's or base timing's base, the first base among the radio IDs of QSTAT, ACK, ACQ and
+CNTL, the base end of a unicast, a TIME packet's radio when it is a base; none for wayside packets) and
+`itc_rx_buckets` (fredd-itc's `itc_channels` counters per 10 min: the increase since its previous stats message,
+a counter that went down counts as a restart; floor and gate duty as sums over the reports), plus `itc_rx_last`
+(each fredd-itc's last ITC stats). A packet is counted when it is stored; a database written by an older release is
+counted at start-up from its stored packets of the last 8 days (cursor `stats_cursor` in `itc_model`, batches of
+20,000 so ingest gets the lock in between). Buckets are kept 8 days (pruned with the ITC packets). Answer: `now_ms`,
+`hours`, `since_ms`, `bucket_ms`, `packets`, `per_min` (over the range), `recent_per_min` (the current and the
+previous bucket), `last_ms` (the newest packet), `locos_now` (radios with a visit within the visit gap), and:
+- `series`: one row per bucket of the range, empty ones included: `ms`, `packets`, `by_type` (`"0x05": n`, ...);
+- `link_types`: `type`, `hex`, `name`, `packets`, `share`, `last_ms`;
+- `channels` (every channel with stored packets or receiver counters): `freq_hz`, `packets`, `per_min`, `bases`
+  (the base IDs heard there), `last_ms`, `series` (packets per bucket), `rx` (fredd-itc over the range: `packets`,
+  `crc_fail`, `crc_fail_share`, `gate_opens`, `floor_dbfs` and `duty` averaged over the `reports`; null without);
+- `bases` (every base in the buckets or the beacon table): `base_id`, `packets`, `last_ms`, `types` and `channels`
+  (packets each), `beacons` (in the range), `distance_mi` (from the station, by the beacon position), `beacon`
+  (`lat`, `lon`, `local_channel`, `util_raw`, `channel`, `first_ms`, `last_ms`, `beacons` from the beacon table, and
+  `last` = the newest beacon packet's `ms`, `channel_hz` and parsed `fields` with their confidence; null when the
+  base sent no beacon), `base_timing` (the newest 0x07 packet of the base the same way, docs/itc.md; null without);
+- `receiver`: per fredd-itc, its last stats: `station`, `ms`, `packets`, `crc_fail`, `offset_hz`, `offset_beacons`,
+  `gate_duty`, `channels`.
+
+Cost on a copy of prod's stored packets (805,992 packets, 23 h, 13 base IDs, 9 channels; dev01): 1.6 ms for 1 h,
+8.9 ms for 24 h (38 kB), 9.5 ms for 7 days (94 kB); counting the copy's packets at start-up took 3.9 s.
+
+**Read connections** (0.19.0). The GET handlers read through a pool of 3 read-only connections to the database file
+(`Db::open_reader`, `AppState::read`); the main connection does every write (ingest, the models, imports, pruning).
+With WAL, a read does not wait for a write transaction: a page never waits for a train model update, it reads the
+last committed state. An in-memory database (tests) has no readers and reads on the main connection. On the prod copy,
+with full train model updates running back to back (median 168 ms each), 50 `/api/units` reads took median 112 ms and
+max 250 ms through the main connection, and median 2.2 ms and max 3.8 ms through the pool.
+
 **Config for the browser** (`/api/config`, 0.12.0). Besides the hub settings: `sources` (`eot`, `hot`, `itc`, `dpu`:
 `live`, `last_ms`, `since_ms` = when it last became live or not live; a source is live while its stats are
 younger than `source_live_ms`, 5 min), `mode` (`full` while ITC, EOT and HOT are all live, else `table`),

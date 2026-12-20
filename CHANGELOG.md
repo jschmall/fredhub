@@ -5,6 +5,37 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## 0.19.0 - 2026-12-19
+
+### Added
+- Web UI: the ITC network page (`#/itc`), over 1 h, 24 h or 7 d: tiles (packets a minute with fredd-itc's CRC fail
+  share and gate duty, bases heard and how many within 10 mi, channels active, locomotives now, the receiver offset
+  from beacons with "FREDD_PPM ok" or "check FREDD_PPM"); the traffic by link type per 10 min (stacked: CNTL, wayside,
+  QSTAT, the rest); the bases (beacon channel, distance from the station, beacons, utilisation, the latest base timing
+  offset and sequence, link types, last heard; base IDs heard 10 times or fewer without a beacon listed apart as
+  probably misread); the channels (packets a minute, a sparkline over the range, bases, floor, gate duty, CRC fail,
+  last heard); and the link types (packets, share, what the parser reads with its confidence, a link to the packets).
+  ITC not live: the last known values greyed, with their time ("ITC not live since …"), without "Locomotives now"
+  and with the range's packet rate; fredd-itc's numbers are its last report, left out when there is none.
+- Hub: `GET /api/itc/stats?hours=` (A8): packets per link type per 10 min, per channel (packets, bases heard, last
+  heard, packets per bucket, fredd-itc's packets, CRC fails, floor and gate duty) and per base (link types,
+  channels, beacons, distance, the newest beacon and base timing fields, last heard), and each fredd-itc's last ITC
+  stats. Fields in docs/design.md, "ITC network stats".
+- Hub: the network stats are stored (new tables `itc_stat_buckets`, `itc_rx_buckets`, `itc_rx_last`, kept 8 days),
+  so they stay across restarts. Packets are counted as they are stored; at the first start of 0.19.0 the stored
+  packets of the last 8 days are counted once (805,992 packets in 3.9 s on a copy of prod's data).
+
+### Changed
+- Hub: the API's GET handlers read through 3 read-only database connections, so a page no longer waits while the
+  train model holds the database (WAL). On a copy of prod's data with full model updates running back to back,
+  `/api/units` took at most 3.8 ms instead of 250 ms.
+- Web UI: the made-up WIU address in a `waysides-model.js` comment.
+
+### Docs
+- ui-design.md, notes from Session 14: the busiest radios without a road number (pairs `49…` / `83…`) are not
+  radios but one varying byte of CNTL and ACK packets read as an ID; a parser rule is proposed for the join tuning
+  session (not built).
+
 ## 0.18.0 - 2026-12-19
 
 ### Added
