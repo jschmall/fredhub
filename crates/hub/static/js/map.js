@@ -6,6 +6,7 @@
 import { addCreditsToggle } from "./map-credits.js";
 import { sources, config } from "./store.js";
 import { api } from "./api.js";
+import { loadTracks } from "./tracks.js";
 import { esc, num, ago, fmtTime as clock, withStation } from "./fmt.js";
 
 /** The hub settings (/api/config), as the shell last read them. */
@@ -68,7 +69,7 @@ export async function initMap() {
   (M.sat ? M.satLayer : M.groups[M.kind]).addTo(map);
   map.createPane("rail").style.zIndex = 405;
   map.createPane("bands").style.zIndex = 420;
-  const lines = L.layerGroup().addTo(map);
+  M.rail = L.layerGroup().addTo(map);
   M.monitored = L.layerGroup().addTo(map);
   M.beacons = L.layerGroup().addTo(map);
   M.waysides = L.layerGroup().addTo(map);
@@ -85,25 +86,32 @@ export async function initMap() {
   loadBeacons();
   loadWaysides();
   setInterval(loadWaysides, 30000);
-  let t;
-  try { t = await api("api/tracks"); } catch (_) { M.note = "Railway lines not fetched yet (the hub retries after a few minutes, then hourly)."; return; }
+  try { drawTracks(await loadTracks()); } catch (_) { setNote("Railway lines not fetched yet (the hub retries after a few minutes, then hourly)."); }
+}
+
+/** A problem with the railway lines, under the map; empty when there is none. */
+function setNote(text) {
+  M.note = text;
+  document.querySelectorAll(".mapnote").forEach((el) => { el.textContent = text; });
+}
+
+/** Draw the railway lines (an /api/tracks response), once; before the map exists there is nothing to do. */
+export function drawTracks(t) {
+  if (!M.map || M.railLines) return;
   for (const l of t.lines) {
     // OSM rail thin and muted; the station's line (from the line data) is drawn over it
     L.polyline(l.coords, { className: "osm-rail", weight: 1.6, pane: "rail", interactive: true })
-      .bindTooltip(esc([l.name, l.usage, l.service].filter(Boolean).join(" · ") || "railway")).addTo(lines);
+      .bindTooltip(esc([l.name, l.usage, l.service].filter(Boolean).join(" · ") || "railway")).addTo(M.rail);
   }
   M.railLines = t.lines;
   if (M.line) setLine(M.line);
   if (M.pendingTrains) setTrains(M.pendingTrains, M.trainLabel);
-  const km = (m) => `${m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`} (${(m / 1609.344).toFixed(2)} mi)`;
-  const parts = [];
-  for (const [n, label] of [[t.nearest_main, "nearest main line"], [t.nearest, "nearest track"]]) {
-    if (!n || (label === "nearest track" && t.nearest_main && n.line_id === t.nearest_main.line_id)) continue;
-    L.polyline([[cfg.lat, cfg.lon], n.point], { className: "station-link", dashArray: "4 5", weight: 1.5 }).addTo(map);
-    parts.push(`${label} ${km(n.distance_m)}${n.name ? ` · ${esc(n.name)}` : ""}`);
+  // dashed: from the station to the nearest main line, and to the nearest track if that is another one
+  const near = [t.nearest_main, t.nearest?.line_id !== t.nearest_main?.line_id ? t.nearest : null].filter(Boolean);
+  for (const n of near) {
+    L.polyline([[cfg.lat, cfg.lon], n.point], { className: "station-link", dashArray: "4 5", weight: 1.5 }).addTo(M.map);
   }
-  const src = (cfg.track_distance_source || "").replace(/_/g, " ");
-  M.note = `${parts.join(" · ") || "no railway line within the search radius"} · speed estimate uses ${cfg.track_distance_m == null ? "no distance" : `${km(cfg.track_distance_m)} (${esc(src)})`} · ${t.lines.length} lines within ${t.radius_m / 1000} km${t.corridor_points >= 2 ? ` and ${t.corridor_m / 1000} km of the line` : ""}`;
+  setNote(near.length ? "" : `No railway line within ${t.radius_m / 1000} km.`);
 }
 
 // ITC beacons: a fixed symbol per base station; each captured beacon sends out one ring.
@@ -338,10 +346,10 @@ export async function showMap(slot) {
   $mapbox.classList.remove("hidden");
   const note = document.createElement("div");
   note.className = "mapnote";
+  note.textContent = M.note;
   slot.appendChild(note);
   if (!M.map) await initMap();
   M.map.invalidateSize();
-  note.innerHTML = M.note;
 }
 export function parkMap() {
   if ($mapbox.parentElement !== document.body) { document.body.appendChild($mapbox); $mapbox.classList.add("hidden"); }

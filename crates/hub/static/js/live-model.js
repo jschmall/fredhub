@@ -6,6 +6,21 @@
 
 import { esc, num, fmtTime, fmtMph, fmtValue, disagreeBadge, noneMark, srcChip, ago, dayKey, REASONS, withStation, stationName } from "./fmt.js";
 
+// ---------------------------------------------------------------- header
+
+const fmtDist = (m) => `${m >= 1000 ? `${(m / 1000).toFixed(2)}km` : `${Math.round(m)}m`} (${(m / 1609.344).toFixed(2)} mi)`;
+
+/**
+ * The page's heading (plain text, not HTML): "Live - Nearest Line 850m (0.53 mi) - Example Subdivision",
+ * from an /api/tracks response: the nearest main line, else the nearest track. Parts without data are
+ * left out; null (no position, map off, not loaded) gives "Live".
+ */
+export function liveTitle(tracks) {
+  const n = tracks?.nearest_main || tracks?.nearest;
+  if (!Number.isFinite(n?.distance_m)) return "Live";
+  return ["Live", `Nearest Line ${fmtDist(n.distance_m)}`, n.name?.trim()].filter(Boolean).join(" - ");
+}
+
 // ---------------------------------------------------------------- state
 
 /** Live page state from a /api/trains/active response. */

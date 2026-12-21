@@ -10,6 +10,10 @@ The JSON message format has its own `schema` number, raised only when it changes
 ### Changed
 - Web UI: the auto / light / dark switch is three equal parts over the width of the sidebar (and of the phone's "More"
   sheet), no longer bunched at the left (#10).
+- Web UI: the Live page's header gives the distance to the nearest main line (else the nearest track) and its name, from
+  the OpenStreetMap rail data: "Live - Nearest Line 850m (0.53 mi) - Example Subdivision". The line, milepost and
+  direction text beside it and the text under the map are gone; under the map only a problem with the rail data is
+  shown (#6).
 
 ## 0.23.0 - 2026-12-21
 

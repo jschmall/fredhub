@@ -9,21 +9,15 @@
 // loaded again every minute.
 
 import { api, onLive, onLiveState } from "../api.js";
-import { esc, num, LEGEND } from "../fmt.js";
+import { esc, LEGEND } from "../fmt.js";
 import { config, sources, live } from "../store.js";
-import { showMap, setLine, setTrains, refreshWaysides, M } from "../map.js";
+import { showMap, drawTracks, setLine, setTrains, refreshWaysides, M } from "../map.js";
+import { tracks, loadTracks } from "../tracks.js";
 import {
   fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
-  emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel,
+  emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel, liveTitle,
 } from "../live-model.js";
 import { layout, diagramSvg, diagramSub, applyWayside } from "../line-view.js";
-
-export function liveSub(cfg) {
-  const l = cfg?.line;
-  if (!l) return "";
-  const dir = l.rising && l.falling ? ` · ${esc(l.falling)} ◀ ▶ ${esc(l.rising)}` : "";
-  return `Line ${esc(l.railroad)}-${esc(l.line)} · ${esc(cfg.station_label || "station")} at MP ${num(l.station_milepost, 2)}${dir}`;
-}
 
 let el = null; // the page element while Live is on screen
 let unsub = [];
@@ -33,6 +27,7 @@ let tickTimer = null;
 let refetchTimer = null;
 let lineTimer = null;
 let earlierTimer = null;
+let tracksTimer = null;
 let wsTimer = null;
 let line = null; // /api/itc/line
 let mapShown = false; // the map has been put in its slot (it stays there, hidden in table view)
@@ -48,8 +43,9 @@ function stop() {
   clearTimeout(refetchTimer);
   clearInterval(lineTimer);
   clearInterval(earlierTimer);
+  clearInterval(tracksTimer);
   clearTimeout(wsTimer);
-  tickTimer = refetchTimer = lineTimer = earlierTimer = wsTimer = null;
+  tickTimer = refetchTimer = lineTimer = earlierTimer = tracksTimer = wsTimer = null;
 }
 
 async function loadLine() {
@@ -95,7 +91,18 @@ function header(s) {
   if (c.heard) chips.push(`<span class="state heard">${c.heard} in range</span>`);
   if (c.held && sources.visible("itc")) chips.push(`<span class="state heard" title="wayside tracks not shown: see under Passing now">${c.held} not shown</span>`);
   document.getElementById("page-right").innerHTML = chips.join("");
-  document.getElementById("page-sub").innerHTML = liveSub(config.current);
+  title();
+}
+
+function title() {
+  document.getElementById("page-title").textContent = liveTitle(config.current?.map ? tracks() : null);
+}
+
+/** The railway lines for the heading and the map; the hub may not have them yet, so this is called again. */
+async function fetchTracks() {
+  if (!onScreen() || !config.current?.map) return;
+  try { drawTracks(await loadTracks()); } catch (_) { return; }
+  if (onScreen()) title();
 }
 
 function draw() {
@@ -228,4 +235,6 @@ export async function renderLive(page) {
   lineTimer = setInterval(async () => { if (onScreen()) { await loadLine(); draw(); } }, 5 * 60_000);
   unsub.push(sources.subscribe(() => draw()));
   tickTimer = setInterval(tick, 5_000);
+  fetchTracks();
+  tracksTimer = setInterval(fetchTracks, 60_000);
 }
