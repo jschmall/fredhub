@@ -58,6 +58,9 @@ a { color: inherit; }
 .seg button { border: 0; background: var(--panel); color: var(--muted); font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+/* theme switch: three equal parts over the full width (#10) */
+.seg[data-theme-switch] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.seg[data-theme-switch] button { padding-inline: 4px; text-align: center; }
 .conn { display: flex; align-items: center; gap: 6px; } .conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 
 main { min-width: 0; padding: 18px 22px 40px; max-width: 1360px; width: 100%; }

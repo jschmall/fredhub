@@ -7,6 +7,10 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Changed
+- Web UI: the auto / light / dark switch is three equal parts over the width of the sidebar (and of the phone's "More"
+  sheet), no longer bunched at the left (#10).
+
 ## 0.23.0 - 2026-12-21
 
 ### Changed
