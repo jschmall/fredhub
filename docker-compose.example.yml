@@ -3,8 +3,18 @@
 #
 # Run from the repository root; `docker compose up -d --build` builds both images locally.
 
-# One fredd service per dongle; switch one off with FREDD_ENABLED: "false" (the container keeps
-# running without opening the SDR and shows as "disabled" in the hub).
+# Choosing decoders: each fredd-... service below is one decoder with one RTL-SDR dongle of its own.
+#   fredd-eot  EOT (end of train)   457.9375 MHz   + DPU (distributed power) 457.925 and 457.950 MHz
+#   fredd-hot  HOT (head of train)  452.9375 MHz   + DPU (distributed power) 452.925 and 452.950 MHz
+#   fredd-itc  ITC (PTC radio)      nine channels, 220.1125-221.7625 MHz
+# DPU needs no dongle of its own: it comes with the EOT and HOT dongles.
+#
+# 1. For each decoder you have a dongle for, put the dongle's serial number in FREDD_INPUT.
+# 2. For each one you have no dongle for, set FREDD_ENABLED: "false" (the container keeps running
+#    without opening an SDR and shows as "disabled" in the hub), or delete the service.
+#
+# There is no frequency to work out: fredd tunes each dongle by itself. The commented FREDD_CENTER and
+# FREDD_SAMPLE_RATE lines only show the values it uses.
 x-fredd: &fredd
   image: fredd:latest
   build: { context: ., dockerfile: docker/Dockerfile, target: fredd }
@@ -20,10 +30,9 @@ x-fredd-env: &fredd-env
   FREDD_STATION: "my-station"
   FREDD_GAIN: "auto"             # or a tuner gain in dB, e.g. 40.2
   FREDD_PPM: "0"
-  FREDD_SAMPLE_RATE: "960000"    # an RTL-SDR covers about 1 MHz around FREDD_CENTER this way
 
 services:
-  # EOT 457.9375 MHz, plus the 457 MHz distributed-power (DPU) channels
+  # EOT 457.9375 MHz, and DPU 457.925 + 457.950 MHz with the same dongle
   fredd-eot:
     <<: *fredd
     container_name: fredd-eot
@@ -33,11 +42,13 @@ services:
       FREDD_ENABLED: "true"
       FREDD_INPUT: "rtlsdr:00000101"      # this dongle's serial number (exact); rtlsdr:index=N for a position
       FREDD_PROTOCOLS: "eot"
-      FREDD_DPU: "457925000,457950000"  # default centre: 200 kHz below the EOT channel
+      FREDD_DPU: "457925000,457950000"    # DPU channels, Hz; "" turns DPU off here
+      # FREDD_CENTER: "457737500"         # automatic; change only if you know what you are doing
+      # FREDD_SAMPLE_RATE: "960000"       # automatic; change only if you know what you are doing
       # FREDD_RECORD_DIR: "/rec"
       # FREDD_RECORD_CHANNELS: "dpu"
 
-  # HOT 452.9375 MHz, plus the 452 MHz DPU channels
+  # HOT 452.9375 MHz, and DPU 452.925 + 452.950 MHz with the same dongle
   fredd-hot:
     <<: *fredd
     container_name: fredd-hot
@@ -45,37 +56,44 @@ services:
       <<: *fredd-env
       FREDD_NAME: "hot-dpu"
       FREDD_ENABLED: "true"
-      FREDD_INPUT: "rtlsdr:00000102"
+      FREDD_INPUT: "rtlsdr:00000102"      # this dongle's serial number
       FREDD_PROTOCOLS: "hot"
-      FREDD_DPU: "452925000,452950000"
+      FREDD_DPU: "452925000,452950000"    # DPU channels, Hz; "" turns DPU off here
+      # FREDD_CENTER: "452737500"         # automatic; change only if you know what you are doing
+      # FREDD_SAMPLE_RATE: "960000"       # automatic; change only if you know what you are doing
       # FREDD_RECORD_DIR: "/rec"
       # FREDD_RECORD_CHANNELS: "dpu"
 
-  # 220 MHz PTC radio (ITC): one RTL-SDR at 2.4 MS/s covers 220.1-222.0 MHz (docs/itc.md)
+  # ITC, the 220 MHz PTC radio (docs/itc.md), nine channels with one dongle: 220.1125, 220.1375, 220.4125,
+  # 220.4375, 220.7125, 220.7375, 220.7625, 221.1125 and 221.7625 MHz
   fredd-itc:
     <<: *fredd
     container_name: fredd-itc
     environment:
       <<: *fredd-env
       FREDD_NAME: "itc"
-      FREDD_INPUT: "rtlsdr:00000103"
+      FREDD_ENABLED: "true"
+      FREDD_INPUT: "rtlsdr:00000103"      # this dongle's serial number
       FREDD_PROTOCOLS: "itc"
-      FREDD_SAMPLE_RATE: "2400000"       # the default for itc; must be a multiple of 48000
-      FREDD_CENTER: "221056250"          # the default for itc
+      # FREDD_CENTER: "221056250"         # automatic; change only if you know what you are doing
+      # FREDD_SAMPLE_RATE: "2400000"      # automatic; change only if you know what you are doing
+      # The channels above are the default; change them only if your area uses others:
       # FREDD_ITC_CHANNELS: "220112500,220137500,220412500,220437500,220712500,220737500,220762500,221112500,221762500"
       # FREDD_PPM: "5"                   # set your dongle's error; itc_offset_hz in the stats shows what is left
 
-  # Alternative: one wideband SDR for both EOT and HOT (an Airspy at 6 MS/s spans 452.9375-457.9375).
-  # Use this instead of fredd-eot and fredd-hot.
+  # Alternative: one wideband SDR (an Airspy) for EOT 457.9375, HOT 452.9375 and all four DPU channels.
+  # Use this instead of fredd-eot and fredd-hot. An RTL-SDR cannot do it: the bands are 5 MHz apart.
   # fredd:
   #   <<: *fredd
   #   container_name: fredd
   #   environment:
   #     <<: *fredd-env
+  #     FREDD_ENABLED: "true"
   #     FREDD_INPUT: "soapy:driver=airspy"
   #     FREDD_PROTOCOLS: "eot,hot"
-  #     FREDD_SAMPLE_RATE: "6000000"         # centre defaults to midway between the two channels
+  #     FREDD_SAMPLE_RATE: "6000000"      # needed: Airspy Mini 6000000, Airspy R2 10000000
   #     FREDD_DPU: "457925000,452925000,457950000,452950000"
+  #     # FREDD_CENTER: "455437500"       # automatic; change only if you know what you are doing
 
   # Alternative input: an existing rtlsdr-airband channel on 457.9375 MHz with
   #   outputs: ({ type = "udp_stream"; dest_address = "<fredd host>"; dest_port = 5555; continuous = false; });
@@ -84,6 +102,7 @@ services:
   #   restart: unless-stopped
   #   ports: ["5555:5555/udp"]
   #   environment:
+  #     FREDD_ENABLED: "true"
   #     FREDD_INPUT: "udp:0.0.0.0:5555"
   #     FREDD_OUTPUT: "json:udp:fredhub:5550"
 

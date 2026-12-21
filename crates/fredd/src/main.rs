@@ -1,5 +1,6 @@
 //! fredd: decode railroad EOT/HOT/DPU telemetry and emit JSON lines.
 
+mod center;
 mod dedupe;
 mod input;
 mod itc;
@@ -93,9 +94,10 @@ struct Args {
     #[arg(long, env = "FREDD_HOT_FREQ", default_value_t = 452_937_500)]
     hot_freq: u32,
 
-    /// SDR centre frequency in Hz (IQ inputs). Default: 200 kHz below --freq, or with HOT
-    /// enabled, midway between the two channels (needs ~6 MS/s for 457.9375 + 452.9375);
-    /// for ITC 221056250.
+    /// SDR center frequency in Hz (IQ inputs). Automatic by default, chosen so that every enabled
+    /// channel is received; set it only if you know what you are doing. The automatic value is
+    /// 200 kHz below the channel, midway between EOT and HOT with both (needs ~6 MS/s), and
+    /// 221056250 for ITC; another one if a channel would be missed there.
     #[arg(long, env = "FREDD_CENTER")]
     center: Option<u32>,
 
@@ -418,6 +420,15 @@ fn parse_protocols(list: &[String], has_others: bool) -> Result<Vec<Protocol>> {
     Ok(out)
 }
 
+/// SDR sample rate when FREDD_SAMPLE_RATE is not set.
+fn default_rate(itc: bool) -> u32 {
+    if itc {
+        itc::DEFAULT_RATE
+    } else {
+        960_000
+    }
+}
+
 fn proto_name(p: Protocol) -> &'static str {
     match p {
         Protocol::Eot => "eot",
@@ -463,17 +474,23 @@ fn main() -> Result<()> {
         Protocol::Eot => args.freq,
         Protocol::Hot => args.hot_freq,
     };
-    let default_center = match protocols.as_slice() {
-        _ if itc_on => itc::DEFAULT_CENTER,
-        [] => dpu.iter().chain(&probes).next().expect("a channel") - 200_000,
-        [p] => freq_of(*p) - 200_000,
-        _ => ((args.freq as u64 + args.hot_freq as u64) / 2) as u32,
+    let enabled = |p: Protocol| protocols.contains(&p).then(|| freq_of(p));
+    let channels = center::Channels {
+        eot: enabled(Protocol::Eot),
+        hot: enabled(Protocol::Hot),
+        extra: dpu.iter().chain(&probes).copied().collect(),
+        itc: if itc_on {
+            itc_channels.clone()
+        } else {
+            Vec::new()
+        },
     };
+    let sample_rate = args.sample_rate.unwrap_or(default_rate(itc_on));
     let tuning = Tuning {
-        center_hz: args.center.unwrap_or(default_center),
-        sample_rate: args
-            .sample_rate
-            .unwrap_or(if itc_on { itc::DEFAULT_RATE } else { 960_000 }),
+        center_hz: args
+            .center
+            .unwrap_or_else(|| channels.auto_center(sample_rate as f64)),
+        sample_rate,
         gain_db: match args.gain.as_str() {
             "auto" | "" => None,
             g => Some(
@@ -511,6 +528,12 @@ fn main() -> Result<()> {
         env!("CARGO_PKG_VERSION"),
         src.describe()
     );
+
+    if let (None, Kind::Iq { rate }) = (args.center, src.kind()) {
+        channels
+            .check(tuning.center_hz, rate)
+            .map_err(anyhow::Error::msg)?;
+    }
 
     let started = Instant::now();
     let input_name = src.describe();

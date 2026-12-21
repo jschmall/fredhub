@@ -26,6 +26,7 @@ Both run as Docker containers (amd64 and arm64).
 | Goal | SDR |
 |---|---|
 | EOT only | any RTL-SDR dongle, or an existing rtlsdr-airband channel on 457.9375 MHz |
+| HOT, or ITC (220 MHz PTC radio) | one RTL-SDR dongle for each |
 | EOT + HOT together | an SDR that covers 5 MHz at once (Airspy Mini at 6 MS/s, Airspy R2 at 10 MS/s), or one RTL-SDR per channel; see [SDR setups](#sdr-setups) |
 
 A 450–470 MHz antenna near the tracks is enough; a train is usually heard for a few minutes before and after it passes.
@@ -34,7 +35,7 @@ A 450–470 MHz antenna near the tracks is enough; a train is usually heard for 
 
 ```sh
 git clone <this repository> fredhub && cd fredhub
-cp docker-compose.example.yml docker-compose.yml   # set your station name, SDR and gain
+cp docker-compose.example.yml docker-compose.yml   # set your station name, the decoders to run and their dongles' serials
 docker compose up -d --build
 ```
 
@@ -54,12 +55,12 @@ fredd is configured with environment variables (or the matching command-line opt
 | `FREDD_ITC_GATE` | `true` | ITC: decode a channel only while it carries a signal (saves CPU); `false` decodes every sample |
 | `FREDD_NAME` | | name of this fredd (its dongle's role, e.g. `eot`, `hot-dpu`), shown in the hub |
 | `FREDD_ENABLED` | `true` | `false`: don't open the SDR; the container keeps running and shows as disabled in the hub |
-| `FREDD_SAMPLE_RATE` | `960000` (`2400000` for `itc`) | SDR sample rate; use `6000000` for `eot,hot` on an Airspy; for `itc` a multiple of 48000 |
+| `FREDD_SAMPLE_RATE` | `960000` (`2400000` for `itc`) | SDR sample rate; the default suits an RTL-SDR. Use `6000000` for `eot,hot` on an Airspy Mini; for `itc` a multiple of 48000 |
 | `FREDD_GAIN` | `auto` | tuner gain in dB |
 | `FREDD_GAIN_ELEMENTS` | | per-stage gains for SoapySDR devices, e.g. `LNA=10,MIX=8,VGA=10` |
 | `FREDD_PPM` | `0` | frequency correction |
 | `FREDD_FREQ` / `FREDD_HOT_FREQ` | `457937500` / `452937500` | channel frequencies, Hz |
-| `FREDD_CENTER` | automatic (`221056250` for `itc`) | SDR centre frequency, Hz |
+| `FREDD_CENTER` | automatic | SDR center frequency, Hz. fredd picks one that receives every enabled channel; set it only if you know what you are doing ([values](#sdr-setups)) |
 | `FREDD_WATCHDOG_S` | `30` | exit (so the container restarts fredd) when the SDR stops answering for this long; `0` = off. A lost SoapyRemote stream is first reopened in-process (5, 10 … 60 s back-off, 10 tries) |
 | `FREDD_RECORD_DIR` | | save the audio of every transmission heard as WAV files |
 | `FREDD_RECORD_CHANNELS` | all | record only these channels, e.g. `dpu` or `eot,probe` |
@@ -93,7 +94,7 @@ same hub, and they can be mixed (for example an Airspy for EOT and HOT plus an R
 | Switching a role off | change `FREDD_PROTOCOLS` | `FREDD_ENABLED: "false"` on that service |
 
 **One wideband SDR.** HOT (452.9375 MHz) and EOT (457.9375 MHz) are 5 MHz apart, so the SDR must receive
-about 6 MHz at once; the centre defaults to midway between them. This is the commented `fredd` service in
+about 6 MHz at once; fredd tunes midway between them by itself. This is the commented `fredd` service in
 `docker-compose.example.yml`:
 
 ```yaml
@@ -112,10 +113,19 @@ FREDD_DPU: "457925000,452925000,457950000,452950000"
   `remote:format=CS8`. A local SDR is simpler.
 
 **One RTL-SDR per channel.** `docker-compose.example.yml` runs `fredd-eot` (EOT plus the 457 MHz
-distributed-power channels), `fredd-hot` (HOT plus the 452 MHz ones) and `fredd-itc` (the 220 MHz PTC radio,
-one RTL-SDR at 2.4 MS/s for nine channels). Each service sets `FREDD_NAME` to its role and
-`FREDD_INPUT` to its dongle. An RTL-SDR at 960 kS/s–1.536 MS/s covers about 1 MHz, enough for one channel
-and its neighbours; the centre defaults to 200 kHz below the channel (or set `FREDD_CENTER`).
+distributed-power channels), `fredd-hot` (HOT plus the 452 MHz ones) and `fredd-itc` (the 220 MHz PTC radio).
+Enable as many as you have dongles for: put each dongle's serial number in `FREDD_INPUT`, and set
+`FREDD_ENABLED: "false"` on the services you have no dongle for. fredd picks the center frequency and the
+sample rate itself:
+
+| Service | Receives (MHz) | Automatic center (Hz) | Automatic sample rate |
+|---|---|---|---|
+| `fredd-eot` | EOT 457.9375; DPU 457.925, 457.950 | `457737500` | `960000` |
+| `fredd-hot` | HOT 452.9375; DPU 452.925, 452.950 | `452737500` | `960000` |
+| `fredd-itc` | ITC 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.7625, 221.1125, 221.7625 | `221056250` | `2400000` |
+
+With other channels the center can differ; fredd logs the one it uses at start. If the enabled channels do not
+fit one SDR, fredd stops and the log says what to change. `FREDD_CENTER` overrides the automatic value.
 
 - **Select dongles by serial number**: `FREDD_INPUT=rtlsdr:SERIAL` (or `rtlsdr:serial=SERIAL`) matches the
   serial exactly, also a purely numeric one such as `01`; it is never taken as a position. fredd logs every

@@ -459,8 +459,36 @@ fn itc_stands_alone_and_needs_iq() {
     // 1.024 MS/s is not a multiple of 48 kS/s
     let (ok, err) = run("itc", "iqfile:/dev/null", &["--sample-rate", "1024000"]);
     assert!(!ok && err.contains("multiple of 48000"), "{err}");
-    let (ok, err) = run("itc", "iqfile:/dev/null", &["--itc-channels", "219000000"]);
+    // an explicit center is never moved; the automatic one follows the channels
+    let far = ["--itc-channels", "219000000", "--center", "221056250"];
+    let (ok, err) = run("itc", "iqfile:/dev/null", &far);
     assert!(!ok && err.contains("outside the capture"), "{err}");
+    let (ok, err) = run("itc", "iqfile:/dev/null", &far[..2]);
+    assert!(ok, "{err}");
+}
+
+#[test]
+fn channels_too_far_apart_for_one_sdr() {
+    let run = |extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+            .env("FREDD_PROTOCOLS", "eot,hot")
+            .args(["--stats-interval", "0", "-i", "iqfile:/dev/null"])
+            .args(extra)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        (out.status.success(), err)
+    };
+    let (ok, err) = run(&[]);
+    assert!(
+        !ok && err.contains("one dongle and one fredd service per band"),
+        "{err}"
+    );
+    // with a center of your own: the error about that center
+    let (ok, err) = run(&["--center", "457737500"]);
+    assert!(!ok && err.contains("outside the capture"), "{err}");
+    let (ok, err) = run(&["--sample-rate", "6000000"]);
+    assert!(ok && err.contains("centre 455437500 Hz"), "{err}");
 }
 
 #[test]

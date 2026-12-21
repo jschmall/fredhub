@@ -124,7 +124,8 @@ sent once, the strongest.
   neighbour 12.5 kHz away (DPU at 457.9250 next to EOT at 457.9375) is stopped even when it is 10 dB
   stronger. Each `Back` also measures its power (mean and 10 ms peak per stats interval), which fredd
   reports with its stats. One capture feeds several channels: with `--protocols eot,hot` fredd runs one
-  channel and decoder per protocol, centred by default midway between 457.9375 and 452.9375 MHz. The 5 MHz span
+  channel and decoder per protocol, centered automatically midway between 457.9375 and 452.9375 MHz
+  (`crates/fredd/src/center.rs` picks the center for every combination of channels). The 5 MHz span
   needs a wideband SDR (an Airspy Mini at 6 MS/s puts each channel 2.5 MHz off centre); otherwise run one
   fredd per dongle. Audio inputs run both framers on the same audio.
 - **Carrier offset:** the discriminator output is scaled so 1.0 = 5 kHz deviation, and the FFSK tones average

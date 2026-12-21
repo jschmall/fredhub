@@ -98,7 +98,8 @@ the radio header that is not a base (48xxxx). The payload is never cut short: ad
 
 ## fredd
 
-`FREDD_PROTOCOLS=itc` runs `itc::wideband::ItcBank` on one IQ input. Defaults: 2.4 MS/s, centre 221.05625 MHz, and the
+`FREDD_PROTOCOLS=itc` runs `itc::wideband::ItcBank` on one IQ input. Defaults: 2.4 MS/s, center 221.05625 MHz (automatic,
+no need to set `FREDD_CENTER`; another center is chosen if a channel of your own list would be missed or sit on it), and the
 nine channels 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.7625, 221.1125 and 221.7625 MHz
 (`FREDD_ITC_CHANNELS`). The sample rate must be a multiple of 48 kS/s.
 

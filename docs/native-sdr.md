@@ -29,8 +29,8 @@ with fredhub's MIT licence. NOTICE gets their attribution when the image ships t
   - `airspy:[serial=0x…][,bitpack=1][,biastee=1][,gain=linearity:15|sensitivity:12]`
   - `hydrasdr:[serial=0x…][,port=ANT|CABLE1|CABLE2][,bitpack=1][,biastee=1][,gain=…]`
   - `FREDD_SAMPLE_RATE`, `FREDD_CENTER`, `FREDD_GAIN` / `FREDD_GAIN_ELEMENTS` (LNA/MIX/VGA) and `FREDD_PPM`
-    keep their meaning. The rate must be one the device reports (`*_get_samplerates`); fredd lists the valid
-    rates in its error message.
+    keep their meaning (the center stays automatic unless `FREDD_CENTER` is set). The rate must be
+    one the device reports (`*_get_samplerates`); fredd lists the valid rates in its error message.
 - **Streaming.** Both libraries deliver samples through a callback on their own thread. The callback copies
   each block (complex float32, or int16 IQ converted to `C32`) into a bounded channel. `next_block` reads from
   it. A full channel counts as an overflow (the existing `overflows` counter); the library's dropped-sample

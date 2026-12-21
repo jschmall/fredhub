@@ -7,6 +7,15 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Changed
+- `docker-compose.example.yml`: choose decoders and dongles only. Every decoder has `FREDD_ENABLED` and lists the
+  frequencies it receives; `FREDD_CENTER` and the default sample rates are commented out, with the values fredd uses
+  by itself (#8). Existing compose files keep working.
+- fredd: the automatic center covers more channel sets: DPU channels of both bands on a wideband SDR without both
+  `eot` and `hot`, probes further from the main channel, and other ITC channels (none is left on the SDR's DC spike).
+  The usual EOT, HOT, DPU and ITC setups keep their center, and `FREDD_CENTER` still overrides it (#8).
+- fredd: when the enabled channels do not fit one SDR, the error says so and names the settings to change (#8).
+
 ## 0.23.0 - 2026-12-21
 
 ### Changed
