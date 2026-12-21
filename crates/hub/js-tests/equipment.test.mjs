@@ -51,31 +51,31 @@ const detail = () => {
 };
 
 test("number from: live handshake, import, both", () => {
-  assert.equal(E.numberFrom("live"), "live handshake");
-  assert.equal(E.numberFrom("import"), "import");
-  assert.equal(E.numberFrom("import,live"), "live handshake · import agrees");
+  assert.equal(E.numberFrom("live"), "Heard by radio");
+  assert.equal(E.numberFrom("From a list"), "From a list");
+  assert.equal(E.numberFrom("import,live"), "Heard by radio; the list agrees");
   assert.equal(E.numberFrom(""), null);
 });
 
 test("binding history: this radio's numbers and the number on other radios, newest first", () => {
   const h = E.bindingHistory(detail());
   assert.equal(h.length, 2);
-  assert.match(h[0].text, /^this radio is XR 4417 since /);
-  assert.match(h[0].text, /live handshake · import agrees/);
-  assert.match(h[1].text, /^XR 4417 was on radio 49ff99 from .* \(import\)$/);
+  assert.match(h[0].text, /^This radio has the number XR 4417 since /);
+  assert.match(h[0].text, /Heard by radio; the list agrees/);
+  assert.match(h[1].text, /^XR 4417 was on radio 49ff99 from .* to .*\. From a list\.$/);
 
   // a radio that changed number: the old binding has an end, the new one "since"
   const d = detail();
   d.number_history = [];
   d.bindings.unshift({ railroad: "xr", number: "3307", first_ms: NOW - 90 * D, last_ms: NOW - 20 * D, source: "live" });
   const h2 = E.bindingHistory(d);
-  assert.deepEqual(h2.map((x) => x.text.split(" ").slice(0, 5).join(" ")), ["this radio is XR 4417", "this radio was XR 3307"]);
+  assert.deepEqual(h2.map((x) => x.text.split(" ").slice(0, 8).join(" ")), ["This radio has the number XR 4417 since", "This radio had the number XR 3307 from"]);
 
   // one binding, nothing before
   d.bindings = d.bindings.slice(1);
-  assert.match(E.bindingHistory(d).at(-1).text, /^before: not heard/);
+  assert.match(E.bindingHistory(d).at(-1).text, /^fredhub heard no other number for this radio\./);
   // no number at all
-  assert.match(E.bindingHistory({ bindings: [], number_history: [] })[0].text, /no road number/);
+  assert.match(E.bindingHistory({ bindings: [], number_history: [] })[0].text, /does not know the number/);
 });
 
 test("timeline: a train with its fragments is one item, fits N trains is one item, others alone", () => {
@@ -94,13 +94,13 @@ test("timeline: a train with its fragments is one item, fits N trains is one ite
   assert.equal(v.visits[0].id, 7);
 
   const html = E.itemHtml(a, { now: NOW });
-  assert.match(html, /\+ 2 more visits of this presence/);
+  assert.match(html, /2 more visits without a tower change/);
   assert.match(html, /href="#\/train\/41\?t=/);
-  assert.match(html, /train ▶ /);
+  assert.match(html, /Northbound train, /);
   const fh = E.itemHtml(f, { now: NOW });
-  assert.match(fh, /fits 11 trains/);
+  assert.match(fh, /Possible on 11 trains/);
   assert.match(fh, /near all day/);
-  assert.match(E.itemHtml(v, { now: NOW }), /not on a train/);
+  assert.match(E.itemHtml(v, { now: NOW }), /No train matched/);
   // a run of visits on no train at the same bases is one item; another base starts a new one
   const runs = E.timeline({ visits: [
     visit(20, NOW - 5 * H, 5 * MIN, null), visit(21, NOW - 4 * H, 5 * MIN, null),
@@ -110,7 +110,7 @@ test("timeline: a train with its fragments is one item, fits N trains is one ite
   assert.match(E.itemHtml(runs[0], { now: NOW }), /2 visits/);
   // a train reached only by time (no joined visit kept in the window) says so
   const only = E.timeline({ visits: [visit(3, NOW - H, 5 * MIN, "fragment", { train: train(41, NOW - 2 * H) })] });
-  assert.match(E.itemHtml(only[0], { now: NOW }), /by time/);
+  assert.match(E.itemHtml(only[0], { now: NOW }), /matched this visit only by its time/);
 });
 
 test("timeline by day, newest first", () => {
@@ -142,9 +142,9 @@ test("loco rows: one per radio (latest binding), radios without a number last, f
   assert.deepEqual(E.filterLocos(rows, { f: "all", q: "ff9c" }, NOW).map((r) => r.radio_id), ["49ff9c"]);
   assert.deepEqual(E.railroads(rows), ["xa", "xr"]);
   const html = E.locoTableHtml(rows, E.view(src(S.ALL)), "49ff12", NOW);
-  assert.match(html, /no number yet/);
-  // heard now on no train: a dot, not the "now" of a train
-  assert.match(E.locoTableHtml([{ ...rows[0], now: { visit_id: 3 } }], E.view(src(S.ALL)), null, NOW), /class="live-dot"/);
+  assert.match(html, /Number unknown/);
+  // heard now on no train: "Heard now", not "On a train now"
+  assert.match(E.locoTableHtml([{ ...rows[0], now: { visit_id: 3 } }], E.view(src(S.ALL)), null, NOW), />Heard now</);
   assert.match(html, /class="row sel" data-radio="49ff12"/);
 });
 
@@ -158,23 +158,19 @@ test("hidden groups for each of the 16 decoder subsets", () => {
     const s = src(live);
     const on = (k) => live.includes(k);
     const v = E.view(s, { units });
-    // every tab stays (history); its chip is dashed while its decoder is down
+    // every tab stays (history); a note tells when its receiver does not report
     assert.deepEqual(v.tabs.map((t) => t.key), ["locos", "eot", "dpu"], `${live}`);
     for (const t of v.tabs) assert.equal(t.live, on(t.src), `${live} ${t.key}`);
-    const tabs = E.tabsHtml(v, "locos", { locos: 1, eot: 1 });
-    assert.equal((tabs.match(/not live now<\/span>/g) || []).length, 3 - ["itc", "eot", "dpu"].filter(on).length, `${live}`);
+    for (const t of v.tabs) assert.equal(E.tabsHtml(v, t.key, { locos: 1, eot: 1 }).includes("This receiver does not report now"), !on(t.src), `${live} ${t.key}`);
     // "now" follows ITC strictly
     assert.equal(v.nowBadges, on("itc"));
-    assert.equal(E.locoTableHtml([loco], v, null, NOW).includes(">now</span>"), on("itc"), `${live}`);
-    // HOT polling: shown while HOT is live; left out when down and nothing was polled
-    assert.equal(E.unitTableHtml(units, v, null, NOW).includes("Polled by HOT"), on("hot"), `${live}`);
+    assert.equal(E.locoTableHtml([loco], v, null, NOW).includes(">On a train now</span>"), on("itc"), `${live}`);
+    // front device messages: in the detail while HOT is live; left out when down and none was stored
+    const front = (us) => E.unitDetailHtml(us[0], { ...us[0], trains: [], passes: [] }, E.view(s, { units: us }), { now: NOW }).includes("<dt>Front device</dt>");
+    assert.equal(front(units), on("hot"), `${live}`);
     assert.deepEqual(v.hidden, on("hot") ? [] : ["hot"]);
-    // ... and shown with a dashed chip when a listed unit was polled
-    const vp = E.view(s, { units: polled });
-    const ph = E.unitTableHtml(polled, vp, null, NOW);
-    assert.match(ph, /Polled by HOT/);
-    assert.equal(ph.includes('class="s hot off"'), !on("hot"), `${live}`);
-    assert.deepEqual(vp.hidden, []);
+    assert.equal(front(polled), true);
+    assert.deepEqual(E.view(s, { units: polled }).hidden, []);
   }
 });
 
@@ -184,8 +180,8 @@ test("EOT unit detail: train records link to the Train page", () => {
   const d = { unit_addr: 13579, trains: [train(41, NOW - 2 * H), { ...train(43, NOW - 5 * H), class: "idle" }], passes: [{ id: 9, start_ms: NOW - 2 * H, frames: 20, hot_frames: 2, min_pressure: 80, max_pressure: 90 }], last_polling_ms: NOW - 2 * H, hot_frames: 2 };
   const html = E.unitDetailHtml(u, d, v, { now: NOW });
   assert.match(html, /href="#\/train\/41\?t=/);
-  assert.match(html, /1 other record \(idle, polling\)/);
-  assert.match(html, /Polled by HOT/);
+  assert.match(html, /Other records: 1\./);
+  assert.match(html, /Front device<\/dt><dd>2 messages\. Last: 2 hours ago\./);
   assert.match(html, /href="#\/raw\/eot\?pass=9"/);
 });
 
@@ -193,7 +189,7 @@ test("locomotive detail: bindings, now only while ITC is live, timeline", () => 
   const d = { ...detail(), now: { visit_id: 1, base_id: "48ff11", train: train(41, NOW - 2 * H) } };
   const live = E.locoDetailHtml(d, E.view(src(S.ALL)), { now: NOW });
   assert.match(live, /<dt>Now<\/dt>/);
-  assert.match(live, /2 trains · fits 11 trains on 2 records/);
+  assert.match(live, /2 trains, possible on 11 more/);
   assert.match(live, /XR 4417 was on radio 49ff99/);
   const down = E.locoDetailHtml(d, E.view(src(["eot", "hot"])), { now: NOW });
   assert.doesNotMatch(down, /<dt>Now<\/dt>/);

@@ -7,13 +7,13 @@
 // a train: `joined`, `fragment`, `fits`, or none), /api/units and /api/units/{addr} (A10).
 //
 // The hide rule on this page: every list is history, so a tab stays while its decoder is down
-// (its chip dashed, "not live now"); what is "now" follows the live decoders strictly (the
-// "now" badge and the open visit need ITC live). The HOT polling column of the EOT list is a
-// group of its own: shown while HOT is live, or while a listed unit recorded polling (chip
-// dashed), else left out. DPU units are not listed (addresses not shown to be stable per unit).
+// with a note; what is "now" follows the live decoders strictly (the
+// "On a train now" badge and the open visit need ITC live). The front device messages of a rear
+// device are shown while HOT is live, or while a listed unit recorded some, else left out. DPU units are not listed (addresses not shown to be stable per unit).
 
-import { esc, fmtTime, fmtDate, dayKey, ago, srcChip, num } from "./fmt.js";
-import { roadHtml } from "./live-model.js";
+import { esc, fmtHm, fmtDate, dayKey, ago, num, tip } from "./fmt.js";
+import { bound, count } from "./words.js";
+import { directionHtml, roadHtml } from "./live-model.js";
 import { dayLabel } from "./trains-model.js";
 
 const H = 3_600_000;
@@ -21,27 +21,26 @@ const H = 3_600_000;
 /** Tabs: key, label, decoder. */
 export const TABS = [
   { key: "locos", label: "Locomotives", src: "itc" },
-  { key: "eot", label: "EOT units", src: "eot" },
-  { key: "dpu", label: "DPU units", src: "dpu" },
+  { key: "eot", label: "Rear devices", src: "eot" },
+  { key: "dpu", label: "Remote locomotives", src: "dpu" },
 ];
 
 /** Locomotive filters (first = default). */
 export const LOCO_FILTERS = [
-  { key: "24h", label: "Heard 24 h" },
+  { key: "24h", label: "Last 24 hours" },
   { key: "all", label: "All" },
-  { key: "imported", label: "Imported, not heard" },
+  { key: "imported", label: "Never heard" },
 ];
 
 export const UNIT_FILTERS = [
-  { key: "24h", label: "Heard 24 h" },
+  { key: "24h", label: "Last 24 hours" },
   { key: "all", label: "All" },
 ];
 
-/** Why there is no DPU units list (the decision of Session 12, ui-design.md A10). */
+/** Why there is no list of remote locomotives (the decision of Session 12, ui-design.md A10). */
 export const DPU_NOTE = [
-  "DPU units are not listed yet. A list of units needs a DPU address that stays with one locomotive, and the data so far cannot show that:",
-  "few DPU trains are heard a day, most addresses were heard once, and an address heard again was a lead in one train and a remote in another.",
-  "Distributed power is shown with each train instead.",
+  "fredhub cannot make a list of remote locomotives. Their radio address does not stay with one locomotive.",
+  "See the details of each train.",
 ];
 
 /** What the page shows for these live decoders and rows: tabs, column groups, what is hidden. */
@@ -59,14 +58,14 @@ export function view(src, { units = [] } = {}) {
   };
 }
 
-const SOURCE_NAMES = { live: "live handshake", import: "import" };
+const SOURCE_NAMES = { live: "Heard by radio", import: "From a list" };
 
-/** "import,live" -> "live handshake · import agrees". */
+/** Where the number comes from: "import,live" -> "Heard by radio; the list agrees". */
 export function numberFrom(source) {
   const s = String(source || "").split(",").filter(Boolean);
   if (!s.length) return null;
-  if (s.includes("live") && s.includes("import")) return "live handshake · import agrees";
-  return s.map((x) => SOURCE_NAMES[x] || x).join(" · ");
+  if (s.includes("live") && s.includes("import")) return "Heard by radio; the list agrees";
+  return s.map((x) => SOURCE_NAMES[x] || x).join(", ");
 }
 
 const lastHeard = (r) => Math.max(r.last_sighting_ms ?? 0, r.source?.includes("live") ? r.last_ms ?? 0 : 0) || null;
@@ -113,61 +112,44 @@ export function filterUnits(units, { f = "24h", q = "" } = {}, now = Date.now())
   return units.filter((u) => (f !== "24h" || u.last_ms >= now - 24 * H) && (!qq || String(u.unit_addr).includes(qq)));
 }
 
-/** Direction arrow of a train by the line's direction names. */
-export function arrow(dir, names = { rising: "north", falling: "south" }) {
-  if (!dir) return "";
-  if (dir === names.rising) return "▶";
-  if (dir === names.falling) return "◀";
-  return "";
-}
-
 const roadOf = (r) => roadHtml({ radio_id: r.radio_id, number: r.number, railroad: r.railroad }, "mid");
 
-/** "14:32 · base 48ff12" (the base only while it was serving at the last sighting). */
+/** "2:32 PM", with the date when it is not today. */
 export function lastCell(r, now = Date.now()) {
-  if (!r.heard_ms) return `<span class="none">not heard</span>`;
-  const t = dayKey(r.heard_ms) === dayKey(now) ? fmtTime(r.heard_ms, { seconds: false }) : `${fmtDate(r.heard_ms)} ${fmtTime(r.heard_ms, { seconds: false })}`;
-  return `${esc(t)}${r.serving_base?.base_id ? ` · base <span class="mono">${esc(r.serving_base.base_id)}</span>` : ""}`;
+  if (!r.heard_ms) return `<span class="none">Never heard</span>`;
+  return `${dayKey(r.heard_ms) === dayKey(now) ? "" : `${fmtDate(r.heard_ms)}, `}${fmtHm(r.heard_ms)}`;
 }
 
-/** The "now" badge of a locomotive: on an active train, or heard now on none. */
+/** The badge of a locomotive that fredhub hears now: on an active train, or on none. */
 export function nowBadge(r, v) {
   if (!v.nowBadges || !r.now) return "";
-  return r.now.train
-    ? ` <span class="state passing" title="on train ${esc(r.now.train.id)} now">now</span>`
-    : ` <span class="live-dot" title="heard now, on no train">●</span>`;
+  return r.now.train ? ` <span class="state passing">On a train now</span>` : ` <span class="state heard">Heard now</span>`;
 }
 
 export function locoTableHtml(rows, v, sel = null, now = Date.now()) {
-  if (!rows.length) return `<div class="body"><p class="muted">No locomotive matches.</p></div>`;
+  if (!rows.length) return `<div class="body"><p class="muted">No locomotive found.</p></div>`;
+  const fits = (n) => (n ? ` <span class="muted"${tip("The time of this locomotive agrees with more than one train.", { word: "match" })}>possible on ${n} more</span>` : "");
   const tr = (r) => `<tr class="row${r.radio_id === sel ? " sel" : ""}" data-radio="${esc(r.radio_id)}">`
-    + `<td class="c1">${r.number ? roadOf(r) : `<span class="none">no number yet</span>`}${nowBadge(r, v)}</td>`
-    + `<td class="mono" data-l="radio">${esc(r.radio_id)}</td>`
-    + `<td data-l="last">${lastCell(r, now)}</td>`
-    + `<td class="num" data-l="visits">${r.visits ?? 0}</td>`
-    + `<td class="num" data-l="trains">${r.trains ?? 0}${r.fits_notes ? ` <span class="cf possible" title="the model noted this radio fits several trains (not joined)">fits ${r.fits_notes}</span>` : ""}</td>`
-    + `<td data-l="from">${numberFrom(r.source) ? esc(numberFrom(r.source)) : `<span class="none">—</span>`}</td></tr>`;
-  return `<div class="scroll eq-list"><table class="cards"><thead><tr><th>Road number</th><th>Radio</th><th>Last heard</th><th class="num">Visits</th><th class="num">Trains</th><th>Number from</th></tr></thead><tbody>${rows.map(tr).join("")}</tbody></table></div>`;
+    + `<td class="c1">${r.number ? roadOf(r) : `<span class="muted">Number unknown (radio <span class="mono">${esc(r.radio_id)}</span>)</span>`}${nowBadge(r, v)}</td>`
+    + `<td data-l="Last heard">${lastCell(r, now)}</td>`
+    + `<td data-l="Trains">${r.trains ?? 0}${fits(r.fits_notes)}</td></tr>`;
+  return `<div class="scroll eq-list"><table class="cards"><thead><tr><th>Locomotive</th><th>Last heard</th><th>Trains</th></tr></thead><tbody>${rows.map(tr).join("")}</tbody></table></div>`;
 }
 
 export function unitTableHtml(units, v, sel = null, now = Date.now()) {
-  if (!units.length) return `<div class="body"><p class="muted">No EOT unit matches.</p></div>`;
-  const pol = v.polling;
-  const bp = (u) => (u.min_pressure == null ? `<span class="none">—</span>` : u.min_pressure === u.max_pressure ? `${u.max_pressure} psi` : `${u.min_pressure}–${u.max_pressure} psi`);
-  const poll = (u) => (u.last_polling_ms != null ? `${esc(ago(u.last_polling_ms, now))} <span class="muted">· ${u.hot_frames} cmd</span>` : `<span class="none">—</span>`);
+  if (!units.length) return `<div class="body"><p class="muted">No rear device found.</p></div>`;
   const tr = (u) => `<tr class="row${String(u.unit_addr) === String(sel) ? " sel" : ""}" data-unit="${esc(u.unit_addr)}">`
-    + `<td class="c1"><span class="road mid"><span class="rr">EOT</span>${esc(u.unit_addr)}</span></td>`
-    + `<td data-l="last">${esc(ago(u.last_ms, now))}</td>`
-    + `<td class="num" data-l="trains">${u.trains ?? 0}</td>`
-    + (pol ? `<td data-l="polling">${poll(u)}</td>` : "")
-    + `<td class="num" data-l="brake pipe">${bp(u)}</td></tr>`;
-  const head = `<th>Unit</th><th>Last heard</th><th class="num">Trains</th>${pol ? `<th>Polled by HOT ${srcChip("hot", pol.live)}</th>` : ""}<th class="num">Brake pipe</th>`;
-  return `<div class="scroll eq-list"><table class="cards"><thead><tr>${head}</tr></thead><tbody>${units.map(tr).join("")}</tbody></table></div>`;
+    + `<td class="c1"><span class="road mid">${esc(u.unit_addr)}</span></td>`
+    + `<td data-l="Last heard">${esc(ago(u.last_ms, now))}</td><td data-l="Trains">${u.trains ?? 0}</td></tr>`;
+  return `<div class="scroll eq-list"><table class="cards"><thead><tr><th>Rear device</th><th>Last heard</th><th>Trains</th></tr></thead><tbody>${units.map(tr).join("")}</tbody></table></div>`;
 }
+
+const psi = (u) => (u.min_pressure == null ? "No data" : u.min_pressure === u.max_pressure ? `${u.max_pressure} psi` : `${u.min_pressure} to ${u.max_pressure} psi`);
 
 export function tabsHtml(v, active, counts = {}) {
   return `<nav class="tabs">${v.tabs.map((t) => `<a href="#/equipment/${t.key}"${t.key === active ? ` class="on"` : ""}>${esc(t.label)}`
-    + `${counts[t.key] != null ? `<span class="n">${counts[t.key]}</span>` : ""} ${srcChip(t.src, t.live)}${t.live ? "" : ` <span class="muted" style="font-size:11px">not live now</span>`}</a>`).join("")}</nav>`;
+    + `${counts[t.key] != null ? `<span class="n">${counts[t.key]}</span>` : ""}</a>`).join("")}</nav>`
+    + v.tabs.filter((t) => t.key === active && !t.live).map(() => `<p class="card-intro">This receiver does not report now. The list shows old data. <a href="#/decoders">See Receivers →</a></p>`).join("");
 }
 
 // ---------------------------------------------------------------- binding history
@@ -184,17 +166,17 @@ export function bindingHistory(d) {
   const bs = [...(d?.bindings || [])].sort((a, b) => a.first_ms - b.first_ms);
   bs.forEach((b, i) => {
     const from = numberFrom(b.source);
-    const tail = from ? ` (${from})` : "";
+    const tail = from ? ` ${from}.` : "";
     out.push(i === bs.length - 1
-      ? { ms: b.first_ms, text: `this radio is ${rrNum(b)} since ${day(b.first_ms)}${tail}` }
-      : { ms: b.first_ms, text: `this radio was ${rrNum(b)} from ${day(b.first_ms)} to ${day(b.last_ms)}${tail}` });
+      ? { ms: b.first_ms, text: `This radio has the number ${rrNum(b)} since ${day(b.first_ms)}.${tail}` }
+      : { ms: b.first_ms, text: `This radio had the number ${rrNum(b)} from ${day(b.first_ms)} to ${day(b.last_ms)}.${tail}` });
   });
   for (const h of d?.number_history || []) {
-    out.push({ ms: h.first_ms, text: `${rrNum(h)} was on radio ${h.radio_id} from ${day(h.first_ms)} to ${day(h.last_ms)} (${numberFrom(h.source) || h.source})` });
+    out.push({ ms: h.first_ms, text: `${rrNum(h)} was on radio ${h.radio_id} from ${day(h.first_ms)} to ${day(h.last_ms)}. ${numberFrom(h.source) || h.source}.` });
   }
   out.sort((a, b) => b.ms - a.ms);
-  if (!bs.length) out.push({ ms: null, text: "no road number heard or imported for this radio yet" });
-  else if (out.length === 1) out.push({ ms: null, text: "before: not heard with another number, and the number on no other radio" });
+  if (!bs.length) out.push({ ms: null, text: "fredhub does not know the number of this locomotive." });
+  else if (out.length === 1) out.push({ ms: null, text: "fredhub heard no other number for this radio." });
   return out;
 }
 
@@ -259,83 +241,86 @@ export function byDay(items, now = Date.now()) {
   return out;
 }
 
-/** The base handover of a visit as a chain of base chips. */
-export const handHtml = (v) => `<div class="hand">${(v.bases || []).map((b) => `<b class="mono">${esc(b.base_id)}</b>`).join("→") || `<span class="none">no base</span>`}</div>`;
+/** The radio towers of a visit, in order. */
+export const handHtml = (v) => `<div class="hand">${(v.bases || []).map((b) => `<b class="mono">${esc(b.base_id)}</b>`).join(" ") || `<span class="none">No radio tower</span>`}</div>`;
 
 const span = (a, b, now) => {
-  const t = (ms) => fmtTime(ms, { seconds: false });
-  return `${t(a)}–${b != null && now - b < 10 * 60_000 ? "now" : t(b)}`;
+  return b != null && now - b < 10 * 60_000 ? `${fmtHm(a)} to now` : `${fmtHm(a)} to ${fmtHm(b)}`;
 };
+const small = (t) => `<div class="muted" style="font-size:12px">${t}</div>`;
 
 /** One timeline item as a table row. */
-export function itemHtml(it, { names, now = Date.now(), itcLive = true } = {}) {
+export function itemHtml(it, { now = Date.now(), itcLive = true } = {}) {
   const when = span(it.start_ms, it.end_ms, itcLive ? now : Infinity);
   if (it.kind === "train") {
     const j = it.visits.filter((v) => v.link === "joined");
     const fr = it.visits.filter((v) => v.link === "fragment");
     const lead = j[0] || it.visits[0];
     const t = it.train;
-    const a = arrow(t.direction, names);
-    const more = fr.length ? `<div class="muted" style="font-size:12px">+ ${fr.length} more visit${fr.length > 1 ? "s" : ""} of this presence (no handover): ${fr.map((v) => span(v.start_ms, v.end_ms, Infinity)).join(", ")}</div>` : "";
-    return `<tr><td>${esc(when)}</td><td>${handHtml(lead)}${more}</td><td><a href="#/train/${esc(t.id)}?t=${esc(t.anchor_ms)}">train ${a ? `${a} ` : ""}${esc(fmtTime(t.anchor_ms, { seconds: false }))}</a>${j.length ? "" : ` <span class="cf possible" title="by radio and time: this radio is joined to the train, this visit is not">by time</span>`}</td></tr>`;
+    const more = fr.length ? small(`${count(fr.length, "more visit")} without a tower change: ${fr.map((v) => span(v.start_ms, v.end_ms, Infinity)).join(", ")}`) : "";
+    return `<tr><td>${esc(when)}</td><td>${handHtml(lead)}${more}</td><td><a href="#/train/${esc(t.id)}?t=${esc(t.anchor_ms)}">${t.direction ? `${bound(t.direction)} train` : "Train"}, ${fmtHm(t.anchor_ms)}</a>${j.length ? "" : ` <span class="muted"${tip("fredhub matched this visit only by its time.", { word: "possible" })}>possible</span>`}</td></tr>`;
   }
   if (it.kind === "fits") {
-    const list = it.records.map((r) => `<a href="#/train/${esc(r.id)}?t=${esc(r.anchor_ms)}">${esc(fmtTime(r.anchor_ms, { seconds: false }))}</a>`).join(", ");
-    return `<tr><td>${esc(when)}</td><td>${handHtml(it.visits[0])}${it.visits.length > 1 ? `<div class="muted" style="font-size:12px">${it.visits.length} visits</div>` : ""}</td>`
-      + `<td><span class="cf possible">fits ${it.n} trains</span> <span class="muted">not joined: near all day (a local or yard unit?)</span><details><summary class="muted">the trains</summary>${list}</details></td></tr>`;
+    const list = it.records.map((r) => `<a href="#/train/${esc(r.id)}?t=${esc(r.anchor_ms)}">${fmtHm(r.anchor_ms)}</a>`).join(", ");
+    return `<tr><td>${esc(when)}</td><td>${handHtml(it.visits[0])}${it.visits.length > 1 ? small(count(it.visits.length, "visit")) : ""}</td>`
+      + `<td>Possible on ${count(it.n, "train")}. <span class="muted">It was near all day. It is possibly a local locomotive.</span><details><summary class="muted">These trains</summary>${list}</details></td></tr>`;
   }
   const v = it.visits[0];
   const n = it.visits.length;
-  return `<tr><td>${esc(when)}</td><td>${handHtml(v)}${n > 1 ? `<div class="muted" style="font-size:12px">${n} visits</div>` : ""}</td><td class="muted">not on a train</td></tr>`;
+  return `<tr><td>${esc(when)}</td><td>${handHtml(v)}${n > 1 ? small(count(n, "visit")) : ""}</td><td class="muted">No train matched</td></tr>`;
 }
 
-/** The locomotive detail: facts, binding history, the timeline by day. */
-export function locoDetailHtml(d, v, { names, now = Date.now(), page = false } = {}) {
+/** The locomotive detail: facts, its trains by day, and a fold with the radio data. */
+export function locoDetailHtml(d, v, { now = Date.now(), page = false } = {}) {
   const b = [...(d.bindings || [])].sort((x, y) => y.first_ms - x.first_ms)[0];
-  const title = b ? roadHtml({ radio_id: d.radio_id, number: b.number, railroad: b.railroad }, "mid") : `<span class="none">no number yet</span>`;
+  const title = b ? roadHtml({ radio_id: d.radio_id, number: b.number, railroad: b.railroad }, "mid") : `<span class="muted">Number unknown</span>`;
   const hist = bindingHistory(d).map((h) => `<div>${esc(h.text)}</div>`).join("");
   const nowLine = v.nowBadges && d.now
-    ? `<dt>Now</dt><dd>${d.now.train ? `on <a href="#/train/${esc(d.now.train.id)}">train ${esc(arrow(d.now.train.direction, names))} ${esc(fmtTime(d.now.train.anchor_ms, { seconds: false }))}</a>` : "heard, on no train"}${d.now.base_id ? ` · base <span class="mono">${esc(d.now.base_id)}</span>` : ""}</dd>`
+    ? `<dt>Now</dt><dd>${d.now.train ? `On the <a href="#/train/${esc(d.now.train.id)}">${d.now.train.direction ? `${esc(d.now.train.direction)}bound ` : ""}train of ${fmtHm(d.now.train.anchor_ms)}</a>` : "Heard now, but not on a train"}</dd>`
     : "";
   const days = byDay(timeline(d), now);
   const tl = days.length
-    ? days.map((g) => `<tr class="day"><td colspan="3">${esc(g.label)}</td></tr>${g.items.map((it) => itemHtml(it, { names, now, itcLive: v.nowBadges })).join("")}`).join("")
-    : `<tr><td class="muted">No visits kept.</td></tr>`;
-  const summary = `${(d.trains || []).length} train${(d.trains || []).length === 1 ? "" : "s"}${d.fits ? ` · fits ${d.fits.n} trains on ${d.fits.records} records (not joined)` : ""}`;
+    ? days.map((g) => `<tr class="day"><td colspan="3">${esc(g.label)}</td></tr>${g.items.map((it) => itemHtml(it, { now, itcLive: v.nowBadges })).join("")}`).join("")
+    : `<tr><td class="muted">No visits.</td></tr>`;
   return `<section class="card loco-detail">
-    <header>${page ? `<a class="btn" href="#/equipment/locos">←</a> ` : ""}${title} <span class="right mono">radio ${esc(d.radio_id)}</span></header>
+    <header>${page ? `<a class="btn" href="#/equipment/locos" aria-label="Back to the list">←</a> ` : ""}${title}</header>
     <div class="body stack" style="gap:12px">
-      <dl class="kv"><dt>Railroad</dt><dd>${b ? `${esc(String(b.railroad).toUpperCase())} <span class="muted">(from the address ${esc(b.address)})</span>` : `<span class="none">—</span>`}</dd>
-        <dt>Number from</dt><dd>${b ? esc(numberFrom(b.source) || "—") : `<span class="none">—</span>`}</dd>
+      <dl class="kv"><dt>Railroad</dt><dd>${b ? `<span${tip(`Radio address: ${b.address}.`)}>${esc(String(b.railroad).toUpperCase())}</span>` : "No data"}</dd>
         ${nowLine}
-        <dt>Radio bindings</dt><dd>${hist}</dd>
-        <dt>First heard</dt><dd>${d.first_ms != null ? esc(`${fmtDate(d.first_ms)} ${fmtTime(d.first_ms, { seconds: false })}`) : "—"}</dd>
-        <dt>Packets</dt><dd>${num(d.packets ?? 0, 0)} · sightings ${num(d.sightings_total ?? 0, 0)}</dd>
-        <dt>Trains</dt><dd>${esc(summary)}</dd></dl>
+        <dt>First heard</dt><dd>${d.first_ms != null ? `${fmtDate(d.first_ms)}, ${fmtHm(d.first_ms)}` : "No data"}</dd>
+        <dt>Trains</dt><dd>${count((d.trains || []).length, "train")}${d.fits ? `, possible on ${d.fits.n} more` : ""}</dd></dl>
+      <details><summary>Technical details</summary><dl class="kv" style="margin-top:8px">
+        <dt>Radio ID</dt><dd class="mono">${esc(d.radio_id)}</dd>
+        ${d.now?.base_id && v.nowBadges ? `<dt>Radio tower now</dt><dd class="mono">${esc(d.now.base_id)}</dd>` : ""}
+        <dt>Number source</dt><dd>${b ? esc(numberFrom(b.source) || "No data") : "No data"}</dd>
+        <dt>Radio history</dt><dd>${hist}</dd>
+        <dt>Messages</dt><dd>Messages that gave the locomotive number: ${num(d.packets ?? 0, 0)}. Messages that name this radio: ${num(d.sightings_total ?? 0, 0)}.</dd></dl></details>
       <div>
-        <div class="muted" style="font-size:12px;margin-bottom:6px">Visits by day (base handover). Visits of one presence that did not hand over are shown with the train the radio joined.</div>
+        <p class="muted" style="font-size:12.5px;margin:0 0 6px"><b>Visits by day.</b> A visit is a time when fredhub heard this locomotive without a long break. Each row shows the radio towers in order.</p>
         <table class="timeline"><tbody>${tl}</tbody></table>
       </div>
-      <div class="muted" style="font-size:12px">Road numbers are reused over the years: a lookup elsewhere must use the number and the date.</div>
+      <p class="muted" style="font-size:12px;margin:0">Railroads use a locomotive number again after some years. Use the number and the date in a search.</p>
     </div></section>`;
 }
 
-/** The EOT unit detail: facts, its trains (links to the Train page), its passes. */
-export function unitDetailHtml(u, d, v, { names, now = Date.now(), page = false } = {}) {
+/** The rear device detail: facts, its trains (links to the train details), its visits. */
+export function unitDetailHtml(u, d, v, { now = Date.now(), page = false } = {}) {
   const trains = (d?.trains || []).filter((t) => t.class === "train");
   const other = (d?.trains || []).filter((t) => t.class !== "train");
-  const rec = (t) => `<tr><td>${esc(`${fmtDate(t.anchor_ms)} ${fmtTime(t.anchor_ms, { seconds: false })}`)}</td><td>${esc(arrow(t.direction, names))} ${esc(t.direction || "")}</td><td><a href="#/train/${esc(t.id)}?t=${esc(t.anchor_ms)}">${t.class === "train" ? "train" : esc(t.class.replace("_", " "))} ${esc(t.id)}</a></td></tr>`;
-  const passes = (d?.passes || []).slice(0, 20).map((p) => `<tr><td>${esc(`${fmtDate(p.start_ms)} ${fmtTime(p.start_ms, { seconds: false })}`)}</td><td class="num">${p.frames}${p.hot_frames ? ` <span class="muted">+${p.hot_frames} HOT</span>` : ""}</td><td class="num">${p.min_pressure == null ? "—" : `${p.min_pressure}–${p.max_pressure} psi`}</td><td><a href="#/raw/eot?pass=${esc(p.id)}">frames</a></td></tr>`).join("");
+  const at = (ms) => `${fmtDate(ms)}, ${fmtHm(ms)}`;
+  const kind = { idle: "Does not move", polling: "Front device only", dpu_only: "Remote locomotives only", locos_only: "Locomotives only" };
+  const rec = (t) => `<tr><td><a href="#/train/${esc(t.id)}?t=${esc(t.anchor_ms)}">${at(t.anchor_ms)}</a></td><td>${t.class === "train" ? directionHtml({ direction: { value: t.direction } }) : `<span class="muted">${kind[t.class] || esc(t.class)}</span>`}</td></tr>`;
+  const passes = (d?.passes || []).slice(0, 20).map((p) => `<tr><td>${at(p.start_ms)}</td><td>${count(p.frames, "message")}</td><td>${psi(p)}</td><td><a href="#/raw/eot?pass=${esc(p.id)}">Messages →</a></td></tr>`).join("");
   const poll = v.polling && (d?.last_polling_ms != null || v.polling.live)
-    ? `<dt>Polled by HOT ${srcChip("hot", v.polling.live)}</dt><dd>${d?.last_polling_ms != null ? `${esc(ago(d.last_polling_ms, now))} · ${d.hot_frames} commands` : `<span class="none">—</span> <span class="muted">no HOT command to this unit kept</span>`}</dd>`
+    ? `<dt>Front device</dt><dd>${d?.last_polling_ms != null ? `${count(d.hot_frames, "message")}. Last: ${ago(d.last_polling_ms, now)}.` : "Not heard"}</dd>`
     : "";
   return `<section class="card unit-detail">
-    <header>${page ? `<a class="btn" href="#/equipment/eot">←</a> ` : ""}<span class="road mid"><span class="rr">EOT</span>${esc(u?.unit_addr ?? d?.unit_addr)}</span> <span class="right"><a href="#/eot/${esc(d?.unit_addr)}?view=old">old page</a></span></header>
+    <header>${page ? `<a class="btn" href="#/equipment/eot" aria-label="Back to the list">←</a> ` : ""}<span>Rear device <span class="road mid">${esc(u?.unit_addr ?? d?.unit_addr)}</span></span></header>
     <div class="body stack" style="gap:12px">
-      <dl class="kv">${u ? `<dt>First heard</dt><dd>${esc(`${fmtDate(u.first_ms)} ${fmtTime(u.first_ms, { seconds: false })}`)}</dd><dt>Last heard</dt><dd>${esc(ago(u.last_ms, now))}</dd>
-        <dt>Passes</dt><dd>${u.passes} · ${num(u.frames, 0)} frames</dd><dt>Brake pipe</dt><dd>${u.min_pressure == null ? "—" : `${u.min_pressure}–${u.max_pressure} psi`}</dd>` : ""}
-        ${poll}<dt>Trains</dt><dd>${trains.length}${other.length ? ` <span class="muted">· ${other.length} other record${other.length > 1 ? "s" : ""} (idle, polling)</span>` : ""}</dd></dl>
-      ${d?.trains?.length ? `<div><div class="muted" style="font-size:12px;margin-bottom:6px">Train records</div><table><tbody>${d.trains.map(rec).join("")}</tbody></table></div>` : ""}
-      ${passes ? `<div><div class="muted" style="font-size:12px;margin-bottom:6px">Latest passes</div><table><tbody>${passes}</tbody></table></div>` : ""}
+      <dl class="kv">${u ? `<dt>First heard</dt><dd>${at(u.first_ms)}</dd><dt>Last heard</dt><dd>${esc(ago(u.last_ms, now))}</dd>
+        <dt>Visits</dt><dd>${u.passes}</dd><dt>Messages</dt><dd>${Number(u.frames).toLocaleString("en-US")}</dd><dt>Brake air pressure</dt><dd>${psi(u)}</dd>` : ""}
+        ${poll}<dt>Trains</dt><dd>${trains.length}${other.length ? `. Other records: ${other.length}.` : ""}</dd></dl>
+      ${d?.trains?.length ? `<div><h3>Trains and other records</h3><table><tbody>${d.trains.map(rec).join("")}</tbody></table></div>` : ""}
+      ${passes ? `<div><h3>Latest visits</h3><div class="scroll"><table><tbody>${passes}</tbody></table></div></div>` : ""}
     </div></section>`;
 }

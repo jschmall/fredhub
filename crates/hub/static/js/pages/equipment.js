@@ -5,8 +5,8 @@
 // A `loco` message on the live socket reloads the locomotives, at most every 10 s.
 
 import { api, onLive } from "../api.js";
-import { esc, LEGEND } from "../fmt.js";
-import { sources, config } from "../store.js";
+import { esc, LEGEND, errorHtml } from "../fmt.js";
+import { sources } from "../store.js";
 import {
   view, locoRows, filterLocos, railroads, filterUnits, locoTableHtml, unitTableHtml, tabsHtml,
   locoDetailHtml, unitDetailHtml, LOCO_FILTERS, UNIT_FILTERS, DPU_NOTE,
@@ -24,7 +24,6 @@ let seq = 0;
 
 const narrow = () => window.matchMedia("(max-width: 1000px)").matches;
 const onScreen = () => el && el.isConnected && el.dataset.page === "equipment";
-const names = () => ({ rising: config.current?.line?.rising || "north", falling: config.current?.line?.falling || "south" });
 
 function stop() {
   unsub.forEach((f) => f());
@@ -68,16 +67,16 @@ async function loadDetail() {
 
 function showError(e) {
   if (!onScreen()) return;
-  el.querySelector("#eq-list").innerHTML = `<div class="body err-box">${esc(e?.message || e)}</div>`;
+  el.querySelector("#eq-list").innerHTML = errorHtml(e);
 }
 
 function filtersHtml(rows) {
   const fl = st.tab === "locos" ? LOCO_FILTERS : UNIT_FILTERS;
   const chips = fl.map((f) => `<button class="chip${(st.f || "24h") === f.key ? " on" : ""}" data-f="${f.key}">${esc(f.label)}</button>`).join("");
   const rr = st.tab === "locos"
-    ? `<select class="input" id="eq-rr" aria-label="Railroad"><option value="">Railroad: all</option>${railroads(rows).map((r) => `<option value="${esc(r)}"${st.rr === r ? " selected" : ""}>${esc(r.toUpperCase())}</option>`).join("")}</select>`
+    ? `<select class="input" id="eq-rr" aria-label="Railroad"><option value="">All railroads</option>${railroads(rows).map((r) => `<option value="${esc(r)}"${st.rr === r ? " selected" : ""}>${esc(r.toUpperCase())}</option>`).join("")}</select>`
     : "";
-  const ph = st.tab === "locos" ? "Road number or radio ID" : "EOT unit address";
+  const ph = st.tab === "locos" ? "Locomotive number or radio ID" : "Rear device number";
   return `<input class="input" id="eq-q" type="search" placeholder="${ph}" value="${esc(st.q)}" aria-label="Search">${chips}${rr}`;
 }
 
@@ -92,7 +91,7 @@ function draw() {
   if (st.tab === "dpu") {
     el.querySelector("#eq-filters").innerHTML = "";
     el.querySelector("#eq-filters").hidden = true;
-    el.querySelector("#eq-list").innerHTML = `<div class="body">${DPU_NOTE.map((p) => `<p>${esc(p)}</p>`).join("")}<p><a href="#/trains?class=dpu_only&range=7d">DPU-only records</a> · <a href="#/raw/dpu">DPU messages</a></p></div>`;
+    el.querySelector("#eq-list").innerHTML = `<div class="body">${DPU_NOTE.map((p) => `<p>${esc(p)}</p>`).join("")}<p><a href="#/trains?class=dpu_only&range=7d">Remote locomotives without a train →</a> · <a href="#/raw/dpu">Messages →</a></p></div>`;
     side.innerHTML = "";
     side.hidden = true;
     return;
@@ -110,16 +109,16 @@ function draw() {
   if (st.tab === "locos") {
     const rows = filterLocos(all, st, now);
     el.querySelector("#eq-list").innerHTML = locoTableHtml(rows, v, st.radio, now);
-    side.innerHTML = detail?.radio_id ? locoDetailHtml(detail, v, { names: names(), now }) : `<section class="card"><div class="body"><p class="muted">Pick a locomotive for its bindings, its visits and the trains it was on.</p></div></section>`;
+    side.innerHTML = detail?.radio_id ? locoDetailHtml(detail, v, { now }) : `<section class="card"><div class="body"><p class="muted">Select a locomotive to see its trains.</p></div></section>`;
   } else {
     const rows = filterUnits(units, st, now);
     el.querySelector("#eq-list").innerHTML = unitTableHtml(rows, v, st.unit, now);
     const u = units.find((x) => String(x.unit_addr) === String(st.unit));
-    side.innerHTML = detail ? unitDetailHtml(u, detail, v, { names: names(), now }) : `<section class="card"><div class="body"><p class="muted">Pick a unit for its trains, polling and passes.</p></div></section>`;
+    side.innerHTML = detail ? unitDetailHtml(u, detail, v, { now }) : `<section class="card"><div class="body"><p class="muted">Select a rear device to see its trains.</p></div></section>`;
   }
   side.hidden = narrow() && !detail;
   el.querySelector("#eq-hidden").innerHTML = v.hidden.includes("hot") && st.tab === "eot"
-    ? `Hidden now: the HOT polling column (decoder not live, no polling recorded for these units). <a href="#/decoders">Decoders →</a>`
+    ? `Not shown: front device messages. This receiver does not report. <a href="#/decoders">See Receivers →</a>`
     : "";
 }
 
@@ -153,10 +152,9 @@ export async function renderEquipment(page, tab, q = {}) {
   el = page;
   el.dataset.page = "equipment";
   st = { tab: ["locos", "eot", "dpu"].includes(tab) ? tab : "locos", q: q.q || "", f: q.f || "24h", rr: q.rr || "", radio: q.radio || null, unit: q.unit || null };
-  document.getElementById("page-sub").textContent = "every unit the site has heard";
   el.innerHTML = `<div class="split">
     <section class="card"><div id="eq-tabs"></div><div class="filters" id="eq-filters"></div>
-      <div id="eq-list"><div class="body"><p class="muted">Loading…</p></div></div></section>
+      <div id="eq-list"><div class="body"><p class="muted">Please wait…</p></div></div></section>
     <div id="eq-detail"></div>
   </div>
   <p class="trains-hidden muted" id="eq-hidden"></p>
@@ -188,19 +186,17 @@ export async function renderUnitPage(page, kind, id) {
       d = await api(`api/itc/locos/${encodeURIComponent(id)}`);
     } catch (e) {
       if (!(e?.status === 404 || /: 404$/.test(e?.message || ""))) throw e;
-      page.innerHTML = `<section class="card"><div class="body"><p>Radio <span class="mono">${esc(id)}</span> has not been heard (or its data is no longer kept), and no road number was imported for it.</p><p><a href="#/equipment/locos">← Locomotives</a></p></div></section>`;
+      page.innerHTML = `<section class="card"><div class="body"><p>fredhub does not know a locomotive with radio ID <span class="mono">${esc(id)}</span>. fredhub deletes old data after some time.</p><p><a href="#/equipment/locos">← Locomotives</a></p></div></section>`;
       return;
     }
-    document.getElementById("page-sub").textContent = `radio ${id}`;
-    const draw1 = () => { if (!page.isConnected || page.dataset.page !== "loco") return stop(); page.innerHTML = locoDetailHtml(d, v0(), { names: names(), page: true }); };
+    const draw1 = () => { if (!page.isConnected || page.dataset.page !== "loco") return stop(); page.innerHTML = locoDetailHtml(d, v0(), { page: true }); };
     draw1();
     unsub.push(sources.subscribe(draw1));
     return;
   }
   const [d, us] = await Promise.all([api(`api/units/${encodeURIComponent(id)}`), api("api/units?limit=1000").catch(() => [])]);
   const u = us.find((x) => String(x.unit_addr) === String(id));
-  document.getElementById("page-sub").textContent = `EOT unit ${id}`;
-  const draw1 = () => { if (!page.isConnected || page.dataset.page !== "eot-unit") return stop(); page.innerHTML = unitDetailHtml(u, d, view(sources, { units: u ? [u] : [] }), { names: names(), page: true }); };
+  const draw1 = () => { if (!page.isConnected || page.dataset.page !== "eot-unit") return stop(); page.innerHTML = unitDetailHtml(u, d, view(sources, { units: u ? [u] : [] }), { page: true }); };
   draw1();
   unsub.push(sources.subscribe(draw1));
 }

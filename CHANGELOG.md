@@ -21,6 +21,7 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Trains: the table shows time, direction, locomotives, speed and length. "Show technical columns" adds the other
   columns, and "Other records" shows records that are not a train.
 - Train details: plain labels and short explanations. The evidence and the technical values are in sections that open.
+- Equipment: the tabs are "Locomotives", "Rear devices" and "Remote locomotives". Radio data is in "Technical details".
 
 ## 0.24.0 - 2026-12-21
 
