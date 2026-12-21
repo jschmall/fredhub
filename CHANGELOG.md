@@ -25,6 +25,7 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Signals: the list "Signals now" comes first and the history chart comes after it. A key explains the signal colors.
 - Train-control radio and Receivers: each page starts with a short introduction. Labels are plain, and the technical
   names stay next to them. Rows of radio towers open to show more data.
+- Message log: plain column names and message types with the technical code. Rows open to show codes and parity.
 
 ## 0.24.0 - 2026-12-21
 

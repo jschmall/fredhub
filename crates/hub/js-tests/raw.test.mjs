@@ -109,9 +109,11 @@ test("tabs follow the group rule for each of the 16 live subsets", () => {
       assert.equal(R.tailOffered(R.stateFromQuery(t.kind, {}), s), live.includes(t.src), `${live}: tail ${t.kind}`);
     }
     assert.equal(R.tailOffered(R.stateFromQuery("probe", {}), s), live.includes("eot") || live.includes("hot"));
-    // chips dashed for a decoder that is not live
-    const html = R.tabsHtml(R.tabsShown(s, { eot: 1, hot: 1, dpu: 1, itc: 1 }), R.stateFromQuery("eot", {}), s);
-    for (const k of ["eot", "hot", "dpu", "itc"]) assert.equal(html.includes(`class="s ${k} off"`), !live.includes(k), `${live}: chip ${k}`);
+    // a note on the tab of a receiver that does not report
+    for (const k of S.ALL) {
+      const html = R.tabsHtml(R.tabsShown(s, { eot: 1, hot: 1, dpu: 1, itc: 1 }), R.stateFromQuery(k, {}), s);
+      assert.equal(html.includes("This receiver does not report now"), !live.includes(k), `${live}: note ${k}`);
+    }
   }
   assert.ok(R.tabsShown(src([]), {}, { probing: true }).some((t) => t.kind === "probe"));
 });
@@ -126,7 +128,7 @@ test("EOT frames fold into bursts; a row opens to its frames", () => {
   assert.doesNotMatch(closed, /row sub/);
   const open = R.eotRowsHtml(frames, { open: new Set([b[0].key]) });
   assert.equal((open.match(/row sub/g) || []).length, 3);
-  assert.match(open, /3 frames/);
+  assert.match(open, /3 messages/);
 });
 
 test("ITC rows: summary per link type, the payload with its IDs in bold", () => {
@@ -139,27 +141,41 @@ test("ITC rows: summary per link type, the payload with its IDs in bold", () => 
   const w = R.itcSummary(ws);
   assert.match(w, /780299901203/);
   assert.match(w, /asp clear/);
-  assert.match(w, /switch normal/);
+  assert.match(w, /Main route/);
   const uni = { ...cntl, link_type: 0x70, fields: { kind: "unicast", src: { v: "49ff12", c: "probable" }, dst: { v: "48ff12", c: "probable" }, loco: { v: { railroad: "xr", number: "4417" }, c: "confirmed" } } };
   assert.match(R.itcSummary(uni), /49ff12 → 48ff12.*XR<\/span>4417/);
-  assert.match(R.itcSummary({ ...cntl, link_type: 0x4b, fields: { kind: "raw" } }), /unknown type · 18 bytes raw/);
+  assert.match(R.itcSummary({ ...cntl, link_type: 0x4b, fields: { kind: "raw" } }), /Contents unknown, 18 bytes/);
   const row = R.itcRowHtml(cntl, { open: true });
   assert.match(row, /class="detail"/);
-  assert.match(row, /RS corrected 2 \(0 2\)/);
+  assert.match(row, /Repaired bytes<\/dt><dd>2 \(0, 2\)/);
   assert.doesNotMatch(R.itcRowHtml(cntl), /class="detail"/);
   assert.match(R.itcRowHtml(cntl), /220\.4125/);
 });
 
+test("front device rows: the codes and the parity open with the row", () => {
+  const f = { id: 6, ts_ms: NOW, unit_addr: 13579, pass_id: 7, msg: { raw: "2ac1", hot: { command: "emergency", command_code: 170, header: 3, parity_ok: false } } };
+  const closed = R.hotRowHtml(f);
+  assert.match(closed, /class="bad">Emergency brake command/);
+  assert.doesNotMatch(closed, /Parity|0xaa/);
+  const open = R.rowsHtml("hot", [f], { open: new Set(["6"]) });
+  assert.match(open, /Command code<\/dt><dd class="mono">0xaa/);
+  assert.match(open, /Parity<\/dt><dd class="warn">Incorrect/);
+});
+
+test("times show milliseconds before AM or PM", () => {
+  assert.match(R.itcRowHtml({ id: 1, ts_ms: NOW + 45, link_type: 5, fields: {} }), /8:00:00<span class="faint">\.045<\/span> AM/);
+});
+
 test("DPU and probe rows, and the DPU trains list", () => {
   const r = { id: 3, ts_ms: NOW, addr: "0B02", role: "remote", kind: "status", freq_hz: 452_925_000,
-    msg: { dpu: { status: { throttle: "N4", mode: "motoring", brake_pipe_psi: 89.5, equalizing_psi: 90, brake_cylinder_psi: 0, main_reservoir_psi: 140 } } } };
+    msg: { dpu: { status: { throttle: "N4", mode: "power", brake_pipe_psi: 89.5, equalizing_psi: 90, brake_cylinder_psi: 0, main_reservoir_psi: 140 } } } };
   const h = R.dpuRowHtml(r);
-  assert.match(h, /remote <span class="mono"[^>]*>0B02/);
-  assert.match(h, /throttle N4 · motoring · BP 89\.5/);
+  assert.match(h, /Remote <span class="mono"[^>]*>0B02/);
+  assert.match(h, /Power level 4 of 8\. Locomotive state: power\. Brake air 89\.5, brake setting 90, locomotive brake 0, air tank 140 psi\./);
   const t = R.dpuTrainsHtml([{ id: 12, end_ms: NOW, freq_hz: 457_925_000, units: [{ role: "lead", addr: "0A01", messages: 30 }, { role: "remote", addr: "0B02", messages: 28 }] }]);
-  assert.match(t, /href="#\/dpu\/12">train/);
-  assert.match(t, /href="#\/raw\/dpu\?train=12">messages/);
+  assert.match(t, /href="#\/dpu\/12">Train/);
+  assert.match(t, /href="#\/raw\/dpu\?train=12">Messages/);
   assert.match(t, /30 \/ 28/);
-  assert.match(R.dpuTrainsHtml([]), /No distributed power trains/);
-  assert.match(R.probeRowHtml({ ts_ms: NOW, freq_hz: 457_950_000, probe_as: "hot", inverted: true, hot: { unit_addr: 5, command: "status_request" } }), /HOT status request/);
+  assert.match(R.dpuTrainsHtml([]), /no trains with remote locomotives/);
+  assert.match(R.probeRowHtml({ ts_ms: NOW, freq_hz: 457_950_000, probe_as: "hot", inverted: true, hot: { unit_addr: 5, command: "status_request" } }), /HOT \(inverted\).*Status request/);
 });

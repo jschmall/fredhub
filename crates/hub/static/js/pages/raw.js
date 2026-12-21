@@ -1,9 +1,9 @@
-// Raw data (#/raw/{kind}): stored frames, messages and packets newest first, paged by id, with
+// Message log (#/raw/{kind}): stored frames, messages and packets newest first, paged by id, with
 // the filters in the route's query (the ITC page links to #/raw/itc?type=0x05), and an opt-in
 // live tail throttled to 10 rows a second (raw-model.js).
 
 import { api, onLive } from "../api.js";
-import { esc } from "../fmt.js";
+import { esc, errorHtml } from "../fmt.js";
 import { sources } from "../store.js";
 import {
   tabsShown, stateFromQuery, hashOf, apiPath, tailQuery, tailOffered, liveRow, matches, createThrottle,
@@ -52,7 +52,7 @@ function startTail() {
     const base = location.pathname.replace(/[^/]*$/, "");
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}api/live?${tailQuery(st)}`);
     ws.onmessage = (ev) => { try { const m = JSON.parse(ev.data); if (m.kind === "itc_packet") push(m); } catch (_) {} };
-    ws.onclose = () => { if (tail?.ws === ws) { tail.ws = null; status("the live socket closed; turn the tail on again"); } };
+    ws.onclose = () => { if (tail?.ws === ws) { tail.ws = null; status("The connection stopped. Select “Show new messages” again."); } };
     tail.ws = ws;
   } else {
     tail.unsub = onLive(push);
@@ -80,7 +80,7 @@ function status(note) {
   if (!s) return;
   if (!tail) { s.innerHTML = note ? `<span class="muted">${esc(note)}</span>` : ""; return; }
   const sk = tail.throttle.skipped();
-  s.innerHTML = `<span class="chip on">● live${paused ? " · paused" : ""}</span>${sk ? ` <span class="muted" title="the tail shows at most 10 rows a second">${sk.toLocaleString("en-US")} skipped</span>` : ""}`;
+  s.innerHTML = `<span class="chip on">${paused ? "Paused" : "● New messages"}</span>${sk ? ` <span class="muted">${sk.toLocaleString("en-US")} not shown</span>` : ""}`;
 }
 
 function drawRows() {
@@ -92,27 +92,35 @@ function drawRows() {
   el.querySelector("#raw-older").hidden = next == null;
 }
 
+/** Open or close the details of a row; the focus stays on its button. */
+function flip(k, sel) {
+  open.has(k) ? open.delete(k) : open.add(k);
+  fresh = new Set();
+  drawRows();
+  el.querySelector(`${sel} .tog`)?.focus({ preventScroll: true });
+}
+
 function filtersHtml() {
   const f = st.f;
   const input = (key, ph, w = 150) => `<input class="input" data-f="${key}" placeholder="${esc(ph)}" value="${esc(f[key] || "")}" style="width:${w}px" aria-label="${esc(ph)}">`;
   const parts = [];
   if (st.kind === "itc") {
-    parts.push(input("id", "Radio ID, WIU or address", 200));
-    parts.push(`<span class="seg seg-wrap" role="group" aria-label="Link type">${ITC_TYPES.map((t) => `<button data-type="${t.key}"${(f.type || "") === t.key ? ` class="on"` : ""}>${esc(t.label)}</button>`).join("")}${f.type && !ITC_TYPES.some((t) => t.key === f.type) ? `<button class="on" data-type="${esc(f.type)}">${esc(f.type)}</button>` : ""}</span>`);
-    parts.push(input("channel", "Channel MHz", 110));
+    parts.push(input("id", "Radio ID, site ID or address", 200));
+    parts.push(`<span class="seg seg-wrap" role="group" aria-label="Message type">${ITC_TYPES.map((t) => `<button data-type="${t.key}"${(f.type || "") === t.key ? ` class="on"` : ""}>${esc(t.label)}</button>`).join("")}${f.type && !ITC_TYPES.some((t) => t.key === f.type) ? `<button class="on" data-type="${esc(f.type)}">${esc(f.type)}</button>` : ""}</span>`);
+    parts.push(input("channel", "Channel (MHz)", 110));
   } else if (st.kind === "eot" || st.kind === "hot") {
-    parts.push(input("unit", "EOT unit", 110));
+    parts.push(input("unit", "Rear device", 120));
   } else if (st.kind === "dpu") {
-    parts.push(`<span class="seg" role="group" aria-label="DPU view"><button data-by=""${st.by ? "" : ` class="on"`}>Messages</button><button data-by="train"${st.by ? ` class="on"` : ""}>Trains</button></span>`);
-    if (!st.by) { parts.push(input("addr", "Radio address", 120)); parts.push(input("channel", "Channel MHz", 110)); }
+    parts.push(`<span class="seg" role="group" aria-label="View"><button data-by=""${st.by ? "" : ` class="on"`}>Messages</button><button data-by="train"${st.by ? ` class="on"` : ""}>Trains</button></span>`);
+    if (!st.by) { parts.push(input("addr", "Radio address", 120)); parts.push(input("channel", "Channel (MHz)", 110)); }
   } else {
-    parts.push(input("channel", "Channel MHz", 110));
-    parts.push(input("unit", "Unit", 90));
+    parts.push(input("channel", "Channel (MHz)", 110));
+    parts.push(input("unit", "Device number", 130));
   }
   const ft = filterText(st);
   const any = Object.keys(f).length > 0;
   if (ft) parts.push(`<span class="muted" style="font-size:12px">${ft}</span>`);
-  if (any) parts.push(`<button class="btn" data-clear>Clear filters</button>`);
+  if (any) parts.push(`<button class="btn" data-clear>Remove filters</button>`);
   return parts.join("");
 }
 
@@ -145,17 +153,17 @@ function draw() {
   const offered = tailOffered(st, sources) && !st.by;
   const btn = document.getElementById("raw-tail");
   btn.hidden = !offered;
-  btn.textContent = tail ? "Stop live tail" : "Live tail";
+  btn.textContent = tail ? "Stop" : "Show new messages";
   btn.setAttribute("aria-pressed", String(!!tail));
   const pz = document.getElementById("raw-pause");
   pz.hidden = !tail;
-  pz.textContent = paused ? "Resume" : "Pause";
+  pz.textContent = paused ? "Continue" : "Pause";
   if (!offered) stopTail();
   loadFirst().catch(showError);
 }
 
 function showError(e) {
-  if (onScreen()) el.querySelector("#raw-table").innerHTML = `<div class="body err-box">${esc(e?.message || e)}</div>`;
+  if (onScreen()) el.querySelector("#raw-table").innerHTML = errorHtml(e);
 }
 
 export async function renderRaw(page, kind, q = {}) {
@@ -164,20 +172,19 @@ export async function renderRaw(page, kind, q = {}) {
   el.dataset.page = "raw";
   paused = false;
   st = stateFromQuery(kind, q);
-  document.getElementById("page-sub").textContent = "every decoded frame, message and packet, newest first";
   const [stats, decs] = await Promise.all([api("api/stats").catch(() => null), api("api/decoders").catch(() => [])]);
   const probing = decs.some((d) => String(d.stats?.channel || "").startsWith("probe-"));
   const tabs = tabsShown(sources, storedOf(stats), { probing, current: st.kind });
   const right = document.getElementById("page-right");
-  right.innerHTML = `<span id="raw-tail-state"></span><button class="btn" id="raw-tail" aria-pressed="false">Live tail</button><button class="btn" id="raw-pause" hidden>Pause</button>`;
+  right.innerHTML = `<span id="raw-tail-state"></span><button class="btn" id="raw-tail" aria-pressed="false">Show new messages</button><button class="btn" id="raw-pause" hidden>Pause</button>`;
   right.onclick = (e) => {
     if (e.target.closest("#raw-tail")) { tail ? stopTail() : startTail(); paused = false; draw(); }
     else if (e.target.closest("#raw-pause")) { paused = !paused; if (paused) tail?.throttle.clear(); draw(); }
   };
   el.innerHTML = `<section class="card raw-card">${tabsHtml(tabs, st, sources)}
 <div class="filters" id="raw-filters"></div>
-<div id="raw-table"><p class="body muted">Loading…</p></div>
-<div class="filters raw-foot"><span class="muted" style="font-size:12px">newest first · ${PAGE} a page · the live tail shows at most 10 rows a second</span>
+<div id="raw-table"><p class="body muted">Please wait…</p></div>
+<div class="filters raw-foot"><span class="muted" style="font-size:12px">${PAGE} messages on each page. New messages: 10 each second at most.</span>
 <button class="btn" id="raw-newest" style="margin-left:auto">Newest</button><button class="btn" id="raw-older" hidden>Older →</button></div></section>`;
 
   el.addEventListener("click", (e) => {
@@ -198,9 +205,9 @@ export async function renderRaw(page, kind, q = {}) {
     if (t.closest("[data-clear]")) { go({ ...st, f: {} }); return; }
     if (t.closest("a")) return;
     const b = t.closest("tr[data-burst]");
-    if (b) { const k = b.dataset.burst; open.has(k) ? open.delete(k) : open.add(k); fresh = new Set(); drawRows(); return; }
+    if (b) { const k = b.dataset.burst; flip(k, `tr[data-burst="${CSS.escape(k)}"]`); return; }
     const p = t.closest("tr[data-pk]");
-    if (p) { const k = p.dataset.pk; open.has(k) ? open.delete(k) : open.add(k); fresh = new Set(); drawRows(); }
+    if (p) { const k = p.dataset.pk; flip(k, `tr[data-pk="${CSS.escape(k)}"]`); }
   });
   el.addEventListener("change", (e) => {
     const i = e.target.closest("input[data-f]");
@@ -210,6 +217,6 @@ export async function renderRaw(page, kind, q = {}) {
     if (v) f[i.dataset.f] = v; else delete f[i.dataset.f];
     go({ ...st, f });
   });
-  unsubSrc = sources.subscribe(() => { if (!onScreen()) return stopAll(); if (tail && !tailOffered(st, sources)) { stopTail(); draw(); status("the decoder is not live: tail stopped"); } });
+  unsubSrc = sources.subscribe(() => { if (!onScreen()) return stopAll(); if (tail && !tailOffered(st, sources)) { stopTail(); draw(); status("This receiver does not report now."); } });
   draw();
 }
