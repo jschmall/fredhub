@@ -66,16 +66,16 @@ test("16 subsets of live decoders: past rows show what was recorded, groups foll
     assert.deepEqual(groups.map((g) => g.src), ["itc", "eot", "hot", "dpu"], `live ${live}`);
     assert.deepEqual(hidden, []);
     for (const g of groups) assert.equal(g.live, live.includes(g.src));
-    const html = T.tableHtml([full()], s, new Map(), NOW);
-    for (const k of S.ALL) assert.equal(html.includes(`class="s ${k} off"`), !live.includes(k), `chip ${k} with live ${live}`);
+    const html = T.tableHtml([full()], s, new Map(), NOW, { tech: true });
+    for (const k of ["eot", "hot", "dpu"]) assert.equal(html.includes(`class="s ${k} off"`), !live.includes(k), `chip ${k} with live ${live}`);
     const row = T.rowHtml(full(), groups, s);
-    assert.match(row, /XR<\/span>4417/, "lead = first handover");
-    assert.match(row, /\+1/);
+    assert.match(row, /XR<\/span>4417/, "the first tower change");
+    assert.match(row, /and 1 more/);
     assert.match(row, /13579/);
-    assert.match(row, /73–90/);
-    assert.match(row, /polls 13579/);
-    assert.match(row, /1 remote/);
-    assert.match(row, /◀ South/);
+    assert.match(row, /73 to 90 psi/);
+    assert.match(row, /Speaks to rear device 13579/);
+    assert.match(row, /1 remote locomotive/);
+    assert.match(row, /Southbound/);
     assert.match(row, /≠/);
   }
 });
@@ -88,17 +88,17 @@ test("16 subsets of recorded sources: each row renders its values or a reason, n
     const html = T.rowHtml(r, groups, s);
     const cells = cellsOf(html);
     assert.equal(cells.length, 10, `recorded ${rec}`);
-    assert.deepEqual(labelsOf(html), ["direction", "locomotives", "speed", "length", "EOT", "BP", "Doppler", "HOT", "DPU"]);
+    assert.deepEqual(labelsOf(html), ["Locomotives", "Speed", "Length", "Rear device", "Brake air pressure", "Speed from the rear device", "Front device", "Remote locomotives"]);
     for (const [i, c] of cells.entries()) assert.notEqual(c.trim(), "", `cell ${i} of ${rec}`);
     assert.equal(/XR<\/span>4417/.test(html), rec.includes("itc"), `locos with ${rec}`);
-    assert.equal(/73–90/.test(html), rec.includes("eot"), `brake pipe with ${rec}`);
-    assert.equal(/polls 13579/.test(html), rec.includes("hot") && (rec.includes("eot") || rec.includes("hot")), `HOT with ${rec}`);
-    assert.equal(/1 remote/.test(html), rec.includes("dpu"), `DPU with ${rec}`);
+    assert.equal(/73 to 90 psi/.test(html), rec.includes("eot"), `brake pipe with ${rec}`);
+    assert.equal(/Speaks to rear device 13579/.test(html), rec.includes("hot") && (rec.includes("eot") || rec.includes("hot")), `HOT with ${rec}`);
+    assert.equal(/1 remote locomotive/.test(html), rec.includes("dpu"), `DPU with ${rec}`);
     // a missing value with its reason (hover text), from the API's `none`
     if (!rec.includes("dpu") && (rec.includes("itc") || rec.includes("eot") || rec.includes("hot"))) {
-      assert.match(html, /no DPU messages for this train/);
+      assert.match(html, /fredhub heard no remote locomotives for this train/);
     }
-    if (rec.includes("itc") && !rec.includes("eot") && !rec.includes("hot")) assert.match(html, /no EOT presence fits this train/);
+    if (rec.includes("itc") && !rec.includes("eot") && !rec.includes("hot")) assert.match(html, /No rear device matches this train/);
   }
 });
 
@@ -115,7 +115,7 @@ test("hidden columns: a down decoder with nothing recorded on the page is left o
         assert.equal(hidden.includes(k), !shown);
       }
       // the table has exactly the shown groups' columns
-      const html = T.tableHtml([r], s, new Map(), NOW);
+      const html = T.tableHtml([r], s, new Map(), NOW, { tech: true });
       const n = 1 + groups.reduce((a, g) => a + g.cols.length, 0);
       assert.equal(cellsOf(html.split("<tbody>")[1]).length, n + 1, "day row + cells"); // the day row's single cell
     }
@@ -134,13 +134,13 @@ test("active rows follow the live decoders strictly; their record alone does not
   const c = T.columns(s, [r, past], active);
   assert.deepEqual(c.groups.map((g) => g.src), ["itc", "eot", "hot", "dpu"]);
   const row = T.rowHtml(r, c.groups, s, "passing");
-  assert.doesNotMatch(row, /polls 13579/);
-  assert.doesNotMatch(row, /1 remote/);
-  assert.match(row, /title="HOT not live now"><\/td>/);
-  assert.match(row, /state passing">now/);
+  assert.doesNotMatch(row, /Speaks to rear device 13579/);
+  assert.doesNotMatch(row, /1 remote locomotive/);
+  assert.match(row, /data-l="Front device"><span class="none">—<\/span>/);
+  assert.match(row, />Here now</);
   const pastRow = T.rowHtml(past, c.groups, s);
-  assert.match(pastRow, /polls 13579/);
-  assert.match(T.rowHtml({ ...r, id: 9 }, c.groups, s, "approaching"), /state approaching">soon/);
+  assert.match(pastRow, /Speaks to rear device 13579/);
+  assert.match(T.rowHtml({ ...r, id: 9 }, c.groups, s, "approaching"), />On the way</);
 });
 
 test("possible mark on an EOT joined by presence only; idle, polling and not-at-station rows", () => {
@@ -149,21 +149,26 @@ test("possible mark on an EOT joined by presence only; idle, polling and not-at-
   r.eot = { ...r.eot, join: "presence_overlap", confidence: "possible", closest: null };
   const html = T.unitCell(r);
   assert.match(html, /cf possible/);
-  assert.match(html, /tag possible/);
-  assert.match(html, /not confirmed by its closest approach yet/);
-  assert.doesNotMatch(T.unitCell(full()), /tag possible/);
+  assert.match(html, /class="cw">possible</);
+  assert.match(html, /but not at its nearest point/);
+  assert.doesNotMatch(T.unitCell(full()), /class="cw">possible</);
   const idle = { ...only(["eot"]), class: "idle" };
-  assert.match(T.unitCell(idle), /idle · parked train\?/);
+  assert.match(T.unitCell(idle), /Does not move/);
   const track = full();
   delete track.at_station;
   track.anchor_ms = NOW - 90 * MIN;
-  assert.match(T.firstCell(track, null), /not at station/);
+  assert.match(T.firstCell(track, null), /First heard/);
   const eotOnly = only(["eot", "hot"]);
   delete eotOnly.at_station;
   eotOnly.eot.closest = { ms: eotOnly.anchor_ms };
-  assert.match(T.firstCell(eotOnly, null), /EOT closest/);
-  assert.equal(T.anchorWhat(full()), "head");
+  assert.match(T.firstCell(eotOnly, null), /Rear passed/);
   void s;
+});
+
+test("the main table has no technical columns", () => {
+  const h = T.tableHtml([full()], src(S.ALL), new Map(), NOW);
+  assert.deepEqual([...h.matchAll(/<th>([^<]*)<\/th>/g)].map((x) => x[1]), ["Time at the receiver", "Direction", "Locomotives", "Speed", "Length"]);
+  assert.doesNotMatch(h, /13579|psi/);
 });
 
 test("rows grouped by the station's day, newest first", () => {
@@ -206,11 +211,11 @@ test("chips: counts, and a down decoder's chip only when it counted something", 
   const counts = { train: 18, locos_only: 6, polling: 0, idle: 2, dpu_only: 0 };
   const html = T.chipsHtml(st, counts, src(["itc", "eot"]));
   assert.match(html, /Trains <b>18<\/b>/);
-  assert.match(html, /Idle EOT <b>2<\/b>/);
-  assert.doesNotMatch(html, /Polling/);
-  assert.doesNotMatch(html, /DPU only/);
-  assert.match(T.chipsHtml(st, counts, src(S.ALL)), /Polling <b>0<\/b>/);
-  assert.equal(T.footerText({ total: 31, ambiguous: 3 }, 8), "8 of 31 records · ambiguous joins: 3 records list a part that fits more than one train (listed on each train)");
+  assert.match(html, /Rear devices that do not move <b>2<\/b>/);
+  assert.doesNotMatch(html, /Front devices only/);
+  assert.doesNotMatch(html, /Remote locomotives only/);
+  assert.match(T.chipsHtml(st, counts, src(S.ALL)), /Front devices only <b>0<\/b>/);
+  assert.equal(T.footerText({ total: 31, ambiguous: 3 }, 8), "8 of 31 trains. 3 trains have uncertain matches. The train details list them.");
   assert.equal(T.pagerHtml(st, 30), "");
   assert.match(T.pagerHtml({ ...st, page: 2 }, 250), /data-page="3"/);
 });

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as S from "../static/js/sources.js";
-import { setZone, REASONS } from "../static/js/fmt.js";
+import { setZone, REASONS, reasonText } from "../static/js/fmt.js";
 import * as P from "../static/js/train-model.js";
 
 // Made-up record (railroad "XR", invented numbers, units and mileposts), as /api/trains/{id} sends it.
@@ -85,7 +85,7 @@ function only(subset) {
 const subsets = (list) => list.reduce((a, s) => a.flatMap((x) => [x, [...x, s]]), [[]]);
 
 const has = (html, s) => html.includes(s);
-const SECTIONS = { itc: ["Time and position", ">Locomotives<", ">Direction<", "Waysides passed"], eot: ["Rear of train"], hot: ["<dt>HOT commands"], dpu: ["<dt>DPU train"] };
+const SECTIONS = { itc: ["Movement of the train", ">Locomotives<", "How fredhub knows the direction", "Signal sites passed<"], eot: ['data-fold="eot"'], hot: ["<dt>Front device"], dpu: ["<dt>Remote locomotives"] };
 
 test("each section is shown or hidden for every live subset, past and active", () => {
   for (const live of subsets(S.ALL)) {
@@ -100,13 +100,12 @@ test("each section is shown or hidden for every live subset, past and active", (
           const want = live.includes(s) || (!active && recorded);
           for (const label of SECTIONS[s]) {
             // the chart and the waysides table need a track; the list is never empty when shown
-            if (s === "itc" && label === "Waysides passed" && !r.waysides.length) continue;
+            if (s === "itc" && label.startsWith("Signal sites") && !r.waysides.length) continue;
             assert.equal(has(html, label), want, `${label} live=${live} rec=${rec} active=${active}`);
           }
           // a decoder down now but recorded on a past record: its chip is dashed
           if (want && !live.includes(s) && s !== "hot") assert.ok(has(html, `class="s ${s} off"`), `dashed ${s} chip live=${live} rec=${rec}`);
         }
-        if (active) assert.ok(!has(html, "Hidden now:") || live.length < 4);
       }
     }
   }
@@ -116,12 +115,12 @@ test("a shown section with no value says why", () => {
   const all = src(S.ALL);
   const r = only(["itc"]);
   const html = P.pageHtml(r, all, { now: NOW });
-  assert.ok(has(html, "Rear of train"));
-  assert.ok(has(html, `title="${REASONS.no_eot_presence_fits}"`));
+  assert.ok(has(html, 'data-fold="eot"'));
+  assert.ok(has(html, `data-tip="${REASONS.no_eot_presence_fits}"`));
   assert.ok(has(html, REASONS.no_dpu));
   const e = only(["eot"]);
   const h2 = P.pageHtml(e, all, { now: NOW });
-  assert.ok(has(h2, `title="${REASONS.no_wayside_track}"`), "head at station: no wayside track");
+  assert.ok(has(h2, `data-tip="${REASONS.no_wayside_track}"`), "front passed: no signal changes");
   assert.ok(!has(h2, "tp-hd"), "no chart points without a track");
 });
 
@@ -129,27 +128,27 @@ test("the hero, tiles and locomotives follow the mockup", () => {
   const all = src(S.ALL);
   const html = P.pageHtml(full(), all, { now: NOW });
   // locomotives in handover order: 4417 handed over first, so it is the large one
-  assert.match(html, /road big"><span class="rr">XR<\/span>4417/);
-  assert.ok(html.indexOf("4417</span></td>") < html.indexOf("2291</span></td>"));
-  assert.ok(has(html, "≠ dir"), "2291's visit runs the other way");
-  assert.ok(has(html, "2 of 3 sources agree"));
-  assert.ok(has(html, "±18 s"));
-  assert.ok(has(html, "Doppler 61"), "≠ Doppler on the speed tile");
-  assert.ok(has(html, "EOT after head: 1.9"));
-  assert.ok(has(html, "RF peak ±35 s"));
+  assert.match(html, /class="who">Southbound train<.*Locomotives: <span class="road"><span class="rr">XR<\/span>4417/);
+  assert.ok(html.indexOf("4417</span>") < html.indexOf("2291</span>"));
+  assert.ok(has(html, "Opposite direction"), "2291's visit runs the other way");
+  assert.ok(has(html, "2 of 3 results agree"));
+  assert.ok(has(html, "±18 seconds. Estimated between two signal sites."));
+  assert.ok(has(html, "The rear device gives 61 mph"), "two methods disagree");
+  assert.ok(has(html, "The rear device gives 1.9 miles"));
+  assert.ok(has(html, "±35 seconds. Time of the strongest signal from the rear device."));
   assert.ok(has(html, "◀"), "falling mileposts");
-  assert.ok(has(html, "12 to 13579"));
-  assert.ok(has(html, "throttle <b>N6</b>"));
+  assert.ok(has(html, "12 messages to rear device 13579"));
+  assert.ok(has(html, "Power level 6 of 8."));
   // the 452/457 band note while the record's band is down
   const noBand = src(S.ALL, { 457: { live: false, last_ms: null } });
-  assert.ok(has(P.pageHtml(full(), noBand, { now: NOW }), "457 band not live"));
+  assert.ok(has(P.pageHtml(full(), noBand, { now: NOW }), "The 457 MHz receiver does not report."));
 });
 
-test("a polling record is named by its EOT unit; chips of a down decoder are dashed", () => {
+test("a polling record says what it is; chips of a down decoder are dashed", () => {
   const r = only(["hot"]);
   const html = P.pageHtml(r, src([]), { now: NOW });
-  assert.match(html, /road big"><span class="rr">EOT<\/span>13579/);
-  assert.match(html, /<dt>HOT commands <span class="s hot off"/);
+  assert.match(html, /class="who">Front device/);
+  assert.match(html, /<dt>Front device <span class="s hot off"/);
 });
 
 test("chart scales and points", () => {
@@ -194,7 +193,7 @@ test("a block clear long after the head is not the rear", () => {
   const svg = P.chartSvg(m);
   assert.equal((svg.match(/class="tp-late"/g) || []).length, 1);
   assert.ok(!svg.match(/<polyline class="tp-rear" points="([^"]+)"/)[1].includes(`${m.late[0].x},`));
-  assert.match(P.chartLegend(m, src(S.ALL)), /1 block clear more than 10 min after the head/);
+  assert.match(P.chartLegend(m), /1 late signal change<?[^>]*, not used/);
 });
 
 test("extrapolated parts are drawn apart, with their error", () => {
@@ -230,20 +229,20 @@ test("reasons and join notes in words", () => {
   ];
   const vis = P.visibility(r, all);
   const list = P.reasonsList(r, vis);
-  assert.ok(list.some((x) => x.label === "HOT commands" && x.text === REASONS.no_hot_command));
-  assert.ok(list.some((x) => x.label === "Distributed power" && x.text === REASONS.no_dpu));
-  assert.ok(list.some((x) => x.label === "Length (EOT after head)" && x.text === REASONS.eot_joined_early));
+  assert.ok(list.some((x) => x.label === "Front device" && x.text === REASONS.no_hot_command));
+  assert.ok(list.some((x) => x.label === "Remote locomotives" && x.text === REASONS.no_dpu));
+  assert.ok(list.some((x) => x.label === "Length from the rear device" && x.text === reasonText("eot_joined_early")));
   assert.ok(list.every((x) => x.text && !x.text.includes("_")), "every code has words");
   // a hidden decoder's reasons are left out
-  assert.ok(!P.reasonsList(r, P.visibility(r, src(["itc", "eot"]))).some((x) => x.label === "HOT commands"));
-  assert.equal(P.noteText(r.join_notes[0], r), "Locomotive radio 49ff61 fits 2 trains: not joined.");
-  assert.equal(P.noteText({ kind: "loco_ambiguous", radio_id: "49ff01", fits: 2 }, full()), "XR 4417 fits 2 trains: not joined.");
-  assert.match(P.noteText(r.join_notes[1], r), /^EOT 13579 joined while the train approached \(heard 07:10–07:40\): possible/);
-  assert.equal(P.noteText(r.join_notes[2], r), "EOT 777 fits 3 trains: not joined.");
+  assert.ok(!P.reasonsList(r, P.visibility(r, src(["itc", "eot"]))).some((x) => x.label === "Front device"));
+  assert.equal(P.noteText(r.join_notes[0], r), "Locomotive with radio ID 49ff61 is possible on 2 trains. fredhub did not match it.");
+  assert.equal(P.noteText({ kind: "loco_ambiguous", radio_id: "49ff01", fits: 2 }, full()), "XR 4417 is possible on 2 trains. fredhub did not match it.");
+  assert.match(P.noteText(r.join_notes[1], r), /^fredhub heard rear device 13579 from 7:10 AM to 7:40 AM, while the train came nearer\. This match is possible/);
+  assert.equal(P.noteText(r.join_notes[2], r), "Rear device 777 is possible on 3 trains. fredhub did not match it.");
   assert.equal(P.noteText(r.join_notes[3], r), "something new");
   const html = P.notesHtml(r, vis);
-  assert.ok(html.includes("Why some values are missing"));
-  assert.ok(html.includes("?view=old"), "link to the old train page");
+  assert.ok(html.includes("Why some values have no data"));
+  assert.ok(!html.includes("?view=old"), "no link to a page that is gone");
   // every A5 key the API sends has a label and a sentence
   for (const k of ["no_wayside_track", "no_closest_approach", "eot_closest_before_head", "no_block_clear_heard", "not_yet", "first_wayside", "no_dpu_state", "eot_joined_early"]) {
     assert.ok(REASONS[k], k);
@@ -251,7 +250,7 @@ test("reasons and join notes in words", () => {
 });
 
 test("aspects: names with their shapes, codes when the table has none", () => {
-  assert.match(P.aspectChange({ from_aspect: "clear", to_aspect: "stop", aspect_status: "inferred" }), /◇ <i class="asp clear"><\/i> clear → <i class="asp stop"><\/i> stop/);
+  assert.match(P.aspectChange({ from_aspect: "clear", to_aspect: "stop", aspect_status: "inferred" }), /<i class="asp clear"><\/i> Clear, then <i class="asp stop"><\/i> Stop/);
   assert.match(P.aspectChange({ from: 3, to: 22 }), /code 3.*code 22/);
 });
 
@@ -297,5 +296,5 @@ test("the replay_train record renders: chart points match waysides[]", { skip: !
   }
   // every A5 value the page shows: a value or a reason, and every wayside row has its aspects
   assert.equal((html.match(/<tr class="row" data-wiu=/g) || []).length, r.waysides.length);
-  assert.ok(!/code \d+/.test(html.match(/Waysides passed[\s\S]*$/)[0]), "every code named");
+  assert.ok(!/code \d+/.test(html.match(/data-fold="sites"[\s\S]*$/)[0]), "every code named");
 });

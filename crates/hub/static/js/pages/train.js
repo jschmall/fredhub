@@ -7,12 +7,15 @@
 import { api, onLive } from "../api.js";
 import { sources, config } from "../store.js";
 import { burstChart } from "../charts.js";
-import { visibility, trainTitle, pageHtml } from "../train-model.js";
+import { fmtDateTime } from "../fmt.js";
+import { setPlace } from "../live-model.js";
+import { pageHtml } from "../train-model.js";
 
 let el = null;
 let rec = null;
 let unsub = [];
 let reloadTimer = null;
+const open = new Set(); // the open folds, kept while the page draws again
 
 const onScreen = () => el && el.isConnected && el.dataset.page === "train" && rec && el.dataset.id === String(rec.id);
 const is404 = (e) => e?.status === 404 || /: 404$/.test(e?.message || "");
@@ -26,10 +29,12 @@ function stop() {
 
 function draw() {
   if (!onScreen()) return;
-  const t = trainTitle(rec, visibility(rec, sources));
-  document.getElementById("page-sub").textContent = `${t.text} · record ${rec.id}`;
+  document.getElementById("page-sub").textContent = fmtDateTime(rec.anchor_ms, { seconds: false });
   document.getElementById("page-right").innerHTML = `<a class="btn" href="#/trains">← Trains</a>`;
-  el.innerHTML = pageHtml(rec, sources, { stationLabel: config.current?.station_label || "station" });
+  el.querySelectorAll("[data-fold]").forEach((d) => (d.open ? open.add(d.dataset.fold) : open.delete(d.dataset.fold)));
+  setPlace({ mp: config.current?.line?.station_milepost });
+  el.innerHTML = pageHtml(rec, sources);
+  el.querySelectorAll("[data-fold]").forEach((d) => { d.open = open.has(d.dataset.fold); });
 }
 
 async function load(id) {
@@ -57,9 +62,9 @@ export async function renderTrain(page, id, q = {}) {
     const b = e.target.closest("button[data-act=doppler]");
     if (!b || !rec) return;
     const box = el.querySelector("#tp-doppler");
-    if (box.innerHTML) { box.innerHTML = ""; b.textContent = "Show Doppler data"; return; }
-    b.textContent = "Hide Doppler data";
-    box.innerHTML = `<div style="margin-top:8px">${burstChart(rec.bursts || [], "offset_hz", "carrier offset per burst, Hz", rec.speed?.fit)}</div>`;
+    if (box.innerHTML) { box.innerHTML = ""; b.textContent = "Show the radio frequency data"; return; }
+    b.textContent = "Hide the radio frequency data";
+    box.innerHTML = `<div style="margin-top:8px">${burstChart(rec.bursts || [], "offset_hz", "Frequency error of each transmission, Hz", rec.speed?.fit)}</div>`;
   });
   unsub.push(sources.subscribe(() => draw()));
   unsub.push(onLive((m) => {

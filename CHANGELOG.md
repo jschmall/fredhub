@@ -18,6 +18,9 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Live: each train has a sentence that tells where it is and when it arrives. Its state is "On the way", "Here now",
   "Moves away" or "Position unknown". Technical values are in "Technical details". The line diagram is now the "Track
   diagram", and the map key has plain signal names.
+- Trains: the table shows time, direction, locomotives, speed and length. "Show technical columns" adds the other
+  columns, and "Other records" shows records that are not a train.
+- Train details: plain labels and short explanations. The evidence and the technical values are in sections that open.
 
 ## 0.24.0 - 2026-12-21
 

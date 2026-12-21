@@ -1,6 +1,9 @@
 // Trains list (#/trains): the table's columns, rows and filters (docs/ui-design.md, "Trains").
 // Pure: no DOM, no fetch; tested with node (js-tests/trains.test.mjs).
 //
+// The table shows time, direction, locomotives, speed and length. "Show technical columns" adds
+// the groups of the rear device, the front device and the remote locomotives (`tech`).
+//
 // The hide rule on this page: the list shows records from the past, which keep what was
 // recorded (open question 1), and the active ones, which follow the live decoders strictly.
 // A decoder's column group is shown while that decoder is live, or while a past row on the
@@ -8,52 +11,54 @@
 // recorded nothing on the page has its group left out. In an active row, the cells of a
 // decoder that is not live stay empty.
 
-import { esc, num, fmtTime, fmtValue, noneMark, srcChip, dayKey, fmtDate, disagreeBadge, withStation } from "./fmt.js";
-import { locosInOrder, roadHtml } from "./live-model.js";
+import { esc, num, fmtHm, fmtValue, noneMark, srcChip, dayKey, fmtDate, stationName, tip } from "./fmt.js";
+import { directionHtml, lengthHtml, locosText, speedHtml, stateBadge, stateOf, timeAt } from "./live-model.js";
+import { CLASS_LABEL, count } from "./words.js";
 
 /** Record classes, in the order of the filter chips (A12). */
 export const CLASSES = [
-  { key: "train", label: "Trains" },
-  { key: "locos_only", label: "Locomotives only", needs: "itc" },
-  { key: "polling", label: "Polling", needs: "hot" },
-  { key: "idle", label: "Idle EOT", needs: "eot" },
-  { key: "dpu_only", label: "DPU only", needs: "dpu" },
+  { key: "train", label: CLASS_LABEL.train },
+  { key: "locos_only", label: CLASS_LABEL.locos_only, needs: "itc" },
+  { key: "polling", label: CLASS_LABEL.polling, needs: "hot" },
+  { key: "idle", label: CLASS_LABEL.idle, needs: "eot" },
+  { key: "dpu_only", label: CLASS_LABEL.dpu_only, needs: "dpu" },
 ];
 
 /** Time ranges of the top bar: key -> look-back in hours ("today": since local midnight). */
 export const RANGES = [
   { key: "today", label: "Today" },
-  { key: "24h", label: "24 h", hours: 24 },
-  { key: "3d", label: "3 d", hours: 72 },
-  { key: "7d", label: "7 d", hours: 168 },
+  { key: "24h", label: "24 hours", hours: 24 },
+  { key: "3d", label: "3 days", hours: 72 },
+  { key: "7d", label: "7 days", hours: 168 },
 ];
 
 /** Column groups, by source. `has(r)`: the record has a value from this source. */
 export const GROUPS = [
   {
-    src: "itc", label: "ITC · waysides and locomotives",
-    cols: [{ key: "direction", label: "Direction" }, { key: "locos", label: "Locomotives" }, { key: "speed", label: "Speed", num: true }, { key: "length", label: "Length", num: true }],
+    src: "itc", label: "",
+    cols: [{ key: "direction", label: "Direction" }, { key: "locos", label: "Locomotives" }, { key: "speed", label: "Speed" }, { key: "length", label: "Length" }],
     has: (r) => (r.sources || []).includes("itc"),
   },
   {
-    src: "eot", label: "EOT",
-    cols: [{ key: "unit", label: "Unit" }, { key: "bp", label: "Brake pipe", num: true }, { key: "doppler", label: "Doppler", num: true }],
+    src: "eot", tech: true, label: "Rear device",
+    cols: [{ key: "unit", label: "Rear device" }, { key: "bp", label: "Brake air pressure" }, { key: "doppler", label: "Speed from the rear device" }],
     has: (r) => (r.sources || []).includes("eot"),
   },
-  { src: "hot", label: "HOT", cols: [{ key: "hot", label: "Head end" }], has: (r) => (r.sources || []).includes("hot") },
-  { src: "dpu", label: "DPU", cols: [{ key: "dpu", label: "Power" }], has: (r) => r.dpu != null || (r.sources || []).includes("dpu") },
+  { src: "hot", tech: true, label: "Front device", cols: [{ key: "hot", label: "Front device" }], has: (r) => (r.sources || []).includes("hot") },
+  { src: "dpu", tech: true, label: "Remote locomotives", cols: [{ key: "dpu", label: "Remote locomotives" }], has: (r) => r.dpu != null || (r.sources || []).includes("dpu") },
 ];
 
-/** Active records (from /api/trains/active) by id: their state only (the list ignores `hidden`). */
-export const activeStates = (resp) => new Map((resp?.trains || []).map((t) => [t.id, t.state || "heard"]));
+/** Active records (from /api/trains/active) by id: the state that the pages show (the list ignores `hidden`). */
+export const activeStates = (resp) => new Map((resp?.trains || []).map((t) => [t.id, stateOf(t)]));
 
 /**
  * The column groups shown, and the sources left out. `rows` are the page's records, `active`
  * the Map of active ids.
  */
-export function columns(src, rows, active = new Map()) {
+export function columns(src, rows, active = new Map(), { tech = true } = {}) {
   const shown = [], hidden = [];
   for (const g of GROUPS) {
+    if (g.tech && !tech) continue;
     const live = src.isLive(g.src);
     const recorded = rows.some((r) => !active.has(r.id) && g.has(r));
     if (live || recorded) shown.push({ ...g, live });
@@ -64,78 +69,39 @@ export function columns(src, rows, active = new Map()) {
 
 const why = (code, fallback) => noneMark(code || fallback);
 
-/** Rising mileposts along the train's way (for the ◀ ▶ arrow), from its waysides in time order. */
-export function risingMileposts(r) {
-  const w = (r.waysides || []).filter((x) => x.milepost != null && x.head_ms != null).sort((a, b) => a.head_ms - b.head_ms);
-  if (w.length < 2) return null;
-  const d = w.at(-1).milepost - w[0].milepost;
-  return d === 0 ? null : d > 0;
-}
+const past = { past: true };
+const RX_ALL = { visible: () => true };
+export const locosCell = (r) => locosText(r, RX_ALL, past) || why(r.none?.locos, r.waysides ? "no_handover_near_head" : "not_heard");
+export const speedCell = (r) => (r.speeds?.wayside?.mph == null ? why(r.none?.speed_wayside, "not_measured") : speedHtml(r, RX_ALL, past));
 
-/** "▶ North", with ≠ when the sources disagree. */
-export function dirCell(r) {
-  const d = r.direction;
-  if (!d?.value) return why(r.none?.direction, r.waysides ? "not_measured" : null);
-  const rising = risingMileposts(r);
-  const arrow = rising == null ? "" : rising ? "▶ " : "◀ ";
-  const name = d.value.charAt(0).toUpperCase() + d.value.slice(1);
-  const tip = d.disagree ? "the direction sources disagree (listed on the train page)" : "";
-  return `<span class="dir">${arrow}${esc(name)}</span>${d.disagree ? disagreeBadge("", tip) : ""}`;
-}
-
-export function locosCell(r) {
-  const l = locosInOrder(r);
-  if (!l.length) return why(r.none?.locos, r.waysides ? "no_handover_near_head" : "not_heard");
-  const lead = l[0];
-  const name = lead.confidence && lead.confidence !== "confirmed" ? fmtValue(roadHtml(lead), { source: "itc", ...lead }) : roadHtml(lead);
-  const more = l.length > 1 ? ` <span class="more" title="${esc(l.slice(1).map((x) => (x.number ? `${String(x.railroad || "").toUpperCase()} ${x.number}` : `radio ${x.radio_id}`)).join(", "))}">+${l.length - 1}</span>` : "";
-  return `${name}${more}`;
-}
-
-export function speedCell(r) {
-  const w = r.speeds?.wayside;
-  if (w?.mph == null) return why(r.none?.speed_wayside, r.waysides ? "not_measured" : null);
-  const dop = r.speeds?.doppler?.mph;
-  const dis = r.speeds?.compare?.disagree && dop != null;
-  const html = fmtValue(`${num(w.mph, 0)} <span class="err">±${num(w.error_mph, 0)}</span>`, w);
-  return dis ? html + disagreeBadge("", `Doppler ${Math.round(dop)} mph: more than 10 mph and 3σ apart`) : html;
-}
-
-export function lengthCell(r) {
-  const b = r.length?.block;
-  if (b?.miles == null) return why(r.none?.length, r.waysides ? "not_measured" : null);
-  return fmtValue(`${num(b.miles, 1)} <span class="err">±${num(b.error_miles, 1)}</span>`, b);
-}
-
-/** EOT unit with its join: probable at the closest approach; "possible" while joined by presence only. */
+/** Rear device with its join: likely at the closest approach; possible while joined by presence only. */
 export function unitCell(r) {
   if (r.unit_addr == null || !r.eot) return why(r.none?.eot, r.waysides ? "no_eot_presence_fits" : null);
   const early = r.eot.join === "presence_overlap";
   const conf = ["probable", "possible"].includes(r.eot.confidence) ? r.eot.confidence : "confirmed";
   const note = early
-    ? `joined while the train approached (EOT heard ${fmtTime(r.eot.start_ms, { seconds: false })}–${fmtTime(r.eot.end_ms, { seconds: false })}); not confirmed by its closest approach yet`
-    : r.eot.join === "closest_approach" ? "joined by its closest approach after the head" : "";
+    ? `fredhub heard the device from ${fmtHm(r.eot.start_ms)} to ${fmtHm(r.eot.end_ms)}, but not at its nearest point.`
+    : r.eot.join === "closest_approach" ? "Its nearest point came after the front passed." : "";
   let html = fmtValue(esc(r.unit_addr), { confidence: conf, source: "eot", note });
-  if (early && conf === "possible") html += ` <span class="tag possible" title="${esc(note)}">possible</span>`;
-  if (r.class === "idle") html += ` <span class="sub">idle · parked train?</span>`;
-  if (r.class === "polling") html += ` <span class="sub">not heard · HOT polls it</span>`;
+  if (r.class === "idle") html += ` <span class="sub">Does not move</span>`;
+  if (r.class === "polling") html += ` <span class="sub">Not heard. A front device speaks to it.</span>`;
   return html;
 }
 
 export function bpCell(r) {
   if (!r.eot || (r.min_pressure == null && r.max_pressure == null)) return why(r.none?.brake_pipe, r.eot ? "no_eot_frames" : null);
   const a = r.min_pressure, b = r.max_pressure;
-  return a === b || a == null || b == null ? `${a ?? b}` : `${a}–${b}`;
+  return a === b || a == null || b == null ? `${a ?? b} psi` : `${a} to ${b} psi`;
 }
 
 export function dopplerCell(r) {
   const d = r.speeds?.doppler?.mph;
   if (d == null) return why(r.none?.doppler, r.eot ? r.speed?.none : null);
-  return fmtValue(num(d, 0), r.speeds.doppler);
+  return fmtValue(`${num(d, 0)} mph`, r.speeds.doppler);
 }
 
 export function hotCell(r) {
-  if (r.eot && r.hot_frames > 0) return `polls ${esc(r.unit_addr)}`;
+  if (r.eot && r.hot_frames > 0) return `Speaks to rear device ${esc(r.unit_addr)}`;
   return why(r.none?.hot, r.eot ? "no_hot_command" : null);
 }
 
@@ -143,48 +109,35 @@ export function dpuCell(r) {
   const d = r.dpu;
   if (!d) return why(r.none?.dpu, null);
   const remotes = (d.units || []).filter((u) => u.role === "remote").length;
-  const text = remotes ? `${remotes} remote${remotes > 1 ? "s" : ""}` : "heard";
+  const text = remotes ? count(remotes, "remote locomotive") : "Heard";
   return fmtValue(esc(text), d);
 }
 
-const CELLS = { direction: dirCell, locos: locosCell, speed: speedCell, length: lengthCell, unit: unitCell, bp: bpCell, doppler: dopplerCell, hot: hotCell, dpu: dpuCell };
-const LABELS = { direction: "direction", locos: "locomotives", speed: "speed", length: "length", unit: "EOT", bp: "BP", doppler: "Doppler", hot: "HOT", dpu: "DPU" };
-
-/** What the first column's time is: the head at the station, the EOT's closest approach, or the first evidence. */
-export function anchorWhat(r) {
-  if (r.at_station?.head_ms != null) return "head";
-  if (r.eot?.closest?.ms != null && r.anchor_ms === r.eot.closest.ms) return "eot";
-  return "first";
-}
+const CELLS = { direction: directionHtml, locos: locosCell, speed: speedCell, length: lengthHtml, unit: unitCell, bp: bpCell, doppler: dopplerCell, hot: hotCell, dpu: dpuCell };
 
 const trainLink = (r) => `#/train/${r.id}${r.anchor_ms != null ? `?t=${r.anchor_ms}` : ""}`;
 
-/** First column: time at the station with a "now" / "soon" badge for an active record, or "not at station". */
+/** First column: the time at the station, else the time when fredhub first heard it; the state of an active train. */
 export function firstCell(r, state) {
-  const what = anchorWhat(r);
-  const t = `<a href="${trainLink(r)}"><b>${fmtTime(r.anchor_ms, { seconds: false })}</b></a>`;
-  const badge = state === "approaching" ? ` <span class="state approaching">soon</span>`
-    : state === "passing" || state === "leaving" ? ` <span class="state passing">now</span>`
-      : state ? ` <span class="state heard">now</span>` : "";
-  if (what === "head") return t + badge;
-  const label = r.class === "train" && r.waysides ? withStation("not at station") : what === "eot" ? "EOT closest" : "first heard";
-  return `${t} <span class="muted sub">${label}</span>${badge}`;
+  const at = timeAt(r);
+  const note = at.note ? ` <span class="muted sub"${at.note === "First heard" && r.waysides ? tip(`No signal data gives the time at ${stationName()}.`) : ""}>${at.note}</span>` : "";
+  return `<a href="${trainLink(r)}"><b>${fmtHm(at.ms)}</b></a>${note}${state ? ` ${stateBadge(state)}` : ""}`;
 }
 
 /**
  * One table row. `groups` from `columns()`; `state` the active state of this record or null.
- * In an active row the cells of a decoder that is not live are empty (the strict rule).
+ * In an active row the cells of a decoder that is not live have no value (the strict rule).
  */
 export function rowHtml(r, groups, src, state = null) {
   const cells = [`<td class="c1">${firstCell(r, state)}</td>`];
   for (const g of groups) {
     for (const c of g.cols) {
-      const cls = c.num ? ` class="num"` : "";
+      const label = c.key === "direction" ? "" : ` data-l="${c.label}"`;
       if (state && !g.live) {
-        cells.push(`<td${cls} data-l="${LABELS[c.key]}" title="${esc(g.src.toUpperCase())} not live now"></td>`);
+        cells.push(`<td${label}><span class="none">—</span></td>`);
         continue;
       }
-      cells.push(`<td${cls} data-l="${LABELS[c.key]}">${CELLS[c.key](r)}</td>`);
+      cells.push(`<td${label}>${CELLS[c.key](r)}</td>`);
     }
   }
   return `<tr class="row${state ? " active" : ""}" data-id="${esc(r.id)}">${cells.join("")}</tr>`;
@@ -199,11 +152,11 @@ export function dayLabel(ms, now = Date.now()) {
 }
 
 /** The table: two header rows (groups, columns), rows grouped by the day of their time. */
-export function tableHtml(rows, src, active = new Map(), now = Date.now()) {
-  const { groups } = columns(src, rows, active);
+export function tableHtml(rows, src, active = new Map(), now = Date.now(), { tech = false } = {}) {
+  const { groups } = columns(src, rows, active, { tech });
   const ncol = 1 + groups.reduce((n, g) => n + g.cols.length, 0);
-  const grp = `<tr class="grp hide-n"><th>Passage</th>${groups.map((g) => `<th colspan="${g.cols.length}" class="g-${g.src}">${srcChip(g.src, g.live)} ${esc(g.label.replace(/^[A-Z]+( · )?/, ""))}</th>`).join("")}</tr>`;
-  const head = `<tr><th>${esc(withStation("At station"))}</th>${groups.flatMap((g) => g.cols.map((c) => `<th class="g-${g.src}${c.num ? " num" : ""}">${esc(c.label)}</th>`)).join("")}</tr>`;
+  const grp = groups.some((g) => g.tech) ? `<tr class="grp hide-n"><th></th>${groups.map((g) => `<th colspan="${g.cols.length}">${g.tech ? srcChip(g.src, g.live) : ""}</th>`).join("")}</tr>` : "";
+  const head = `<tr><th>Time at ${esc(stationName())}</th>${groups.flatMap((g) => g.cols.map((c) => `<th>${esc(c.label)}</th>`)).join("")}</tr>`;
   let body = "", day = null;
   for (const r of rows) {
     const k = dayKey(r.anchor_ms);
@@ -284,16 +237,14 @@ export function apiParams(s, now = Date.now(), { csv = false } = {}) {
 /** Filter chips with counts; chips of a decoder that is not live and counted nothing are left out. */
 export function chipsHtml(s, counts = {}, src) {
   return CLASSES.filter((c) => !c.needs || src.isLive(c.needs) || (counts[c.key] || 0) > 0)
-    .map((c) => `<button class="chip${s.classes.includes(c.key) ? " on" : ""}" data-class="${c.key}" aria-pressed="${s.classes.includes(c.key)}">${esc(c.label)} <b>${counts[c.key] ?? 0}</b>${c.needs && c.key === "polling" ? ` ${srcChip("hot", src.isLive("hot"))}` : ""}</button>`)
+    .map((c) => `<button class="chip${s.classes.includes(c.key) ? " on" : ""}" data-class="${c.key}" aria-pressed="${s.classes.includes(c.key)}">${esc(c.label)} <b>${counts[c.key] ?? 0}</b></button>`)
     .join("");
 }
 
-/** Footer line: "8 of 31 records · 3 with ambiguous joins (listed on each train)". */
-export function footerText(resp, shown) {
-  const total = resp?.total ?? shown;
-  let t = `${shown} of ${total} record${total === 1 ? "" : "s"}`;
-  if (resp?.ambiguous) t += ` · ambiguous joins: ${resp.ambiguous} record${resp.ambiguous === 1 ? "" : "s"} list a part that fits more than one train (listed on each train)`;
-  return t;
+/** Footer line: "8 of 31 trains. 3 trains have uncertain matches. The train details list them." */
+export function footerText(resp, shown, noun = "train") {
+  const n = resp?.ambiguous;
+  return `${shown} of ${count(resp?.total ?? shown, noun)}.${n ? ` ${count(n, noun)} ${n === 1 ? "has" : "have"} uncertain matches. The train details list them.` : ""}`;
 }
 
 /** Page buttons: 1 2 3 ... */
@@ -301,4 +252,12 @@ export function pagerHtml(s, total) {
   const n = Math.max(1, Math.ceil((total || 0) / PAGE_SIZE));
   if (n <= 1) return "";
   return `<span class="seg pager">${Array.from({ length: n }, (_, i) => `<button data-page="${i + 1}"${i + 1 === s.page ? ` class="on"` : ""}>${i + 1}</button>`).join("")}</span>`;
+}
+
+/** Rising mileposts along the train's way (for the arrow), from its waysides in time order. */
+export function risingMileposts(r) {
+  const w = (r.waysides || []).filter((x) => x.milepost != null && x.head_ms != null).sort((a, b) => a.head_ms - b.head_ms);
+  if (w.length < 2) return null;
+  const d = w.at(-1).milepost - w[0].milepost;
+  return d === 0 ? null : d > 0;
 }

@@ -4,12 +4,12 @@
 // The hide rule on this page (the Trains list's rule, for one record): a record from the past
 // keeps what was recorded (open question 1), an active one follows the live decoders strictly.
 // A decoder's section (and tile) is shown while that decoder is live, or, for a past record,
-// while the record has a value from it (its chip then dashed: "not live now"). A section that
+// while the record has a value from it (its chip then dashed). A section that
 // is shown but has no value says why ("—" with the reason, the API's `none`, A5).
 
-import { esc, num, fmtTime, fmtDate, fmtValue, fmtMph, noneMark, srcChip, disagreeBadge, dur, REASONS, LEGEND, withStation } from "./fmt.js";
-import { NAMES } from "./sources.js";
-import { locosInOrder, roadHtml } from "./live-model.js";
+import { esc, num, fmtTime, fmtHm, fmtDate, fmtValue, fmtMph, fmtErr, noneMark, srcChip, disagreeBadge, dur, reasonText, LEGEND, MAX_LENGTH_MI, METHODS, stationName, tip, withStation } from "./fmt.js";
+import { RECEIVERS, SIGNALS, cap, confidence, count, powerText, signalClass, trainPhrase } from "./words.js";
+import { locosInOrder, roadHtml, stateBadge, stateOf } from "./live-model.js";
 import { risingMileposts } from "./trains-model.js";
 
 export const SOURCES = ["itc", "eot", "hot", "dpu"];
@@ -36,15 +36,17 @@ export function visibility(r, store, active = !!r?.active) {
   return out;
 }
 
-/** Sections left out, for the "Hidden now" line. */
+/** Sections left out, for the "Not shown" line. */
 export const hiddenSources = (vis) => SOURCES.filter((s) => !vis[s].show);
 
 const why = (r, k, fallback) => noneMark(r?.none?.[k] || fallback);
-const cap = (s) => String(s || "").charAt(0).toUpperCase() + String(s || "").slice(1);
 const words = (s) => String(s ?? "").replace(/_/g, " ");
-const plainRoad = (l) => (l.number ? `${String(l.railroad || "").toUpperCase()} ${l.number}` : `radio ${l.radio_id}`);
+const plainRoad = (l) => (l.number ? `${String(l.railroad || "").toUpperCase()} ${l.number}` : `Locomotive with radio ID ${l.radio_id}`);
+const mile = (w) => `Mile ${num(w.milepost, 1)}`;
+const siteName = (w) => { const n = String(w.name || "").trim(); return n && !/^intermediate\b/i.test(n) ? n : w.milepost != null ? mile(w) : `Signal site ${w.wiu}`; };
 
-export const CLASS_LABEL = { train: "Train", locos_only: "Locomotives only", polling: "Polling", idle: "Idle EOT", dpu_only: "DPU only" };
+/** Title of a record that is not a train. */
+const CLASS_TITLE = { locos_only: "Locomotives without a train", polling: "Front device only", idle: "Rear device that does not move", dpu_only: "Remote locomotives only" };
 
 // ---------------------------------------------------------------- hero and tiles
 
@@ -54,80 +56,67 @@ export function dirArrow(r) {
   return rising == null ? "" : rising ? "▶" : "◀";
 }
 
-/** The page title: road numbers (ITC shown), else the EOT unit, else the DPU train, else the class. */
-export function trainTitle(r, vis) {
-  const l = locosInOrder(r);
-  if (vis.itc.show && l.length) return { html: roadHtml(l[0], "big"), more: l.slice(1), text: plainRoad(l[0]) };
-  if ((vis.eot.show || vis.hot.show) && r.unit_addr != null) return { html: `<span class="road big"><span class="rr">EOT</span>${esc(r.unit_addr)}</span>`, more: [], text: `EOT ${r.unit_addr}` };
-  if (vis.dpu.show && r.dpu) return { html: `<span class="road big"><span class="rr">DPU</span>${esc(r.dpu.train_key)}</span>`, more: [], text: `DPU ${r.dpu.train_key}` };
-  return { html: `<span class="road big">${esc(CLASS_LABEL[r.class] || "Train")}</span>`, more: [], text: CLASS_LABEL[r.class] || "Train" };
-}
+/** The page title: "Southbound train", "Train, direction unknown", or what the record is. */
+export const trainTitle = (r, vis) => CLASS_TITLE[r.class] || (vis.itc.show ? trainPhrase(r.direction?.value) : "Train");
 
-/** "Passing · southbound", "Passed", "Locomotives only". */
+/** The state now, or what fredhub knows of a train from the past. */
 export function stateLabel(r) {
-  const d = r.direction?.value ? ` · ${r.direction.value}bound` : "";
-  const a = r.active?.state;
-  if (a) return { cls: a === "approaching" ? "approaching" : a === "heard" ? "heard" : "passing", text: `${cap(a)}${d}` };
-  if (r.class && r.class !== "train") return { cls: "heard", text: CLASS_LABEL[r.class] };
-  return { cls: "heard", text: `${r.at_station?.head_ms != null ? "Passed" : "Heard"}${d}` };
+  if (r.active?.state) return stateBadge(stateOf({ ...r, ...r.active }));
+  if (r.class && r.class !== "train") return "";
+  return `<span class="state heard">${esc(r.at_station?.head_ms != null || r.eot?.closest?.ms != null ? `Passed ${stationName()}` : `No time at ${stationName()}`)}</span>`;
 }
 
 export function heroHtml(r, vis, store) {
-  const t = trainTitle(r, vis);
-  const arrow = vis.itc.show ? dirArrow(r) : "";
-  const dirName = r.direction?.value ? cap(r.direction.value) : "";
-  const tip = arrow ? `${dirName} (${arrow === "▶" ? "rising" : "falling"} mileposts)` : "direction not known";
-  const more = t.more.length
-    ? `<div class="more">${t.more.map((l) => roadHtml(l)).join(" · ")} <span class="muted">· in handover order</span></div>` : "";
-  const st = stateLabel(r);
+  const arrow = vis.itc.show && r.direction?.value ? dirArrow(r) : "";
+  const l = vis.itc.show ? locosInOrder(r) : [];
   const chips = (r.sources || []).filter((s) => vis[s]?.show).map((s) => srcChip(s, store.isLive(s))).join(" ");
   return `<section class="card hero">
-    <div class="dirbig" title="${esc(tip)}" aria-label="${esc(tip)}">${arrow ? `<span>${arrow}</span>` : `<span class="muted">·</span>`}</div>
-    <div><div>${t.html}</div>${more}</div>
-    <div class="right"><span class="state ${st.cls}">${esc(st.text)}</span>
-      <span>${chips} <span class="muted small">record ${esc(r.id)} · ${esc(fmtDate(r.anchor_ms))}</span></span></div>
+    ${arrow ? `<div class="dirbig" aria-hidden="true"><span>${arrow}</span></div>` : ""}
+    <div><div class="who">${esc(trainTitle(r, vis))}</div>${l.length ? `<div class="more">${l.length > 1 ? "Locomotives" : "Locomotive"}: ${l.map((x) => roadHtml(x)).join(", ")}</div>` : ""}</div>
+    <div class="right">${stateLabel(r)}
+      <span>${chips} <span class="muted small">Train record ${esc(r.id)} · ${esc(fmtDate(r.anchor_ms))}</span></span></div>
   </section>`;
 }
 
 const METHOD = {
-  interpolated: (r) => `interpolated between 2 waysides`,
-  extrapolated: () => `extrapolated past the end waysides`,
+  interpolated: "Estimated between two signal sites",
+  extrapolated: "Estimated after the last signal site",
 };
 
-/** The tiles: head at station, speed, length (ITC), rear at station (EOT), in range. */
+/** The tiles: front passed, speed, length (ITC), rear passed (EOT), how long fredhub heard it. */
 export function tilesHtml(r, vis, store) {
   const tiles = [];
-  const chip = (s) => srcChip(s, store.isLive(s));
-  const tile = (label, s, body, cfx = "") =>
-    `<div class="tile" data-tile="${esc(label)}"><small>${esc(withStation(label))} ${s ? chip(s) : ""}</small><b>${body}</b>${cfx ? `<div class="cfx">${cfx}</div>` : ""}</div>`;
+  const at = esc(stationName());
+  const tile = (key, label, body, cfx = "") =>
+    `<div class="tile" data-tile="${key}"><small>${label}</small><b>${body}</b>${cfx ? `<div class="cfx">${cfx}</div>` : ""}</div>`;
   if (vis.itc.show) {
     const a = r.at_station;
     tiles.push(a?.head_ms != null
-      ? tile("Head at station", "itc", `${fmtTime(a.head_ms)} <span class="err">±${num(a.error_s, 0)} s</span>`, esc((METHOD[a.method] || (() => words(a.method)))(r)))
-      : tile("Head at station", "itc", why(r, "at_station")));
+      ? tile("front", `Front passed ${at}`, fmtTime(a.head_ms), `±${num(a.error_s, 0)} seconds. ${esc(METHOD[a.method] || cap(words(a.method)))}.`)
+      : tile("front", `Front passed ${at}`, why(r, "at_station")));
     const w = r.speeds?.wayside;
     const dop = r.speeds?.doppler?.mph;
     const dis = vis.eot.show && r.speeds?.compare?.disagree && dop != null
-      ? ` · ${disagreeBadge("", "more than 10 mph and 3σ apart")} Doppler ${num(dop, 0)} ${chip("eot")}` : "";
+      ? ` Two methods disagree. The rear device gives ${num(dop, 0)} mph.` : "";
     tiles.push(w?.mph != null
-      ? tile("Speed at station", "itc", fmtValue(fmtMph(w.mph, w.error_mph), w), `waysides, ${num(w.miles, 1)} mi${dis}`)
-      : tile("Speed at station", "itc", why(r, "speed_wayside")));
+      ? tile("speed", `Speed at ${at}`, fmtValue(fmtMph(w.mph, w.error_mph), w), `Estimated from signal times over ${num(w.miles, 1)} miles.${dis}`)
+      : tile("speed", `Speed at ${at}`, why(r, "speed_wayside")));
     const b = r.length?.block, e = r.length?.eot;
-    const second = vis.eot.show
-      ? ` · EOT after head: ${e?.miles != null ? `${num(e.miles, 1)} <span class="err">±${num(e.error_miles, 1)}</span>` : why(r, "length_eot")}` : "";
+    const second = vis.eot.show && e?.miles != null ? ` The rear device gives ${fmtErr(num(e.miles, 1), e.error_miles, "miles", 1)}.` : "";
+    const long = b?.miles > MAX_LENGTH_MI ? " Not reliable: this is too long for a train." : "";
     tiles.push(b?.miles != null
-      ? tile("Length", "itc", `${num(b.miles, 1)} <span class="err">±${num(b.error_miles, 1)} mi</span>`, `block clearing, ${esc(b.pairs ?? "?")} pair${b.pairs === 1 ? "" : "s"}${second}`)
-      : tile("Length", "itc", why(r, "length"), second.replace(/^ · /, "")));
+      ? tile("length", "Length", fmtErr(num(b.miles, 1), b.error_miles, "miles", 1), `Estimated from signal times.${long}${second}`)
+      : tile("length", "Length", why(r, "length"), second.trim()));
   }
   if (vis.eot.show) {
     const c = r.eot?.closest;
     tiles.push(c?.ms != null
-      ? tile("Rear at station", "eot", fmtValue(fmtTime(c.ms), c), `${c.method === "rf_peak" ? "RF peak" : words(c.method)} ±${num(c.error_s, 0)} s${r.speeds?.doppler ? "" : " (no Doppler fit)"}`)
-      : tile("Rear at station", "eot", why(r, "rear")));
+      ? tile("rear", `Rear passed ${at}`, fmtTime(c.ms), `±${num(c.error_s, 0)} seconds. ${c.method === "rf_peak" ? "Time of the strongest signal from the rear device." : "From the frequency change of the rear device."}`)
+      : tile("rear", `Rear passed ${at}`, why(r, "rear")));
   }
   const s = r.span || {};
-  tiles.push(tile("In range", null, s.end_ms != null && s.start_ms != null ? esc(dur(s.end_ms - s.start_ms)) : "—",
-    `${fmtTime(s.start_ms, { seconds: false })} – ${fmtTime(s.end_ms, { seconds: false })} (first to last part)`));
+  tiles.push(s.end_ms != null && s.start_ms != null
+    ? tile("heard", "Heard for", esc(dur(s.end_ms - s.start_ms)), `${fmtHm(s.start_ms)} to ${fmtHm(s.end_ms)}`) : tile("heard", "Heard for", noneMark()));
   return `<div class="tiles">${tiles.join("")}</div>`;
 }
 
@@ -233,17 +222,17 @@ export function mpTicks(y0, y1) {
 const poly = (pts) => pts.map((p) => `${p.x},${p.y}`).join(" ");
 
 /** The chart as SVG; each point carries data-ms / data-mp (tests, tooltips). `stationLabel` from /api/config. */
-export function chartSvg(m, { stationLabel = "station", label = "Time and position" } = {}) {
+export function chartSvg(m, { stationLabel = "the receiver", label = "Movement of the train" } = {}) {
   const { w, h, l, r: R, t: T, b: B } = m.size;
   const grid = m.yticks.map((v) => `<line x1="${l}" x2="${w - R}" y1="${m.sy(v).toFixed(1)}" y2="${m.sy(v).toFixed(1)}"/>`).join("");
-  const ylab = m.yticks.map((v, i) => `<text x="${l - 6}" y="${(m.sy(v) + 4).toFixed(1)}" text-anchor="end">${i === 0 ? "MP " : ""}${num(v, 1)}</text>`).join("");
-  const xlab = m.xticks.map((t) => `<text x="${m.sx(t).toFixed(1)}" y="${h - 8}" text-anchor="middle">${esc(fmtTime(t, { seconds: false }))}</text>`).join("");
+  const ylab = m.yticks.map((v, i) => `<text x="${l - 6}" y="${(m.sy(v) + 4).toFixed(1)}" text-anchor="end">${i === 0 ? "Mile " : ""}${num(v, 1)}</text>`).join("");
+  const xlab = m.xticks.map((t) => `<text x="${m.sx(t).toFixed(1)}" y="${h - 8}" text-anchor="middle">${esc(fmtHm(t))}</text>`).join("");
   let body = "";
   if (m.station) {
     body += `<line class="tp-station" x1="${l}" x2="${w - R}" y1="${m.station.y}" y2="${m.station.y}"/>`
-      + `<text class="tp-station-lbl" x="${w - R - 4}" y="${m.station.y - 5}" text-anchor="end">${esc(stationLabel)} MP ${esc(num(m.station.milepost, 2))}</text>`;
+      + `<text class="tp-station-lbl" x="${w - R - 4}" y="${m.station.y - 5}" text-anchor="end">${esc(cap(stationLabel))}</text>`;
   }
-  if (m.now) body += `<line class="tp-now" x1="${m.now.x}" x2="${m.now.x}" y1="${T}" y2="${h - B}"/><text class="tp-now-lbl" x="${m.now.x + 4}" y="${T + 9}">now ${esc(fmtTime(m.now.ms, { seconds: false }))}</text>`;
+  if (m.now) body += `<line class="tp-now" x1="${m.now.x}" x2="${m.now.x}" y1="${T}" y2="${h - B}"/><text class="tp-now-lbl" x="${m.now.x + 4}" y="${T + 9}">Now, ${esc(fmtHm(m.now.ms))}</text>`;
   if (m.head.length > 1 && m.rear.length > 0) {
     body += `<polygon class="tp-band" points="${poly(m.head)} ${poly([...m.rear].reverse())}"/>`;
   }
@@ -253,104 +242,91 @@ export function chartSvg(m, { stationLabel = "station", label = "Time and positi
     body += `<polyline class="tp-ext tp-ext-${k}" data-ext="${k}" points="${e.from.x},${e.from.y} ${e.to.x},${e.to.y}"/>`;
     if (e.ya != null) body += `<line class="tp-errbar" data-ext="${k}" x1="${e.to.x}" x2="${e.to.x}" y1="${e.ya}" y2="${e.yb}"/>`;
     if (e.xa != null) body += `<line class="tp-errbar" data-ext="${k}" x1="${e.xa}" x2="${e.xb}" y1="${e.to.y}" y2="${e.to.y}"/>`;
-    body += `<circle class="tp-extpt" data-ext="${k}" cx="${e.to.x}" cy="${e.to.y}" r="3.5" data-ms="${e.to.ms}" data-mp="${e.to.mp}"><title>${esc(k === "station" ? "head at the station, extrapolated" : `${k} now, extrapolated`)} ${esc(fmtTime(e.to.ms))}${e.err_mi != null ? ` ±${num(e.err_mi, 2)} mi` : ""}${e.err_s != null ? ` ±${num(e.err_s, 0)} s` : ""}</title></circle>`;
+    body += `<circle class="tp-extpt" data-ext="${k}" cx="${e.to.x}" cy="${e.to.y}" r="3.5" data-ms="${e.to.ms}" data-mp="${e.to.mp}"><title>${esc(k === "station" ? `The front at ${stationLabel}` : `The ${k === "head" ? "front" : "rear"} now`)}, estimated: ${esc(fmtTime(e.to.ms))}${e.err_mi != null ? ` (±${num(e.err_mi, 2)} miles)` : ""}${e.err_s != null ? ` (±${num(e.err_s, 0)} seconds)` : ""}</title></circle>`;
   }
-  body += m.head.map((p) => `<circle class="tp-hd" cx="${p.x}" cy="${p.y}" r="4" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(p.name || p.wiu || "")} MP ${esc(num(p.milepost, 2))}: head ${esc(fmtTime(p.ms))}</title></circle>`).join("");
-  body += m.late.map((p) => `<circle class="tp-late" cx="${p.x}" cy="${p.y}" r="3" data-ms="${p.ms}" data-mp="${p.mp}"><title>MP ${esc(num(p.milepost, 2))}: block clear ${esc(fmtTime(p.ms))}, ${esc(dur(p.after_s * 1000))} after the head: held by something else?</title></circle>`).join("");
-  body += m.rear.map((p) => `<circle class="tp-rr" cx="${p.x}" cy="${p.y}" r="3.5" data-ms="${p.ms}" data-mp="${p.mp}"><title>MP ${esc(num(p.milepost, 2))}: block clear ${esc(fmtTime(p.ms))}</title></circle>`).join("");
+  body += m.head.map((p) => `<circle class="tp-hd" cx="${p.x}" cy="${p.y}" r="4" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(siteName(p))}: the front passed at ${esc(fmtTime(p.ms))}</title></circle>`).join("");
+  body += m.late.map((p) => `<circle class="tp-late" cx="${p.x}" cy="${p.y}" r="3" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(mile(p))}: the signal changed ${esc(dur(p.after_s * 1000))} after the front passed. This is too late for the rear of this train.</title></circle>`).join("");
+  body += m.rear.map((p) => `<circle class="tp-rr" cx="${p.x}" cy="${p.y}" r="3.5" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(mile(p))}: the rear passed at ${esc(fmtTime(p.ms))}</title></circle>`).join("");
   if (m.eot) {
     body += `<line class="tp-eot-err" x1="${m.eot.xa}" x2="${m.eot.xb}" y1="${m.eot.y}" y2="${m.eot.y}"/>`
-      + `<rect class="tp-eot" x="${m.eot.x - 5}" y="${m.eot.y - 5}" width="10" height="10" transform="rotate(45 ${m.eot.x} ${m.eot.y})" data-ms="${m.eot.ms}" data-mp="${m.eot.mp}"><title>EOT ${esc(m.eot.unit ?? "")} closest approach ${esc(fmtTime(m.eot.ms))} ±${num(m.eot.err_s, 0)} s</title></rect>`
-      + `<text class="tp-eot-lbl" x="${m.eot.xb + 4}" y="${m.eot.y + 13}">EOT ${esc(m.eot.unit ?? "")} closest ±${num(m.eot.err_s, 0)} s</text>`;
+      + `<rect class="tp-eot" x="${m.eot.x - 5}" y="${m.eot.y - 5}" width="10" height="10" transform="rotate(45 ${m.eot.x} ${m.eot.y})" data-ms="${m.eot.ms}" data-mp="${m.eot.mp}"><title>Rear device ${esc(m.eot.unit ?? "")} was nearest at ${esc(fmtTime(m.eot.ms))} (±${num(m.eot.err_s, 0)} seconds)</title></rect>`;
   }
   return `<svg class="chart tp" viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="${esc(label)}">`
     + `<g class="grid">${grid}</g>${ylab}${xlab}${body}</svg>`;
 }
 
 /** The chart's legend line; the EOT and extrapolated keys only when they are drawn. */
-export function chartLegend(m, store) {
-  const items = [
-    `<span><b class="k-hd">●</b> head passes (the signal behind drops) ${srcChip("itc", store.isLive("itc"))}</span>`,
-    `<span><b class="k-rr">○</b> block clear behind the rear</span>`,
-    `<span>shaded = the train (length × time)</span>`,
-  ];
-  if (m.late.length) items.push(`<span><b class="k-late">◌</b> ${m.late.length} block clear${m.late.length > 1 ? "s" : ""} more than ${Math.round(m.late_s / 60)} min after the head (at the right edge if later): not the rear</span>`);
-  if (Object.keys(m.ext).length) items.push(`<span><b class="k-ext">╌</b> extrapolated, with its error bar</span>`);
-  if (m.eot) items.push(`<span><b class="k-eot">◆</b> EOT closest approach ${srcChip("eot", store.isLive("eot"))}</span>`);
+export function chartLegend(m) {
+  const items = [`<span><b class="k-hd">●</b> The front passed</span>`, `<span><b class="k-rr">○</b> The rear passed</span>`, `<span>Shaded area: the train</span>`];
+  if (m.late.length) items.push(`<span class="term"${tip("The signal changed too late for the rear of this train.", { word: "late-change" })}><b class="k-late">◌</b> ${count(m.late.length, "late signal change")}, not used</span>`);
+  if (Object.keys(m.ext).length) items.push(`<span><b class="k-ext">╌</b> Estimated, with the possible error</span>`);
+  if (m.eot) items.push(`<span><b class="k-eot">◆</b> The rear device was nearest to ${esc(stationName())}</span>`);
   return `<div class="legend">${items.join("")}</div>`;
 }
 
 // ---------------------------------------------------------------- sections
 
-const ASP_CLASS = (a) => {
-  const s = String(a || "");
-  if (s === "approach" || s === "middle") return "approach";
-  if (s.startsWith("diverging")) return "diverging";
-  return ["clear", "restricting", "stop", "dark"].includes(s) ? s : "unknown";
-};
-
-/** "● clear → ■ stop", code numbers when the table has no name. */
+/** "● Clear, then ■ Stop"; the code when its meaning is unknown. */
 export function aspectChange(w) {
-  const one = (name, code) => (name ? `<i class="asp ${ASP_CLASS(name)}"></i> ${esc(words(name))}` : `<i class="asp unknown"></i> <span class="unknown">code ${esc(code ?? "?")}</span>`);
-  const mark = w.aspect_status === "inferred" ? "◇ " : "";
-  return `${mark}${one(w.from_aspect, w.from)} → ${one(w.to_aspect, w.to)}`;
+  const one = (name, code) => { const c = signalClass(name); return `<i class="asp ${c}"></i> ${SIGNALS[c].label}${name ? "" : ` <span class="muted">(code ${esc(code ?? "?")})</span>`}`; };
+  return `${one(w.from_aspect, w.from)}, then ${one(w.to_aspect, w.to)}`;
 }
+
+const reasonBody = (r, k, fallback) => `<div class="body muted">${esc(reasonText(r.none?.[k] || fallback))}</div>`;
 
 export function locosHtml(r) {
   const l = locosInOrder(r);
-  if (!l.length) return `<div class="body">${why(r, "locos")} <span class="muted">${esc(withStation(REASONS[r.none?.locos] || ""))}</span></div>`;
+  if (!l.length) return reasonBody(r, "locos", "not_heard");
   const other = new Set((r.direction?.sources || []).filter((s) => s.radio_id && r.direction?.value && s.value !== r.direction.value).map((s) => s.radio_id));
   const rows = l.map((x) => {
     const h = x.handover;
-    const ho = h ? `${esc(h.from)} → ${esc(h.to)} · ${esc(fmtTime(h.ms, { seconds: false }))} <span class="muted">${h.offset_s >= 0 ? "+" : ""}${esc(h.offset_s)} s</span>` : `<span class="muted">no handover</span>`;
-    const conf = x.confidence ? `<span class="cf ${esc(x.confidence)}">${esc(x.confidence)}</span>` : "";
-    const dis = other.has(x.radio_id) ? ` ${disagreeBadge("dir", "its visit as a whole runs the other way")}` : "";
-    return `<tr class="row"><td class="c1">${roadHtml(x)}</td><td class="mono" data-l="radio">${esc(x.radio_id)}</td><td data-l="handover">${ho}</td><td data-l="joined">${conf}${dis}</td></tr>`;
+    const ho = h ? `${esc(h.from)} to ${esc(h.to)}, ${esc(fmtHm(h.ms))}` : `<span class="muted">None</span>`;
+    const conf = x.confidence ? esc(confidence(x.confidence)) : "";
+    const dis = other.has(x.radio_id) ? ` ${`<span class="dis"${tip("The radio of this locomotive shows the opposite direction.", { word: "disagree" })}>Opposite direction</span>`}` : "";
+    return `<tr class="row"><td class="c1">${roadHtml(x)}</td><td data-l="Match">${conf}${dis}</td><td class="mono" data-l="Radio ID">${esc(x.radio_id)}</td><td data-l="Tower change">${ho}</td></tr>`;
   }).join("");
-  return `<div class="scroll"><table class="cards"><thead><tr><th>Road number</th><th>Radio</th><th>${esc(withStation("Handover near the station"))}</th><th>Joined</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll"><table class="cards"><thead><tr><th>Number</th><th>Match</th><th>Radio ID</th><th>Tower change near ${esc(stationName())}</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    + (l.length > 1 ? `<p class="body muted small">The order does not show which locomotive is first.</p>` : "");
 }
 
 const EVIDENCE = {
-  wayside_sequence: (s) => `Wayside sequence (${s.waysides ?? "?"} waysides)`,
-  handover: (s, name) => `Handover, ${name(s.radio_id)}`,
-  base_order: (s, name) => `Base order, ${name(s.radio_id)}`,
+  wayside_sequence: (s) => `Order of ${count(s.waysides ?? 0, "signal site")}`,
+  handover: (s, name) => `Tower change of ${name(s.radio_id)}`,
+  base_order: (s, name) => `Order of towers of ${name(s.radio_id)}`,
 };
 
-/** The direction's evidence table and "N of M sources agree". */
+/** How fredhub knows the direction: the evidence table and "N of M results agree". */
 export function directionHtml(r) {
   const d = r.direction;
-  if (!d?.value) return { head: "", body: `<div class="body">${why(r, "direction")} <span class="muted">${esc(withStation(REASONS[r.none?.direction] || ""))}</span></div>` };
+  if (!d?.value) return { head: "", body: reasonBody(r, "direction", "not_measured") };
   const byRadio = new Map((r.locos || []).map((l) => [l.radio_id, plainRoad(l)]));
-  const name = (radio) => esc(byRadio.get(radio) || `radio ${radio}`);
-  const arrow = dirArrow(r);
-  const opposite = arrow === "▶" ? "◀" : arrow === "◀" ? "▶" : "";
+  const name = (radio) => esc(byRadio.get(radio) || `radio ID ${radio}`);
   const src = d.sources || [];
   const agree = src.filter((s) => s.value === d.value).length;
   const rows = src.map((s) => {
     const f = EVIDENCE[s.method];
-    const label = f ? f(s, name) : esc(words(s.method));
-    const a = s.value === d.value ? arrow : opposite;
-    return `<tr class="row"><td class="c1">${label} ${srcChip(s.source || "itc")}</td><td data-l="says">${a ? `${a} ` : ""}${esc(cap(s.value))}</td><td data-l="confidence"><span class="cf ${esc(s.confidence || "")}">${esc(s.confidence || "")}</span></td></tr>`;
+    const label = f ? f(s, name) : esc(cap(METHODS[s.method] || words(s.method)));
+    return `<tr class="row"><td class="c1">${label}</td><td data-l="Result">${esc(cap(s.value))}</td><td data-l="Confidence">${esc(confidence(s.confidence || "unknown"))}</td></tr>`;
   }).join("");
   return {
-    head: `<span class="muted" style="font-weight:400">· ${esc(cap(d.value))}</span><span class="right">${agree} of ${src.length} source${src.length === 1 ? "" : "s"} agree${d.disagree ? ` ${disagreeBadge("", "the direction sources disagree")}` : ""}</span>`,
-    body: `<div class="scroll"><table class="cards"><thead><tr><th>Evidence</th><th>Says</th><th>Confidence</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+    head: `<span class="right">${agree} of ${count(src.length, "result")} ${agree === 1 ? "agrees" : "agree"}</span>`,
+    body: `<div class="scroll"><table class="cards"><thead><tr><th>Method</th><th>Result</th><th>Confidence</th></tr></thead><tbody>${rows}</tbody></table></div>`,
   };
 }
 
 export function waysidesHtml(r) {
   const ws = [...(r.waysides || [])].sort((a, b) => (a.head_ms ?? 0) - (b.head_ms ?? 0));
-  if (!ws.length) return `<div class="body">${why(r, "waysides")} <span class="muted">${esc(withStation(REASONS[r.none?.waysides] || ""))}</span></div>`;
+  if (!ws.length) return reasonBody(r, "waysides", "no_wayside_track");
   const rows = ws.map((w) => {
     const clear = w.clear_ms != null ? esc(fmtTime(w.clear_ms)) : noneMark(w.none?.clear || "no_block_clear_heard");
-    const leg = w.leg?.mph != null ? `${num(w.leg.mph, 0)} <span class="err">±${num(w.leg.error_mph, 0)}</span>` : noneMark(w.none?.leg);
-    return `<tr class="row" data-wiu="${esc(w.wiu)}"><td class="c1"><a href="#/wayside/${esc(w.wiu)}">${esc(w.name || w.wiu)}</a></td><td class="num" data-l="MP">${esc(num(w.milepost, 2))}</td>`
-      + `<td data-l="head">${esc(fmtTime(w.head_ms))}</td><td data-l="clear">${clear}</td><td data-l="signal">${aspectChange(w)}</td><td class="num" data-l="leg">${leg}</td></tr>`;
+    const leg = w.leg?.mph != null ? fmtErr(num(w.leg.mph, 0), w.leg.error_mph, "mph") : noneMark(w.none?.leg);
+    return `<tr class="row" data-wiu="${esc(w.wiu)}"><td class="c1"><a href="#/wayside/${esc(w.wiu)}">${esc(siteName(w))}</a></td><td data-l="Mile marker">${esc(num(w.milepost, 2))}</td>`
+      + `<td data-l="Front passed">${esc(fmtTime(w.head_ms))}</td><td data-l="Rear passed">${clear}</td><td data-l="Signal change">${aspectChange(w)}</td><td data-l="Speed from the last site">${leg}</td></tr>`;
   }).join("");
-  return `<div class="scroll"><table class="cards"><thead><tr><th>Wayside</th><th class="num">Milepost</th><th>Head passed</th><th>Block clear</th><th>Signal behind the head</th><th class="num">Leg speed (mph)</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll"><table class="cards"><thead><tr><th>Signal site</th><th>Mile marker</th><th>Front passed</th><th>Rear passed</th><th>Signal change</th><th>Speed from the last site</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-/** Brake pipe over the passage from the main transmitter's bursts (psi), or null. */
+/** Brake air pressure over the time from the main transmitter's bursts (psi), or null. */
 export function brakeSvg(bursts) {
   const pts = (bursts || []).filter((b) => b.pressure != null && (b.transmitter ?? 0) === 0).sort((a, b) => a.ts_ms - b.ts_ms);
   if (pts.length < 2) return null;
@@ -361,47 +337,46 @@ export function brakeSvg(bursts) {
   const sx = (x) => L + ((x - x0) / Math.max(1, x1 - x0)) * (W - L - R);
   const sy = (y) => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
   const grid = [y0, (y0 + y1) / 2, y1].map((v) => `<line x1="${L}" x2="${W - R}" y1="${sy(v).toFixed(1)}" y2="${sy(v).toFixed(1)}"/><text x="${L - 4}" y="${(sy(v) + 4).toFixed(1)}" text-anchor="end">${Math.round(v)}</text>`).join("");
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Brake pipe pressure over the passage, psi">
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Brake air pressure at the rear of the train, in psi">
     <g class="grid">${grid}</g><polyline class="tp-bp" points="${pts.map((p) => `${sx(p.ts_ms).toFixed(1)},${sy(p.pressure).toFixed(1)}`).join(" ")}"/>
-    <text x="${L}" y="${H - 4}">${esc(fmtTime(x0, { seconds: false }))}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(fmtTime(x1, { seconds: false }))}</text>
-    <text x="${(L + W) / 2}" y="${H - 4}" text-anchor="middle">psi</text></svg>`;
+    <text x="${L}" y="${H - 4}">${esc(fmtHm(x0))}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(fmtHm(x1))}</text>
+    <text x="${(L + W) / 2}" y="${H - 4}" text-anchor="middle">Brake air pressure, psi</text></svg>`;
 }
 
 export function eotHtml(r) {
-  if (!r.eot) return { head: "", body: `<div class="body">${why(r, "eot")} <span class="muted">${esc(withStation(REASONS[r.none?.eot] || ""))}</span></div>` };
+  if (!r.eot) return { head: "", body: reasonBody(r, "eot", "not_heard") };
   const tx = r.transmitters || [];
   const settled = tx.reduce((n, t) => n + (t.settled_bursts || 0), 0);
   const keyup = tx.filter((t) => t.keyup_only).reduce((n, t) => n + (t.bursts || 0), 0);
   const bp = r.min_pressure != null || r.max_pressure != null
-    ? `${r.min_pressure === r.max_pressure ? esc(r.min_pressure) : `${esc(r.min_pressure)}–${esc(r.max_pressure)}`} psi${r.last_pressure != null ? `, last ${esc(r.last_pressure)}` : ""}`
+    ? `${r.min_pressure === r.max_pressure ? esc(r.min_pressure) : `${esc(r.min_pressure)} to ${esc(r.max_pressure)}`} psi.${r.last_pressure != null ? ` Last value: ${esc(r.last_pressure)} psi.` : ""}`
     : why(r, "brake_pipe");
   const motion = r.eot_frames > 0 || r.moving_frames != null
-    ? (r.moving_frames > 0 ? `moving (${esc(r.moving_frames)} of ${esc(r.eot_frames ?? "?")} frames)` : "not moving") : why(r, "motion");
+    ? (r.moving_frames > 0 ? `The rear moved in ${esc(r.moving_frames)} of ${esc(r.eot_frames ?? "?")} messages.` : "The rear did not move.") : why(r, "motion");
   const d = r.speeds?.doppler;
   const dop = d?.mph != null ? fmtValue(fmtMph(d.mph), d) : why(r, "doppler", r.speed?.none);
-  const txText = tx.length ? `<span class="muted">settled bursts ${settled}, key-up only ${keyup}</span>` : why(r, "transmitters");
-  const join = r.eot.join === "presence_overlap"
-    ? `<span class="cf possible">possible</span> <span class="muted">joined while the train approached</span>`
-    : r.eot.confidence ? `<span class="cf ${esc(r.eot.confidence)}">${esc(r.eot.confidence)}</span> <span class="muted">${r.eot.join === "closest_approach" ? "by its closest approach after the head" : esc(words(r.eot.join || ""))}</span>` : "";
+  const txText = tx.length ? `${settled} complete, ${keyup} short` : why(r, "transmitters");
+  const join = `${confidence(r.eot.confidence || "unknown")}.${r.eot.join === "presence_overlap" ? " fredhub heard the device while the train came nearer."
+    : r.eot.join === "closest_approach" ? ` The device was nearest to ${esc(stationName())} after the front passed.` : ""}`;
   const chart = brakeSvg(r.bursts);
   return {
-    head: `<span class="right">unit <a href="#/eot/${esc(r.unit_addr)}">${esc(r.unit_addr)}</a> · ${esc(r.eot_frames ?? 0)} frames</span>`,
+    head: `<span class="right">${count(r.eot_frames ?? 0, "message")}</span>`,
     body: `<div class="body">${chart || ""}<dl class="kv"${chart ? ` style="margin-top:6px"` : ""}>
-      <dt>Joined</dt><dd>${join || "—"}</dd>
-      <dt>Heard</dt><dd>${esc(fmtTime(r.eot.start_ms, { seconds: false }))} – ${esc(fmtTime(r.eot.end_ms, { seconds: false }))}</dd>
-      <dt>Brake pipe</dt><dd>${bp}</dd><dt>Motion</dt><dd>${motion}</dd>
-      <dt>Doppler speed</dt><dd>${dop}</dd><dt>Transmitters</dt><dd>${txText}</dd></dl>
-      ${(r.bursts || []).length ? `<button class="btn" data-act="doppler" style="margin-top:8px">Show Doppler data</button><div id="tp-doppler"></div>` : ""}</div>`,
+      <dt>Number</dt><dd><a href="#/eot/${esc(r.unit_addr)}">${esc(r.unit_addr)}</a></dd>
+      <dt>Match</dt><dd>${join}</dd>
+      <dt>Heard</dt><dd>${esc(fmtHm(r.eot.start_ms))} to ${esc(fmtHm(r.eot.end_ms))}</dd>
+      <dt>Brake air pressure</dt><dd>${bp}</dd><dt>Motion</dt><dd>${motion}</dd>
+      <dt>Speed from the rear device</dt><dd>${dop}</dd><dt>Transmissions</dt><dd>${txText}</dd></dl>
+      ${(r.bursts || []).length ? `<button class="btn" data-act="doppler" style="margin-top:8px">Show the radio frequency data</button><div id="tp-doppler"></div>` : ""}</div>`,
   };
 }
 
 export function hotHtml(r, store) {
-  const live = store ? store.isLive("hot") : true;
-  const frames = (r.hot || []).filter((f) => f.ts_ms != null);
-  if (!(r.hot_frames > 0)) return `<dt>HOT commands ${srcChip("hot", live)}</dt><dd>${why(r, "hot")}</dd>`;
-  const first = frames.length ? Math.min(...frames.map((f) => f.ts_ms)) : null;
-  const last = frames.length ? Math.max(...frames.map((f) => f.ts_ms)) : null;
-  return `<dt>HOT commands ${srcChip("hot", live)}</dt><dd>${esc(r.hot_frames)} to ${esc(r.unit_addr)}${first != null ? ` · first ${esc(fmtTime(first, { seconds: false }))}, last ${esc(fmtTime(last, { seconds: false }))}` : ""}</dd>`;
+  const label = `<dt>Front device ${srcChip("hot", store ? store.isLive("hot") : true)}</dt>`;
+  if (!(r.hot_frames > 0)) return `${label}<dd>${why(r, "hot", "no_hot_command")}</dd>`;
+  const t = (r.hot || []).map((f) => f.ts_ms).filter((x) => x != null);
+  const span = t.length ? `, from ${esc(fmtHm(Math.min(...t)))} to ${esc(fmtHm(Math.max(...t)))}` : "";
+  return `${label}<dd>${count(r.hot_frames, "message")} to rear device ${esc(r.unit_addr)}${span}</dd>`;
 }
 
 /** DPU band of a record: "452" / "457". */
@@ -410,113 +385,108 @@ export const dpuBandOf = (d) => (d?.freq_hz ? String(Math.floor(d.freq_hz / 1e6)
 export function dpuHtml(r, store) {
   const d = r.dpu;
   const live = store.isLive("dpu");
-  if (!d) return `<dt>DPU train ${srcChip("dpu", live)}</dt><dd>${why(r, "dpu")}</dd>`;
+  const label = `<dt>Remote locomotives ${srcChip("dpu", live)}</dt>`;
+  if (!d) return `${label}<dd>${why(r, "dpu", "no_dpu")}</dd>`;
   const band = dpuBandOf(d);
-  const bandNote = band && store.band && !store.band(band).live ? ` <span class="muted">· ${esc(band)} band not live</span>` : "";
-  let html = `<dt>DPU train ${srcChip("dpu", live)}</dt><dd>key ${esc(d.train_key)} on ${esc(num(d.freq_hz / 1e6, 4))} MHz · joined <span class="cf ${esc(d.confidence || "")}">${esc(d.confidence || "")}</span>${bandNote}</dd>`;
+  const bandNote = band && store.band && !store.band(band).live ? ` <span class="muted">The ${esc(band)} MHz receiver does not report.</span>` : "";
+  let html = `${label}<dd>Radio group ${esc(d.train_key)} on ${esc(num(d.freq_hz / 1e6, 4))} MHz. Match: ${esc(confidence(d.confidence || "unknown"))}.${bandNote}</dd>`;
+  const psi = (v, k) => (v != null ? `${k} ${esc(num(v, 1))} psi` : "");
+  const brake = (v) => (v == null ? "" : v > 0 ? `Train brake: ${esc(num(v, 1))} psi reduction.` : "Train brake: released.");
   let n = 0;
   for (const u of d.units || []) {
-    const s = u.state;
-    if (u.role === "lead") {
-      html += `<dt>Lead <span class="mono muted">${esc(u.addr)}</span></dt><dd>${s ? `throttle <b>${esc(s.throttle ?? "?")}</b> · ${esc(s.lead_mode ?? "")} · auto brake ${esc(num(s.auto_brake_psi, 1))} psi` : noneMark("no_dpu_state")}</dd>`;
-    } else {
-      n += 1;
-      html += `<dt>Remote ${n} <span class="mono muted">${esc(u.addr)}</span></dt><dd>${s ? `brake pipe ${esc(num(s.brake_pipe_psi, 1))} psi · main reservoir ${esc(num(s.main_reservoir_psi, 0))} psi · brake cylinder ${esc(num(s.brake_cylinder_psi, 0))}${s.throttle ? ` · ${esc(s.throttle)}` : ""}` : noneMark("no_dpu_state")}</dd>`;
-    }
+    const s = u.state, name = u.role === "lead" ? "Lead locomotive" : `Remote locomotive ${++n}`;
+    const text = !s ? "" : u.role === "lead"
+      ? [s.throttle ? `${cap(powerText(s.throttle))}.` : "", s.lead_mode ? `State: ${esc(powerText(s.lead_mode))}.` : "", brake(s.auto_brake_psi)].filter(Boolean).join(" ")
+      : cap([psi(s.brake_pipe_psi, "brake air pressure"), psi(s.main_reservoir_psi, "air tank"), psi(s.brake_cylinder_psi, "locomotive brake"), s.throttle ? esc(powerText(s.throttle)) : ""].filter(Boolean).join(", "));
+    html += `<dt><span class="term"${tip(`Radio address: ${u.addr}.`)}>${name}</span></dt><dd>${text || noneMark("no_dpu_state")}</dd>`;
   }
   return html;
 }
 
 // ---------------------------------------------------------------- notes and reasons
 
-/** One join note in words. */
+/** One note about the match in words. */
 export function noteText(n, r) {
   const loco = (radio) => {
     const l = (r.locos || []).find((x) => x.radio_id === radio);
-    return l ? plainRoad(l) : `Locomotive radio ${radio}`;
+    return l ? plainRoad(l) : `Locomotive with radio ID ${radio}`;
   };
+  const fits = (x) => (x.fits != null ? count(x.fits, "train") : "more than one train");
   switch (n.kind) {
-    case "loco_ambiguous": return `${loco(n.radio_id)} fits ${n.fits ?? "more than one"} trains: not joined.`;
-    case "eot_ambiguous": return `EOT ${n.unit} fits ${n.fits ?? "more than one"} trains: not joined.`;
-    case "eot_also_fits": return `EOT ${n.unit} also fits, less well: not joined.`;
-    case "eot_approach_ambiguous": return `EOT ${n.unit} was heard while ${n.fits ?? "several"} trains approached: not joined.`;
-    case "eot_possible": return `EOT ${n.unit} joined while the train approached (heard ${fmtTime(n.start_ms, { seconds: false })}–${fmtTime(n.end_ms, { seconds: false })}): possible until its closest approach confirms it.`;
-    case "direction_disagree": return "The direction sources disagree (see Direction).";
-    case "speed_disagree": return "The Doppler speed disagrees with the wayside speed.";
+    case "loco_ambiguous": return `${loco(n.radio_id)} is possible on ${fits(n)}. fredhub did not match it.`;
+    case "eot_ambiguous": return `Rear device ${n.unit} is possible on ${fits(n)}. fredhub did not match it.`;
+    case "eot_also_fits": return `Rear device ${n.unit} is a weaker match. fredhub did not use it.`;
+    case "eot_approach_ambiguous": return `fredhub heard rear device ${n.unit} while ${n.fits ?? "some"} trains came nearer. fredhub did not match it.`;
+    case "eot_possible": return `fredhub heard rear device ${n.unit} from ${fmtHm(n.start_ms)} to ${fmtHm(n.end_ms)}, while the train came nearer. This match is possible, but not certain.`;
+    case "direction_disagree": return "The methods for the direction disagree. See the table of methods.";
+    case "speed_disagree": return "The rear device and the signal times give different speeds.";
     default: return n.text || words(n.kind);
   }
 }
 
 /** Labels of the values with a reason, by the decoder they need (A5 keys of `none`). */
 export const REASON_LABELS = {
-  at_station: ["Head at station", "itc"], speed_wayside: ["Speed at station", "itc"], length: ["Length (block clearing)", "itc"],
-  length_eot: ["Length (EOT after head)", "eot"], rear: ["Rear at station", "eot"], doppler: ["Doppler speed", "eot"],
-  direction: ["Direction", "itc"], locos: ["Locomotives", "itc"], waysides: ["Waysides passed", "itc"], legs: ["Leg speeds", "itc"],
-  eot: ["EOT", "eot"], brake_pipe: ["Brake pipe", "eot"], transmitters: ["Transmitters", "eot"], motion: ["Motion", "eot"],
-  hot: ["HOT commands", "hot"], dpu: ["Distributed power", "dpu"],
+  at_station: ["Front passed the station", "itc"], speed_wayside: ["Speed at the station", "itc"], length: ["Length", "itc"],
+  length_eot: ["Length from the rear device", "eot"], rear: ["Rear passed the station", "eot"], doppler: ["Speed from the rear device", "eot"],
+  direction: ["Direction", "itc"], locos: ["Locomotives", "itc"], waysides: ["Signal sites passed", "itc"], legs: ["Speed between signal sites", "itc"],
+  eot: ["Rear device", "eot"], brake_pipe: ["Brake air pressure", "eot"], transmitters: ["Transmissions", "eot"], motion: ["Motion", "eot"],
+  hot: ["Front device", "hot"], dpu: ["Remote locomotives", "dpu"],
 };
 
-/** "Speed at station: no wayside speed: …" for each missing value whose section is shown. */
+/** Each missing value of a shown section, with its reason; the same reason only one time ("Length, Direction: ..."). */
 export function reasonsList(r, vis) {
-  const out = [];
-  const seen = new Set();
+  const by = new Map();
   for (const [k, [label, s]] of Object.entries(REASON_LABELS)) {
     const code = r.none?.[k];
     if (!code || !vis[s]?.show) continue;
-    // the EOT's own reason covers its values with the same reason
-    if (s === "eot" && k !== "eot" && r.none.eot === code && seen.has("eot")) continue;
-    if (k === "eot") seen.add("eot");
-    out.push({ key: k, label: withStation(label), code, text: withStation(REASONS[code] || words(code)) });
+    const x = by.get(code) || { keys: [], labels: [], code, text: reasonText(code) };
+    x.keys.push(k); x.labels.push(withStation(label));
+    by.set(code, x);
   }
-  return out;
+  return [...by.values()].map((x) => ({ ...x, label: x.labels.join(", ") }));
 }
 
 export function notesHtml(r, vis) {
   const notes = (r.join_notes || []).map((n) => `<li>${esc(noteText(n, r))}</li>`).join("");
   const reasons = reasonsList(r, vis).map((x) => `<li><b>${esc(x.label)}</b>: ${esc(x.text)}</li>`).join("");
-  const links = `<a href="#/train/${esc(r.id)}?view=old">Old train page</a>${r.unit_addr != null ? ` · <a href="#/raw/eot">Raw EOT frames</a>` : ""}`;
-  return `<div class="body notes">${notes ? `<ul class="tp-notes">${notes}</ul>` : `<p class="muted">No ambiguous joins.</p>`}
-    ${reasons ? `<h4>Why some values are missing</h4><ul class="tp-reasons">${reasons}</ul>` : ""}
-    <p class="muted small">${links}</p></div>`;
+  return `<div class="body notes">${notes ? `<ul class="tp-notes">${notes}</ul>` : `<p class="muted">No uncertain matches.</p>`}
+    ${reasons ? `<h4>Why some values have no data</h4><ul class="tp-reasons">${reasons}</ul>` : ""}
+    ${r.unit_addr != null ? `<p class="small"><a href="#/raw/eot?unit=${esc(r.unit_addr)}">Rear device messages →</a></p>` : ""}</div>`;
 }
 
 // ---------------------------------------------------------------- the page
 
-const card = (title, chips, body, { id = "", head = "" } = {}) =>
-  `<section class="card"${id ? ` id="${id}"` : ""}><header>${title}${head || `<span class="right">${chips}</span>`}</header>${body}</section>`;
+const card = (title, body, { id = "", head = "" } = {}) => `<section class="card"${id ? ` id="${id}"` : ""}><header>${title}${head}</header>${body}</section>`;
+/** A section that opens with its title: technical data. The page keeps the open ones open (`data-fold`). */
+const fold = (key, title, body, { head = "" } = {}) => `<details class="card fold" data-fold="${key}" id="tp-${key}"><summary>${title}${head}</summary>${body}</details>`;
 
 /** The whole page for a record (/api/trains/{id}) and the source store. */
-export function pageHtml(r, src, { now = Date.now(), stationLabel = "station" } = {}) {
+export function pageHtml(r, src, { now = Date.now(), stationLabel = stationName() } = {}) {
   const vis = visibility(r, src);
   const chip = (s) => srcChip(s, src.isLive(s));
-  const parts = [heroHtml(r, vis, src), tilesHtml(r, vis, src)];
+  const parts = [heroHtml(r, vis, src), tilesHtml(r, vis)];
   if (vis.itc.show) {
     const m = chartModel(r, { now, withEot: vis.eot.show });
-    parts.push(card(`Time and position <span class="muted hide-n" style="font-weight:400">· head (filled) and block clear behind the rear (hollow) at each wayside</span>`, chip("itc"),
-      m ? `<div class="body scroll"><div class="tp-wrap">${chartSvg(m, { stationLabel, label: `Time and position of ${trainTitle(r, vis).text}: head and rear at each wayside` })}</div>${chartLegend(m, src)}</div>`
-        : waysidesHtml(r),
-      { id: "tp-chart" }));
+    parts.push(card("Movement of the train", m
+      ? `<p class="card-intro">Each point shows when the train passed a signal site.</p><div class="body"><div class="scroll"><div class="tp-wrap">${chartSvg(m, { stationLabel, label: "Movement of the train: the front and the rear at each signal site" })}</div></div>${chartLegend(m)}</div>`
+      : waysidesHtml(r), { id: "tp-chart" }), card("Locomotives", locosHtml(r)));
     const d = directionHtml(r);
-    parts.push(`<div class="two">${card("Locomotives", chip("itc"), locosHtml(r))}${card("Direction", "", d.body, { head: d.head })}</div>`);
+    parts.push(fold("direction", "How fredhub knows the direction", d.body, { head: d.head }));
   }
-  const right = [];
   if (vis.eot.show) {
     const e = eotHtml(r);
-    right.push(card(`Rear of train ${chip("eot")}`, "", e.body, { head: e.head, id: "tp-eot" }));
+    parts.push(fold("eot", `Rear device ${chip("eot")}`, e.body, { head: e.head }));
   }
   if (vis.hot.show || vis.dpu.show) {
-    const kv = `${vis.hot.show ? hotHtml(r, src) : ""}${vis.dpu.show ? dpuHtml(r, src) : ""}`;
-    const chips = [vis.hot.show ? chip("hot") : "", vis.dpu.show ? chip("dpu") : ""].join(" ");
-    right.push(card("Head end and power", chips, `<div class="body"><dl class="kv">${kv}</dl></div>`, { id: "tp-power" }));
+    parts.push(fold("power", "Front device and locomotive power", `<div class="body"><dl class="kv">${vis.hot.show ? hotHtml(r, src) : ""}${vis.dpu.show ? dpuHtml(r, src) : ""}</dl></div>`));
   }
-  if (right.length) parts.push(right.length === 2 ? `<div class="two">${right.join("")}</div>` : right[0]);
   if (vis.itc.show && (r.waysides || []).length) {
-    parts.push(card("Waysides passed", `${chip("itc")} · aspects are the railroad's codes, <span class="cf inferred">◇ inferred</span>`, waysidesHtml(r)));
+    parts.push(fold("sites", `Signal sites passed`, waysidesHtml(r), { head: `<span class="right">${count(r.waysides.length, "signal site")}</span>` }));
   }
-  parts.push(card("Notes from the join", "", notesHtml(r, vis)));
+  parts.push(fold("notes", "How fredhub matched this train", notesHtml(r, vis)));
   const hidden = hiddenSources(vis);
   if (hidden.length) {
-    parts.push(`<p class="trains-hidden muted">Hidden now: ${hidden.map((k) => NAMES[k]).join(", ")} (decoder not live${r.active ? "" : ", nothing recorded for this train"}). <a href="#/decoders">Decoders →</a></p>`);
+    parts.push(`<p class="trains-hidden muted">Not shown: ${hidden.map((k) => RECEIVERS[k].name.toLowerCase()).join(", ")}. ${hidden.length > 1 ? "These receivers do" : "This receiver does"} not report. <a href="#/decoders">See Receivers →</a></p>`);
   }
   parts.push(`<div>${LEGEND}</div>`);
   return `<div class="stack train-page">${parts.join("")}</div>`;

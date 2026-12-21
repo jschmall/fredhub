@@ -1,17 +1,18 @@
 // Trains (#/trains): every train passage and every other record of the train model, newest
 // first by the time at the station (docs/ui-design.md, "Trains"). Data: /api/trains with the
 // 0.15.0 parameters (since, sort, class, q, dir, paging; CSV export) and /api/trains/active for
-// the "now" / "soon" badges (its `hidden` is not used here: the list shows every record).
+// the state badges (its `hidden` is not used here: the list shows every record).
 // Filters live in the route's query, changed in place (history.replaceState) so typing in the
 // search keeps its focus. A `train` message on the live socket reloads the list, at most every 5 s.
 
 import { api, onLive } from "../api.js";
-import { esc, LEGEND, fmtDateTime, withStation } from "../fmt.js";
+import { esc, LEGEND, fmtDateTime, stationName } from "../fmt.js";
+import { setPlace } from "../live-model.js";
+import { RECEIVERS, bound } from "../words.js";
 import { sources, config } from "../store.js";
 import {
   CLASSES, RANGES, activeStates, columns, tableHtml, stateFromQuery, queryOf, apiParams, chipsHtml, footerText, pagerHtml,
 } from "../trains-model.js";
-import { NAMES } from "../sources.js";
 
 let el = null;
 let st = null; // page state (filters)
@@ -21,6 +22,8 @@ let unsub = [];
 let reloadTimer = null;
 let typing = null;
 let seq = 0;
+let tech = localStorage.getItem("fredhub-trains-tech") === "1"; // "Show technical columns"
+let other = false; // "Other records" open
 
 const onScreen = () => el && el.isConnected && el.dataset.page === "trains";
 
@@ -59,18 +62,17 @@ async function load() {
 
 function showError(e) {
   if (!onScreen()) return;
-  el.querySelector("#tr-table").innerHTML = `<div class="body err-box">${esc(e?.message || e)}</div>`;
+  el.querySelector("#tr-table").innerHTML = `<div class="body err-box"><p>fredhub cannot show the trains now. Try again in one minute.</p><details><summary>Technical details</summary><p class="mono">${esc(e?.message || e)}</p></details></div>`;
 }
 
 function drawTop() {
   const seg = RANGES.map((r) => `<button data-range="${r.key}"${st.range === r.key ? ` class="on"` : ""}>${esc(r.label)}</button>`).join("")
-    + `<button data-range="custom"${st.range === "custom" ? ` class="on"` : ""}>Range…</button>`;
+    + `<button data-range="custom"${st.range === "custom" ? ` class="on"` : ""}>Select dates</button>`;
   const custom = st.range === "custom"
     ? `<span class="trains-range"><label>From <input type="datetime-local" id="tr-since" value="${localInput(st.since ?? Date.now() - 86_400_000)}"></label>`
-      + `<label>to <input type="datetime-local" id="tr-until" value="${localInput(st.until)}"></label></span>`
+      + `<label>To <input type="datetime-local" id="tr-until" value="${localInput(st.until)}"></label></span>`
     : "";
-  const sort = `<span class="seg" title="Order"><button data-sort="anchor"${st.sort === "anchor" ? ` class="on"` : ""}>${esc(withStation("At station"))}</button><button data-sort="end"${st.sort === "end" ? ` class="on"` : ""}>Last heard</button></span>`;
-  document.getElementById("page-right").innerHTML = `${custom}<span class="seg">${seg}</span>${sort}<a class="btn" id="tr-csv" download="fredhub-trains.csv" href="api/trains?${apiParams(st, Date.now(), { csv: true })}">CSV</a>`;
+  document.getElementById("page-right").innerHTML = `${custom}<span class="seg">${seg}</span><a class="btn" id="tr-csv" download="fredhub-trains.csv" href="api/trains?${apiParams(st, Date.now(), { csv: true })}">Download spreadsheet (CSV)</a>`;
 }
 
 function draw() {
@@ -78,31 +80,35 @@ function draw() {
   drawTop();
   const src = sources;
   const rows = resp.trains || [];
+  const onlyTrains = st.classes.join(",") === "train", more = other || !onlyTrains || st.sort !== "anchor";
+  el.querySelector("#tr-more").hidden = !more;
+  el.querySelector("#tr-other").setAttribute("aria-expanded", String(more));
+  el.querySelector("#tr-tech").textContent = tech ? "Hide technical columns" : "Show technical columns";
   el.querySelector("#tr-chips").innerHTML = chipsHtml(st, resp.counts || {}, src);
+  el.querySelector("#tr-sort").innerHTML = [["anchor", `Time at ${stationName()}`], ["end", "Last heard"]]
+    .map(([k, l]) => `<button data-sort="${k}"${st.sort === k ? ` class="on"` : ""}>${esc(l)}</button>`).join("");
   const dirs = ["", "falling", "rising"];
   const names = dirNames();
   el.querySelector("#tr-dir").innerHTML = dirs
     .map((d) => {
-      const label = d === "" ? "Both ways" : d === "rising" ? `▶ ${cap(names.rising)}` : `◀ ${cap(names.falling)}`;
+      const label = d === "" ? "All directions" : bound(names[d]);
       const v = d === "" ? "" : names[d];
       return `<button data-dir="${esc(v)}"${(st.dir || "") === v ? ` class="on"` : ""}>${esc(label)}</button>`;
     })
     .join("");
   el.querySelector("#tr-dir").hidden = !src.isLive("itc") && !rows.some((r) => r.direction);
   el.querySelector("#tr-table").innerHTML = rows.length
-    ? tableHtml(rows, src, active)
-    : `<div class="body"><p class="muted">No records ${st.q ? `matching “${esc(st.q)}” ` : ""}in this range.</p></div>`;
-  const { hidden } = columns(src, rows, active);
-  el.querySelector("#tr-foot").innerHTML = `<span class="muted">${esc(footerText(resp, rows.length))}</span>${pagerHtml(st, resp.total)}`;
+    ? tableHtml(rows, src, active, Date.now(), { tech })
+    : `<div class="body"><p class="muted">No ${onlyTrains ? "trains" : "records"}${st.q ? ` for “${esc(st.q)}”` : ""} in this time.</p></div>`;
+  const { hidden } = columns(src, rows, active, { tech });
+  el.querySelector("#tr-foot").innerHTML = `<span class="muted">${esc(footerText(resp, rows.length, onlyTrains ? "train" : "record"))}</span>${pagerHtml(st, resp.total)}`;
   el.querySelector("#tr-hidden").innerHTML = hidden.length
-    ? `Hidden now: the ${hidden.map((k) => NAMES[k]).join(", ")} column${hidden.length > 1 ? "s" : ""} (decoder not live, nothing recorded on this page). <a href="#/decoders">Decoders →</a>`
+    ? `Not shown: ${hidden.map((k) => esc(RECEIVERS[k].name.toLowerCase())).join(", ")}. ${hidden.length > 1 ? "These receivers do" : "This receiver does"} not report. <a href="#/decoders">See Receivers →</a>`
     : "";
   if (st.range === "custom" && resp.since_ms != null) {
-    document.getElementById("page-sub").textContent = `from ${fmtDateTime(resp.since_ms, { seconds: false })}${resp.until_ms != null ? ` to ${fmtDateTime(resp.until_ms, { seconds: false })}` : ""}`;
+    document.getElementById("page-sub").textContent = `From ${fmtDateTime(resp.since_ms, { seconds: false })}${resp.until_ms != null ? ` to ${fmtDateTime(resp.until_ms, { seconds: false })}` : ""}`;
   }
 }
-
-const cap = (s) => String(s || "").charAt(0).toUpperCase() + String(s || "").slice(1);
 
 /** Direction names of the station's line (/api/config `line`), else north / south. */
 function dirNames() {
@@ -113,6 +119,13 @@ function dirNames() {
 function bind() {
   el.addEventListener("click", (e) => {
     const b = e.target.closest("button");
+    if (b?.id === "tr-tech") { tech = !tech; localStorage.setItem("fredhub-trains-tech", tech ? "1" : "0"); return draw(); }
+    if (b?.id === "tr-other") {
+      other = el.querySelector("#tr-more").hidden;
+      // closing the filters goes back to the trains
+      return other ? draw() : setState({ ...st, classes: ["train"], sort: "anchor", page: 1 });
+    }
+    if (b?.dataset.sort) return setState({ ...st, sort: b.dataset.sort, page: 1 });
     if (b?.dataset.class) {
       const k = b.dataset.class;
       // a click picks that class; with Ctrl / Cmd / Shift it adds or removes it
@@ -146,7 +159,6 @@ function bindTop() {
       if (s.range === "custom" && s.since == null) s.since = Date.now() - 86_400_000;
       return setState(s);
     }
-    if (b?.dataset.sort) return setState({ ...st, sort: b.dataset.sort, page: 1 });
   };
   top.onchange = (e) => {
     const v = e.target.value ? new Date(e.target.value).getTime() : null;
@@ -160,11 +172,14 @@ export async function renderTrains(page, q) {
   el = page;
   el.dataset.page = "trains";
   st = stateFromQuery(q);
-  document.getElementById("page-sub").textContent = withStation("one row per train passage at the station, joined from every decoder");
+  other = false;
+  setPlace({ mp: config.current?.line?.station_milepost });
   el.innerHTML = `<section class="card">
-    <div class="filters"><input class="input" id="tr-q" type="search" style="min-width:270px" placeholder="Road number, EOT unit or radio ID" value="${esc(st.q)}" aria-label="Search">
-      <span id="tr-chips"></span><span style="margin-left:auto" class="seg" id="tr-dir"></span></div>
-    <div id="tr-table"><div class="body"><p class="muted">Loading…</p></div></div>
+    <div class="filters"><input class="input" id="tr-q" type="search" placeholder="Locomotive number or device number" value="${esc(st.q)}" aria-label="Search">
+      <span class="seg" id="tr-dir"></span>
+      <span class="right"><button type="button" class="btn" id="tr-other" aria-expanded="false" aria-controls="tr-more">Other records</button><button type="button" class="btn" id="tr-tech"></button></span></div>
+    <div class="filters" id="tr-more" hidden><span id="tr-chips"></span><span class="right muted">Order: <span class="seg" id="tr-sort"></span></span></div>
+    <div id="tr-table"><div class="body"><p class="muted">Please wait…</p></div></div>
     <div class="filters trains-foot" id="tr-foot"></div>
   </section>
   <p class="trains-hidden muted" id="tr-hidden"></p>
