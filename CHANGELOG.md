@@ -5,7 +5,7 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
-## Unreleased
+## 0.25.0 - 2026-12-21
 
 ### Changed
 - Web UI: all pages use plain words. The plain name comes first and the technical name (EOT, HOT, DPU, ITC, wayside)
