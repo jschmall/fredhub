@@ -22,6 +22,7 @@ The JSON message format has its own `schema` number, raised only when it changes
   columns, and "Other records" shows records that are not a train.
 - Train details: plain labels and short explanations. The evidence and the technical values are in sections that open.
 - Equipment: the tabs are "Locomotives", "Rear devices" and "Remote locomotives". Radio data is in "Technical details".
+- Signals: the list "Signals now" comes first and the history chart comes after it. A key explains the signal colors.
 
 ## 0.24.0 - 2026-12-21
 

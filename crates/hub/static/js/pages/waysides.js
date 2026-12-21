@@ -1,5 +1,5 @@
-// Waysides (#/waysides, #/wayside/{wiu}): one lane per wayside of a line, the table, and the
-// selected wayside's detail (docs/ui-design.md, "Waysides"). The lanes and the trains come from
+// Signals (#/waysides, #/wayside/{wiu}): the table of signal sites, the selected site, and one
+// lane per site over time (docs/ui-design.md, "Signals"). The lanes and the trains come from
 // one call (A11, /api/itc/waysides/history, without the change lists); the selected wayside's
 // change list from the same call with `wiu=` over the last 24 h. Line, range, filter, search
 // and selection live in the route's query, changed in place (history.replaceState). Wayside and
@@ -7,11 +7,13 @@
 // on every minute.
 
 import { api, onLive } from "../api.js";
-import { esc, fmtTime } from "../fmt.js";
+import { esc, errorHtml, fmtHm, stationName } from "../fmt.js";
+import { cap } from "../words.js";
+import { signalKey } from "../line-view.js";
 import { sources, config } from "../store.js";
 import {
   RANGES, FILTERS, rangeOf, view, notLiveText, lanesModel, lanesSvg, lanesLegend, tableRows, filterRows,
-  filterCounts, tableHtml, detailHtml, label,
+  filterCounts, tableHtml, detailHtml,
 } from "../waysides-model.js";
 
 const H = 3_600_000;
@@ -27,14 +29,24 @@ let reloadTimer = null;
 let tick = null;
 let typing = null;
 let seq = 0;
+let moreOpen = false;
+const folds = new Set(); // open folds of the detail, kept when the page draws again
+
+/** Put the detail in a box; its open folds stay open. */
+function putDetail(box, html) {
+  box.innerHTML = html;
+  box.querySelectorAll("details[data-fold]").forEach((d) => {
+    d.open = folds.has(d.dataset.fold);
+    d.addEventListener("toggle", () => folds[d.open ? "add" : "delete"](d.dataset.fold));
+  });
+}
 
 const narrow = () => window.matchMedia("(max-width: 1000px)").matches;
 const onScreen = (key = "waysides") => el && el.isConnected && el.dataset.page === key;
-const names = (h) => ({
-  rising: h?.line?.rising || config.current?.line?.rising || "rising",
-  falling: h?.line?.falling || config.current?.line?.falling || "falling",
-});
-const stationLabel = () => config.current?.station_label || "station";
+const names = (h) => {
+  const a = h?.line?.rising ? h.line : config.current?.line;
+  return { rising: a?.rising, falling: a?.falling };
+};
 
 function stop() {
   unsub.forEach((f) => f());
@@ -85,21 +97,24 @@ async function loadOne() {
 
 function showError(e) {
   if (!onScreen()) return;
-  el.querySelector("#ws-list").innerHTML = `<div class="body err-box">${esc(e?.message || e)}</div>`;
+  el.querySelector("#ws-list").innerHTML = errorHtml(e);
 }
 
 function linesHtml(h) {
   const ls = h?.lines || [];
   if (ls.length < 2) return "";
   const cur = h.line?.key;
-  return `<span class="seg" role="group" aria-label="Line">${ls.map((l) => `<button data-line="${esc(l.key)}"${l.key === cur ? ` class="on"` : ""} title="${esc(`${l.waysides} waysides${l.line_data ? "" : " · no line data: no facing, mileposts as imported"}`)}">${esc(l.label)}</button>`).join("")}</span>`;
+  return `<span class="seg" role="group" aria-label="Line">${ls.map((l) => `<button data-line="${esc(l.key)}"${l.key === cur ? ` class="on"` : ""} title="${esc(`${l.waysides} signal sites.${l.line_data ? "" : " fredhub has no data about the directions of this line."}`)}">${esc(cap(l.label))}</button>`).join("")}</span>`;
 }
 
 function filtersHtml(rows, v) {
   const counts = filterCounts(rows);
-  const chips = FILTERS.filter((f) => !f.needs || (f.needs === "itc" && v.now))
-    .map((f) => `<button class="chip${(st.f || "24h") === f.key ? " on" : ""}" data-f="${f.key}">${esc(f.label)}${f.count ? ` <b>${counts[f.key]}</b>` : ""}</button>`).join("");
-  return `<input class="input" id="ws-q" type="search" placeholder="Name, milepost or WIU address" value="${esc(st.q)}" aria-label="Search">${chips}`;
+  const chip = (f) => `<button class="chip${(st.f || "24h") === f.key ? " on" : ""}" data-f="${f.key}">${esc(f.label)}${f.count ? ` <b>${counts[f.key]}</b>` : ""}</button>`;
+  const list = FILTERS.filter((f) => !f.needs || (f.needs === "itc" && v.now));
+  const more = list.filter((f) => f.more);
+  const open = moreOpen || more.some((f) => f.key === st.f);
+  return `<input class="input" id="ws-q" type="search" placeholder="Name or mile marker" value="${esc(st.q)}" aria-label="Name, mile marker or site ID">${list.filter((f) => !f.more).map(chip).join("")}`
+    + `<button class="chip" data-more aria-expanded="${open}">More filters</button>${open ? more.map(chip).join("") : ""}`;
 }
 
 function draw() {
@@ -113,14 +128,13 @@ function draw() {
   el.querySelector("#ws-banner").hidden = !nl;
   el.querySelector("#ws-banner").textContent = nl || "";
   const m = lanesModel(hist, { now });
-  el.querySelector("#ws-sub").textContent = `· ${rangeOf(st.range).label}, one lane per wayside, highest milepost on top`;
+  el.querySelector("#ws-sub").textContent = "Each row is one signal site. The colors show what the signals showed.";
   el.querySelector("#ws-lanes").innerHTML = m.lanes.length
-    ? `<div class="lanes-wrap${v.itcLive ? "" : " stale"}">${lanesSvg(m, { names: nm, nowLine: v.now, selected: st.wiu, stationLabel: stationLabel() })}</div>`
-    : `<p class="muted">No wayside heard on this line.</p>`;
+    ? `<div class="lanes-wrap${v.itcLive ? "" : " stale"}">${lanesSvg(m, { names: nm, nowLine: v.now, selected: st.wiu, stationLabel: stationName() })}</div>`
+    : `<p class="muted">fredhub has not heard a signal site on this line.</p>`;
   el.querySelector("#ws-legend").innerHTML = m.lanes.length ? lanesLegend(m, nm) : "";
   const rows = tableRows(list, hist);
-  const withPos = rows.filter((w) => w.milepost != null).length;
-  el.querySelector("#ws-count").innerHTML = `${rows.filter((w) => w.last_ms != null).length} heard · ${withPos} with a milepost`;
+  el.querySelector("#ws-count").innerHTML = `${rows.filter((w) => w.last_ms != null).length} signal sites heard`;
   const box = el.querySelector("#ws-filters");
   const q = box.querySelector("#ws-q");
   box.innerHTML = filtersHtml(rows, v);
@@ -130,15 +144,16 @@ function draw() {
   const side = el.querySelector("#ws-detail");
   const w = list.find((x) => x.wiu === st.wiu);
   const h = one?.waysides?.find((x) => x.wiu === st.wiu);
-  side.innerHTML = detailHtml(w, h, one, v, { names: nm, now, rangeLabel: "last 24 h" });
+  putDetail(side, detailHtml(w && { ...w, changes_24h: rows.find((x) => x.wiu === w.wiu)?.changes_24h }, h, one, v, { names: nm, now, rangeLabel: "last 24 hours" }));
   side.hidden = narrow() && !w;
   el.querySelector("#ws-hidden").innerHTML = v.hidden.includes("eot")
-    ? `Hidden now: the EOT unit of the trains that passed (EOT decoder not live, no EOT unit recorded on these trains). <a href="#/decoders">Decoders →</a>`
+    ? `Not shown: the rear devices of the trains. This receiver does not report. <a href="#/decoders">See Receivers →</a>`
     : "";
 }
 
 function bind() {
   el.addEventListener("click", (e) => {
+    if (e.target.closest("button[data-more]")) { moreOpen = !moreOpen; if (!moreOpen && FILTERS.find((f) => f.key === st.f)?.more) return setState({ ...st, f: "24h" }); return draw(); }
     const b = e.target.closest("button[data-f]");
     if (b) return setState({ ...st, f: b.dataset.f });
     const r = e.target.closest("button[data-range]");
@@ -180,21 +195,21 @@ export async function renderWaysides(page, q = {}) {
   el = page;
   el.dataset.page = "waysides";
   st = { line: q.line || "", range: rangeOf(q.range).key, f: q.f || "24h", q: q.q || "", wiu: q.wiu || null };
-  document.getElementById("page-sub").textContent = "signals and switches by WIU, from ITC wayside status";
   el.innerHTML = `<div class="top ws-top"><div class="right" id="ws-lines"></div></div>
   <p class="banner" id="ws-banner" hidden></p>
   <div class="stack">
-    <section class="card"><header>Signal history <span class="muted" id="ws-sub" style="font-weight:400"></span>
-      <span class="right"><span class="seg" id="ws-ranges" role="group" aria-label="Range"></span></span></header>
-      <div class="body scroll" id="ws-lanes"><p class="muted">Loading…</p></div>
-      <div class="body" id="ws-legend" style="padding-top:0"></div></section>
     <div class="split">
-      <section class="card"><header>Waysides <span class="right muted" id="ws-count"></span></header>
-        <div class="filters" id="ws-filters"></div><div id="ws-list"></div></section>
+      <section class="card"><header>Signals now <span class="right muted" id="ws-count"></span></header>
+        <div class="filters" id="ws-filters"></div><div class="body" style="padding-bottom:0">${signalKey()}</div><div id="ws-list"></div></section>
       <div id="ws-detail"></div>
     </div>
+    <section class="card"><header>Signal history
+      <span class="right"><span class="seg" id="ws-ranges" role="group" aria-label="Time"></span></span></header>
+      <p class="card-intro" id="ws-sub"></p>
+      <div class="body scroll" id="ws-lanes"><p class="muted">Please wait…</p></div>
+      <div class="body" id="ws-legend" style="padding-top:0"></div></section>
     <p class="trains-hidden muted" id="ws-hidden"></p>
-    <p class="muted" style="font-size:12px">Aspect names come from the railroad's code table and are <span class="cf inferred">inferred</span> unless marked confirmed. The page before 0.18.0: <a href="#/waysides?view=old">old Waysides page</a>.</p>
+    <p class="muted" style="font-size:12px">The railroad does not publish its signal codes. fredhub estimated their meaning from train movements. A meaning can be incorrect.</p>
   </div>`;
   bind();
   draw1 = () => draw();
@@ -224,10 +239,9 @@ export async function renderWaysidePage(page, wiu) {
   };
   let d = await get();
   if (!d) {
-    page.innerHTML = `<section class="card"><div class="body"><p>Wayside <span class="mono">${esc(wiu)}</span> has not been heard and is not in the waysides import.</p><p><a href="#/waysides">← Waysides</a></p></div></section>`;
+    page.innerHTML = `<section class="card"><div class="body"><p>fredhub does not know this signal site.</p><p class="muted mono">${esc(wiu)}</p><p><a href="#/waysides">← Signals</a></p></div></section>`;
     return;
   }
-  document.getElementById("page-sub").textContent = label(d.w).text;
   draw1 = () => {
     if (!onScreen("wayside")) return stop();
     const v = view(sources, d.h);
@@ -235,11 +249,11 @@ export async function renderWaysidePage(page, wiu) {
     const nm = names(d.h);
     const m = lanesModel(d.h, { now });
     const nl = notLiveText(v);
-    page.innerHTML = `${nl ? `<p class="banner">${esc(nl)}</p>` : ""}<div class="stack">
-      <section class="card"><header>Last 24 h <span class="muted" style="font-weight:400">· ${esc(fmtTime(d.h.since_ms, { seconds: false }))}–${esc(fmtTime(d.h.until_ms, { seconds: false }))}</span></header>
-        <div class="body scroll"><div class="lanes-wrap one${v.itcLive ? "" : " stale"}">${lanesSvg(m, { names: nm, nowLine: v.now, stationLabel: stationLabel() })}</div></div>
-        <div class="body" style="padding-top:0">${lanesLegend(m, nm)}</div></section>
-      ${detailHtml(d.w, d.h.waysides?.[0], d.h, v, { names: nm, now, page: true, rangeLabel: "last 24 h" })}</div>`;
+    putDetail(page, `${nl ? `<p class="banner">${esc(nl)}</p>` : ""}<div class="stack">
+      ${detailHtml(d.w, d.h.waysides?.[0], d.h, v, { names: nm, now, page: true, rangeLabel: "last 24 hours" })}
+      <section class="card"><header>Signal history</header><p class="card-intro">${fmtHm(d.h.since_ms)} yesterday to ${fmtHm(d.h.until_ms)} today.</p>
+        <div class="body scroll"><div class="lanes-wrap one${v.itcLive ? "" : " stale"}">${lanesSvg(m, { names: nm, nowLine: v.now, stationLabel: stationName() })}</div></div>
+        <div class="body" style="padding-top:0">${lanesLegend(m, nm)}</div></section></div>`);
   };
   draw1();
   follow("wayside", async () => { d = (await get()) || d; draw1(); });

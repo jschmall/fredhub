@@ -51,10 +51,10 @@ const LIST = [
 
 test("labels: own names, generic intermediate signals by milepost, WIU parts", () => {
   assert.deepEqual(W.label({ name: "CP Test", milepost: 101 }), { text: "CP Test", kind: null, own: true });
-  assert.deepEqual(W.label({ name: "intermediate", milepost: 123.4 }), { text: "MP 123.4", kind: "intermediate", own: false });
-  assert.deepEqual(W.label({ name: "Intermediate signal", milepost: 3 }), { text: "MP 3", kind: "intermediate", own: false });
-  assert.equal(W.label({ name: "", milepost: 12.34 }).text, "MP 12.3");
-  assert.equal(W.label({ name: null }).text, "no name");
+  assert.deepEqual(W.label({ name: "intermediate", milepost: 123.4 }), { text: "Mile 123.4", kind: "intermediate", own: false });
+  assert.deepEqual(W.label({ name: "Intermediate signal", milepost: 3 }), { text: "Mile 3", kind: "intermediate", own: false });
+  assert.equal(W.label({ name: "", milepost: 12.34 }).text, "Mile 12.3");
+  assert.equal(W.label({ name: null }).text, "Name unknown");
   assert.equal(W.wiuText("799900101203"), "7 999 001 012 03");
   assert.equal(W.wiuText("x"), "x");
 });
@@ -91,7 +91,7 @@ test("lanes: one per wayside, highest milepost on top, parts at the segments' ti
   assert.deepEqual(one.lanes[0].parts.map((p) => p.cls), ["clear", "restricting", "clear"]);
 });
 
-test("train passages: heads joined into a path, late block clears drawn apart", () => {
+test("train passages: heads joined into a path, late signal changes drawn apart", () => {
   const m = W.lanesModel(HIST, { now: NOW });
   assert.equal(m.paths.length, 1);
   const p = m.paths[0];
@@ -108,12 +108,14 @@ test("train passages: heads joined into a path, late block clears drawn apart", 
   const svg = W.lanesSvg(m, { names: { rising: "north", falling: "south" } });
   assert.equal((svg.match(/class="ln-late"/g) || []).length, 1);
   assert.equal((svg.match(/class="ln-clr"/g) || []).length, 2);
-  assert.match(svg, /50m 0s after the head: the signal stayed at restricting for something else.*not the rear passing/);
+  assert.match(svg, /The signal changed 50 minutes after the front passed\. This is too late for the rear of this train\./);
   assert.match(svg, /href="#\/train\/7\?t=/);
-  assert.match(svg, /XR 4417 · EOT 12345/);
-  const legend = W.lanesLegend(m);
-  assert.match(legend, /1 late block clear: hours after the head, not the rear/);
-  assert.match(legend, /upper half north-facing/);
+  assert.match(svg, /XR 4417, rear device 12345/);
+  const legend = W.lanesLegend(m, { rising: "north", falling: "south" });
+  assert.match(legend, /Late signal change, not used/);
+  assert.match(legend, /Upper half: signals for northbound trains\. Lower half: signals for southbound trains\./);
+  // without direction names: by the mile markers
+  assert.match(W.lanesLegend(m), /Upper half: signals for trains to the higher mile markers/);
   // no now line when not asked (ITC not live)
   assert.doesNotMatch(W.lanesSvg(m, { nowLine: false }), /ln-now/);
   assert.match(W.lanesSvg(m, { nowLine: true }), /ln-now/);
@@ -134,14 +136,14 @@ test("table: the line's waysides by milepost, filters and cells", () => {
   assert.deepEqual(f({ f: "all", q: "7 999 001 012" }), [ways[1].wiu]);
   assert.deepEqual(f({ f: "all", q: "102" }), [ways[2].wiu]);
   assert.deepEqual(W.filterCounts(rows), { mismatch: 1, nopos: 1 });
-  // "Changed now" needs ITC live
+  // "Changed in the last 10 minutes" needs ITC live
   assert.equal(W.filterRows(rows, { f: "now" }, NOW, { now: false }).length, 4);
   const html = W.tableHtml(rows, v, ways[1].wiu, NOW);
   assert.match(html, /<tr class="row sel" data-wiu="799900101203">/);
-  assert.match(html, /<span class="sw" title="switch normal">N<\/span><span class="sw r"/);
-  assert.match(html, /2 sw \+ 2 sig <span class="dis"[^>]*>mismatch<\/span>/);
-  assert.match(html, /asp unknown.*22/); // code not in the table, shown as its number
-  assert.match(html, /<span class="muted">intermediate<\/span>/);
+  assert.match(html, /<span class="sw"[^>]*>Main route<\/span><span class="sw r"[^>]*>Other route</);
+  assert.match(W.layoutHtml(LIST[1]), /2 switches, 2 signals <span class="dis"[^>]*>does not agree with the list</);
+  assert.match(html, /data-tip="Unknown\. [^"]*Signal code: 22\."/); // code not in the table
+  assert.match(html, /<span class="muted">Signal<\/span>/);
   assert.match(html, /just now/);
   assert.doesNotMatch(W.tableHtml(rows, { ...v, now: false, itcLive: false }, null, NOW), /just now/);
   assert.match(W.tableHtml(rows, { ...v, itcLive: false }, null, NOW), /row stale/);
@@ -156,17 +158,16 @@ test("detail: signals with their facing, trains that passed with the late clear,
     { ts_ms: T, devices: w.devices, changed: [] },
   ] };
   const html = W.detailHtml(w, h, HIST, v, { names: { rising: "north", falling: "south" }, now: NOW, rangeLabel: "last 24 h" });
-  assert.match(html, /signal 1<\/td><td>faces south/);
-  assert.match(html, /signal 2<\/td><td>faces north/);
-  assert.match(html, /MP 102<\/b> <span class="muted">intermediate/);
-  assert.match(html, /1 late block clear \(◌: hours after the head, not the rear\)/);
-  assert.match(html, /<span class="dis">late<\/span>/);
-  assert.match(html, /signal 2: clear → restricting/);
-  assert.match(html, /signal 2: restricting → approach/);
-  assert.match(html, /first state heard/);
+  assert.match(html, /Signal 1<\/td><td>For southbound trains/);
+  assert.match(html, /Signal 2<\/td><td>For northbound trains/);
+  assert.match(html, /<b>Mile 102<\/b>/);
+  assert.match(html, /class="term late"[^>]*>Late signal change, not used</);
+  assert.match(html, /Signal 2: Clear, then Very slow/);
+  assert.match(html, /Signal 2: Very slow, then Caution/);
+  assert.match(html, /First report/);
   assert.match(html, /href="#\/train\/7\?t=/);
   assert.equal(W.passedTrains(HIST, ways[0].wiu)[0].late, false);
-  assert.match(W.detailHtml(null, null, HIST, v), /Pick a wayside/);
+  assert.match(W.detailHtml(null, null, HIST, v), /Select a signal site/);
 });
 
 test("hidden groups for each of the 16 decoder subsets", () => {
@@ -180,14 +181,14 @@ test("hidden groups for each of the 16 decoder subsets", () => {
     assert.deepEqual([v.road, v.eot], [{ live: itc }, { live: eot }], live.join());
     assert.equal(v.now, itc);
     assert.equal(W.notLiveText(v) == null, itc);
-    if (!itc) assert.match(W.notLiveText(v), /ITC not live since .*last known states/);
+    if (!itc) assert.match(W.notLiveText(v), /sent no report after .*last known signals/);
     // no EOT unit recorded: the EOT group only while EOT is live
     const v2 = W.view(s, noUnit);
     assert.equal(v2.eot != null, eot);
     assert.equal(v2.hidden.includes("eot"), !eot);
     const ph = W.passedHtml(W.passedTrains(noUnit, ways[0].wiu), v2);
-    assert.equal(/EOT unit/.test(ph), eot);
-    assert.match(ph, /Train <span class="s itc/);
+    assert.equal(/Rear device/.test(ph), eot);
+    assert.match(ph, /<th>Locomotives</);
     // no trains at all: the road number group follows ITC
     const v3 = W.view(s, none);
     assert.equal(v3.road != null, itc);
