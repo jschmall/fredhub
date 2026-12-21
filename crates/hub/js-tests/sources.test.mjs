@@ -44,11 +44,11 @@ test("a decoder goes silent after the live window, not at once", () => {
   s = S.tick(s, NOW + 4 * MIN + 1);
   assert.equal(s.mode, "table");
   assert.equal(s.src.hot.since_ms, NOW - MIN + 5 * MIN); // when its stats grew too old
-  assert.match(S.bannerText(s, (ms) => String(ms)), /The EOT decoder has sent nothing since \d+\. The HOT decoder .* The map and the line diagram come back/);
+  assert.match(S.bannerText(s, (ms) => String(ms)), /^The map and the track diagram are off\. The rear device receiver \(EOT\) sent no report after \d+\. The front device receiver \(HOT\) .* They come back automatically\.$/);
   // ITC live: the line diagram stays, only the map goes
   const s2 = S.fromConfig({ now_ms: 1000, source_live_ms: 300000, sources: { itc: { live: true, last_ms: 900 }, eot: { live: true, last_ms: 900 } } }, 1000);
-  assert.match(S.bannerText(s2), /The HOT decoder has not reported since the hub started\. The map comes back when EOT, HOT and ITC are all live\./);
-  assert.equal(S.modeText(s), "Table view · EOT, HOT, ITC not live");
+  assert.match(S.bannerText(s2), /^The map is off\. The front device receiver \(HOT\) sent no report after fredhub started\. The map comes back automatically\.$/);
+  assert.equal(S.statusText(s), "4 receivers do not report");
 });
 
 test("decoder events bring a source back (and keep the browser's clock out of it)", () => {
@@ -59,7 +59,7 @@ test("decoder events bring a source back (and keep the browser's clock out of it
   assert.equal(s.mode, "full");
   assert.equal(s.src.hot.since_ms, NOW + 1000);
   assert.equal(S.bannerText(s), null);
-  assert.equal(S.modeText(s), "Full view · all decoders live");
+  assert.equal(S.statusText(S.fromConfig(cfg(S.ALL), NOW)), "All receivers are on");
 });
 
 test("disabled decoders and probes do not count; DPU per band", () => {
@@ -82,5 +82,5 @@ test("a hub before 0.12.0 (no now_ms, since_ms, dpu_bands) still works", () => {
   assert.equal(s.mode, "full");
   assert.deepEqual(s.bands, {});
   assert.equal(S.bannerText(S.fromConfig({ sources: {} })),
-    "The EOT, HOT and ITC decoders have not reported since the hub started. The map and the line diagram come back when EOT, HOT and ITC are all live.");
+    "The map and the track diagram are off. The rear device receiver (EOT), the front device receiver (HOT) and the train-control receiver (ITC) sent no report after fredhub started. They come back automatically.");
 });

@@ -3,18 +3,20 @@
 // pages subscribe to the live socket messages they use.
 
 import { api, connectLive, onLive, onLiveState } from "./api.js";
-import { esc, setZone, setSpeedUnits, setStationLabel } from "./fmt.js";
+import { esc, setZone, setSpeedUnits, setStationLabel, withStation } from "./fmt.js";
 import { redirectFor, resolve } from "./router.js";
-import { fromConfig, applyDecoder, tick, ALL } from "./sources.js";
+import { fromConfig, applyDecoder, tick } from "./sources.js";
 import { sources, config } from "./store.js";
 import { initTheme } from "./theme.js";
-import { buildShell, setActive, setTitle, renderSources, renderConn } from "./shell.js";
+import { buildShell, setActive, setTitle, setIntro, renderSources, renderConn } from "./shell.js";
+import { initTips } from "./tips.js";
 import { PAGES } from "./pages.js";
 import { onLiveBeacon, parkMap } from "./map.js";
 
 const $page = document.getElementById("page");
 let current = null; // resolved route on screen
 let seq = 0;
+const errDetails = (e) => `<details><summary>Technical details</summary><p class="mono faint">${esc(e.message)}</p></details>`;
 
 async function render() {
   const to = redirectFor(location.hash);
@@ -26,6 +28,7 @@ async function render() {
   parkMap();
   setActive(r.nav);
   setTitle(P.title);
+  setIntro(withStation(P.intro || ""));
   $page.className = "";
   delete $page.dataset.page;
   const right = document.getElementById("page-right");
@@ -36,8 +39,8 @@ async function render() {
   } catch (e) {
     if (n !== seq) return;
     $page.innerHTML = /: 404$/.test(e.message) || e.status === 404
-      ? `<section class="card placeholder"><h2>Not found</h2><div class="body"><p>The hub has no such item (it may have been pruned, or the link is from another hub).</p><p class="mono faint">${esc(e.message)}</p></div></section>`
-      : `<section class="card"><div class="body err-box">${esc(e.message)}</div></section>`;
+      ? `<section class="card placeholder"><h2>Not found</h2><div class="body"><p>fredhub does not have this item. fredhub deletes old data after some time.</p>${errDetails(e)}</div></section>`
+      : `<section class="card"><div class="body err-box"><p>fredhub cannot show this page now. Try again in one minute.</p>${errDetails(e)}</div></section>`;
   }
 }
 
@@ -58,10 +61,6 @@ async function loadConfig() {
 // the shell follows the source state; a page re-renders when the view mode changes
 sources.subscribe((s, wasMode) => {
   renderSources(s);
-  // the nav count of Decoders: decoders that reported and are not live now
-  const down = ALL.filter((k) => s.src[k].last_ms != null && !s.src[k].live).length;
-  const dc = document.getElementById("dec-cnt");
-  if (dc) dc.innerHTML = down ? `<span class="bad">${down} not live</span>` : "";
   if (current && wasMode && wasMode !== s.mode) render();
 });
 
@@ -73,6 +72,7 @@ onLive((m) => {
 onLiveState((up) => { renderConn(up); if (up) loadConfig(); });
 
 buildShell();
+initTips();
 initTheme();
 renderConn();
 setInterval(() => renderConn(), 1000);

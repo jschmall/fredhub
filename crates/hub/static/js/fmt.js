@@ -1,6 +1,9 @@
 // Shared formatting (docs/ui-design.md, "Confidence display"): times in the station's zone,
-// speed units, ± errors, confidence marks, the ≠ badge, source chips and "—" with a reason.
+// speed units, ± errors, confidence words, text boxes, source chips and "No data" with a reason.
 // Pure functions that return HTML strings; no DOM access, so `node --test` can load this module.
+// The words themselves are in words.js.
+
+import { RECEIVERS, WORDS, cap, confidence, rxName, wordText } from "./words.js";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -30,24 +33,26 @@ export function setZone(tz) {
 
 const part = (f, ms, type) => f.formatToParts(new Date(ms)).find((p) => p.type === type)?.value ?? "";
 
-/** 14:32:07 (24 h), or 14:32 with seconds: false. */
+/** 2:32:07 PM (12 h), or 2:32 PM with seconds: false. */
 export function fmtTime(ms, { seconds = true } = {}) {
   if (ms == null) return "—";
-  const f = dtf(seconds ? "hms" : "hm", { hour: "2-digit", minute: "2-digit", second: seconds ? "2-digit" : undefined, hourCycle: "h23" });
-  return f.format(new Date(ms));
+  const f = dtf(seconds ? "hms" : "hm", { hour: "numeric", minute: "2-digit", second: seconds ? "2-digit" : undefined, hourCycle: "h12" });
+  return f.format(new Date(ms)).replace(/\s/g, " "); // newer ICU data puts a narrow space before PM
 }
+/** 2:32 PM: the main pages show no seconds. */
+export const fmtHm = (ms) => fmtTime(ms, { seconds: false });
 
 /** Dec 18 */
 export const fmtDate = (ms) => (ms == null ? "—" : dtf("md", { month: "short", day: "numeric" }).format(new Date(ms)));
 
-/** Dec 18, 14:32:07 */
+/** Dec 18, 2:32:07 PM */
 export const fmtDateTime = (ms, opts) => (ms == null ? "—" : `${fmtDate(ms)}, ${fmtTime(ms, opts)}`);
 
 /** The zone's short name at that time: PST, PDT, UTC, GMT+1. */
 export const zoneName = (ms = Date.now()) => part(dtf("tz", { timeZoneName: "short" }), ms, "timeZoneName");
 
-/** 14:32:07 PST: the shell clock. */
-export const fmtClock = (ms = Date.now()) => `${fmtTime(ms)} ${zoneName(ms)}`;
+/** 2:32 PM PST: the shell clock. */
+export const fmtClock = (ms = Date.now()) => `${fmtHm(ms)} ${zoneName(ms)}`;
 
 /** Calendar day in the shown zone (for grouping rows by day): 2026-12-18. */
 export function dayKey(ms) {
@@ -55,14 +60,22 @@ export function dayKey(ms) {
   return `${part(f, ms, "year")}-${part(f, ms, "month")}-${part(f, ms, "day")}`;
 }
 
+const plural = (n, unit) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+/** "25 seconds", "25 minutes", "1 hour 37 minutes", "2 days 3 hours". */
 export function dur(ms) {
-  const s = Math.round(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
-  return s < 60 ? `${s}s` : m < 60 ? `${m}m ${s % 60}s` : h < 24 ? `${h}h ${m % 60}m` : `${d}d ${h % 24}h`;
+  const s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  const two = (a, au, b, bu) => plural(a, au) + (b ? ` ${plural(b, bu)}` : "");
+  return s < 60 ? plural(s, "second") : m < 60 ? plural(m, "minute") : h < 24 ? two(h, "hour", m % 60, "minute") : two(d, "day", h % 24, "hour");
+}
+/** The same in short form, for tables: "25 s", "25 min", "1 h 37 min", "2 d 3 h". */
+export function durShort(ms) {
+  return dur(ms).replace(/ seconds?/, " s").replace(/ minutes?/, " min").replace(/ hours?/, " h").replace(/ days?/, " d");
 }
 
+/** "Less than 1 minute ago", "4 minutes ago", "2 hours ago", "3 days ago". */
 export function ago(ms, now = Date.now()) {
   const s = (now - ms) / 1000;
-  return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
+  return s < 60 ? "Less than 1 minute ago" : `${s < 3600 ? plural(Math.floor(s / 60), "minute") : s < 86400 ? plural(Math.floor(s / 3600), "hour") : plural(Math.floor(s / 86400), "day")} ago`;
 }
 
 // ---------------------------------------------------------------- units and errors
@@ -75,9 +88,9 @@ export function setSpeedUnits(u) {
   speedUnits = ok.length ? ok : ["mph", "kmh"];
 }
 
-/** A value with its error in a smaller muted font: `47 ±4 mph`. */
+/** A value with its error in a smaller muted font: `47 mph (±4)`. */
 export const fmtErr = (text, err, unit = "", d = 0) =>
-  `${text}${err != null ? ` <span class="err">±${num(err, d)}</span>` : ""}${unit ? ` ${unit}` : ""}`;
+  `${text}${unit ? ` ${unit}` : ""}${err != null ? ` <span class="err">(±${num(err, d)})</span>` : ""}`;
 
 /** Speed in m/s (with an error in m/s) in the configured units: first unit large, the rest small. */
 export function fmtSpeed(mps, { err_mps, units = speedUnits } = {}) {
@@ -93,100 +106,135 @@ export function fmtSpeed(mps, { err_mps, units = speedUnits } = {}) {
 export const fmtMph = (mph, err_mph, opts) =>
   fmtSpeed(mph == null ? null : mph / SPEED_UNITS.mph[0], { ...opts, err_mps: err_mph == null ? undefined : err_mph / SPEED_UNITS.mph[0] });
 
-// ---------------------------------------------------------------- confidence, sources, reasons
+/** No freight train is longer than this: a larger result comes from a signal that stayed red. */
+export const MAX_LENGTH_MI = 4;
+/**
+ * A train length for the main pages, never more exact than the data: "about 1.1 miles (±0.2)",
+ * "less than 2.4 miles" when the error is half of the value or more, null when it is not reliable.
+ */
+export function lengthPhrase(mi, err) {
+  if (mi == null || mi > MAX_LENGTH_MI || mi <= 0) return null;
+  if (err != null && err >= mi / 2) return `less than ${num(mi + err, 1)} miles`;
+  return `about ${num(mi, 1)} ${num(mi, 1) === "1" ? "mile" : "miles"}${err != null ? ` <span class="err">(±${num(err, 1)})</span>` : ""}`;
+}
 
-/** The API's confidence words and the mark drawn before the value (shape, never colour alone). */
-export const CONF_MARK = { confirmed: "", probable: "◐", possible: "○", inferred: "◇", estimated: "", unknown: "" };
+// ---------------------------------------------------------------- text boxes
+
+/**
+ * Attributes that give an element a text box (js/tips.js): hover, tap, or the keyboard opens it.
+ * `word`: a key of WORDS, for the link to the words page. `link: true` on a link or a button,
+ * which keeps its own action and role.
+ */
+export function tip(text, { word, link = false } = {}) {
+  if (!text) return "";
+  return ` data-tip="${esc(text)}"${word && WORDS[word] ? ` data-word="${esc(word)}"` : ""}${link ? "" : ' tabindex="0" role="button"'}`;
+}
+/** A label with the explanation of its term: a dotted underline and a text box. `html` is escaped by the caller. */
+export const term = (key, html) => `<span class="term"${tip(wordText(key), { word: key })}>${html ?? esc(cap(WORDS[key].name))}</span>`;
+
+// ---------------------------------------------------------------- confidence, sources, reasons
 
 export const SOURCES = ["eot", "hot", "dpu", "itc"];
 
 const words = (s) => String(s ?? "").replace(/_/g, " ");
 
-/** Hover text: "probable · ITC · handover · <note>". */
+/** How the hub found a value (the API's `method`), in plain words. */
+export const METHODS = {
+  base_order: "order of the radio towers", handover: "tower change", wayside_sequence: "order of the signal sites",
+  waysides: "times at the signal sites", block_clearing: "signal times", doppler: "frequency change of the rear device",
+  eot_closest_after_head: "time of the rear device after the front", rf_peak: "strongest signal",
+};
+
+/** Text for the box of a value: "Likely. From: Train-control radio (ITC), tower change." */
 export function confTip(v = {}) {
-  return [v.confidence, v.source && String(v.source).toUpperCase().replace("+", " + "), v.method && words(v.method), v.note]
-    .filter(Boolean).join(" · ");
+  const from = [v.source && String(v.source).toLowerCase().split("+").map((k) => (RECEIVERS[k] ? rxName(k) : k)).join(" and "),
+    v.method && (METHODS[v.method] || words(v.method))].filter(Boolean).join(", ");
+  return [v.confidence && `${confidence(v.confidence)}.`, from && `From: ${from}.`, v.note].filter(Boolean).join(" ");
 }
+
+/** The confidence words that a value carries after it. The others are in its text box only. */
+export const CONF_WORD = { probable: "likely", possible: "possible" };
+const CONFS = ["confirmed", "probable", "possible", "inferred", "estimated", "unknown"];
 
 /**
  * A model value: `html` is the formatted value (already escaped), `v` the API object that carries
- * `confidence`, `source`, `method` (and `note`). confirmed: plain; probable ◐; possible ○ muted with
- * "?"; inferred ◇; estimated plain (its error is part of `html`); unknown: faint.
+ * `confidence`, `source`, `method` (and `note`). probable: "likely" after the value; possible:
+ * muted, with "possible" after it; unknown: faint; an estimated value has its error in `html`.
+ * `quiet: true` on a link or in a table row: no text box of its own.
  */
-export function fmtValue(html, v = {}, { disagree } = {}) {
-  const c = CONF_MARK[v.confidence] !== undefined ? v.confidence : "";
-  const tip = confTip(v);
-  const body = `<span class="cf${c ? ` ${c}` : ""}"${tip ? ` title="${esc(tip)}"` : ""}>${html}</span>`;
+export function fmtValue(html, v = {}, { disagree, quiet = false } = {}) {
+  const c = CONFS.includes(v.confidence) ? v.confidence : "";
+  const word = CONF_WORD[c] ? ` <span class="cw">${CONF_WORD[c]}</span>` : "";
+  const t = quiet ? "" : tip(confTip(v), { word: { probable: "likely", possible: "possible", inferred: "signal", estimated: "estimated" }[c] });
+  const body = `<span class="cf${c ? ` ${c}` : ""}"${t}>${html}${word}</span>`;
   return disagree ? body + disagreeBadge(disagree === true ? "" : disagree) : body;
 }
 
-/** The ≠ badge: sources disagree; `other` is the other value when it is short. */
-export const disagreeBadge = (other = "", tip = "the sources disagree") =>
-  `<span class="dis" title="${esc(tip)}">≠${other ? ` ${esc(other)}` : ""}</span>`;
+/** The ≠ badge: two methods disagree; `other` is the other value when it is short. */
+export const disagreeBadge = (other = "", text = "") =>
+  `<span class="dis"${tip(text || (other ? `Two methods disagree. The other result is ${other}.` : "Two methods disagree."), { word: "disagree" })}>≠${other ? ` ${esc(other)}` : ""}</span>`;
 
-/** Why a value is missing while its decoder is live (API `none` codes, A5). */
+/** Why a value is missing while its receiver is on (API `none` codes, A5). "the station" becomes the label. */
 export const REASONS = {
-  no_track_distance: "no track distance (set FREDHUB_LAT/LON or FREDHUB_TRACK_DISTANCE_M)",
-  too_few_bursts: "too few bursts",
-  no_clear_pass: "no clear pass: slow, stopped or closest approach not heard",
-  no_block_clearing_at_station: "no block clearing heard at the station",
-  not_at_station: "the train did not pass the station",
-  no_eot_presence_fits: "no EOT presence fits this train",
-  ambiguous: "more than one candidate; not joined",
-  not_heard: "not heard",
-  not_measured: "not measured here",
-  // Live page (0.13.0): from the train model and the active-train state
-  not_heard_yet: "not heard yet",
-  measured_at_station: "measured when the train clears the blocks at the station",
-  no_wayside_speed: "no wayside speed: too few waysides heard near the station",
-  too_few_waysides: "too few waysides with a milepost around the station",
-  no_station_on_line: "the station is not on this line (or no line data)",
-  no_hot_command: "no HOT command heard for this EOT unit",
-  no_dpu: "no DPU messages for this train",
-  // Live page (0.14.0): approaching trains left off the map and "Passing now"
-  too_far: "further out than the Live page shows",
-  not_closing: "not getting closer: parked, working a yard, or signal drops that only look like a train",
-  // Trains list (0.15.0)
-  no_handover_near_head: "no locomotive handed over between bases near the time the head passed",
-  eot_joined_early: "EOT joined while the train approached: no Doppler pass yet",
-  not_moving: "the EOT did not move",
-  no_eot_frames: "only HOT commands heard, no EOT frames",
-  // Train page (0.16.0)
-  no_wayside_track: "no wayside track: no signals were heard dropping behind this train",
-  no_closest_approach: "no closest approach: no Doppler fit and no RF peak that stands out",
-  eot_closest_before_head: "the EOT's closest approach came before the head: they do not fit as one train",
-  no_block_clear_heard: "the block behind the rear was not heard clearing",
-  not_yet: "not yet",
-  first_wayside: "the first wayside of the track: no leg before it",
-  no_milepost: "no milepost for this wayside",
-  no_dpu_state: "no state message heard from this unit",
+  no_track_distance: "The position of the receiver is not configured.",
+  too_few_bursts: "fredhub heard too few messages.",
+  no_clear_pass: "The train was slow or stopped, or fredhub did not hear it at the nearest point.",
+  no_block_clearing_at_station: "fredhub did not hear when the rear passed the signals.",
+  not_at_station: "No signal data shows this train at the station.",
+  no_eot_presence_fits: "No rear device matches this train.",
+  ambiguous: "More than one match is possible. fredhub did not select one.",
+  not_heard: "Not heard.",
+  not_measured: "Not measured.",
+  not_heard_yet: "Not heard yet.",
+  measured_at_station: "fredhub measures this when the train passes the station.",
+  no_wayside_speed: "fredhub heard too few signal sites near the station.",
+  too_few_waysides: "fredhub knows too few signal sites with a mile marker near the station.",
+  no_station_on_line: "The station is not on this rail line, or fredhub has no data for this line.",
+  no_hot_command: "fredhub heard no front device for this train.",
+  no_dpu: "fredhub heard no remote locomotives for this train.",
+  too_far: "This page shows trains up to 15 miles away.",
+  not_closing: "It does not come nearer.",
+  no_handover_near_head: "No locomotive radio matches the time of this train.",
+  eot_joined_early: "fredhub did not hear the rear device pass the station.",
+  not_moving: "The rear device did not move.",
+  no_eot_frames: "fredhub heard only the front device.",
+  no_wayside_track: "No signal changes match this train.",
+  no_closest_approach: "The radio signal does not show when the rear was nearest.",
+  eot_closest_before_head: "The times of the front and the rear do not agree.",
+  no_block_clear_heard: "fredhub did not hear when the rear passed.",
+  not_yet: "Not yet.",
+  first_wayside: "This is the first signal site for this train.",
+  no_milepost: "The mile marker of this signal site is unknown.",
+  no_dpu_state: "fredhub heard no status from this locomotive.",
 };
+export const reasonText = (code) => withStation(REASONS[code] || `${cap(words(code))}.`);
 
-let stationLabel = "station";
-/** The station's name from FREDHUB_STATION_LABEL (/api/config `station_label`), default "station". */
-export function setStationLabel(l) { stationLabel = l && String(l).trim() ? String(l).trim() : "station"; }
+const NO_LABEL = "the receiver";
+let stationLabel = NO_LABEL;
+/** The name of the place from FREDHUB_STATION_LABEL (/api/config `station_label`), default "the receiver". */
+export function setStationLabel(l) { stationLabel = l && String(l).trim() ? String(l).trim() : NO_LABEL; }
 export const stationName = () => stationLabel;
-/**
- * A text that names the station, with the label in its place: "Head at station" ->
- * "Head at Hilltop", "near the station" -> "near Hilltop". Unchanged while no label is set.
- */
-export const withStation = (s) => (stationLabel === "station" ? String(s)
-  : String(s).replace(/\b(?:the )?station\b/g, () => stationLabel));
+/** A text with the label in place of "the station": "near the station" -> "near Hilltop". */
+export const withStation = (s) => String(s).replace(/\b([Tt]he )?station\b/g, (m) => (m[0] === "T" ? cap(stationLabel) : stationLabel));
 
-/** "—" in the faint colour; with a reason, a dotted underline and the reason on hover or tap. */
+/** "No data" in the faint color with the reason in a text box; "—" when there is no reason to give. */
 export function noneMark(reason) {
-  if (!reason) return `<span class="none">—</span>`;
-  const text = withStation(REASONS[reason] || words(reason));
-  return `<span class="none" title="${esc(text)}" tabindex="0">—</span>`;
+  if (!reason) return `<span class="none" aria-label="No data">—</span>`;
+  return `<span class="none"${tip(reasonText(reason), { word: "no-data" })}>No data</span>`;
 }
 
-/** Source chip (EOT blue, HOT teal, DPU amber, ITC violet); dashed while that decoder is not live now. */
-export function srcChip(src, live = true) {
-  const s = String(src).toLowerCase(), name = s.toUpperCase();
-  return `<span class="s ${esc(s)}${live ? "" : " off"}"${live ? "" : ` title="${esc(name)} not live now"`}>${esc(name)}</span>`;
+/** Source chip (EOT blue, HOT teal, DPU amber, ITC violet) with its name in a text box; dashed while that receiver does not report. */
+export function srcChip(src, live = true, { link = false } = {}) {
+  const s = String(src).toLowerCase(), R = RECEIVERS[s];
+  const text = `${R ? rxName(s) : s.toUpperCase()}${live ? "" : ": the receiver does not report now"}`;
+  return `<span class="s ${esc(s)}${live ? "" : " off"}"${tip(text, { word: R?.word, link })}>${esc(s.toUpperCase())}</span>`;
 }
 
-/** The legend line at the foot of each data page. */
-export const LEGEND = `<div class="legend"><span>◐ probable</span><span class="cf possible">possible</span><span>◇ inferred (code table)</span>`
-  + `<span>47 <span class="err">±4</span> estimated</span><span><span class="none">—</span> not measured (hover for why)</span>`
-  + `<span>${disagreeBadge()} sources disagree</span></div>`;
+/** The box for a failed request: what it means first, the technical text in a fold. */
+export const errorHtml = (e, what = "fredhub cannot show this data now. Try again in one minute.") =>
+  `<div class="body err-box"><p>${what}</p><details><summary>Technical details</summary><p class="mono">${esc(e?.message || e)}</p></details></div>`;
+
+/** The line at the foot of each data page that explains the marks. */
+export const LEGEND = `<div class="legend"><span><b>Likely</b> and <b>possible</b>: fredhub is not sure of the match.</span>`
+  + `<span><b>±</b>: the usual size of the error.</span><span><b>No data</b>: select it to see the reason.</span>`
+  + `<a href="#/words">What do these words mean?</a></div>`;

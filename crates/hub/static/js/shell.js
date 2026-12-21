@@ -1,9 +1,10 @@
-// The shell around every page: left nav in three groups (desktop), top bar + tab bar + "More"
-// sheet (phone), decoder-source chips, the full / table view line, connection state with the
+// The shell around every page: left nav in groups (desktop), top bar + tab bar + "More"
+// sheet (phone), the status of the receivers, connection state with the
 // clock in the station's zone, and the banner when the view drops to tables.
 
-import { esc, fmtClock, fmtTime, zoneName } from "./fmt.js";
-import { ALL, NAMES, modeText, bannerText, fullView, down } from "./sources.js";
+import { esc, fmtClock, fmtHm, tip, zoneName } from "./fmt.js";
+import { bannerText, down, fullView, silent, statusText, statusTip } from "./sources.js";
+import { PAGE_WORDS as W } from "./words.js";
 
 const I = {
   live: '<circle cx="12" cy="12" r="2.5"/><path d="M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.6 4.6a10.4 10.4 0 0 0 0 14.8M19.4 4.6a10.4 10.4 0 0 1 0 14.8"/>',
@@ -13,22 +14,25 @@ const I = {
   itc: '<path d="M12 21V11M8.5 21 12 11l3.5 10M7 7.5a7 7 0 0 1 10 0M4.5 5a10.5 10.5 0 0 1 15 0"/>',
   decoders: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M10 9v6M13 11v2M17 10h1"/>',
   raw: '<path d="M8 6 3 12l5 6M16 6l5 6-5 6M14 4l-4 16"/>',
+  words: '<circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.5c-.9.5-1.3 1-1.3 2M12 17h.01"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
 };
 const ico = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
 
-/** The navigation: three groups, so the purpose of each page is clear from its place. */
+/** The navigation: groups, so the purpose of each page is clear from its place. */
+const link = (k) => [k, W[k].name, W[k].href];
 export const NAV = [
-  ["Trains", [["live", "Live", "#/"], ["trains", "Trains", "#/trains"], ["equipment", "Equipment", "#/equipment/locos"]]],
-  ["Railroad", [["waysides", "Waysides", "#/waysides"], ["itc", "ITC network", "#/itc"]]],
-  ["Receiver", [["decoders", "Decoders", "#/decoders"], ["raw", "Raw data", "#/raw/eot"]]],
+  ["Trains", ["live", "trains", "equipment"].map(link)],
+  ["Railroad", ["waysides"].map(link)],
+  ["Technical", ["itc", "decoders", "raw"].map(link)],
+  ["Help", ["words"].map(link)],
 ];
 const TABS = ["live", "trains", "equipment", "waysides"];
-const MORE = ["itc", "decoders", "raw"];
+const MORE = ["itc", "decoders", "raw", "words"];
 const item = (k) => NAV.flatMap((g) => g[1]).find((x) => x[0] === k);
 
 const navLink = ([k, label, href]) =>
-  `<a href="${href}" data-nav="${k}">${ico(k)}${esc(label)}${k === "live" ? '<span class="live-dot" aria-hidden="true"></span>' : k === "decoders" ? '<span class="n" id="dec-cnt"></span>' : ""}</a>`;
+  `<a href="${href}" data-nav="${k}">${ico(k)}${esc(label)}${k === "live" ? '<span class="live-dot" aria-hidden="true"></span>' : ""}</a>`;
 
 export function buildShell() {
   document.getElementById("nav").innerHTML = NAV.map(([g, items]) => `<div class="grp">${esc(g)}</div>${items.map(navLink).join("")}`).join("");
@@ -64,35 +68,28 @@ export function setTitle(title, sub = "") {
   document.title = title ? `${title} · fredhub` : "fredhub";
 }
 
-/** Source chips, mode line and chip, and the banner, from the source state. */
+/** The line under the title that tells what the page shows. */
+export function setIntro(text = "") { document.getElementById("page-intro").textContent = text; }
+
+/** The receiver status, the "Map off" chip and the banner, from the source state. */
 export function renderSources(s) {
-  const chips = ALL.map((k) => {
-    const live = s.src[k].live, last = s.src[k].last_ms;
-    const tip = live ? `${NAMES[k]} live` : last == null ? `${NAMES[k]}: no stats since the hub started` : `${NAMES[k]} not live: last stats ${fmtTime(last)} ${zoneName(last)}`;
-    return `<span class="src${live ? "" : " down"}" title="${esc(tip)}">${NAMES[k]}<span class="skip"> ${live ? "live" : "not live"}</span></span>`;
-  }).join("");
-  document.querySelectorAll("[data-srcs]").forEach((el) => { el.innerHTML = chips; });
-  const [mode, why] = modeText(s).split(" · ");
-  document.querySelectorAll("[data-mode-text]").forEach((el) => { el.innerHTML = `<b>${esc(mode)}</b> · ${esc(why)}`; });
-  document.querySelectorAll("[data-mode-chip]").forEach((el) => {
-    el.textContent = fullView(s) ? "Full view" : "Table view";
-    el.className = `mode-chip${fullView(s) ? " full" : ""}`;
-    el.title = modeText(s);
+  document.querySelectorAll("[data-srcs]").forEach((el) => {
+    el.innerHTML = `<a class="src${silent(s).length ? " down" : ""}" href="#/decoders"${tip(statusTip(s), { link: true })}>${esc(statusText(s))}</a>`;
   });
-  const text = bannerText(s, (ms) => `${fmtTime(ms, { seconds: false })} ${zoneName(ms)}`);
-  document.getElementById("banner").innerHTML = text
-    ? `<div class="banner"><b>Table view.</b> <span>${esc(text)}</span></div>` : "";
+  document.querySelectorAll("[data-mode-chip]").forEach((el) => { el.textContent = fullView(s) ? "" : "Map off"; });
+  const text = bannerText(s, (ms) => `${fmtHm(ms)} ${zoneName(ms)}`);
+  document.getElementById("banner").innerHTML = text ? `<div class="banner"><span>${esc(text)}</span></div>` : "";
   document.body.dataset.viewMode = s.mode;
   document.body.dataset.sourcesDown = down(s).join(",");
 }
 
 let connUp = null;
-/** Connection state and the clock ("live · 14:32:07 PST"). */
+/** Connection state and the clock ("Connected · 2:32 PM PST"). */
 export function renderConn(up) {
   if (up !== undefined) connUp = up;
   const t = fmtClock();
   document.querySelectorAll("[data-conn]").forEach((el) => {
     el.className = `conn ${connUp == null ? "wait" : connUp ? "" : "down"}`;
-    el.textContent = `${connUp == null ? "connecting" : connUp ? "live" : "offline"} · ${t}`;
+    el.textContent = `${connUp == null ? "Connects…" : connUp ? "Connected" : "Not connected"} · ${t}`;
   });
 }

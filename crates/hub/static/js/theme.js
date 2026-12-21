@@ -3,6 +3,7 @@
 
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const THEMES = ["auto", "light", "dark"];
+const LABEL = { auto: "Auto", light: "Light", dark: "Dark" };
 
 export function applyTheme(t) {
   if (!THEMES.includes(t)) t = "auto";
@@ -20,7 +21,7 @@ export function applyTheme(t) {
 
 export function initTheme() {
   for (const el of document.querySelectorAll("[data-theme-switch]")) {
-    el.innerHTML = THEMES.map((t) => `<button type="button" data-t="${t}">${t}</button>`).join("");
+    el.innerHTML = THEMES.map((t) => `<button type="button" data-t="${t}">${LABEL[t]}</button>`).join("");
     el.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-t]");
       if (!b) return;

@@ -23,10 +23,9 @@
 <link rel="stylesheet" href="css/fredhub.css">
 </head>
 <body>
-<a class="skip" href="#view">Skip to content</a>
+<a class="skip" href="#view">Go to the page content</a>
 <div class="mob-top">
   <div class="brand"><a href="#/">fred<span>hub</span></a></div>
-  <span class="mode-chip" data-mode-chip></span>
   <div class="srcs" data-srcs></div>
 </div>
 <div class="app">
@@ -34,14 +33,15 @@
     <div class="brand"><a href="#/">fred<span>hub</span></a><small id="ver"></small></div>
     <nav class="nav" id="nav" aria-label="Pages"></nav>
     <div class="foot">
-      <div class="srcs" data-srcs title="Decoders that sent stats in the last 5 minutes"></div>
-      <div class="mode" data-mode-text></div>
-      <div class="conn wait" data-conn>connecting…</div>
-      <span class="seg" data-theme-switch role="group" aria-label="Theme"></span>
+      <div class="srcs" data-srcs></div>
+      <span class="mode-chip" data-mode-chip></span>
+      <div class="conn wait" data-conn>Connects…</div>
+      <span class="seg" data-theme-switch role="group" aria-label="Color theme"></span>
     </div>
   </aside>
   <main id="view" tabindex="-1">
     <header class="top"><h1 id="page-title"></h1><span class="sub" id="page-sub"></span><div class="right" id="page-right"></div></header>
+    <p class="intro" id="page-intro"></p>
     <div id="banner" role="status"></div>
     <div id="page"></div>
   </main>
@@ -49,9 +49,8 @@
 <div class="more-sheet" id="more" aria-hidden="true">
   <nav class="nav" id="more-nav" aria-label="More pages"></nav>
   <div class="foot">
-    <div class="mode" data-mode-text></div>
-    <div class="conn wait" data-conn>connecting…</div>
-    <span class="seg" data-theme-switch role="group" aria-label="Theme"></span>
+    <div class="conn wait" data-conn>Connects…</div>
+    <span class="seg" data-theme-switch role="group" aria-label="Color theme"></span>
   </div>
 </div>
 <nav class="tabbar" id="tabbar" aria-label="Pages"></nav>

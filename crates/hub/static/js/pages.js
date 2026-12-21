@@ -10,6 +10,8 @@ import { renderWaysides, renderWaysidePage } from "./pages/waysides.js";
 import { renderItc } from "./pages/itc.js";
 import { renderDecoders } from "./pages/decoders.js";
 import { renderRaw } from "./pages/raw.js";
+import { renderWords } from "./pages/words.js";
+import { PAGE_WORDS as W, Name } from "./words.js";
 
 const is404 = (e) => e?.status === 404 || /: 404$/.test(e?.message || "");
 
@@ -24,21 +26,22 @@ async function trainLookup(p) {
   return location.replace(p.fallback);
 }
 
-/** title and render(params, query, element) for each page key of the router. */
+/** title, intro (the line under it) and render(params, query, element) for each page key of the router. */
 export const PAGES = {
-  live: { title: "Live", render: (p, q, el) => renderLive(el) },
-  trains: { title: "Trains", render: (p, q, el) => renderTrains(el, q) },
-  train: { title: "Train", render: (p, q, el) => renderTrain(el, p.id, q) },
-  "train-lookup": { title: "Train", render: (p) => trainLookup(p) },
-  equipment: { title: "Equipment", render: (p, q, el) => renderEquipment(el, p.tab, q) },
+  live: { title: W.live.name, intro: W.live.intro, render: (p, q, el) => renderLive(el) },
+  trains: { title: W.trains.name, intro: W.trains.intro, render: (p, q, el) => renderTrains(el, q) },
+  train: { title: W.train.name, render: (p, q, el) => renderTrain(el, p.id, q) },
+  "train-lookup": { title: W.train.name, render: (p) => trainLookup(p) },
+  equipment: { title: W.equipment.name, intro: W.equipment.intro, render: (p, q, el) => renderEquipment(el, p.tab, q) },
   loco: {
     title: "Locomotive",
     render: (p, q, el) => (p.radio ? renderUnitPage(el, "loco", p.radio) : location.replace("#/equipment/locos")),
   },
-  "eot-unit": { title: "EOT unit", render: (p, q, el) => renderUnitPage(el, "eot", p.addr) },
-  waysides: { title: "Waysides", render: (p, q, el) => renderWaysides(el, q) },
-  wayside: { title: "Wayside", render: (p, q, el) => (p.wiu ? renderWaysidePage(el, p.wiu) : location.replace("#/waysides")) },
-  itc: { title: "ITC network", render: (p, q, el) => renderItc(el, q) },
-  decoders: { title: "Decoders", render: (p, q, el) => renderDecoders(el) },
-  raw: { title: "Raw data", render: (p, q, el) => renderRaw(el, p.kind, q) },
+  "eot-unit": { title: Name("rear-device"), render: (p, q, el) => renderUnitPage(el, "eot", p.addr) },
+  waysides: { title: W.waysides.name, intro: W.waysides.intro, render: (p, q, el) => renderWaysides(el, q) },
+  wayside: { title: Name("signal-site"), render: (p, q, el) => (p.wiu ? renderWaysidePage(el, p.wiu) : location.replace("#/waysides")) },
+  itc: { title: W.itc.name, intro: W.itc.intro, render: (p, q, el) => renderItc(el, q) },
+  decoders: { title: W.decoders.name, intro: W.decoders.intro, render: (p, q, el) => renderDecoders(el) },
+  raw: { title: W.raw.name, intro: W.raw.intro, render: (p, q, el) => renderRaw(el, p.kind, q) },
+  words: { title: W.words.name, intro: W.words.intro, render: (p, q, el) => renderWords(el, p.key) },
 };

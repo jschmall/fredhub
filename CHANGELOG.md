@@ -5,6 +5,17 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Changed
+- Web UI: all pages use plain words. The plain name comes first and the technical name (EOT, HOT, DPU, ITC, wayside)
+  comes second or in a text box. All shared words are in one file, `js/words.js`. The new page "What do these words
+  mean?" (`#/words`) explains each word and gives its old name.
+- Web UI: the menu has new names. "Waysides" is now "Signals", "ITC network" is "Train-control radio", "Decoders" is
+  "Receivers", and "Raw data" is "Message log". The routes and the API did not change.
+- Web UI: one text tells if all receivers operate. It replaces the four source chips. Times use a 12-hour clock, and
+  seconds show only on pages with technical data.
+
 ## 0.24.0 - 2026-12-21
 
 ### Changed

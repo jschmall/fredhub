@@ -42,7 +42,7 @@ test("new routes resolve without a redirect", () => {
     "#/equipment/locos": ["equipment", { tab: "locos" }], "#/equipment/eot": ["equipment", { tab: "eot" }],
     "#/equipment/dpu": ["equipment", { tab: "dpu" }], "#/loco/49129c": ["loco", { radio: "49129c" }],
     "#/eot/13579": ["eot-unit", { addr: "13579" }], "#/waysides": ["waysides", {}], "#/wayside/780299901203": ["wayside", { wiu: "780299901203" }],
-    "#/itc": ["itc", {}], "#/decoders": ["decoders", {}],
+    "#/itc": ["itc", {}], "#/words": ["words", {}], "#/words/rear-device": ["words", {}], "#/decoders": ["decoders", {}],
     "#/raw/eot": ["raw", { kind: "eot" }], "#/raw/hot": ["raw", { kind: "hot" }], "#/raw/dpu": ["raw", { kind: "dpu" }],
     "#/raw/itc": ["raw", { kind: "itc" }], "#/raw/probe": ["raw", { kind: "probe" }],
   };

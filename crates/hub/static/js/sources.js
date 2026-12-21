@@ -7,9 +7,12 @@
 // decoder that goes silent counts as not live once its last stats are older than the window
 // (5 minutes), and the layout does not jump on a short gap. Pure: no DOM, testable with node.
 
+import { RECEIVERS, cap, count, rxName } from "./words.js";
+
 export const MAIN = ["eot", "hot", "itc"]; // full view needs all three
 export const ALL = ["eot", "hot", "dpu", "itc"];
-export const NAMES = { eot: "EOT", hot: "HOT", dpu: "DPU", itc: "ITC" };
+const RX = (k) => `the ${RECEIVERS[k].rx}`;
+const list = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
 
 /** Source of a stats message's channel: eot, hot, itc, dpu (dpu-457925000), else null (probes). */
 export function sourceOf(channel) {
@@ -90,28 +93,30 @@ export const chipLive = (s, k) => isLive(s, k);
 /** Main sources that are not live now, in a fixed order. */
 export const down = (s) => MAIN.filter((k) => !isLive(s, k));
 
-/** The mode line in the shell: "Full view · all decoders live" / "Table view · HOT not live". */
-export function modeText(s) {
-  const d = down(s);
-  return fullView(s) ? "Full view · all decoders live" : `Table view · ${d.map((k) => NAMES[k]).join(", ")} not live`;
+/** Receivers without a report now: the main three, and DPU when it reported before. */
+export const silent = (s) => ALL.filter((k) => !isLive(s, k) && (MAIN.includes(k) || s.src[k].last_ms != null));
+
+/** The status in the shell: "All receivers are on" / "1 receiver does not report". */
+export function statusText(s) {
+  const n = silent(s).length;
+  return n ? `${count(n, "receiver")} ${n === 1 ? "does" : "do"} not report` : "All receivers are on";
 }
+/** Text box of the status: the four receivers with their state. */
+export const statusTip = (s) => ALL.map((k) => `${rxName(k)}: ${isLive(s, k) ? "on" : "no report"}.`).join(" ");
 
 /**
- * The banner shown in table view, or null in full view. `fmt(ms)` formats a time ("13:05 PST").
+ * The banner while the map is off, or null in full view. `fmt(ms)` formats a time ("1:05 PM PST").
  * Never heard (no stats at all since the hub started): says so instead of a time.
  */
 export function bannerText(s, fmt = (ms) => new Date(ms).toISOString()) {
   const d = down(s);
   if (!d.length) return null;
-  const never = d.filter((k) => s.src[k].last_ms == null).map((k) => NAMES[k]);
-  const what = d.filter((k) => s.src[k].last_ms != null).map((k) => `The ${NAMES[k]} decoder has sent nothing since ${fmt(s.src[k].last_ms)}.`);
-  if (never.length) {
-    const names = never.length === 1 ? never[0] : `${never.slice(0, -1).join(", ")} and ${never.at(-1)}`;
-    what.push(`The ${names} decoder${never.length > 1 ? "s have" : " has"} not reported since the hub started.`);
-  }
-  // the line diagram stays while ITC is live (open question 2): only the map goes
-  const back = isLive(s, "itc") ? "The map comes back" : "The map and the line diagram come back";
-  return `${what.join(" ")} ${back} when EOT, HOT and ITC are all live.`;
+  const never = d.filter((k) => s.src[k].last_ms == null);
+  const what = d.filter((k) => s.src[k].last_ms != null).map((k) => `${cap(RX(k))} sent no report after ${fmt(s.src[k].last_ms)}.`);
+  if (never.length) what.push(`${cap(list(never.map(RX)))} sent no report after fredhub started.`);
+  // the track diagram stays while ITC is live (open question 2): only the map goes
+  return isLive(s, "itc") ? `The map is off. ${what.join(" ")} The map comes back automatically.`
+    : `The map and the track diagram are off. ${what.join(" ")} They come back automatically.`;
 }
 
 /** A small observable store around the state, for the shell and the pages. */
