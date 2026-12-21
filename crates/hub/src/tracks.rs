@@ -1,8 +1,12 @@
 //! Railway lines near the station, from OpenStreetMap (Overpass API), cached on disk.
 //!
 //! Used for the map and for the distance from the station to the nearest track, which the
-//! speed estimate needs. Fetched once, refreshed every `REFRESH_DAYS`; a failed fetch keeps
-//! the cached copy and is retried after 1, 2, 5, 15 minutes, then hourly.
+//! speed estimate needs. Two areas in one query: a circle around the station, and a corridor
+//! `CORRIDOR_M` wide on each side of the station's line (its waysides in milepost order), so
+//! the map can draw the whole line along the rail however far it runs (#5). Fetched once,
+//! refreshed every `REFRESH_DAYS` and when the line's waysides move (checked every
+//! `CHECK_S`); a failed fetch keeps the cached copy and is retried after 1, 2, 5, 15 minutes,
+//! then hourly.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -13,6 +17,15 @@ const REFRESH_DAYS: i64 = 30;
 /// Waits after failed fetches (Overpass servers are often busy), then hourly.
 const RETRY_MIN: [u64; 5] = [1, 2, 5, 15, 60];
 const EARTH_R: f64 = 6_371_000.0;
+/// Half-width of the corridor along the station's line. The rail between two waysides bows
+/// away from the straight chord on curves (about 450 m for a 3 km chord that is 6 % longer
+/// than the chord, more on longer gaps); 2 km keeps the rail and its sidings inside, and the
+/// area stays far smaller than the 25 km circle (80 km of line: about 320 km2 vs 1,960 km2).
+pub const CORRIDOR_M: f64 = 2_000.0;
+/// At most this many corridor points go into the query (longer lines are thinned).
+const CORRIDOR_MAX_PTS: usize = 200;
+/// How often the line is compared with the cached corridor.
+const CHECK_S: u64 = 300;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Line {
@@ -32,6 +45,11 @@ pub struct Tracks {
     pub radius_m: f64,
     pub lat: f64,
     pub lon: f64,
+    /// The corridor the lines were fetched for ([lat, lon] points; empty = circle only).
+    #[serde(default)]
+    pub corridor: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub corridor_m: f64,
     pub lines: Vec<Line>,
 }
 
@@ -136,16 +154,67 @@ pub fn parse_overpass(v: &serde_json::Value) -> Vec<Line> {
     out
 }
 
+/// The corridor of the station's line: its waysides' positions in milepost order, rounded to
+/// 1e-4 degrees (about 10 m, so small edits do not refetch), repeats dropped, thinned to
+/// `CORRIDOR_MAX_PTS` (first and last kept).
+pub fn corridor_from(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let r = |x: f64| (x * 1e4).round() / 1e4;
+    let mut v: Vec<[f64; 2]> = Vec::new();
+    for p in points {
+        let q = [r(p[0]), r(p[1])];
+        if v.last() != Some(&q) {
+            v.push(q);
+        }
+    }
+    if v.len() > CORRIDOR_MAX_PTS {
+        let n = v.len();
+        let step = (n - 1) as f64 / (CORRIDOR_MAX_PTS - 1) as f64;
+        v = (0..CORRIDOR_MAX_PTS)
+            .map(|k| v[((k as f64 * step).round() as usize).min(n - 1)])
+            .collect();
+    }
+    v
+}
+
+/// The Overpass query: rail ways around the station, plus (with 2 or more points) along the
+/// corridor (`around` with a linestring). One way found by both comes back once.
+pub fn query(lat: f64, lon: f64, radius_m: f64, corridor: &[[f64; 2]]) -> String {
+    let mut q = format!(
+        "[out:json][timeout:90];(way[\"railway\"=\"rail\"](around:{radius_m:.0},{lat:.6},{lon:.6});"
+    );
+    if corridor.len() >= 2 {
+        let pts: Vec<String> = corridor
+            .iter()
+            .map(|p| format!("{:.4},{:.4}", p[0], p[1]))
+            .collect();
+        q += &format!(
+            "way[\"railway\"=\"rail\"](around:{CORRIDOR_M:.0},{});",
+            pts.join(",")
+        );
+    }
+    q + ");out geom tags;"
+}
+
+/// The current corridor (the station's line from the database); empty without a line.
+pub type CorridorFn = Box<dyn Fn() -> Vec<[f64; 2]> + Send + Sync>;
+
 pub struct Source {
     pub cache: PathBuf,
     pub url: String,
     pub lat: f64,
     pub lon: f64,
     pub radius_m: f64,
+    pub corridor: CorridorFn,
+}
+
+/// Whether `t` must be fetched again: too old, or fetched for another corridor.
+pub fn stale(t: &Tracks, corridor: &[[f64; 2]], now_ms: i64) -> bool {
+    now_ms - t.fetched_ms >= REFRESH_DAYS * 86_400_000 || t.corridor != corridor
 }
 
 impl Source {
-    /// The cached copy, if it is for this location and radius.
+    /// The cached copy, if it is for this location and radius (it is shown even when the
+    /// corridor changed; `run` then fetches again).
     pub fn load_cache(&self) -> Option<Tracks> {
         let t: Tracks = serde_json::from_slice(&std::fs::read(&self.cache).ok()?).ok()?;
         let same = (t.lat - self.lat).abs() < 1e-6
@@ -154,14 +223,11 @@ impl Source {
         same.then_some(t)
     }
 
-    fn fetch(&self) -> Result<Tracks> {
-        let q = format!(
-            "[out:json][timeout:60];way[\"railway\"=\"rail\"](around:{:.0},{:.6},{:.6});out geom tags;",
-            self.radius_m, self.lat, self.lon
-        );
+    fn fetch(&self, corridor: Vec<[f64; 2]>) -> Result<Tracks> {
+        let q = query(self.lat, self.lon, self.radius_m, &corridor);
         let body: serde_json::Value = ureq::post(&self.url)
             .set("User-Agent", concat!("fredhub/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(90))
+            .timeout(Duration::from_secs(120))
             .send_form(&[("data", &q)])
             .context("overpass request")?
             .into_json()
@@ -171,6 +237,8 @@ impl Source {
             radius_m: self.radius_m,
             lat: self.lat,
             lon: self.lon,
+            corridor_m: if corridor.len() >= 2 { CORRIDOR_M } else { 0.0 },
+            corridor,
             lines: parse_overpass(&body),
         };
         let tmp = self.cache.with_extension("tmp");
@@ -179,43 +247,69 @@ impl Source {
         Ok(t)
     }
 
-    /// Keep `slot` filled: use the cache, fetch when missing or older than `REFRESH_DAYS`.
+    /// Keep `slot` filled: use the cache; fetch when missing, older than `REFRESH_DAYS`, or
+    /// fetched for another corridor (line data imported or changed: checked every `CHECK_S`).
     pub async fn run(self, slot: std::sync::Arc<std::sync::Mutex<Option<Tracks>>>) {
         let src = std::sync::Arc::new(self);
         if let Some(t) = src.load_cache() {
             *slot.lock().unwrap() = Some(t);
         }
         let mut failures = 0usize;
+        let mut retry_at: Option<std::time::Instant> = None;
         loop {
-            let age_ms = slot
+            let s = src.clone();
+            let want = tokio::task::spawn_blocking(move || corridor_from(&(s.corridor)()))
+                .await
+                .unwrap_or_default();
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let need = slot
                 .lock()
                 .unwrap()
                 .as_ref()
-                .map(|t| chrono::Utc::now().timestamp_millis() - t.fetched_ms);
-            let wait = match age_ms {
-                Some(a) if a < REFRESH_DAYS * 86_400_000 => {
-                    Duration::from_millis((REFRESH_DAYS * 86_400_000 - a) as u64)
-                }
-                _ => {
-                    let s = src.clone();
-                    match tokio::task::spawn_blocking(move || s.fetch()).await {
-                        Ok(Ok(t)) => {
-                            eprintln!(
-                                "fredhub: {} railway lines within {:.0} km from OpenStreetMap",
-                                t.lines.len(),
-                                t.radius_m / 1000.0
-                            );
-                            *slot.lock().unwrap() = Some(t);
-                            failures = 0;
-                            continue;
-                        }
-                        Ok(Err(e)) => eprintln!("fredhub: railway lines not fetched: {e:#}"),
-                        Err(e) => eprintln!("fredhub: railway lines not fetched: {e}"),
+                .map_or(true, |t| stale(t, &want, now_ms));
+            if need && retry_at.map_or(true, |r| std::time::Instant::now() >= r) {
+                let s = src.clone();
+                let res = tokio::task::spawn_blocking(move || s.fetch(want))
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|r| r);
+                match res {
+                    Ok(t) => {
+                        let along = if t.corridor.len() >= 2 {
+                            format!(
+                                " and {:.0} km of the station's line ({} points)",
+                                t.corridor_m / 1000.0,
+                                t.corridor.len()
+                            )
+                        } else {
+                            String::new()
+                        };
+                        eprintln!(
+                            "fredhub: {} railway lines within {:.0} km{along} from OpenStreetMap",
+                            t.lines.len(),
+                            t.radius_m / 1000.0
+                        );
+                        *slot.lock().unwrap() = Some(t);
+                        failures = 0;
+                        retry_at = None;
                     }
-                    failures += 1;
-                    Duration::from_secs(60 * RETRY_MIN[(failures - 1).min(RETRY_MIN.len() - 1)])
+                    Err(e) => {
+                        eprintln!("fredhub: railway lines not fetched: {e:#}");
+                        failures += 1;
+                        let m = RETRY_MIN[(failures - 1).min(RETRY_MIN.len() - 1)];
+                        retry_at = Some(std::time::Instant::now() + Duration::from_secs(60 * m));
+                    }
                 }
-            };
+            }
+            // a pending retry may come before the next check
+            let check = Duration::from_secs(CHECK_S);
+            let wait = retry_at
+                .map(|r| {
+                    r.saturating_duration_since(std::time::Instant::now())
+                        .min(check)
+                })
+                .unwrap_or(check)
+                .max(Duration::from_secs(1));
             tokio::time::sleep(wait).await;
         }
     }
@@ -254,6 +348,8 @@ mod tests {
             radius_m: 1000.0,
             lat: 45.0,
             lon: -100.0,
+            corridor: vec![],
+            corridor_m: 0.0,
             lines: parse_overpass(&v),
         };
         assert_eq!(t.lines.len(), 2);
@@ -265,5 +361,72 @@ mod tests {
             (2, Some("Example Subdivision"))
         );
         assert!((m.distance_m - 786.0).abs() < 5.0);
+    }
+
+    #[test]
+    fn query_circle_alone_and_with_the_corridor() {
+        let q = query(45.0, -100.0, 25_000.0, &[]);
+        assert_eq!(
+            q,
+            "[out:json][timeout:90];(way[\"railway\"=\"rail\"](around:25000,45.000000,-100.000000););out geom tags;"
+        );
+        // one point is no corridor
+        assert_eq!(query(45.0, -100.0, 25_000.0, &[[45.1, -100.1]]), q);
+        let q = query(45.0, -100.0, 25_000.0, &[[45.1, -100.1], [45.2, -100.25]]);
+        assert!(
+            q.contains(
+                "way[\"railway\"=\"rail\"](around:2000,45.1000,-100.1000,45.2000,-100.2500);"
+            ),
+            "{q}"
+        );
+        assert!(q.starts_with("[out:json][timeout:90];(way") && q.ends_with(");out geom tags;"));
+    }
+
+    #[test]
+    fn corridor_rounds_drops_repeats_and_thins() {
+        let c = corridor_from(&[
+            [45.000_01, -100.000_04],
+            [45.000_02, -100.000_03],
+            [45.01, -100.0],
+        ]);
+        assert_eq!(c, vec![[45.0, -100.0], [45.01, -100.0]]);
+        let long: Vec<[f64; 2]> = (0..1000)
+            .map(|i| [45.0 + i as f64 * 0.001, -100.0])
+            .collect();
+        let c = corridor_from(&long);
+        assert_eq!(c.len(), CORRIDOR_MAX_PTS);
+        assert_eq!(
+            (c[0], *c.last().unwrap()),
+            ([45.0, -100.0], [45.999, -100.0])
+        );
+        assert!(corridor_from(&[]).is_empty());
+    }
+
+    #[test]
+    fn refetch_when_old_or_the_line_moved() {
+        let day = 86_400_000;
+        let t = Tracks {
+            fetched_ms: 10 * day,
+            radius_m: 25_000.0,
+            lat: 45.0,
+            lon: -100.0,
+            corridor: vec![[45.0, -100.0], [45.1, -100.0]],
+            corridor_m: CORRIDOR_M,
+            lines: vec![],
+        };
+        let c = t.corridor.clone();
+        assert!(!stale(&t, &c, 11 * day));
+        assert!(stale(&t, &c, (10 + REFRESH_DAYS) * day), "too old");
+        assert!(
+            stale(&t, &[[45.0, -100.0], [45.2, -100.0]], 11 * day),
+            "line changed"
+        );
+        assert!(stale(&t, &[], 11 * day), "line gone");
+        // a cache from 0.22.1 or older (no corridor) is read, then fetched again once there is a line
+        let old: Tracks = serde_json::from_str(
+            r#"{"fetched_ms": 0, "radius_m": 25000.0, "lat": 45.0, "lon": -100.0, "lines": []}"#,
+        )
+        .unwrap();
+        assert!(old.corridor.is_empty() && !stale(&old, &[], 1) && stale(&old, &c, 1));
     }
 }

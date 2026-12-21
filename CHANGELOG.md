@@ -7,6 +7,13 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Changed
+- Railway lines from OpenStreetMap: besides the circle around the station (`FREDHUB_TRACKS_RADIUS_M`), the hub fetches
+  the rail within 2 km of the station's line along its whole length, in the same Overpass query, so the map draws the
+  whole line on the rail, not only its part near the station (#5). Fetched again when the line's waysides change
+  (checked every 5 minutes), for example after a line or wayside import. `/api/tracks` has `corridor_m` and
+  `corridor_points`. A cache from an older version is shown until the first fetch with the corridor replaces it.
+
 ## 0.22.1 - 2026-12-21
 
 ### Changed

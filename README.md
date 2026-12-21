@@ -140,7 +140,7 @@ fredhub:
 | `FREDHUB_SPEED_UNITS` | `mph,kmh` | units shown: any of `mph`, `kmh`, `ms` |
 | `FREDHUB_STATION_LABEL` | `station` | name of the station on the map and the Live page |
 | `FREDHUB_TIMEZONE` | | IANA zone the pages show times in (e.g. `America/Los_Angeles`); empty = each browser's own zone |
-| `FREDHUB_TRACKS_RADIUS_M` | `25000` | search radius for railway lines |
+| `FREDHUB_TRACKS_RADIUS_M` | `25000` | search radius for railway lines around the station (the station's line is also fetched along its whole length, 2 km each side) |
 | `FREDHUB_ITC_RETENTION_DAYS` | `90` | delete ITC packets, sightings, visits and wayside history older than this (locomotives and waysides are kept); `0` = keep forever |
 | `FREDHUB_ITC_RAW_DAYS` | `7` | delete raw ITC CNTL, QSTAT and ACK packets, and wayside packets that changed no state (most of the traffic), older than this; `0` = as `FREDHUB_ITC_RETENTION_DAYS` |
 | `FREDHUB_ITC_VISIT_GAP` | `10` | minutes: ITC sightings of a locomotive closer together than this are one visit |
@@ -182,12 +182,13 @@ error correction from a unit not heard otherwise is held back until a second fra
 such frames are noise.
 
 With `FREDHUB_LAT` / `FREDHUB_LON` set, the hub fetches the railway lines around you from OpenStreetMap
-(Overpass API) once a month and caches them next to the database (`railways.json`). The Live page's map
-shows them, the nearest track and its distance, which the speed estimate then uses. Backgrounds, each in a
+(Overpass API) once a month and caches them next to the database (`railways.json`). With line data imported
+it also fetches the rail within 2 km of the station's line along its whole length (again when the line's
+waysides change), so the map draws the line on the rail. The Live page's map shows them, the nearest track and its distance, which the speed estimate then uses. Backgrounds, each in a
 light and a dark style: OpenStreetMap (dark is a colour-inverted version), Esri light/dark gray, and CARTO
 Positron/Dark Matter. CARTO needs a free key (`FREDHUB_CARTO_KEY`); the key is visible in the browser's tile
-requests, so restrict it to your hub's address in the CARTO dashboard. This sends your position to the
-Overpass server, and your browser loads map tiles for the area from the chosen tile service;
+requests, so restrict it to your hub's address in the CARTO dashboard. This sends your position (and your line's
+wayside positions) to the Overpass server, and your browser loads map tiles for the area from the chosen tile service;
 `FREDHUB_MAP=off` avoids both. The hub's own pages and `/api/config` show the position, so put the hub
 behind access control if that matters.
 

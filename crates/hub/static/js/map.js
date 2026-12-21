@@ -103,7 +103,7 @@ export async function initMap() {
     parts.push(`${label} ${km(n.distance_m)}${n.name ? ` · ${esc(n.name)}` : ""}`);
   }
   const src = (cfg.track_distance_source || "").replace(/_/g, " ");
-  M.note = `${parts.join(" · ") || "no railway line within the search radius"} · speed estimate uses ${cfg.track_distance_m == null ? "no distance" : `${km(cfg.track_distance_m)} (${esc(src)})`} · ${t.lines.length} lines within ${t.radius_m / 1000} km`;
+  M.note = `${parts.join(" · ") || "no railway line within the search radius"} · speed estimate uses ${cfg.track_distance_m == null ? "no distance" : `${km(cfg.track_distance_m)} (${esc(src)})`} · ${t.lines.length} lines within ${t.radius_m / 1000} km${t.corridor_points >= 2 ? ` and ${t.corridor_m / 1000} km of the line` : ""}`;
 }
 
 // ITC beacons: a fixed symbol per base station; each captured beacon sends out one ring.

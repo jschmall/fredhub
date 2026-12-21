@@ -472,6 +472,11 @@ async fn main() -> Result<()> {
             lat,
             lon,
             radius_m: args.tracks_radius_m.clamp(1_000.0, 100_000.0),
+            corridor: {
+                // the station's line (#5): its waysides with a position, in milepost order
+                let st = state.clone();
+                Box::new(move || line_corridor(&st, lat, lon))
+            },
         };
         tokio::spawn(src.run(state.tracks.clone()));
     }
@@ -1258,6 +1263,19 @@ async fn api_config(State(st): State<St>) -> Json<Value> {
     Json(v)
 }
 
+/// Positions of the station's line's waysides in milepost order (empty without line data).
+fn line_corridor(st: &AppState, lat: f64, lon: f64) -> Vec<[f64; 2]> {
+    let Ok(v) = st.read().line_geometry(Some((lat, lon))) else {
+        return Vec::new();
+    };
+    v["waysides"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| Some([w["lat"].as_f64()?, w["lon"].as_f64()?]))
+        .collect()
+}
+
 /// Railway lines near the station (from OpenStreetMap) and the nearest ones.
 async fn api_tracks(State(st): State<St>) -> ApiResult<Response> {
     let t = st.tracks.lock().unwrap();
@@ -1271,6 +1289,7 @@ async fn api_tracks(State(st): State<St>) -> ApiResult<Response> {
     let (nearest, nearest_main) = t.nearest();
     Ok(Json(serde_json::json!({
         "fetched_ms": t.fetched_ms, "radius_m": t.radius_m,
+        "corridor_m": t.corridor_m, "corridor_points": t.corridor.len(),
         "nearest": nearest, "nearest_main": nearest_main, "lines": t.lines,
     }))
     .into_response())
