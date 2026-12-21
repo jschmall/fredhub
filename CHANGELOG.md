@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-21
+
 ### Changed
 - Railway lines from OpenStreetMap: besides the circle around the station (`FREDHUB_TRACKS_RADIUS_M`), the hub fetches
   the rail within 2 km of the station's line along its whole length, in the same Overpass query, so the map draws the
