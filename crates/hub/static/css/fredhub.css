@@ -334,7 +334,8 @@ path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
 .map-ctl button { font: inherit; font-size: 12px; border: 0; background: none; color: var(--muted); padding: 5px 10px; cursor: pointer; min-height: 30px; }
 .map-ctl button.on { background: var(--panel-2); color: var(--text); font-weight: 650; }
 .map-key { background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px;
-  font-size: 11px; color: var(--muted); display: flex; gap: 4px 10px; flex-wrap: wrap; max-width: 340px; }
+  font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: nowrap; white-space: nowrap; }
+.map-key span { display: inline-flex; align-items: center; gap: 4px; }
 .map-key .k-base { color: var(--src-itc); }
 /* ITC base stations: symbol, "show all bases" button, beacon ring (lost with legacy.css in 0.20.0, #4) */
 .beacon { color: var(--src-itc); }

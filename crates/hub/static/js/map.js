@@ -10,7 +10,7 @@ import { esc, num, ago, fmtTime as clock, withStation } from "./fmt.js";
 
 /** The hub settings (/api/config), as the shell last read them. */
 const cfg = new Proxy({}, { get: (_, k) => config.current?.[k] });
-import { linePoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine } from "./line-view.js";
+import { linePoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine, MAP_KEY, MAP_KEY_BASE } from "./line-view.js";
 
 // ---- map ----
 export const TILES = {
@@ -264,8 +264,7 @@ function addControls(map) {
   const k = L.control({ position: "bottomleft" });
   k.onAdd = () => {
     const div = L.DomUtil.create("div", "map-key");
-    div.innerHTML = [["clear", "proceed"], ["approach", "approach"], ["restricting", "restricting"], ["stop", "stop"], ["dark", "dark"], ["unknown", "unknown code"]]
-      .map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ITC base</span>`;
+    div.innerHTML = MAP_KEY.map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ${MAP_KEY_BASE}</span>`;
     return div;
   };
   k.addTo(map);

@@ -7,6 +7,10 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Changed
+- Web UI: the map key is one line, each term capitalized, in the order Proceed, Approach, Restricting, Stop, Dark,
+  Unknown, ITC Base (#7).
+
 ### Fixed
 - Web UI: the ITC base symbols on the map and the "show all bases" button drew black: their styles were removed
   with the old pages in 0.20.0 (#4). The beacon ring, the map note and the dark OSM tiles had lost theirs too.

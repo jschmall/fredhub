@@ -39,6 +39,10 @@ export function layout(src, line) {
   };
 }
 
+/** The map key, one line in this order (#7): aspect class and label, then the ITC base symbol. */
+export const MAP_KEY = [["clear", "Proceed"], ["approach", "Approach"], ["restricting", "Restricting"], ["stop", "Stop"], ["dark", "Dark"], ["unknown", "Unknown"]];
+export const MAP_KEY_BASE = "ITC Base";
+
 // ---------------------------------------------------------------- geometry
 
 /** Waysides with a position, in milepost order: [{ c, lat, lon }]. */

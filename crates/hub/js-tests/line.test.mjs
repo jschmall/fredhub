@@ -192,3 +192,7 @@ test("wayside labels: a control point's name, else the milepost", () => {
   assert.equal(V.waysideLabel({ name: "intermediate", milepost: 103.25 }), "103.3");
   assert.equal(V.waysideLabel({ milepost: 100 }), "100");
 });
+
+test("map key: one line, title case, issue #7 order", () => {
+  assert.deepEqual([...V.MAP_KEY.map(([, t]) => t), V.MAP_KEY_BASE], ["Proceed", "Approach", "Restricting", "Stop", "Dark", "Unknown", "ITC Base"]);
+});
