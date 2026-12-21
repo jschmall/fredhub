@@ -170,3 +170,23 @@ test("locomotives on no train: parked ones say since when", () => {
   assert.match(h, /5120.*49ff31.*48ff12.*6 min ago/s);
   assert.match(h, /3307<\/span> <span class="cf possible"[^>]*>parked<\/span>.*since 03:00/s);
 });
+
+test("liveTitle: distance and name of the nearest main line", () => {
+  const main = { distance_m: 850, line_id: 1, name: "Example Subdivision", usage: "main" };
+  const spur = { distance_m: 120, line_id: 2, name: "Example Spur", usage: null };
+  assert.equal(L.liveTitle({ nearest: spur, nearest_main: main }), "Live - Nearest Line 850m (0.53 mi) - Example Subdivision");
+  // no main line: the nearest track
+  assert.equal(L.liveTitle({ nearest: spur, nearest_main: null }), "Live - Nearest Line 120m (0.07 mi) - Example Spur");
+  // from 1 km on in km
+  assert.equal(L.liveTitle({ nearest_main: { ...main, distance_m: 2345 } }), "Live - Nearest Line 2.35km (1.46 mi) - Example Subdivision");
+});
+
+test("liveTitle: parts without data are left out", () => {
+  for (const name of [null, undefined, "", " "]) {
+    assert.equal(L.liveTitle({ nearest_main: { distance_m: 850, name } }), "Live - Nearest Line 850m (0.53 mi)");
+  }
+  // not loaded, no line within the radius, no distance
+  for (const t of [null, undefined, {}, { nearest: null, nearest_main: null, lines: [] }, { nearest: { distance_m: null, name: "Example Spur" } }]) {
+    assert.equal(L.liveTitle(t), "Live");
+  }
+});

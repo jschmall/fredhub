@@ -194,7 +194,9 @@ such frames are noise.
 With `FREDHUB_LAT` / `FREDHUB_LON` set, the hub fetches the railway lines around you from OpenStreetMap
 (Overpass API) once a month and caches them next to the database (`railways.json`). With line data imported
 it also fetches the rail within 2 km of the station's line along its whole length (again when the line's
-waysides change), so the map draws the line on the rail. The Live page's map shows them, the nearest track and its distance, which the speed estimate then uses. Backgrounds, each in a
+waysides change), so the map draws the line on the rail. The Live page's map shows them, and its header gives the
+distance to the nearest main line (else the nearest track) and its name; the speed estimate uses that distance unless
+`FREDHUB_TRACK_DISTANCE_M` is set. Backgrounds, each in a
 light and a dark style: OpenStreetMap (dark is a colour-inverted version), Esri light/dark gray, and CARTO
 Positron/Dark Matter. CARTO needs a free key (`FREDHUB_CARTO_KEY`); the key is visible in the browser's tile
 requests, so restrict it to your hub's address in the CARTO dashboard. This sends your position (and your line's

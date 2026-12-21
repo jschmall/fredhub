@@ -164,7 +164,8 @@ Purpose: see what is passing now, at a glance, from across the room or on a phon
 
 Full view (ITC + EOT + HOT live), desktop:
 
-- **Header**: "Live", the line and station milepost (from line data), counters "1 passing · 1 approaching".
+- **Header**: "Live - Nearest Line 850m (0.53 mi) - Example Subdivision" (the nearest main line in the OSM rail, else the
+  nearest track; just "Live" without that data), counters "1 passing · 1 approaching".
 - **Map** (left, 60%): Leaflet with muted base tiles, the monitored line drawn thicker than other OSM rail, wayside
   symbols (two halves: signals facing each way, coloured by aspect), ITC bases with their coverage ring and the beacon
   "sonar" ping kept from 0.9.1, the station, and each active train as a **coloured band from head to rear** along the
