@@ -2,7 +2,13 @@
 
 Status: **approved by the owner on 2026-12-18** (all [open questions](#open-questions-for-the-owner) as
 recommended); built one step per release in the order of the [build plan](#build-plan). Built so far: the shell and
-foundations (0.12.0), Live table view (0.13.0), Live full view with the map, train bands and line diagram (0.14.0).
+foundations (0.12.0), Live table view (0.13.0), Live full view with the map, train bands and line diagram (0.14.0),
+the other pages (0.15.0 to 0.20.0).
+
+**Since 0.25.0 the pages use plain words** ([Words](#words)): page names, labels and details moved. The sections
+Words, Pages and navigation, Confidence display, Pages and Signal aspects tell the current state. The field matrix,
+API changes, build plan and session notes keep the technical names and the page names of their time, and the
+[mockups](#mockups) show the old words.
 
 ## Goals
 
@@ -24,6 +30,28 @@ Design principles that follow from these:
   the reason on hover or tap); hidden (the decoder that supplies it is not live).
 - **Live by default.** The landing page is Live. Lists update in place; nothing needs a reload.
 
+## Words
+
+The reader is a person who lives near a rail line and knows nothing about radio or railroads. The language is
+ASD-STE100: active voice, simple tenses, no contractions, sentences of 25 words or fewer (20 for instructions), one
+word for one thing, American spelling.
+
+- **One place.** Shared words are in `js/words.js`: `WORDS` (terms with the plain name, the technical name, the old
+  name and the explanation), `RECEIVERS`, `SIGNALS`, `STATES`, `CONFIDENCE`, `CLASS_LABEL`, `PAGE_WORDS`. The hub sends
+  codes only; the reasons for missing values are `REASONS` in `js/fmt.js`. A page does not make its own word for a term.
+- **Three levels.** (1) Live, Trains, Signals and Equipment use plain words. (2) Values for experts are one click or tap
+  away: a text box, a "Technical details" section, "Show technical columns". (3) Train-control radio, Receivers and
+  Message log keep technical data, with a short introduction and the technical name after the plain name.
+- **Text boxes.** `tip(text, {word})` and `term(key, html)` make a label with an explanation (`js/tips.js`: hover, focus
+  or tap). The box has a link to the term on the page `#/words`.
+- **No more than the data supports.** A value is measured, estimated ("about", "±", "Estimated") or unknown ("No data"
+  with the reason). "Likely" and "Possible" are for matches.
+- **The receiver's place** has the name `FREDHUB_STATION_LABEL`; without it, texts say "the receiver" (`withStation()`).
+  Line, place and direction names come from the data, never from the code.
+- **Checks.** `js-tests/words.test.mjs` reads all text in the static files and fails on a retired term, a contraction or
+  a long sentence. `docs/glossary.html` comes from the same words: `node scripts/js/build-glossary.mjs` writes it, and
+  `js-tests/glossary.test.mjs` fails when it is not up to date.
+
 ## What the data looks like (prod, 0.11.0, 2026-12-18)
 
 Read from the read-only API, to size the pages:
@@ -42,29 +70,29 @@ Read from the read-only API, to size the pages:
 
 ### Pages and navigation
 
-| # | Page | Route | Purpose | Replaces today's |
+| # | Page | Route | Purpose | Name before 0.25.0 |
 |---|---|---|---|---|
-| 1 | **Live** | `#/` | Trains passing now, map and line diagram (full view) or tables (table view), the last trains today | Dashboard, map |
-| 2 | **Trains** | `#/trains` | Every train passage, one row each, filters and search | Trains, ITC trains, polling and idle lists, DPU trains list |
-| 3 | **Train** | `#/train/{id}` | One joined record: what each decoder added, with evidence | Record page, `#/train/{unit}/{start}`, pass page, DPU train page |
-| 4 | **Equipment** | `#/equipment/{locos,eot,dpu}`, `#/loco/{radio}`, `#/eot/{addr}` | Every unit heard: locomotives (ITC), EOT units, DPU units | Locomotives, Units, unit page |
-| 5 | **Waysides** | `#/waysides`, `#/wayside/{wiu}` | Signals and switches now and over time | Waysides |
-| 6 | **ITC network** | `#/itc` | Bases, channels, packet rates by link type | (new; beacons were on the map) |
-| 7 | **Decoders** | `#/decoders` | Receiver health and which fields are shown because of it | Decoders, dashboard tiles |
-| 8 | **Raw data** | `#/raw/{eot,hot,dpu,itc,probe}` | Every frame, message and packet, newest first, live tail | EOT decodes, HOT decodes, Passes, probes, DPU messages |
+| 1 | **Live** | `#/` | Trains near now, map and track diagram, or a table while the map is off; the trains of today | |
+| 2 | **Trains** | `#/trains` | One row for each train, with filters and search | |
+| 3 | **Train details** | `#/train/{id}` | One joined record: what each receiver added, with the evidence | Train |
+| 4 | **Equipment** | `#/equipment/{locos,eot,dpu}`, `#/loco/{radio}`, `#/eot/{addr}` | Every locomotive and rear device heard | |
+| 5 | **Signals** | `#/waysides`, `#/wayside/{wiu}` | Signals and switches now and over time | Waysides |
+| 6 | **Train-control radio** | `#/itc` | Radio towers, channels, message rates by type | ITC network |
+| 7 | **Receivers** | `#/decoders` | Receiver health, and which data the pages show because of it | Decoders |
+| 8 | **Message log** | `#/raw/{eot,hot,dpu,itc,probe}` | Every message, newest first, with new messages as they arrive | Raw data |
+| 9 | **What do these words mean?** | `#/words`, `#/words/{term}` | The terms, the receivers and the signal colors | (new) |
 
-Navigation, in three groups so the purpose of each page is clear from its place:
+Navigation, in four groups:
 
 - **Trains**: Live, Trains, Equipment
-- **Railroad**: Waysides, ITC network
-- **Receiver**: Decoders, Raw data
+- **Railroad**: Signals
+- **Technical**: Train-control radio, Receivers, Message log
+- **Help**: What do these words mean?
 
-Desktop (≥ 760 px): a left sidebar (212 px) with the groups, a count per page where it helps (trains today,
-waysides, decoders), and at the bottom the **source pills** (EOT HOT DPU ITC, green dot = live, dashed red = not
-live), the **mode** ("Full view" or "Table view · HOT not live"), the connection state with the time in PST/PDT, and
-the theme switch. Phone (< 760 px): a top bar with the brand and the source pills, and a **bottom tab bar** with
-Live, Trains, Equipment, Waysides, More (ITC network, Decoders, Raw data). The hamburger menu goes away: on a phone
-the owner checks Live and Trains, so they are one tap away.
+Desktop (≥ 760 px): a left sidebar (212 px) with the groups, and at the bottom the **receiver status** (one text: "All
+receivers are on", or how many do not report; its box names them), "Map off" while the map is off, the connection state
+with the time, and the theme switch. Phone (< 760 px): a top bar with the brand and the receiver status, and a **bottom
+tab bar** with Live, Trains, Equipment, Signals and More (the other pages and the theme switch).
 
 Old routes keep working: `#/dashboard`, `#/live` → `#/`; `#/eot`, `#/hot` → `#/raw/eot|hot`; `#/passes`,
 `#/pass/{id}` → `#/raw/eot` (filtered); `#/units`, `#/unit/{a}` → `#/equipment/eot`, `#/eot/{a}`; `#/locos` →
@@ -76,6 +104,8 @@ Old routes keep working: `#/dashboard`, `#/live` → `#/`; `#/eot`, `#/hot` → 
 The shell reads `/api/config` `sources` at start and every 30 s, and updates it at once from each `decoder` event on
 the live socket (a decoder counts as live while it has sent stats in the last 5 minutes, as the hub does now).
 
+The text on the pages is "On", "Late report", "No report" and "Disabled" for a receiver, and "Map off" for table view.
+
 - **Mode**: *full view* while ITC, EOT and HOT are all live; else *table view*. Full view adds the map, the line
   diagram and train positions on Live. All other pages look the same in both modes; only their fields change.
 - **Field visibility**: each field names the sources it needs ([matrix](#field--source-matrix)). A field whose
@@ -85,8 +115,8 @@ the live socket (a decoder counts as live while it has sent stats in the last 5 
 - **Records from the past** keep what was recorded (see [open question 1](#open-questions-for-the-owner)): the Live
   page and the "now" rows follow the live sources strictly; the Trains list and a Train page show recorded values
   even if their decoder is down now, with the source chip drawn dashed ("HOT not live now").
-- **Change of mode** while a page is open: a banner says what changed and when ("The HOT decoder has sent nothing
-  since 13:05 PST. The map and the line diagram come back when EOT, HOT and ITC are all live."). The layout changes
+- **Change of mode** while a page is open: a banner says what changed and when ("The map is off. The front
+  device receiver (HOT) sent no report after 1:05 PM PST. The map comes back automatically."). The layout changes
   once, after the source has been down for the 5-minute window, so a short gap does not make the page jump.
 - **DPU** is on two receivers (457 band on fredd-eot, 452 band on fredd-hot). The DPU source counts as live when
   either band is; the Decoders page says which band. DPU fields of a train are not hidden when one band is down,
@@ -127,195 +157,138 @@ Starting from Session 5's table in [design.md](design.md) (Train model), extende
 
 ## Confidence display
 
-The API uses six words. The UI shows each with a **shape and a text style**, never colour alone, so it reads in both
-themes, in print and for colour-blind users. The same rendering is used in every table, card and tile (one helper,
-`fmtValue(v)`, in the build).
+The API uses six words. The pages show them as words, never as a mark or a color alone (`CONFIDENCE` in `js/words.js`,
+one set of helpers in `js/fmt.js`).
 
-| API value | Looks like | Example | Meaning shown on hover / tap |
-|---|---|---|---|
-| `confirmed` | plain text, no mark | `13579` | "confirmed · EOT · decoded" |
-| `probable` | ◐ before the value | `◐ XR 4402` | "probable · ITC · base handover 82 s after the head" |
-| `possible` | ○ before, text in the muted colour, a faint `?` after | `○ 11223?` | "possible · joined by the delay after the head; 2 candidates 70 s apart" |
-| `inferred` | ◇ before | `◇ restricting` | "inferred · our reading of the railroad's code 14" |
-| `estimated` | the value with its error in a smaller muted font | `47 ±4 mph` | "estimated · waysides over 3.3 mi" |
-| `unknown` | the raw value in the faint colour | `code 22`, `0x4b` | "unknown · not in the code table" |
-| *(no value, source live)* | "—" in the faint colour, dotted underline | `—` | the reason (`speed.none`, the new A5 reasons) |
+| API value | On the pages | Example |
+|---|---|---|
+| `confirmed` | the value only | `13579` |
+| `probable` | "likely" after the value | `XR 4402 likely` |
+| `possible` | "possible" after the value | `XR 4402 possible` |
+| `inferred` | "Estimated" in the text box or in the note at the foot of the page | `Very slow` |
+| `estimated` | "about", or the size of the error in a small font | `47 mph (±4)` |
+| `unknown` | "Unknown", with the code on the technical pages | `Unknown (code 22)` |
+| *(no value, receiver on)* | "No data" in the faint color, dotted underline | the reason is in the text box |
 
-- **Source chips**: a small coloured tag (`EOT` blue, `HOT` teal, `DPU` amber, `ITC` violet) next to a field label,
-  a column group header or a value whose source is not obvious. Dashed when that decoder is not live now.
-- **Hover or tap** on any value opens a small popover: source, method (`wayside_sequence`, `rf_peak`, …), confidence,
-  error, and the parts it came from. On a phone it is a tap; the popover closes on the next tap.
-- A legend line at the foot of each data page repeats the marks.
+- **Source chips** (`EOT` blue, `HOT` teal, `DPU` amber, `ITC` violet) are on Train details, with the technical columns
+  of Trains, and on the technical pages. A chip is dashed when that receiver sends no report.
+- A length over 4 miles shows "Not reliable": a signal that stays red for a different reason makes it too long.
+- Hover, focus or tap on a label with a dotted underline opens its box; the next tap closes it.
+- A note at the foot of the main pages explains "Likely", "Possible", "±" and "No data".
 
-**Disagreement** (`direction.disagree`, `speeds.compare.disagree`, a loco whose visit "runs the other way"): an amber
-outlined badge **≠** right after the value, with the other value when it is short (`47 ±4 mph ≠ 61`). The popover
-lists every source and what it says. On the Train page the Direction section is a table of the evidence (source,
-says, confidence) with "6 of 7 sources agree" in the header. The main value stays the model's choice; the UI never
-picks a side itself.
+**Disagreement** (`direction.disagree`, `speeds.compare.disagree`, a locomotive whose visit goes the other way): the page
+says that two methods disagree and gives both results. Train details has a table of the evidence for the direction. The
+main value stays the model's choice; the UI never picks a side itself.
 
 ## Pages
 
-Each page below: purpose, layout, fields with their source, behaviour when a source is not live. Field sources are
-those of the [matrix](#field--source-matrix).
+Each page: purpose, layout, and what changes while a receiver is off. The labels are in [Words](#words), the sources of
+the fields in the [matrix](#field--source-matrix). Links to a mockup show the layout, with the old words.
 
-### 1. Live — `#/`  ([full view](ui-mockups/live.html), [table view](ui-mockups/live-table.html))
+### Live
 
-Purpose: see what is passing now, at a glance, from across the room or on a phone.
-
-Full view (ITC + EOT + HOT live), desktop:
+`#/` ([map on](ui-mockups/live.html), [map off](ui-mockups/live-table.html)). See what is near now, at a glance.
 
 - **Header**: "Live - Nearest Line 850m (0.53 mi) - Example Subdivision" (the nearest main line in the OSM rail, else the
-  nearest track; just "Live" without that data), counters "1 passing · 1 approaching".
-- **Map** (left, 60%): Leaflet with muted base tiles, the monitored line drawn thicker than other OSM rail, wayside
-  symbols (two halves: signals facing each way, coloured by aspect), ITC bases with their coverage ring and the beacon
-  "sonar" ping kept from 0.9.1, the station, and each active train as a **coloured band from head to rear** along the
-  line (length from the model, or a short stub while unknown) with an arrow and a label `◀ XR 4417 +3`.
-  Controls: Map / Satellite, Bases on/off. A compact aspect legend.
-- **Passing now** (right, 40%): one **train card** per active record, newest event first:
-  - head: a direction tile (arrow pointing the way the train moves on the line diagram), the lead road number large,
-    the other locomotives below, the state badge (Approaching · 2.7 mi out · ~3 min ±1 / Passing · head at station
-    14:29:40 / Leaving).
-  - facts grid (3 × 2): Direction (ITC), Speed (ITC, with ≠ Doppler), Length (ITC), EOT unit + brake pipe + motion
-    (EOT), Head-end link (HOT: "polling 13579"), Distributed power (DPU: lead notch, remotes).
-  - footer: waysides passed as small squares, "Open train →".
-- **Locomotives heard, not on a train**: road number, serving base, how long ago (ITC visits that fitted no train).
-- **Line diagram** (full width): mileposts left to right (falling to rising), the station as a dashed line, each
-  wayside with its north-facing signals above the track and south-facing below, trains as bars from head to rear
-  with an arrow and "XR 4417 · 47 mph". This is the clearest view of where trains are on a line with no GPS reports.
-- **Earlier today**: the last trains (head at station, direction, locomotives, speed, length, EOT, DPU, sources).
+  nearest track; just "Live" without that data), then the number of trains in each state.
+- **Map** (left): muted base tiles, the monitored line thicker than other rail, signal sites (two halves, one for each
+  direction), the receiver, each train as a band from front to rear with an arrow and its first locomotive number.
+  Controls: Map / Satellite, Radio towers. A key with the signal names.
+- **Trains now** (right): one card for each train: direction, state, one or two sentences that tell where it is and when it
+  arrives, then locomotives, speed and length, then what the rear of the train does. "Technical details" has the rest
+  (mile markers, brake air pressure, front device, remote locomotives, signal sites passed).
+- **States**: On the way, Here now, Just passed, Position unknown come from the API `state`. "Moves away" is made in the
+  page: the API says `passing`, but the first signal site of the train is already past the receiver.
+- **Track diagram** (full width): the line as a straight line in mile-marker order, the receiver as a dashed line, the
+  signals for each direction above and below, the trains as bars. "Reverse" exchanges its ends.
+- **Other locomotives**: heard, but on no train. **Earlier today**: the last trains.
+- Map off (ITC, EOT or HOT sends no report): the banner, and "Trains now" as a table. Columns of a receiver that sends no
+  report are left out, and a line under the table names them. The track diagram stays while ITC is on.
+- Phone: cards first, then a 240 px map with its key below; the track diagram is hidden (too wide).
 
-Table view (any of ITC, EOT, HOT not live): the banner, then "Passing now" as a table (state, locomotives, direction,
-speed, length, EOT, brake pipe, DPU, waysides), the not-on-a-train locomotives and Earlier today. Columns of a
-decoder that is not live are left out ("Hidden now: head-end link, polling units, HOT commands").
+### Trains
 
-Phone: cards first, then a 240 px map without its legend (tap to enlarge), the line diagram is hidden (too wide),
-Earlier today as stacked rows. Empty state: "No trains near the station. Last: XR 6021 northbound at 13:05."
+`#/trains` ([mockup](ui-mockups/trains.html)). Find a train and compare trains.
 
-### 2. Trains — `#/trains`  ([mockup](ui-mockups/trains.html))
+- Time range (Today, 24 hours, 3 days, 7 days, Select dates), spreadsheet download (CSV of every record that passes the
+  filters), search (locomotive, rear device, radio ID), direction. Pages of 100, grouped by day.
+- Columns: time at the receiver (or "First heard"), direction, locomotives, speed, length. "Show technical columns" adds
+  the columns of the EOT, HOT and DPU receivers with their chips; the browser keeps the choice.
+- "Other records" opens the class filter: locomotives only, front devices only, rear devices that do not move, remote
+  locomotives only.
+- Receiver off: its columns are left out, unless a past row on the page has a value from it; then the chip is dashed.
+  The class of an off receiver shows only while it counts records.
+- Every record is listed, also the trains that Live does not show (`hidden` of `/api/trains/active` is not used here).
+- Phone: each row is a block; cells without a value are left out.
 
-Purpose: find any train passage and compare them.
+### Train
 
-- Top: time range (Today, 24 h, 3 d, 7 d; later a date picker), CSV export.
-- Filter bar: search (road number, EOT unit, radio ID), kind chips with counts — **Trains**, **Locomotives only**
-  (ITC visits on no train), **Polling** (HOT), **Idle EOT**, **DPU only** — and direction.
-- Table, sorted by **head at station** (else EOT closest approach, else first heard), grouped by day, column groups
-  coloured by source: Passage (head at station, with a "now" / "soon" badge for active records) · ITC (direction,
-  locomotives, speed, length) · EOT (unit, brake pipe range, Doppler) · HOT (head end) · DPU (power).
-  A record that is not at the station says so in the first column ("not at station").
-- Footer: count, ambiguous joins ("3 locomotive radios fit 2 trains"), pages.
-- Not live: the column group of that decoder is hidden, unless a past row on the page recorded a value from it
-  (open question 1): then the group stays with its chip dashed, and the cells of the active rows ("now", "soon")
-  stay empty, as on Live. "Hidden now: the DPU column (decoder not live, nothing recorded on this page)" under
-  the table. The class chips of a down decoder (Polling, Idle EOT, DPU only) show only while they count records.
-- Built in 0.15.0 (Session 10): range Today / 24 h / 3 d / 7 d / Range… (from, to), order "At station" or "Last
-  heard", CSV of every record that passes the filters, pages of 100, "possible" on an EOT joined while the train
-  approached (`eot.join` presence_overlap) until its closest approach confirms it. Every record is listed,
-  also the tracks the Live page holds back (`hidden` of `/api/trains/active` is not used here).
-- Phone: each row becomes a two-column block (time + direction left, road number right, then the values with small
-  labels); cells with no value are left out.
+`#/train/{id}` ([mockup](ui-mockups/train.html)), title "Train details". Everything known about one train, with the evidence.
 
-### 3. Train — `#/train/{id}`  ([mockup](ui-mockups/train.html))
+- **Top card**: direction, locomotives, state, source chips, record number and date. **Tiles**: front passed, speed, length,
+  rear passed, heard for; each with its error and one sentence about the method.
+- **Movement of the train** (ITC): x = time, y = mile marker. Front line through the front points, rear line through the
+  rear points, the shaded area between them is the train, the receiver is a dashed line, the time when the rear device
+  was nearest is a diamond. A rear point more than 3 × the median delay (at least 10 min) after the front is drawn apart
+  as a "late signal change" and is not used. Extrapolated parts are dashed, with their error.
+- **Locomotives**, **Direction** (the evidence), **Rear of the train** (brake air pressure chart, rear device, speed from
+  the rear device), front device and remote locomotives, **Signal sites passed**, how fredhub matched the parts, and
+  why values are missing. Values for experts are in sections that open; they stay open when the page updates.
+- For a past record, the sections of an off receiver stay when the record has a value from it (chip dashed).
+- An ID that went away goes to the record that has the train now (`/api/trains/lookup?id=&t=`).
 
-Purpose: everything known about one passage, with the evidence.
+### Equipment
 
-- **Hero**: direction tile, road numbers (lead large), state, source chips, record id and date.
-- **Tiles**: head at station (± s, method), speed at station (wayside, with ≠ Doppler), length (block clearing, and
-  EOT-after-head as the second value), rear at station (EOT closest, method), in range (first to last part).
-- **Time and position** chart (ITC; EOT marker when EOT is live): x = time, y = milepost. Filled dots: the head
-  passing each wayside; hollow dots: the block clear behind the rear; the shaded band between them is the train
-  (its length × time); the station is a dashed line; the EOT closest approach a diamond on it with its error bar;
-  "now" and the expected next wayside while the train is active. Toggles add the DPU throttle and HOT commands as
-  strips under the chart. This one chart shows direction, speed, length and the join in one picture.
-- **Locomotives** (ITC): road number, radio, handover near the station (bases, time, offset), join confidence, ≠ when
-  its visit runs the other way.
-- **Direction** (ITC): the evidence table (source, says, confidence), "6 of 7 sources agree".
-- **Rear of train** (EOT): brake pipe chart over the passage, motion and marker, battery, Doppler speed or its reason,
-  transmitters (settled bursts, key-up only). The carrier offset chart of today's page moves here, behind "Show
-  Doppler data".
-- **Head end and power** (HOT, DPU): HOT commands to the EOT (count, first, last), DPU train key and channel, lead
-  state (throttle, mode, brakes), each remote (BP, MR, BC), and the lead throttle as a strip over time.
-- **Waysides passed** (ITC): name, milepost, head passed, block clear, the signal's change (aspect → aspect), leg speed.
-- **Notes from the join** and a link to the raw data of this train.
-- Not live: sections of that decoder are hidden for an active record; for a past record they stay (open question 1).
-- Built in 0.16.0 (Session 11), the Trains list's group rule for one record: a decoder's tiles and sections are
-  shown while it is live, or, for a past record, while the record has a value from it (its chip dashed); a shown
-  value that the record has not says why (`none`, A5), and "Why some values are missing" in the Notes lists the
-  reasons. Chart: head line through the head points, rear line through the block clears; a block clear more than
-  3 × the median delay (at least 10 min) after the head is drawn apart and left out of the rear line and the band
-  (seen in prod: held by a later train, up to 6 h); extrapolated parts (an active train's head and rear now, a head
-  at the station extrapolated past the end waysides) dashed with their error bar; the EOT's closest approach a
-  diamond on the station line with its error. HOT and DPU share the "Head end and power" card (each part by its
-  source). Not built yet: the DPU throttle and HOT strips under the chart. The page from before 0.16.0 stays at
-  `#/train/{id}?view=old` until Session 15. An id that went away goes to the record holding the train now
-  (`/api/trains/lookup?id=&t=`).
+`#/equipment` ([mockup](ui-mockups/equipment.html)). Every locomotive and rear device heard, and its history.
 
-### 4. Equipment — `#/equipment`  ([mockup](ui-mockups/equipment.html))
+- Tabs: Locomotives, Rear devices, Remote locomotives (a text only: their addresses do not stay with one unit, A10).
+- Lists: number, last heard, number of trains. Filters: Last 24 hours, All, Never heard (only imported), railroad.
+- Details (right panel, or a page on a phone): last heard, trains, visits by day with the radio towers. "Technical
+  details" has the radio IDs over time, where the number came from and the message counts.
+- A tab of an off receiver stays: it is history.
 
-Purpose: every unit the site has heard, and its history.
+### Signals
 
-- Tabs: **Locomotives** (ITC), **EOT units** (EOT), **DPU units** (DPU; only if DPU addresses turn out to be stable
-  per unit, else this tab is left out).
-- Locomotives list: road number (with "now" when on an active train), radio, last heard + serving base, visits,
-  trains, number from (live handshake / import). Filters: heard 24 h, all, imported but not heard, railroad.
-  A radio heard without a number shows "no number yet".
-- Detail (right panel on desktop, own page on a phone): railroad, where the number came from, radio bindings over
-  time (numbers are reused), first heard, packets, visits with their base handover as a chain of base chips, and the
-  train each visit joined.
-- EOT units list: address, last heard, trains, polling by HOT, brake pipe range; detail = today's unit page restyled.
-- Not live: a tab of a decoder that is not live stays (it is history) with the source chip dashed and "not live now".
+`#/waysides` ([mockup](ui-mockups/waysides.html)). The signals and switches, now and over time.
 
-### 5. Waysides — `#/waysides`  ([mockup](ui-mockups/waysides.html))
+- Line choice (from the line data), then **Signals now**: mile marker, name, signals, switches, last change, with a key.
+  Filters: Last 24 hours, All, Changed in the last 10 minutes; "More filters" has the ones for experts.
+- **History** after the list: one lane for each signal in mile-marker order, colored by state over time, with the trains.
+- Site details: each signal with its direction, switches, the trains that passed; sections with all changes and with the
+  technical data (site ID, equipment, position source).
+- ITC off: the last known states, faint, with the time.
 
-Purpose: see the signals and switches the ITC radio reports, now and over time.
+### Train-control radio
 
-- Line switch (one line at a time, from line data), time range.
-- **Signal history**: one lane per signal (ordered by milepost and facing), coloured by aspect over time. A train is
-  visible as the drop to stop moving along the lanes, so this doubles as a check of the train model.
-- **Table**: milepost, name, WIU address, signals now (aspect symbols), switches (N / R chips), layout (with ◇ when
-  inferred, `mismatch` badge), last change, changes in 24 h. Filters: heard 24 h, changed now, layout mismatch, no
-  position.
-- Wayside detail: devices with code, aspect name and confidence, the full change history, position source and error.
-- Not live (ITC): the last known states, greyed, "ITC not live since …".
+`#/itc` ([mockup](ui-mockups/itc.html)). The health and shape of the 220 MHz network, for radio experts.
 
-### 6. ITC network — `#/itc`  ([mockup](ui-mockups/itc.html))
+- Range 1 hour, 24 hours, 7 days. Tiles: messages per minute, radio towers, channels, locomotives now, frequency error
+  (shows if `FREDD_PPM` is right).
+- Messages by type (stacked area), radio towers (a row opens: IDs, positions, timing, message types), channels, message
+  types with their code and a link to Message log.
+- IDs heard 10 times or less without a tower ID message are counted apart: they are probably reception errors. The
+  traffic level is the `util` byte out of 255; its meaning is not proven.
+- ITC off: last known values, without "Locomotives now"; the receiver columns show the last report.
 
-Purpose: the health and shape of the 220 MHz network around the site.
+### Receivers
 
-- Tiles: packets a minute (CRC fail, gate duty), bases heard, channels active, locomotives now, receiver offset
-  (from beacons: shows whether `FREDD_PPM` is right).
-- Traffic by link type: stacked area per 10 min over the range.
-- Bases: ID, channel, distance from the station, beacons, utilisation (probable), last beacon.
-- Channels: frequency, packets a minute, a sparkline of the last hour, noise floor, gate duty, CRC fail share.
-- Link types: type, name, count, share, what is parsed (with the confidence from docs/itc.md), link to Raw data.
-- Not live: last known values, greyed.
-- Built in 0.19.0 (Session 14) with ranges 1 h, 24 h and 7 d. The tiles leave out "Locomotives now" and use the
-  range's packet rate instead of the last minutes' while ITC is not live; the receiver tile and the channel columns
-  floor, gate duty and CRC fail show fredd-itc's last report, and are left out when there is none. Base IDs heard 10
-  times or fewer without a beacon are listed apart as probably misread. The utilisation bar is the beacon's util
-  byte (probable) out of 255. Link types are one row each (0x33 and 0x34 apart); their "packets →" link opens Raw data.
+`#/decoders` ([mockup](ui-mockups/decoders.html)). Receiver health, and why a page does or does not show something.
 
-### 7. Decoders — `#/decoders`  ([mockup](ui-mockups/decoders.html))
+- One tile for each receiver: On, Late report, No report or Disabled, with the program and the last report; DPU by band.
+- A card for each program: processor use, lost data, and per channel processing speed, signal level and messages. "Radio
+  settings" has the input, frequency, gain and correction.
+- What the pages show now: the field groups of the matrix, "Shown" or "Not shown". The number of stored messages. The
+  test channels, if there are any.
 
-Purpose: receiver health, and why a page shows or hides something.
+### Message log
 
-- One tile per source (EOT, HOT, DPU, ITC): live / not live, which fredd, last stats; DPU per band.
-- The mode banner when in table view.
-- Channels table: decoder, channel, MHz, realtime, overflows, power mean/peak (or gate duty for ITC), frames in the
-  last hour, input, last stats. Probe matches below, as today.
-- **What the pages show now**: the field groups of the matrix with "shown" / "hidden" / "table view". This answers
-  "why is there no map?" in one place.
+`#/raw/{kind}` ([mockup](ui-mockups/raw.html)). Every decoded message, for checks and debugging.
 
-### 8. Raw data — `#/raw/{kind}`  ([mockup](ui-mockups/raw.html))
-
-Purpose: every decoded item, for checking and debugging.
-
-- Tabs: EOT frames, HOT frames, DPU messages, ITC packets, Probes. Each tab keeps today's grouping where it helps
-  (EOT bursts with frames folded under them).
-- ITC packets: filter by link type and channel, search by radio ID / WIU / address (the existing `id=` search), live
-  tail on/off. Columns: time (ms), MHz, rate (HR/FR), type, a one-line summary (wayside: name and aspects; unicast:
-  src → dst and road number; beacon: base and channel), level, offset, RS corrections. A row opens to the parsed
-  fields with their confidence and the payload hex, the address bytes highlighted.
-- Paged by id (`before`), newest first. The live tail is throttled to 10 rows a second on screen.
+- Tabs: Rear devices (EOT, messages of one transmission together), Front devices (HOT), Remote locomotives (DPU, by
+  message or by train), Train-control radio (ITC), Test channels.
+- ITC: filter by type and channel, search by radio ID, site ID or address. A row opens to the parsed fields and the
+  payload in hex, with the address bytes marked. A HOT row opens to its codes and parity.
+- Paged by ID (`before`), newest first. "Show new messages" adds messages as they arrive, at most 10 rows a second.
 
 ## Live behaviour
 
@@ -386,19 +359,19 @@ The accent stays fredhub's orange. ITC keeps the violet that bases already use o
 
 Aspect colours follow the lineside convention, each with its own **shape** so they differ without colour:
 
-| Class (code table) | Light / dark | Shape |
-|---|---|---|
-| clear | `#16a34a` / `#4ade80` | filled circle |
-| approach, middle aspect | `#ca8a04` / `#facc15` | filled circle |
-| diverging | `#0891b2` / `#22d3ee` | filled circle |
-| restricting | `#ea580c` / `#fb923c` | diamond |
-| stop | `#dc2626` / `#f87171` | square |
-| dark | `#9aa3ae` / `#5f6873` | hollow circle |
-| code not in the table | grey, dashed outline | hollow dashed circle with the code number |
-| not heard | faint | dashed outline, no fill |
+| Class (code table) | Name on the pages | Light / dark | Shape |
+|---|---|---|---|
+| clear | Clear | `#16a34a` / `#4ade80` | filled circle |
+| approach, middle aspect | Caution | `#ca8a04` / `#facc15` | filled circle |
+| diverging | Other track | `#0891b2` / `#22d3ee` | filled circle |
+| restricting | Very slow | `#ea580c` / `#fb923c` | diamond |
+| stop | Stop | `#dc2626` / `#f87171` | square |
+| dark | No light | `#9aa3ae` / `#5f6873` | hollow circle |
+| code not in the table | Unknown | grey, dashed outline | hollow dashed circle |
+| not heard | No data | faint | dashed outline, no fill |
 
-Switches: an `N` chip (normal) or `R` chip (reverse, diverging colour); `in transit` and `error` as text. Aspect
-names come from the railroad's code table; they carry ◇ unless the table says confirmed.
+Switches: "Main route" (normal) or "Other route" (reverse, diverging color). The names of the signals come from the code
+table, which is an estimate; the pages say so in the key and in the text boxes.
 
 ### Map styling
 

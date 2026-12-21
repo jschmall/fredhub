@@ -26,6 +26,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Train-control radio and Receivers: each page starts with a short introduction. Labels are plain, and the technical
   names stay next to them. Rows of radio towers open to show more data.
 - Message log: plain column names and message types with the technical code. Rows open to show codes and parity.
+- Documentation: `docs/glossary.html` has the words of the pages, their old names and the technical terms.
+  `scripts/js/build-glossary.mjs` makes it from `js/words.js`, and a test fails when the two do not agree.
 
 ## 0.24.0 - 2026-12-21
 
