@@ -10,7 +10,7 @@ import { esc, num, ago, fmtTime as clock, withStation } from "./fmt.js";
 
 /** The hub settings (/api/config), as the shell last read them. */
 const cfg = new Proxy({}, { get: (_, k) => config.current?.[k] });
-import { linePoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine, MAP_KEY, MAP_KEY_BASE } from "./line-view.js";
+import { linePoints, railPoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine, MAP_KEY, MAP_KEY_BASE } from "./line-view.js";
 
 // ---- map ----
 export const TILES = {
@@ -92,6 +92,9 @@ export async function initMap() {
     L.polyline(l.coords, { className: "osm-rail", weight: 1.6, pane: "rail", interactive: true })
       .bindTooltip(esc([l.name, l.usage, l.service].filter(Boolean).join(" · ") || "railway")).addTo(lines);
   }
+  M.railLines = t.lines;
+  if (M.line) setLine(M.line);
+  if (M.pendingTrains) setTrains(M.pendingTrains, M.trainLabel);
   const km = (m) => `${m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`} (${(m / 1609.344).toFixed(2)} mi)`;
   const parts = [];
   for (const [n, label] of [[t.nearest_main, "nearest main line"], [t.nearest, "nearest track"]]) {
@@ -291,8 +294,10 @@ export function setLine(line) {
   M.line = line;
   if (!M.map) return;
   M.monitored.clearLayers();
-  if (!hasLine(line)) { loadWaysides(); return; }
-  const pts = linePoints(line).map((p) => [p.lat, p.lon]);
+  if (!hasLine(line)) { M.pts = null; loadWaysides(); return; }
+  // along the OSM rail once /api/tracks is in (#5), else straight between the waysides
+  M.pts = railPoints(linePoints(line), M.railLines);
+  const pts = M.pts.map((p) => [p.lat, p.lon]);
   if (pts.length >= 2) L.polyline(pts, { className: "mon-line", weight: 4, pane: "rail", interactive: false }).addTo(M.monitored);
   if (sources.isLive("itc")) drawLineWaysides(); else M.waysides.clearLayers();
 }
@@ -305,7 +310,7 @@ export function setTrains(trains, label = () => "") {
   M.trainLabel = label || M.trainLabel || (() => "");
   if (!M.map || !hasLine(M.line)) return;
   M.trains.clearLayers();
-  const pts = linePoints(M.line);
+  const pts = M.pts || linePoints(M.line);
   for (const t of trains) {
     const s = trainSpan(t);
     if (!s) continue;

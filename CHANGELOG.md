@@ -8,17 +8,18 @@ The JSON message format has its own `schema` number, raised only when it changes
 ## Unreleased
 
 ### Changed
+- Web UI: the station's line and the train bands on the map follow the OSM railway lines between waysides, no longer
+  a straight segment from wayside to wayside (#5). The route prefers main line over sidings, yards and spurs; a wayside
+  more than 300 m from any fetched rail (e.g. beyond `FREDHUB_TRACKS_RADIUS_M`) keeps the straight segment.
 - Web UI: the map key is one line, each term capitalized, in the order Proceed, Approach, Restricting, Stop, Dark,
   Unknown, ITC Base (#7).
+- `docker-compose.example.yml`: the decoders send frames to the hub only, no longer also to stdout, where every frame
+  landed in the container log (hundreds of MB a day with ITC). Statistics and errors are still logged. Add
+  `,json:stdout` to `FREDD_OUTPUT` to see frames in `docker logs`.
 
 ### Fixed
 - Web UI: the ITC base symbols on the map and the "show all bases" button drew black: their styles were removed
   with the old pages in 0.20.0 (#4). The beacon ring, the map note and the dark OSM tiles had lost theirs too.
-
-### Changed
-- `docker-compose.example.yml`: the decoders send frames to the hub only, no longer also to stdout, where every frame
-  landed in the container log (hundreds of MB a day with ITC). Statistics and errors are still logged. Add
-  `,json:stdout` to `FREDD_OUTPUT` to see frames in `docker logs`.
 
 ## 0.22.0 - 2026-12-19
 

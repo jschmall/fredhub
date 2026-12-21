@@ -53,6 +53,146 @@ export function linePoints(line) {
     .sort((a, b) => a.c - b.c);
 }
 
+// ---- along the OSM rail (#5): between two waysides the line follows the railway ways of
+// /api/tracks, not a straight chord. Routing prefers main line over sidings, yards and spurs.
+
+/** A wayside further than this from any OSM rail is joined to its neighbour by a straight segment. */
+export const SNAP_M = 300;
+const M_PER_DEG = 111_320;
+
+function costOf(l) {
+  const s = l.service || "";
+  if (s === "yard" || s === "spur" || s === "crossover") return 4;
+  if (s === "siding") return 2;
+  return 1;
+}
+
+/** Graph of the OSM rail ways: vertices shared by ways (same coordinates) join them. */
+export function railGraph(lines) {
+  const key = (p) => `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
+  const ids = new Map(), ll = [], adj = [], segs = [];
+  const id = (p) => {
+    const k = key(p);
+    let i = ids.get(k);
+    if (i == null) { i = ll.length; ids.set(k, i); ll.push([p[0], p[1]]); adj.push([]); }
+    return i;
+  };
+  for (const l of lines || []) {
+    const c = l.coords || [], w = costOf(l);
+    for (let i = 1; i < c.length; i++) {
+      const a = id(c[i - 1]), b = id(c[i]);
+      if (a === b) continue;
+      const d = distM(ll[a], ll[b]);
+      adj[a].push([b, d * w]); adj[b].push([a, d * w]);
+      segs.push([a, b, w]);
+    }
+  }
+  return { ll, adj, segs, onSeg: new Map() };
+}
+
+/** Metres between two [lat, lon] (local flat approximation: fine within a few tens of km). */
+export function distM(a, b) {
+  const k = Math.cos(((a[0] + b[0]) / 2) * Math.PI / 180);
+  const dy = (b[0] - a[0]) * M_PER_DEG, dx = (b[1] - a[1]) * M_PER_DEG * k;
+  return Math.hypot(dx, dy);
+}
+
+/** Put [lat, lon] onto the nearest segment of the graph as a new vertex; null when further than SNAP_M. */
+function snap(g, p) {
+  const k = Math.cos((p[0] * Math.PI) / 180);
+  let best = null;
+  for (let n = 0; n < g.segs.length; n++) {
+    const [a, b, w] = g.segs[n];
+    const A = g.ll[a], B = g.ll[b];
+    const ax = (A[1] - p[1]) * k, ay = A[0] - p[0], bx = (B[1] - p[1]) * k, by = B[0] - p[0];
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / l2)) : 0;
+    const d = Math.hypot(ax + t * dx, ay + t * dy) * M_PER_DEG;
+    if (!best || d < best.d) best = { d, a, b, w, t, n };
+  }
+  if (!best || best.d > SNAP_M) return null;
+  const A = g.ll[best.a], B = g.ll[best.b];
+  const q = [A[0] + best.t * (B[0] - A[0]), A[1] + best.t * (B[1] - A[1])];
+  const i = g.ll.length;
+  g.ll.push(q); g.adj.push([]);
+  // joined to the segment's ends and to other waysides snapped onto the same segment
+  const on = g.onSeg.get(best.n) || [];
+  for (const j of [best.a, best.b, ...on]) {
+    const d = distM(q, g.ll[j]) * best.w;
+    g.adj[i].push([j, d]); g.adj[j].push([i, d]);
+  }
+  g.onSeg.set(best.n, [...on, i]);
+  return i;
+}
+
+/** Cheapest path from vertex s to t (Dijkstra, binary heap), given up past `limit`; [ids] or null. */
+function route(g, s, t, limit) {
+  const dist = new Map([[s, 0]]), prev = new Map(), heap = [[0, s]];
+  const push = (x) => { heap.push(x); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) break;
+        [heap[m], heap[i]] = [heap[i], heap[m]]; i = m;
+      }
+    }
+    return top;
+  };
+  while (heap.length) {
+    const [d, u] = pop();
+    if (d > (dist.get(u) ?? Infinity)) continue;
+    if (d > limit) return null;
+    if (u === t) {
+      const path = [t];
+      while (path[path.length - 1] !== s) path.push(prev.get(path[path.length - 1]));
+      return path.reverse();
+    }
+    for (const [v, w] of g.adj[u]) {
+      const nd = d + w;
+      if (nd < (dist.get(v) ?? Infinity)) { dist.set(v, nd); prev.set(v, u); push([nd, v]); }
+    }
+  }
+  return null;
+}
+
+/**
+ * The line's points (linePoints) with the OSM rail between neighbouring waysides: the points
+ * in between get a continuous milepost by distance along the rail. A pair stays a straight
+ * segment when a wayside is not near a rail or the route is far longer than the chord.
+ */
+export function railPoints(pts, lines) {
+  if (!pts || pts.length < 2 || !lines?.length) return pts || [];
+  const g = railGraph(lines);
+  if (!g.segs.length) return pts;
+  const at = pts.map((p) => snap(g, [p.lat, p.lon]));
+  // a wayside near a rail is drawn on it (its imported position is off by its position error)
+  const on = (p, j) => (j == null ? p : { c: p.c, lat: g.ll[j][0], lon: g.ll[j][1] });
+  const out = [on(pts[0], at[0])];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], sa = at[i - 1], sb = at[i];
+    const chord = distM([a.lat, a.lon], [b.lat, b.lon]);
+    const path = sa != null && sb != null && sa !== sb ? route(g, sa, sb, 4 * (2 * chord + 1000)) : null;
+    if (path) {
+      const ll = path.map((j) => g.ll[j]);
+      const cum = [0];
+      for (let j = 1; j < ll.length; j++) cum.push(cum[j - 1] + distM(ll[j - 1], ll[j]));
+      const len = cum[cum.length - 1];
+      if (len > 0 && len <= 2 * chord + 1000) {
+        for (let j = 1; j < ll.length - 1; j++) out.push({ c: a.c + ((b.c - a.c) * cum[j]) / len, lat: ll[j][0], lon: ll[j][1] });
+      }
+    }
+    out.push(on(b, sb));
+  }
+  return out;
+}
+
 /** [lat, lon] at continuous milepost c: linear between the waysides on either side, held at the ends. */
 export function latLonAt(pts, c) {
   if (!pts.length) return null;

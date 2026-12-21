@@ -196,3 +196,38 @@ test("wayside labels: a control point's name, else the milepost", () => {
 test("map key: one line, title case, issue #7 order", () => {
   assert.deepEqual([...V.MAP_KEY.map(([, t]) => t), V.MAP_KEY_BASE], ["Proceed", "Approach", "Restricting", "Stop", "Dark", "Unknown", "ITC Base"]);
 });
+
+// #5: the line follows the OSM rail between waysides. Made-up geometry near 45 N: a rail that runs
+// 2 km north, then 2 km east (an L); waysides at both ends, continuous MP 10 and 12.
+const N = (m) => m / 111_320, E = (m) => m / (111_320 * Math.cos((45 * Math.PI) / 180));
+const P = (n, e) => [45 + N(n), -100 + E(e)];
+const wy = (c, n, e) => { const [lat, lon] = P(n, e); return { c, lat, lon }; };
+
+test("railPoints: the line follows the rail through the corner, mileposts by distance", () => {
+  const rail = [{ coords: [P(0, 0), P(1000, 0), P(2000, 0)] }, { coords: [P(2000, 0), P(2000, 2000)] }];
+  const out = V.railPoints([wy(10, 0, 0), wy(12, 2000, 2000)], rail);
+  assert.equal(out.length, 4);
+  assert.deepEqual(out.map((p) => +p.c.toFixed(2)), [10, 10.5, 11, 12]);
+  const corner = out[2];
+  assert.ok(V.distM([corner.lat, corner.lon], P(2000, 0)) < 1);
+  // a train band between MP 10.8 and 11.2 bends round the corner
+  assert.equal(V.bandPoints(out, { head: 11.2, rear: 10.8 }).length, 3);
+});
+
+test("railPoints: main line preferred over a shorter siding; straight when no rail is near", () => {
+  // main: a 3200 m detour 600 m east; the 2000 m siding costs double (4000), so the main line wins
+  const main = { coords: [P(0, 0), P(0, 600), P(2000, 600), P(2000, 0)] };
+  const siding = { service: "siding", coords: [P(0, 0), P(2000, 0)] };
+  const out = V.railPoints([wy(1, 0, 0), wy(2, 2000, 0)], [main, siding]);
+  assert.equal(out.length, 4, "via the main line's two corners");
+  const far = V.railPoints([wy(1, 0, 5000), wy(2, 2000, 5000)], [main]);
+  assert.equal(far.length, 2, "no rail within SNAP_M: the straight chord");
+  assert.deepEqual(V.railPoints([wy(1, 0, 0), wy(2, 10, 0)], []).length, 2);
+});
+
+test("railPoints: two waysides on one long OSM segment are joined directly", () => {
+  const rail = [{ coords: [P(-5000, 0), P(5000, 0)] }];
+  const out = V.railPoints([wy(1, 0, 10), wy(2, 1000, 10), wy(3, 2000, -10)], rail);
+  assert.equal(out.length, 3);
+  assert.ok(out.every((p) => Math.abs(p.lon - -100) < 1e-9), "drawn on the rail");
+});
