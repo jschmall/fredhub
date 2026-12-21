@@ -7,6 +7,10 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Fixed
+- Web UI: the ITC base symbols on the map and the "show all bases" button drew black: their styles were removed
+  with the old pages in 0.20.0 (#4). The beacon ring, the map note and the dark OSM tiles had lost theirs too.
+
 ### Changed
 - `docker-compose.example.yml`: the decoders send frames to the hub only, no longer also to stdout, where every frame
   landed in the container log (hundreds of MB a day with ITC). Statistics and errors are still logged. Add
