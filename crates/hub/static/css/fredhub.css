@@ -296,7 +296,8 @@ svg text { font-family: system-ui, sans-serif; }
 .live-note { margin: 0; padding: 10px 14px; font-size: 13px; color: var(--warn); border-top: 1px solid var(--line); }
 .held-note { margin: 0; padding: 8px 14px; font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); }
 /* map */
-.leaflet-container { font: inherit; background: var(--map-land); }
+/* isolation: Leaflet stacks its layers up to z-index 1000; keep them inside the map, under the phone's "More" sheet and bars */
+.leaflet-container { font: inherit; background: var(--map-land); isolation: isolate; }
 path.osm-rail { stroke: var(--map-rail); stroke-opacity: 1; fill: none; }
 path.mon-line { stroke: var(--map-line); stroke-opacity: .95; fill: none; }
 path.station-link { stroke: var(--accent); stroke-opacity: .7; fill: none; }

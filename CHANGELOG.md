@@ -22,6 +22,10 @@ The JSON message format has its own `schema` number, raised only when it changes
   direction text beside it and the text under the map are gone; under the map only a problem with the rail data is
   shown (#6).
 
+### Fixed
+- Web UI: on a phone, the map no longer covers the open "More" sheet or the tab bar, and its symbols no longer take
+  taps meant for them.
+
 ## 0.23.0 - 2026-12-21
 
 ### Changed
