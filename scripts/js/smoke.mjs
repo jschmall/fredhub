@@ -37,7 +37,7 @@ const OLD = ["#/dashboard", "#/live", "#/map", "#/eot", "#/hot", "#/dpu", "#/dpu
   "#/record/1", "#/train/1/1800000000000", "#/train/1?view=old", "#/trains?view=old", "#/trains?kind=dpu", "#/equipment/locos?view=old",
   "#/equipment/eot?view=old", "#/eot/1?view=old", "#/waysides?view=old", "#/raw/eot?by=pass", "#/no-such-page"];
 const NEW = ["#/", "#/trains", "#/train/1", "#/equipment/locos", "#/equipment/eot", "#/equipment/dpu", "#/loco/000000", "#/eot/1",
-  "#/equipment/locos?radio=000000", "#/equipment/eot?unit=1", "#/waysides", "#/wayside/1", "#/itc", "#/itc?range=1h", "#/decoders",
+  "#/equipment/locos?radio=000000", "#/equipment/eot?unit=1", "#/waysides", "#/wayside/1", "#/itc", "#/itc?range=1h", "#/decoders", "#/words", "#/words/rear-device",
   "#/raw/eot", "#/raw/eot?pass=1", "#/raw/hot", "#/raw/dpu", "#/raw/dpu?by=train", "#/raw/dpu?train=1", "#/raw/itc", "#/raw/itc?type=0x05",
   "#/raw/itc?type=wayside&channel=220.1375", "#/raw/probe"];
 const routes = opt("--routes") ? opt("--routes").split(",") : [...NEW, ...OLD];
