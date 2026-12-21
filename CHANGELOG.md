@@ -7,6 +7,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+## 0.22.1 - 2026-12-21
+
 ### Changed
 - Web UI: the station's line and the train bands on the map follow the OSM railway lines between waysides, no longer
   a straight segment from wayside to wayside (#5). The route prefers main line over sidings, yards and spurs; a wayside
