@@ -4,7 +4,8 @@
 // Pure: no DOM, no Leaflet, no fetch. `line` is a /api/itc/line response; trains are
 // /api/trains/active records (position.mp_cont, rear_position.mp_cont, position.rising_mileposts).
 
-import { esc, num, withStation } from "./fmt.js";
+import { esc, num, stationName, tip } from "./fmt.js";
+import { SIGNALS, cap, count, signalClass } from "./words.js";
 
 /** A train whose length is not known yet is drawn this long behind its head, dashed. */
 export const STUB_MI = 0.3;
@@ -12,15 +13,25 @@ export const STUB_MI = 0.3;
 /** Whether the response has a line to draw. */
 export const hasLine = (line) => !!(line && line.line && Array.isArray(line.waysides) && line.waysides.length >= 2);
 
-/** Why there is no line, in words for the page. */
+/** Why there is no line, in words for the page (the Receivers page tells what to configure). */
 export function noLineText(line) {
   const why = {
-    no_line_data: "no line data imported (lines.tsv and waysides-import.tsv go in through the import API)",
-    no_station: "the station position is not set (FREDHUB_LAT / FREDHUB_LON)",
-    no_wayside_positions: withStation("no imported wayside has a position near the station"),
-  }[line?.reason] || "the line data could not be read";
-  return `${withStation("The map and the line diagram need the station's line")}: ${why}. Showing the table view.`;
+    no_line_data: "fredhub does not have the data of this rail line.",
+    no_station: "The position of the receiver is not configured.",
+    no_wayside_positions: "fredhub does not have the position of a signal site near the receiver.",
+  }[line?.reason] || "fredhub cannot read the data of this rail line now.";
+  return `No map and no track diagram. ${why}`;
 }
+
+/** "northbound trains": the trains that signals facing `rising` or `falling` are for. */
+export const trainsFor = (line, facing) => {
+  const n = line?.[facing];
+  return n ? `${n}bound trains` : `trains to the ${facing === "rising" ? "higher" : "lower"} mile markers`;
+};
+
+/** The key of the signal colors, with the meaning of each in a text box. `keys`: which to show. */
+export const signalKey = (keys = ["clear", "approach", "diverging", "restricting", "stop", "dark", "unknown"]) =>
+  `<div class="sig-key">${keys.map((k) => `<span${tip(SIGNALS[k].text, { word: "signal" })}><span class="asp ${k}"></span>${SIGNALS[k].label}</span>`).join("")}</div>`;
 
 /**
  * What the Live page shows now. The map and train cards: full view (ITC, EOT and HOT live) with a
@@ -40,8 +51,8 @@ export function layout(src, line) {
 }
 
 /** The map key, one line in this order (#7): aspect class and label, then the ITC base symbol. */
-export const MAP_KEY = [["clear", "Proceed"], ["approach", "Approach"], ["restricting", "Restricting"], ["stop", "Stop"], ["dark", "Dark"], ["unknown", "Unknown"]];
-export const MAP_KEY_BASE = "ITC Base";
+export const MAP_KEY = ["clear", "approach", "restricting", "stop", "dark", "unknown"].map((k) => [k, SIGNALS[k].label]);
+export const MAP_KEY_BASE = "Radio tower";
 
 // ---------------------------------------------------------------- geometry
 
@@ -262,14 +273,7 @@ const RANK = { none: 0, dark: 1, unknown: 1, clear: 2, diverging: 3, approach: 4
 /** Aspect class of one signal (the aspect colours and shapes of the design). */
 export function aspectClass(sig) {
   if (!sig || sig.code == null) return "none";
-  const a = String(sig.aspect || "");
-  if (a === "clear") return "clear";
-  if (a === "approach" || a === "middle") return "approach";
-  if (a === "diverging" || a.startsWith("diverging")) return "diverging";
-  if (a === "restricting") return "restricting";
-  if (a === "stop") return "stop";
-  if (a === "dark") return "dark";
-  return "unknown";
+  return signalClass(sig.aspect);
 }
 
 /** The most restrictive aspect of the signals facing one way (null when none faces that way). */
@@ -346,17 +350,19 @@ export function waysideLabel(w) {
   return n && !/^intermediate\b/i.test(n) ? n.slice(0, 14) : num(w.milepost, 1);
 }
 
-const sigText = (w, facing, names) => {
+/** The name of a signal site: its own name (a control point), else "Mile 246.1". */
+export const siteName = (w) => { const n = String(w.name || "").trim(); return n && !/^intermediate\b/i.test(n) ? n : w.milepost != null ? `Mile ${num(w.milepost, 1)}` : `Signal site ${w.wiu}`; };
+const sigText = (w, facing, line) => {
   const sigs = (w.signals || []).filter((s) => s.facing === facing);
-  const each = sigs.map((s) => `signal ${s.n}: ${s.code == null ? "not heard" : s.aspect || `code ${s.code}`}`).join(", ");
-  return `${w.name || `MP ${num(w.milepost, 1)}`} · facing ${names[facing]} · ${each}`;
+  const each = sigs.map((s) => `Signal ${s.n}: ${SIGNALS[aspectClass(s)].label}.`).join(" ");
+  return `${siteName(w)}. For ${trainsFor(line.line, facing)}. ${each}`;
 };
 
 /**
  * The line diagram as SVG. `trains`: active trains to draw (the page leaves out hidden ones);
  * `label(t)`: the text beside a bar ("XR 4417 · 47 mph"); `flip`: rising mileposts to the left.
  */
-export function diagramSvg(line, trains, { label = () => "", flip = false, stationLabel = "station" } = {}) {
+export function diagramSvg(line, trains, { label = () => "", flip = false, stationLabel = "the receiver" } = {}) {
   const range = diagramRange(line);
   if (!range) return "";
   const { w, h, pad, track, up, down } = DIAGRAM;
@@ -365,7 +371,7 @@ export function diagramSvg(line, trains, { label = () => "", flip = false, stati
   const out = [];
   out.push(`<line class="ld-track" x1="${pad}" x2="${w - pad}" y1="${track}" y2="${track}"/>`);
   for (const c of ticks(range)) {
-    out.push(`<text class="ld-mp" x="${x(c).toFixed(1)}" y="${h - 6}" text-anchor="middle">${c === ticks(range)[0] ? "MP " : ""}${num(signedMp(line, c), 0)}</text>`);
+    out.push(`<text class="ld-mp" x="${x(c).toFixed(1)}" y="${h - 6}" text-anchor="middle">${c === ticks(range)[0] ? "Mile " : ""}${num(signedMp(line, c), 0)}</text>`);
   }
   const st = line.station?.mp_cont;
   if (st != null && st >= range.from && st <= range.to) {
@@ -379,9 +385,9 @@ export function diagramSvg(line, trains, { label = () => "", flip = false, stati
     const vx = x(v.mp_cont);
     const parts = [];
     const r = sideAspect(v, "rising"), f = sideAspect(v, "falling");
-    if (r) parts.push(sym(r, vx, up, sigText(v, "rising", names)));
-    if (f) parts.push(sym(f, vx, down, sigText(v, "falling", names)));
-    if (!r && !f) parts.push(`<circle class="a-none" cx="${vx.toFixed(1)}" cy="${track}" r="3"><title>${esc(v.name || v.wiu)}</title></circle>`);
+    if (r) parts.push(sym(r, vx, up, sigText(v, "rising", line)));
+    if (f) parts.push(sym(f, vx, down, sigText(v, "falling", line)));
+    if (!r && !f) parts.push(`<circle class="a-none" cx="${vx.toFixed(1)}" cy="${track}" r="3"><title>${esc(siteName(v))}</title></circle>`);
     // labels where there is room: a control point's name, else the milepost
     const t = waysideLabel(v);
     const half = t.length * 3 + 4; // ~6 px a character at 10.5 px
@@ -407,23 +413,26 @@ export function diagramSvg(line, trains, { label = () => "", flip = false, stati
     const lbl = label(t);
     // the label beside the rear end, away from where the train is going
     const lx = toRight ? bx - 6 : bx + bw + 6;
-    out.push(`<g class="${cls}" data-id="${esc(t.id)}"><title>${esc(lbl)}${s.stub ? " · length not known yet" : ""}</title>`
+    out.push(`<g class="${cls}" data-id="${esc(t.id)}"><title>${esc(lbl)}${s.stub ? " · Length unknown" : ""}</title>`
       + `<rect x="${bx.toFixed(1)}" y="${y + 3}" width="${bw.toFixed(1)}" height="10" rx="3"/><path d="${arrow}"/>${err}`
       + (lbl ? `<text class="ld-lbl" x="${lx.toFixed(1)}" y="${y + 12}" text-anchor="${toRight ? "end" : "start"}">${esc(lbl)}</text>` : "")
       + `</g>`);
   }
   const lr = flip ? [names.rising, names.falling] : [names.falling, names.rising];
-  const aria = `Line diagram, MP ${num(signedMp(line, range.from), 0)} to ${num(signedMp(line, range.to), 0)}: ${ws.length} waysides, ${(trains || []).length} trains`;
+  const aria = `Track diagram, mile ${num(signedMp(line, range.from), 0)} to mile ${num(signedMp(line, range.to), 0)}. ${count(ws.length, "signal site")} and ${count((trains || []).length, "train")}.`;
   return `<svg class="ld" viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="${esc(aria)}">`
-    + `<text class="ld-dir" x="${pad}" y="12">◀ ${esc(lr[0])}</text><text class="ld-dir" x="${w - pad}" y="12" text-anchor="end">${esc(lr[1])} ▶</text>`
+    + `<text class="ld-dir" x="${pad}" y="12">◀ ${esc(cap(lr[0]))}</text><text class="ld-dir" x="${w - pad}" y="12" text-anchor="end">${esc(cap(lr[1]))} ▶</text>`
     + out.join("") + `</svg>`;
 }
 
-/** The header line of the diagram card: what is above and below the track. */
+/** The header line of the diagram card: "Mile 232 to mile 262. The dashed line is Hilltop." */
 export function diagramSub(line, { flip = false } = {}) {
   const r = diagramRange(line);
   if (!r) return "";
-  const n = line.line || {};
   const ends = flip ? [r.to, r.from] : [r.from, r.to];
-  return `MP ${num(signedMp(line, ends[0]), 0)}–${num(signedMp(line, ends[1]), 0)} · signals above face ${esc(n.rising || "rising")}, below face ${esc(n.falling || "falling")}`;
+  const st = line.station?.mp_cont;
+  return `Mile ${num(signedMp(line, ends[0]), 0)} to mile ${num(signedMp(line, ends[1]), 0)}.${st != null && st >= r.from && st <= r.to ? ` The dashed line is ${stationName()}.` : ""}`;
 }
+
+/** Which signals are above and below the track. */
+export const diagramSides = (line) => `Upper signals: for ${trainsFor(line?.line, "rising")}. Lower signals: for ${trainsFor(line?.line, "falling")}.`;

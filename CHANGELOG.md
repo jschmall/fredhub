@@ -15,6 +15,9 @@ The JSON message format has its own `schema` number, raised only when it changes
   "Receivers", and "Raw data" is "Message log". The routes and the API did not change.
 - Web UI: one text tells if all receivers operate. It replaces the four source chips. Times use a 12-hour clock, and
   seconds show only on pages with technical data.
+- Live: each train has a sentence that tells where it is and when it arrives. Its state is "On the way", "Here now",
+  "Moves away" or "Position unknown". Technical values are in "Technical details". The line diagram is now the "Track
+  diagram", and the map key has plain signal names.
 
 ## 0.24.0 - 2026-12-21
 

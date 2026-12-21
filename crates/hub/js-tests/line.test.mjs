@@ -103,9 +103,9 @@ test("line diagram: mileposts left to right, signals above and below, trains as 
   assert.match(svg, /^<svg class="ld"/);
   assert.equal((svg.match(/class="ld-wayside"/g) || []).length, 11);
   assert.match(svg, /class="a-stop"/); // MP 104 facing north
-  assert.match(svg, /◀ south/);
-  assert.match(svg, /north ▶/);
-  assert.match(svg, /MP 100/);
+  assert.match(svg, /◀ South/);
+  assert.match(svg, /North ▶/);
+  assert.match(svg, /Mile 100/);
   assert.match(svg, />111</); // signed milepost past the equation (continuous 105)
   assert.match(svg, /class="ld-station"/);
   assert.match(svg, /XR 4417 · 47 mph/);
@@ -120,7 +120,8 @@ test("line diagram: mileposts left to right, signals above and below, trains as 
   const g2 = svg.match(/<g class="ld-train st-passing stub"[^]*?<\/g>/)[0];
   assert.match(g2, /y="94"/);
   assert.match(g2, / l-10 8 /);
-  assert.match(V.diagramSub(l), /MP 100–126 · signals above face north, below face south/);
+  assert.match(V.diagramSub(l), /^Mile 100 to mile 126\. The dashed line is the receiver\.$/);
+  assert.equal(V.diagramSides(l), "Upper signals: for northbound trains. Lower signals: for southbound trains.");
   assert.equal(V.diagramSvg({ waysides: [] }, []), "");
 });
 
@@ -129,8 +130,8 @@ test("labels: map band and diagram", () => {
   assert.equal(L.bandLabel(train(), s), "XR 4417 +1 ▶");
   assert.equal(L.bandLabel(train({ position: { mp_cont: 1, rising_mileposts: false } }), s), "◀ XR 4417 +1");
   assert.equal(L.diagramLabel(train({ speeds: {} }), s), "XR 4417");
-  // without ITC no road numbers: the EOT unit
-  assert.equal(L.diagramLabel(train({ unit_addr: 13579, eot: {} }), src(["eot", "hot"])), "EOT 13579 · 47 mph");
+  // without ITC no locomotive numbers
+  assert.equal(L.diagramLabel(train({ unit_addr: 13579, eot: {} }), src(["eot", "hot"])), "Northbound train · 47 mph");
 });
 
 test("full view and table view follow the sources in place (simulated stats gap)", () => {
@@ -172,18 +173,17 @@ test("no line: the full view falls back to the table view and says why", () => {
   assert.equal(lay.full, false);
   assert.equal(lay.map, false);
   assert.equal(lay.diagram, false);
-  assert.match(lay.note, /no line data imported/);
-  assert.match(lay.note, /Showing the table view/);
+  assert.match(lay.note, /^No map and no track diagram\. /);
   // in the table view anyway: no note needed
   assert.equal(V.layout(src(["eot", "itc"]), { line: null, reason: "no_line_data" }).note, null);
 });
 
-test("trains the hub holds back stay off Passing now, with the reason", () => {
+test("trains the hub holds back stay off the Live page, with the reason", () => {
   const s = L.fromActive({ trains: [train(), train({ id: 9, hidden: "too_far", distance_mi: 28.2, direction: { value: "south" } })] });
   assert.deepEqual(L.trainList(s).map((t) => t.id), [7]);
   assert.equal(L.counts(s).held, 1);
   const h = L.heldHtml(L.heldList(s), src(["itc"]));
-  assert.match(h, /Not shown: a southbound wayside track 28 mi out \(further out than the Live page shows\)/);
+  assert.match(h, /Not shown: a southbound train 28 miles from the receiver\. This page shows trains up to 15 miles away\./);
   assert.equal(L.heldHtml(L.heldList(s), src(["eot"])), "");
 });
 
@@ -193,8 +193,8 @@ test("wayside labels: a control point's name, else the milepost", () => {
   assert.equal(V.waysideLabel({ milepost: 100 }), "100");
 });
 
-test("map key: one line, title case, issue #7 order", () => {
-  assert.deepEqual([...V.MAP_KEY.map(([, t]) => t), V.MAP_KEY_BASE], ["Proceed", "Approach", "Restricting", "Stop", "Dark", "Unknown", "ITC Base"]);
+test("map key: one line, plain words, issue #7 order", () => {
+  assert.deepEqual([...V.MAP_KEY.map(([, t]) => t), V.MAP_KEY_BASE], ["Clear", "Caution", "Very slow", "Stop", "No light", "Unknown", "Radio tower"]);
 });
 
 // #5: the line follows the OSM rail between waysides. Made-up geometry near 45 N: a rail that runs

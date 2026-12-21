@@ -7,11 +7,12 @@ import { addCreditsToggle } from "./map-credits.js";
 import { sources, config } from "./store.js";
 import { api } from "./api.js";
 import { loadTracks } from "./tracks.js";
-import { esc, num, ago, fmtTime as clock, withStation } from "./fmt.js";
+import { esc, num, ago, fmtHm as clock, stationName } from "./fmt.js";
+import { SIGNALS, count, signalLabel } from "./words.js";
 
 /** The hub settings (/api/config), as the shell last read them. */
 const cfg = new Proxy({}, { get: (_, k) => config.current?.[k] });
-import { linePoints, railPoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine, MAP_KEY, MAP_KEY_BASE } from "./line-view.js";
+import { linePoints, railPoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine, siteName, trainsFor, MAP_KEY, MAP_KEY_BASE } from "./line-view.js";
 
 // ---- map ----
 export const TILES = {
@@ -74,20 +75,23 @@ export async function initMap() {
   M.beacons = L.layerGroup().addTo(map);
   M.waysides = L.layerGroup().addTo(map);
   M.trains = L.layerGroup().addTo(map);
-  M.basesOn = localStorage.getItem("fredhub-bases") !== "0";
+  M.basesOn = localStorage.getItem("fredhub-bases") === "1";
   if (!M.basesOn) M.beacons.remove();
   addControls(map);
   addCreditsToggle(map, L);
   const station = L.divIcon({ className: "station-mk", html: "<i></i>", iconSize: [16, 16] });
   L.marker([cfg.lat, cfg.lon], { icon: station, keyboard: false, zIndexOffset: 500 }).addTo(map)
-    .bindTooltip(esc(cfg.station_label || "station"), { permanent: true, direction: "right", offset: [8, 0], className: "station-lbl" });
+    .bindTooltip(esc(cfg.station_label ? stationName() : "Receiver"), { permanent: true, direction: "right", offset: [8, 0], className: "station-lbl" });
   if (M.line) setLine(M.line);
   if (M.pendingTrains) setTrains(M.pendingTrains, M.trainLabel);
   loadBeacons();
   loadWaysides();
   setInterval(loadWaysides, 30000);
-  try { drawTracks(await loadTracks()); } catch (_) { setNote("Railway lines not fetched yet (the hub retries after a few minutes, then hourly)."); }
+  try { drawTracks(await loadTracks()); } catch (_) { setNote("The rail lines are not on the map yet. fredhub tries again automatically."); }
 }
+
+/** OpenStreetMap track kinds in words. */
+const TRACK = { main: "Main line", branch: "Branch line", industrial: "Industrial track", siding: "Siding", yard: "Yard track", spur: "Side track", crossover: "Crossover" };
 
 /** A problem with the railway lines, under the map; empty when there is none. */
 function setNote(text) {
@@ -101,7 +105,7 @@ export function drawTracks(t) {
   for (const l of t.lines) {
     // OSM rail thin and muted; the station's line (from the line data) is drawn over it
     L.polyline(l.coords, { className: "osm-rail", weight: 1.6, pane: "rail", interactive: true })
-      .bindTooltip(esc([l.name, l.usage, l.service].filter(Boolean).join(" · ") || "railway")).addTo(M.rail);
+      .bindTooltip(esc([l.name, TRACK[l.service] || TRACK[l.usage] || ""].filter(Boolean).join(" · ") || "Rail line")).addTo(M.rail);
   }
   M.railLines = t.lines;
   if (M.line) setLine(M.line);
@@ -111,7 +115,7 @@ export function drawTracks(t) {
   for (const n of near) {
     L.polyline([[cfg.lat, cfg.lon], n.point], { className: "station-link", dashArray: "4 5", weight: 1.5 }).addTo(M.map);
   }
-  setNote(near.length ? "" : `No railway line within ${t.radius_m / 1000} km.`);
+  setNote(near.length ? "" : `No rail line within ${t.radius_m / 1000} km of ${stationName()}.`);
 }
 
 // ITC beacons: a fixed symbol per base station; each captured beacon sends out one ring.
@@ -122,9 +126,9 @@ export const BEACON_SVG = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle c
 
 export function beaconPopup(b) {
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-  return `<b>ITC base <span class="mono">${esc(b.base_id)}</span></b><dl class="kv beacon-kv">
-    ${row("Last heard", `${ago(b.last_ms)} (${clock(b.last_ms)})`)}${row("Beacons", esc(b.beacons))}
-    ${row("Own channel", esc(b.local_channel ?? "—"))}${row("Heard on", esc(b.channel ?? "—"))}${row("Utilisation (raw)", esc(b.util_raw ?? "—"))}
+  return `<b>Radio tower <span class="mono">${esc(b.base_id)}</span></b><dl class="kv beacon-kv">
+    ${row("Last heard", `${ago(b.last_ms)} (${clock(b.last_ms)})`)}${row("ID messages", esc(b.beacons))}
+    ${row("Channel of the tower", esc(b.local_channel ?? "—"))}${row("Heard on channel", esc(b.channel ?? "—"))}${row("Traffic level (estimated)", esc(b.util_raw ?? "—"))}
     ${row("Position", `${num(b.lat, 5)}, ${num(b.lon, 5)}`)}</dl>`;
 }
 export function dimStale(x) {
@@ -135,7 +139,7 @@ export function putBeacon(b) {
   let x = beacons.get(b.base_id);
   if (!x) {
     const icon = L.divIcon({ className: "beacon", html: BEACON_SVG, iconSize: [20, 20] });
-    x = { data: b, marker: L.marker([b.lat, b.lon], { icon, title: `ITC base ${b.base_id}`, alt: `ITC base ${b.base_id}` }) };
+    x = { data: b, marker: L.marker([b.lat, b.lon], { icon, title: `Radio tower ${b.base_id}`, alt: `Radio tower ${b.base_id}` }) };
     x.marker.bindPopup(() => beaconPopup(x.data)).on("add", () => dimStale(x)).addTo(M.beacons);
     beacons.set(b.base_id, x);
     if (beacons.size === 1) addBeaconButton();
@@ -160,12 +164,12 @@ export function addBeaconButton() {
   const c = L.control({ position: "topleft" });
   c.onAdd = () => {
     const div = L.DomUtil.create("div", "leaflet-bar"), a = L.DomUtil.create("a", "beacon-fit", div);
-    a.href = "#"; a.title = "Show all ITC beacons"; a.setAttribute("role", "button"); a.setAttribute("aria-label", a.title);
+    a.href = "#"; a.title = "Show all radio towers"; a.setAttribute("role", "button"); a.setAttribute("aria-label", a.title);
     a.innerHTML = BEACON_SVG;
     L.DomEvent.disableClickPropagation(div);
     L.DomEvent.on(a, "click", (e) => {
       L.DomEvent.preventDefault(e);
-      M.beacons.addTo(M.map);
+      if (!M.basesOn) document.querySelector('.map-ctl [data-k="bases"]')?.click();
       M.map.fitBounds([[cfg.lat, cfg.lon], ...[...beacons.values()].map((x) => x.marker.getLatLng())], { padding: [40, 40] });
     });
     return div;
@@ -186,12 +190,12 @@ setInterval(() => beacons.forEach(dimStale), 30000);
 // ITC waysides: a point per wayside with an imported position, coloured by its current state.
 // Hidden while no ITC decoder is live (the state would be old).
 export const WS_STATES = {
-  proceed: ["#16a34a", "a signal shows a proceed aspect"],
-  restricting: ["#d97706", "a signal at restricting"],
-  stop: ["#dc2626", "signals at stop"],
-  dark: ["#64748b", "signals dark"],
-  unknown: ["#a855f7", "codes without a name, or layout unknown"],
-  none: ["#94a3b8", "not heard yet"],
+  proceed: ["#16a34a", "Clear or caution"],
+  restricting: ["#d97706", SIGNALS.restricting.label],
+  stop: ["#dc2626", SIGNALS.stop.label],
+  dark: ["#64748b", SIGNALS.dark.label],
+  unknown: ["#a855f7", SIGNALS.unknown.label],
+  none: ["#94a3b8", SIGNALS.none.label],
 };
 export function wsState(w) {
   if (!w.status) return "none";
@@ -203,22 +207,24 @@ export function wsState(w) {
   if (a.every((x) => x === "dark")) return "dark";
   return "unknown";
 }
-export function wsDevice(d) {
-  if (d.device === "switch") return `Switch: ${esc((d.state || String(d.bits)).replace("_", " "))}`;
-  return `Signal: ${d.aspect ? `${esc(d.aspect)} <span class="muted">(${d.code}, ${esc(d.c || "")})</span>` : `code ${d.code} <span class="muted">(unknown)</span>`}`;
-}
+/** Switch position in words. */
+const SWITCH = { normal: "Main route", reverse: "Other route", in_transit: "Moves now", transit: "Moves now" };
 export function wsPopup(w) {
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-  const sw = (w.devices || []).filter((d) => d.device === "switch"), sig = (w.devices || []).filter((d) => d.device === "signal");
-  const devs = [...sw.map((d, i) => `${i + 1}. ${wsDevice(d)}`), ...sig.map((d, i) => `${i + 1}. ${wsDevice(d)}`)];
-  const layout = w.layout ? `${w.layout.switches} switch${w.layout.switches === 1 ? "" : "es"}, ${w.layout.signals} signals (${esc(w.layout_c || "")})` : esc(w.layout_c || "—");
-  return `<b>${esc(w.name || "Wayside")}</b> <span class="mono muted">${esc(w.wiu)}</span><dl class="kv beacon-kv">
-    ${row("Milepost", w.milepost != null ? `${esc(w.milepost)}${w.subdivision ? ` · ${esc(w.subdivision)}` : ""}` : "—")}
-    ${row("Position", `±${w.position_error_m != null ? Math.round(w.position_error_m) : "?"} m${w.position_confidence ? ` · ${esc(w.position_confidence)}` : ""}`)}
-    ${row("Layout", layout)}
-    ${row("Devices", devs.join("<br>") || esc(w.status || "—"))}
-    ${row("Last change", w.since_ms ? `${ago(w.since_ms)} (${clock(w.since_ms)})` : "—")}
-    ${row("Last heard", w.last_ms ? `${ago(w.last_ms)} (${clock(w.last_ms)})` : "never")}</dl>`;
+  // the line response has signals and switches with their direction; the list of sites has devices
+  const sw = w.switches || (w.devices || []).filter((d) => d.device === "switch");
+  const sig = w.signals || (w.devices || []).filter((d) => d.device === "signal");
+  const line = M.line?.line;
+  const devs = [
+    ...sig.map((d, i) => row(`Signal ${d.n ?? i + 1}`, `<b>${d.code == null && !d.aspect ? SIGNALS.none.label : signalLabel(d.aspect)}</b>${d.facing && line ? ` <span class="muted">for ${esc(trainsFor(line, d.facing))}</span>` : ""}`)),
+    ...sw.map((d, i) => row(`Switch ${d.n ?? i + 1}`, `<b>${SWITCH[d.state] || SIGNALS.unknown.label}</b>`)),
+  ];
+  return `<b>${esc(siteName(w))}</b><dl class="kv beacon-kv">
+    ${devs.join("") || row("Signals", SIGNALS.none.label)}
+    ${row("Last change", w.since_ms ? `${ago(w.since_ms)} (${clock(w.since_ms)})` : "No data")}
+    ${row("Mile marker", w.milepost != null ? `${esc(num(w.milepost, 1))}${w.subdivision ? ` · ${esc(w.subdivision)}` : ""}` : "No data")}
+    ${row("Equipment", `${count(sw.length, "switch", "switches")}, ${count(sig.length, "signal")}`)}
+    ${row("Last heard", w.last_ms ? `${ago(w.last_ms)} (${clock(w.last_ms)})` : "Not heard")}</dl><a href="#/wayside/${encodeURIComponent(w.wiu)}">Signal site →</a>`;
 }
 export async function loadWaysides() {
   if (!M.map) return;
@@ -233,17 +239,17 @@ export async function loadWaysides() {
     if (x.lat == null || x.lon == null) continue;
     const st = wsState(x), [color, what] = WS_STATES[st];
     L.circleMarker([x.lat, x.lon], { radius: 6, color: "#111827", weight: 1, fillColor: color, fillOpacity: st === "none" ? 0.3 : 0.95 })
-      .bindTooltip(`${esc(x.name || x.wiu)} · ${what}`).bindPopup(() => wsPopup(x)).addTo(M.waysides);
+      .bindTooltip(`${esc(siteName(x))} · ${what}`).bindPopup(() => wsPopup(x)).addTo(M.waysides);
   }
 }
 
-// ---- controls: Map / Satellite, Bases on/off, a compact aspect legend
+// ---- controls: Map / Satellite, Radio towers on/off, a compact aspect legend
 function addControls(map) {
   const c = L.control({ position: "topright" });
   c.onAdd = () => {
     const div = L.DomUtil.create("div", "map-ctl");
     div.innerHTML = `<span class="seg"><button type="button" data-k="map">Map</button><button type="button" data-k="sat">Satellite</button></span>`
-      + `<span class="seg"><button type="button" data-k="bases" aria-pressed="true">Bases</button></span>`;
+      + `<span class="seg"><button type="button" data-k="bases" aria-pressed="false">Radio towers</button></span>`;
     const sync = () => {
       div.querySelector('[data-k="map"]').classList.toggle("on", !M.sat);
       div.querySelector('[data-k="sat"]').classList.toggle("on", M.sat);
@@ -289,12 +295,11 @@ export function wsIcon(w) {
 }
 function drawLineWaysides() {
   M.waysides.clearLayers();
-  const names = { rising: M.line.line?.rising || "rising", falling: M.line.line?.falling || "falling" };
+  const sides = `Upper half: signals for ${trainsFor(M.line.line, "rising")}. Lower half: signals for ${trainsFor(M.line.line, "falling")}.`;
   for (const w of M.line.waysides) {
     if (w.lat == null || w.lon == null) continue;
-    const t = `${esc(w.name || `MP ${w.milepost}`)} · upper half: signals facing ${esc(names.rising)}, lower: ${esc(names.falling)}`;
-    L.marker([w.lat, w.lon], { icon: wsIcon(w), title: w.name || `MP ${w.milepost}`, keyboard: false })
-      .bindTooltip(t).bindPopup(() => wsPopup(w)).addTo(M.waysides);
+    L.marker([w.lat, w.lon], { icon: wsIcon(w), alt: siteName(w), keyboard: false })
+      .bindTooltip(`<b>${esc(siteName(w))}</b><br>${esc(sides)}`, { className: "ws-lbl" }).bindPopup(() => wsPopup(w)).addTo(M.waysides);
   }
 }
 /** The station's line (a /api/itc/line response): drawn now, or when the map is made. */
@@ -339,7 +344,7 @@ export function setTrains(trains, label = () => "") {
 export async function showMap(slot) {
   if (!slot) return;
   if (!cfg.map) {
-    slot.innerHTML = `<section class="card placeholder"><div class="body">No map: set <code>FREDHUB_LAT</code> and <code>FREDHUB_LON</code> (and leave <code>FREDHUB_MAP</code> on) to show the railway lines around ${esc(withStation("the station"))}.</div></section>`;
+    slot.innerHTML = `<section class="card placeholder"><div class="body">No map. ${cfg.lat == null ? "The position of the receiver is not configured." : "The map is off in the configuration."}</div></section>`;
     return;
   }
   slot.appendChild($mapbox);

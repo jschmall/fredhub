@@ -1,7 +1,7 @@
 // Live (#/): trains approaching, passing and just passed, locomotives on no train, and the
 // trains of earlier today (docs/ui-design.md, "Live"). Full view (ITC, EOT and HOT live, and the
 // station's line imported): the map with train bands beside the train cards. Table view
-// otherwise: "Passing now" as a table. The line diagram shows whenever ITC is live (open
+// otherwise: "Trains now" as a table. The track diagram shows whenever ITC is live (open
 // question 2). The layout follows the live sources in place: a decoder that goes down switches
 // the page to the table view without a reload. Data: /api/trains/active, /api/trains?hours=24
 // and /api/itc/line at start and on each socket (re)connect, then `train`, `loco`, `wayside` and
@@ -9,15 +9,16 @@
 // loaded again every minute.
 
 import { api, onLive, onLiveState } from "../api.js";
-import { esc, LEGEND } from "../fmt.js";
+import { esc, LEGEND, stationName, tip } from "../fmt.js";
+import { count } from "../words.js";
 import { config, sources, live } from "../store.js";
 import { showMap, drawTracks, setLine, setTrains, refreshWaysides, M } from "../map.js";
 import { tracks, loadTracks } from "../tracks.js";
 import {
   fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
-  emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel, liveTitle,
+  emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel, liveTitle, setPlace, stateBadge,
 } from "../live-model.js";
-import { layout, diagramSvg, diagramSub, applyWayside } from "../line-view.js";
+import { layout, diagramSvg, diagramSub, diagramSides, signalKey, applyWayside } from "../line-view.js";
 
 let el = null; // the page element while Live is on screen
 let unsub = [];
@@ -32,6 +33,7 @@ let wsTimer = null;
 let line = null; // /api/itc/line
 let mapShown = false; // the map has been put in its slot (it stays there, hidden in table view)
 let mapVisible = false;
+let tech = localStorage.getItem("fredhub-live-tech") === "1"; // "Technical details" of the cards open
 let flip = localStorage.getItem("fredhub-diagram-flip") === "1";
 
 const onScreen = () => el && el.isConnected && el.dataset.page === "live";
@@ -51,6 +53,7 @@ function stop() {
 async function loadLine() {
   line = await api("api/itc/line").catch((e) => ({ line: null, reason: "error", error: String(e?.message || e), waysides: [] }));
   setLine(line);
+  setPlace({ mp: config.current?.line?.station_milepost ?? line?.station?.milepost, cont: line?.station?.mp_cont });
 }
 
 async function load() {
@@ -85,11 +88,10 @@ function refetchSoon(ms = 10_000) {
 function header(s) {
   const c = counts(s);
   const chips = [];
-  if (c.passing) chips.push(`<span class="state passing">${c.passing} passing</span>`);
-  if (c.approaching) chips.push(`<span class="state approaching">${c.approaching} approaching</span>`);
-  if (c.leaving) chips.push(`<span class="state leaving">${c.leaving} leaving</span>`);
-  if (c.heard) chips.push(`<span class="state heard">${c.heard} in range</span>`);
-  if (c.held && sources.visible("itc")) chips.push(`<span class="state heard" title="wayside tracks not shown: see under Passing now">${c.held} not shown</span>`);
+  for (const [k, text] of [["passing", "here now"], ["approaching", "on the way"], ["leaving", "just passed"], ["away", "moves away"], ["heard", "position unknown"]]) {
+    if (c[k]) chips.push(stateBadge(k, `${c[k]} ${k === "away" && c[k] > 1 ? "move away" : text}`));
+  }
+  if (c.held && sources.visible("itc")) chips.push(`<span class="state heard"${tip("These trains are too far away, or they do not come nearer. See the text below the list.")}>${count(c.held, "more train")} not shown</span>`);
   document.getElementById("page-right").innerHTML = chips.join("");
   title();
 }
@@ -115,13 +117,12 @@ function draw() {
   const activeIds = new Set(s.trains.keys());
   const today = earlierToday([...s.gone.filter((g) => !earlier.some((e) => e.id === g.id)), ...earlier], activeIds);
   const hidden = hiddenNow(src);
-  const label = config.current?.station_label || "station";
   let passing;
-  if (activeError) passing = `<div class="body"><p class="muted">Active trains unavailable (${esc(activeError)}).</p></div>`;
-  else if (!trains.length) passing = `<div class="body"><p class="muted">${emptyText(today[0], src, label)}</p></div>`;
-  else if (full) passing = `<div class="tcs">${trains.map((t) => cardHtml(t, src, { fresh: s.fresh.has(t.id) })).join("")}</div>`;
+  if (activeError) passing = `<div class="body"><p class="muted">fredhub cannot show the trains now. The page tries again automatically.</p><details><summary>Technical details</summary><p class="mono faint">${esc(activeError)}</p></details></div>`;
+  else if (!trains.length) passing = `<div class="body"><p class="muted">${emptyText(today[0], src)}</p></div>`;
+  else if (full) passing = `<div class="tcs">${trains.map((t) => cardHtml(t, src, { fresh: s.fresh.has(t.id), tech })).join("")}</div>`;
   else passing = tableHtml(trains, src, { fresh: s.fresh })
-    + (hidden.length ? `<p class="hidden-now muted">Hidden now: ${esc(hidden.join(", "))}. <a href="#/decoders">Decoders →</a></p>` : "");
+    + (hidden.length ? `<p class="hidden-now muted">Not shown now: ${esc(hidden.join(", "))}. A receiver does not report. <a href="#/decoders">See Receivers →</a></p>` : "");
   if (!activeError) passing += heldHtml(heldList(s), src);
   if (lay.note) passing += `<p class="live-note">${esc(lay.note)}</p>`;
   const locos = src.visible("itc") ? locosHtml(s.locos) : "";
@@ -131,7 +132,7 @@ function draw() {
   $("ln-now").innerHTML = passing;
   $("ln-locos").innerHTML = locos;
   $("ln-locos-card").hidden = !locos;
-  $("ln-earlier").innerHTML = today.length ? earlierHtml(today, src) : `<div class="body"><p class="muted">No trains earlier today.</p></div>`;
+  $("ln-earlier").innerHTML = today.length ? earlierHtml(today, src) : `<div class="body"><p class="muted">No trains passed earlier today.</p></div>`;
   s.fresh.clear();
   s.changed.clear();
   header(s);
@@ -153,9 +154,10 @@ function showLayout(lay, trains) {
   const card = $("ln-diagram-card");
   card.hidden = !lay.diagram;
   if (lay.diagram) {
-    $("ln-diagram-sub").innerHTML = ` · ${diagramSub(line, { flip })}`;
+    $("ln-diagram-sub").innerHTML = esc(diagramSub(line, { flip }));
+    $("ln-diagram-sides").textContent = diagramSides(line);
     $("ln-diagram").innerHTML = diagramSvg(line, trains, {
-      label: (t) => diagramLabel(t, sources), flip, stationLabel: config.current?.station_label || "station",
+      label: (t) => diagramLabel(t, sources), flip, stationLabel: stationName(),
     });
   }
 }
@@ -191,13 +193,13 @@ export async function renderLive(page) {
   mapShown = mapVisible = false;
   el.innerHTML = `
     <div class="live-grid" id="ln-grid">
-      <div class="live-map" id="ln-map" hidden><div id="mapslot"></div></div>
-      <section class="card live-now"><header>Passing now <span class="right">updates live</span></header><div id="ln-now"></div></section>
+      <div class="live-map" id="ln-map" hidden><div id="mapslot"></div>${signalKey()}</div>
+      <section class="card live-now"><header>Trains now <span class="right">This list changes automatically.</span></header><div id="ln-now"></div></section>
     </div>
-    <section class="card strip-card" id="ln-diagram-card" hidden><header>Line<span class="muted" style="font-weight:400" id="ln-diagram-sub"></span>
-      <span class="right"><span class="s itc">ITC</span><button type="button" class="ld-flip" title="Swap the ends of the line diagram">⇄ Flip</button></span></header>
-      <div class="body" id="ln-diagram"></div></section>
-    <section class="card" id="ln-locos-card" hidden><header>Locomotives heard, not on a train <span class="right"><span class="s itc">ITC</span></span></header><div id="ln-locos"></div></section>
+    <section class="card strip-card" id="ln-diagram-card" hidden><header>Track diagram <span class="muted sub" id="ln-diagram-sub"></span>
+      <span class="right"><button type="button" class="ld-flip"${tip("Change the left end and the right end of the diagram.", { link: true })}>⇄ Reverse</button></span></header>
+      <div class="body"><div id="ln-diagram"></div><p class="muted ld-sides" id="ln-diagram-sides"></p>${signalKey()}</div></section>
+    <section class="card" id="ln-locos-card" hidden><header>Other locomotives</header><p class="card-intro">fredhub hears these locomotives, but it cannot match them to a train.</p><div id="ln-locos"></div></section>
     <section class="card"><header>Earlier today <span class="right"><a href="#/trains">All trains →</a></span></header><div id="ln-earlier"></div></section>
     ${LEGEND}`;
   el.querySelector(".ld-flip").addEventListener("click", () => {
@@ -205,6 +207,13 @@ export async function renderLive(page) {
     localStorage.setItem("fredhub-diagram-flip", flip ? "1" : "0");
     draw();
   });
+  // the choice is kept, and holds for every card (they are drawn again with each message)
+  el.addEventListener("toggle", (e) => {
+    if (!e.target.matches?.("details.tech") || e.target.open === tech) return;
+    tech = e.target.open;
+    localStorage.setItem("fredhub-live-tech", tech ? "1" : "0");
+    el.querySelectorAll("details.tech").forEach((d) => { d.open = tech; });
+  }, true);
   draw();
   unsub.push(onLive((m) => {
     if (!onScreen()) return stop();

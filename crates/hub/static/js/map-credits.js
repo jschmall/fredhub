@@ -13,7 +13,7 @@ export function setCredits(mapEl, btn, open) {
   if (btn) {
     btn.setAttribute("aria-expanded", String(next));
     btn.setAttribute("aria-label", next ? "Hide map credits" : "Show map credits");
-    btn.title = next ? "Hide map credits" : "Map credits";
+    btn.title = next ? "Hide map credits" : "Show map credits";
   }
   return next;
 }

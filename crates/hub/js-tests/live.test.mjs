@@ -43,73 +43,86 @@ const approaching = () => ({
   none: { length: "measured_at_station", eot: "not_heard_yet" },
 });
 
-test("card: road numbers in handover order, no lead label, every field with its source", () => {
+test("card: first what happens, then the technical details in a fold", () => {
   const h = L.cardHtml(passing(), src(ALL4));
-  assert.match(h, /<span class="road big"><span class="rr">XR<\/span>4417<\/span>/);
-  assert.ok(h.indexOf("4417") < h.indexOf("4402"), "handover order");
-  assert.match(h, /radio<\/span><span class="mono">49ff03/);
-  assert.doesNotMatch(h, /lead/i);
-  assert.match(h, /state passing">Passing/);
-  assert.match(h, /head at station 07:58:00/); // NOW = 2027-01-15T08:00Z, head 2 min before (UTC)
-  assert.match(h, /47 <span class="err">±4<\/span> mph/);
-  assert.match(h, /≠ 61/);
-  assert.match(h, /1\.6 <span class="err">±0\.3<\/span> mi/);
-  assert.match(h, /13579/);
-  assert.match(h, /88 psi · moving/);
-  assert.match(h, /polling 13579/);
-  assert.match(h, /N6/);
-  assert.match(h, /1 remote/);
-  assert.match(h, /6 waysides passed/);
-  for (const s of ["itc", "eot", "hot", "dpu"]) assert.match(h, new RegExp(`class="s ${s}"`));
+  const [plain, tech] = h.split("<details");
+  assert.match(plain, /Southbound train/);
+  assert.match(plain, /state passing">Here now|state passing"[^>]*>Here now/);
+  assert.match(plain, /The front passed the receiver at 7:58 AM\./); // NOW = 2027-01-15T08:00Z, front 2 min before (UTC)
+  assert.match(plain, /XR<\/span>4417.*likely.*and 2 more/s);
+  assert.match(plain, /about <span [^>]*>47 mph <span class="err">\(±4\)<\/span>/);
+  assert.match(plain, /≠ 61/);
+  assert.match(plain, /about 1\.6 miles <span class="err">\(±0\.3\)<\/span>/);
+  assert.match(plain, /The rear of the train moves\./);
+  assert.doesNotMatch(plain.replace(/data-tip="[^"]*"/g, ""), /EOT|HOT|DPU|ITC|psi|13579|49ff/);
+  assert.ok(tech.indexOf("4417") < tech.indexOf("4402"), "tower change order");
+  assert.match(tech, /number unknown, radio<\/span> <span class="mono">49ff03/);
+  assert.match(tech, /88 psi/);
+  assert.match(tech, /Speaks to rear device 13579/);
+  assert.match(tech, /Power level 6 of 8/);
+  assert.match(tech, /Signal sites passed<\/dt><dd>6/);
   assert.match(h, /href="#\/train\/41\?t=/);
+  assert.match(L.cardHtml(passing(), src(ALL4), { tech: true }), /<details[^>]* open/);
 });
 
-test("card: an approaching train says why values are missing", () => {
+test("card: a train on the way says when it arrives, and why values are missing", () => {
   const h = L.cardHtml(approaching(), src(ALL4));
-  assert.match(h, /state approaching">Approaching/);
-  assert.match(h, /2\.7 mi out · ~3 min <span class="err">±1<\/span>/);
-  assert.match(h, /not heard yet/);
-  assert.match(h, /title="measured when the train clears the blocks at the station"/);
-  assert.match(h, /title="no HOT command heard for this EOT unit"/);
-  assert.match(h, /title="no DPU messages for this train"/);
-  // no road number, EOT or DPU yet: "—" with its reason, never the time
+  assert.match(h, />On the way</);
+  assert.match(h, /2\.7 miles from the receiver\. The front arrives in about 3 minutes <span class="err">\(2 to 4 minutes\)<\/span>\./);
+  assert.match(h, /fredhub measures the length when the train passes the receiver\./);
+  assert.match(h, /data-tip="Not heard yet\."/);
+  assert.match(h, /data-tip="fredhub heard no remote locomotives for this train\."/);
+  // no locomotive number yet: never the time in its place
   const bare = { ...approaching(), locos: [], unit_addr: null, dpu: null };
   for (const x of [L.cardHtml(bare, src(ALL4)), L.tableHtml([bare], src(["eot", "itc"]))]) {
-    assert.match(x, /class="none" title="not heard yet"/);
-    assert.doesNotMatch(x, /class="road[^"]*">\d\d:\d\d/);
+    assert.match(x, /data-tip="Not heard yet\."/);
+    assert.doesNotMatch(x, /class="road[^"]*">\d+:\d\d/);
   }
+});
+
+test("a train that goes away and did not pass: Moves away, not On the way", () => {
+  L.setPlace({ mp: 112, cont: 112 });
+  // the hub says "passing" for a position past the receiver, also when it first heard the train there
+  const t = { ...passing(), at_station: null, eot: null, waysides: [{ milepost: 110, head_ms: NOW - MIN }], position: { milepost: 109, rising_mileposts: false } };
+  assert.equal(L.stateOf(t), "away");
+  assert.match(L.cardHtml(t, src(ALL4)), />Moves away</);
+  // a signal site before the receiver, or a time at the receiver: it passed
+  assert.equal(L.stateOf({ ...t, waysides: [{ milepost: 114, head_ms: NOW - 9 * MIN }, ...t.waysides] }), "passing");
+  assert.equal(L.stateOf({ ...t, at_station: { head_ms: NOW - 2 * MIN } }), "passing");
+  L.setPlace(null); // no place on the line: the state of the hub
+  assert.equal(L.stateOf(t), "passing");
+});
+
+test("a length that is too long for a train is not reliable", () => {
+  const t = (miles, error_miles) => L.lengthHtml({ ...passing(), length: { block: { miles, error_miles, source: "itc", confidence: "estimated" } } });
+  assert.match(t(7.2, 0.5), /Not reliable/);
+  assert.match(t(1.2, 0.9), /less than 2\.1 miles/);
 });
 
 test("card: fields of a decoder that is not live are hidden, not empty", () => {
   const noHot = L.cardHtml(passing(), src(["eot", "dpu", "itc"]));
-  assert.doesNotMatch(noHot, /Head-end link|polling/);
-  assert.match(noHot, /Distributed power/);
+  assert.doesNotMatch(noHot, /Front device/);
+  assert.match(noHot, /Remote locomotives/);
   const noItc = L.cardHtml(passing(), src(["eot", "hot", "dpu"]));
-  assert.doesNotMatch(noItc, /4417|Direction|Speed|Length|waysides passed|head at station|dirbig/);
-  assert.match(noItc, /road big">EOT 13579/); // named by the EOT unit
+  assert.doesNotMatch(noItc, /4417|Southbound|Speed|Length|Signal sites passed|The front passed/);
   const noEot = L.cardHtml(passing(), src(["hot", "dpu", "itc"]));
-  assert.doesNotMatch(noEot, /88 psi|≠/); // the ≠ needs the Doppler speed (EOT)
-  assert.match(noEot, /47 <span class="err">/);
+  assert.doesNotMatch(noEot, /88 psi|≠/); // the ≠ needs the speed from the rear device (EOT)
+  assert.match(noEot, /about <span [^>]*>47 mph <span class="err">/);
   const itcOnly = L.cardHtml(passing(), src(["itc"]));
-  assert.doesNotMatch(itcOnly, /EOT|HOT|DPU|N6/);
-  const none = L.cardHtml(passing(), src([]));
-  assert.doesNotMatch(none, /class="facts"/);
+  assert.doesNotMatch(itcOnly, /Rear device|Front device|Remote locomotives|Power level/);
+  assert.doesNotMatch(L.cardHtml(passing(), src([])), /<details/);
 });
 
-test("table view: columns of a decoder that is not live are left out; Hidden now lists them", () => {
+test("list view: columns of a decoder that is not live are left out", () => {
   const s = src(["eot", "dpu", "itc"]);
   const h = L.tableHtml([passing(), approaching()], s);
-  assert.match(h, /<th>Locomotives<\/th>/);
-  assert.doesNotMatch(h, /Head-end link/);
-  assert.match(h, /<th class="num">Brake pipe<\/th>/);
-  assert.match(h, /road mid"><span class="rr">XR<\/span>4417<\/span> <span class="more">XR 4402 · radio 49ff03/);
-  assert.match(h, /◀ South/);
-  assert.match(h, /▶ North/);
-  assert.match(h, /data-l="speed"><span class="cf estimated"[^>]*>47/);
-  assert.deepEqual(L.hiddenNow(s), ["head-end link"]);
+  for (const c of ["Train", "Position", "Locomotives", "Speed", "Length"]) assert.match(h, new RegExp(`<th>${c}</th>`));
+  assert.match(h, /Southbound train/);
+  assert.match(h, /Northbound train/);
+  assert.match(h, /XR<\/span>4417.*and 2 more/s);
+  assert.deepEqual(L.hiddenNow(s), ["front device"]);
   const noItc = L.tableHtml([passing()], src(["eot", "hot"]));
-  assert.doesNotMatch(noItc, /Direction|>Speed<|>Length<|Waysides|4417/);
-  assert.match(noItc, /EOT 13579/);
+  assert.doesNotMatch(noItc, /<th>(Locomotives|Speed|Length)<|4417|Southbound/);
 });
 
 test("reducer: new, update, leave, loco numbers and EOT frames", () => {
@@ -118,7 +131,7 @@ test("reducer: new, update, leave, loco numbers and EOT frames", () => {
   assert.equal(L.applyLive(st, { kind: "train", event: "new", id: 41, record: passing() }), true);
   assert.ok(st.fresh.has(41));
   assert.deepEqual(L.trainList(st).map((t) => t.id), [41, 42]); // newest evidence first
-  assert.deepEqual(L.counts(st), { approaching: 1, passing: 1, leaving: 0, heard: 0 });
+  assert.deepEqual(L.counts(st), Object.assign({ approaching: 1, passing: 1, leaving: 0, away: 0, heard: 0 }));
   const upd = { ...approaching(), state: "passing", last_ms: NOW };
   L.applyLive(st, { kind: "train", event: "update", id: 42, record: upd });
   assert.equal(st.trains.get(42).state, "passing");
@@ -131,7 +144,7 @@ test("reducer: new, update, leave, loco numbers and EOT frames", () => {
   // an EOT frame updates the brake pipe of the train with that unit
   assert.equal(L.applyLive(st, { ts_ms: NOW, msg: { type: "eot", eot: { unit_addr: 13579, pressure_psig: 72, motion: false } } }), true);
   assert.equal(st.trains.get(41).last_pressure, 72);
-  assert.match(L.cardHtml(st.trains.get(41), src(ALL4)), /72 psi · stopped/);
+  assert.match(L.cardHtml(st.trains.get(41), src(ALL4)), /72 psi/);
   assert.equal(L.applyLive(st, { ts_ms: NOW, msg: { type: "eot", eot: { unit_addr: 99999 } } }), false);
   // leave: gone from the list, first of the trains that left
   L.applyLive(st, { kind: "train", event: "leave", id: 41, record: passing() });
@@ -152,14 +165,13 @@ test("earlier today: trains of the day only, not active, not locomotive visits o
   const e = L.earlierToday(recs, new Set([41]), NOW);
   assert.deepEqual(e.map((r) => r.id), [4, 1]);
   const h = L.earlierHtml([passing()], src(["eot", "itc"]));
-  // past records keep what was recorded; the chip of a decoder down now is dashed
-  assert.match(h, /class="s hot off"/);
-  assert.match(h, /XR<\/span>4417<\/span> <span class="more">\+2/);
-  assert.match(L.emptyText(passing(), src(ALL4)), /No trains near the station\. Last: XR 4417 southbound at 07:58\./);
+  assert.match(h, /7:58 AM/);
+  assert.match(h, /XR<\/span>4417.*and 2 more/s);
+  assert.match(L.emptyText(passing(), src(ALL4)), /No trains near the receiver now\..*7:58 AM \(locomotive XR 4417\)\./);
   // no locomotive heard: "—" in the Locomotives column, never the time again
   const bare = L.earlierHtml([{ id: 6, kind: "itc", anchor_ms: NOW - 30 * MIN, parts: ["track:a"], direction: { value: "north" } }], src(ALL4));
-  assert.match(bare, /<\/td><td><span class="none" title="not heard"/);
-  assert.equal((bare.match(/07:30/g) || []).length, 1);
+  assert.match(bare, /data-tip="Not heard\."/);
+  assert.equal((bare.match(/7:30 AM/g) || []).length, 1);
 });
 
 test("locomotives on no train: parked ones say since when", () => {
@@ -167,8 +179,8 @@ test("locomotives on no train: parked ones say since when", () => {
     { radio_id: "49ff31", railroad: "xr", number: "5120", base: "48ff12", start_ms: NOW - 20 * MIN, last_ms: NOW - 6 * MIN, parked: false },
     { radio_id: "49ff07", railroad: "xr", number: "3307", base: "48ff10", start_ms: NOW - 5 * 3_600_000, last_ms: NOW - MIN, parked: true },
   ], NOW);
-  assert.match(h, /5120.*49ff31.*48ff12.*6 min ago/s);
-  assert.match(h, /3307<\/span> <span class="cf possible"[^>]*>parked<\/span>.*since 03:00/s);
+  assert.match(h, /5120.*6 minutes ago/s);
+  assert.match(h, /3307.*Possibly parked.*First heard: 3:00 AM/s);
 });
 
 test("liveTitle: distance and name of the nearest main line", () => {
