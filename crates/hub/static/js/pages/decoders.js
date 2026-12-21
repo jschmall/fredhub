@@ -1,10 +1,10 @@
-// Decoders (#/decoders): each fredd instance and its channels, fredd-itc's receiver, what is
+// Receivers (#/decoders): each fredd instance and its channels, fredd-itc's receiver, what is
 // stored, the probe matches and the field groups the other pages show now (decoders-model.js).
 // Redraws on each `decoder` event (at most every 2 s), on a source change and every 10 s;
 // reloads /api/itc/stats, /api/stats and the probe frames every 60 s.
 
 import { api, onLive } from "../api.js";
-import { esc } from "../fmt.js";
+import { errorHtml } from "../fmt.js";
 import { sources, config } from "../store.js";
 import { pageHtml } from "../decoders-model.js";
 
@@ -28,7 +28,11 @@ function stop() {
 function draw() {
   if (!onScreen()) return stop();
   if (!data) return;
-  el.querySelector("#dec-body").innerHTML = pageHtml(data, sources, { liveMs: config.current?.source_live_ms || 300_000 });
+  const box = el.querySelector("#dec-body");
+  const open = new Set([...box.querySelectorAll("details[data-fold][open]")].map((x) => x.dataset.fold));
+  data.noPlace = !!config.current && config.current.lat == null;
+  box.innerHTML = pageHtml(data, sources, { liveMs: config.current?.source_live_ms || 300_000 });
+  box.querySelectorAll("details[data-fold]").forEach((x) => { x.open = open.has(x.dataset.fold); });
 }
 
 async function loadSlow() {
@@ -44,14 +48,13 @@ export async function renderDecoders(page) {
   stop();
   el = page;
   el.dataset.page = "decoders";
-  document.getElementById("page-sub").textContent = "receiver health; decides which fields the other pages show";
-  el.innerHTML = `<div id="dec-body"><p class="muted">Loading…</p></div>`;
+  el.innerHTML = `<div id="dec-body"><p class="muted">Please wait…</p></div>`;
   data = { decoders: [], itcStats: null, stats: null, probes: [] };
   try {
     data.decoders = await api("api/decoders");
     await loadSlow();
   } catch (e) {
-    if (onScreen()) el.querySelector("#dec-body").innerHTML = `<section class="card"><div class="body err-box">${esc(e?.message || e)}</div></section>`;
+    if (onScreen()) el.querySelector("#dec-body").innerHTML = `<section class="card">${errorHtml(e)}</section>`;
     return;
   }
   draw();

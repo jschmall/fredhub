@@ -1,5 +1,5 @@
-// Decoders page (#/decoders): receiver health and why the other pages show or hide a field
-// (docs/ui-design.md, "Decoders"). Pure: no DOM, no fetch; tested with node
+// Receivers page (#/decoders): receiver health and why the other pages show or hide a field
+// (docs/ui-design.md, "Receivers"). Pure: no DOM, no fetch; tested with node
 // (js-tests/decoders.test.mjs).
 //
 // Inputs: /api/decoders (each fredd channel's last stats), the source store, /api/itc/stats
@@ -7,23 +7,27 @@
 // stored) and the newest probe frames. The hide rule here (the group rule of 0.15.0): a source
 // is shown while it is live or while it has something to show (stats since the hub started,
 // stored data); a source that is not live and has nothing is left out and named once, at the
-// foot ("Not set up: DPU"). Numbers that only mean something now (realtime, power) are shown
-// for a channel whose decoder is not live as its last report, greyed.
+// foot ("Not configured: …"). Numbers that only mean something now (realtime, power) are shown
+// for a channel whose decoder is not live as its last report, in gray.
 
-import { esc, num, ago, dur, fmtDateTime, fmtTime, srcChip } from "./fmt.js";
-import { ALL, NAMES, sourceOf, dpuBand, bannerText } from "./sources.js";
+import { esc, num, ago, dur, fmtDateTime, fmtTime, term, tip } from "./fmt.js";
+import { RECEIVERS, count, rxName } from "./words.js";
+import { ALL, sourceOf, dpuBand, bannerText } from "./sources.js";
 
 /** The field groups of the field → source matrix, and what each needs. */
 export const FIELD_GROUPS = [
-  { label: "Road numbers, direction, wayside speed, block-clearing length, waysides, bases", needs: ["itc"] },
-  { label: "EOT unit, brake pipe, motion, Doppler speed", needs: ["eot"] },
-  { label: "Length from the EOT after the head, Doppler vs wayside speed", needs: ["itc", "eot"] },
-  { label: "Head-end link (HOT polls the EOT), polling records", needs: ["hot"] },
-  { label: "Distributed power", needs: ["dpu"], dpu: true },
-  { label: "Line diagram", needs: ["itc"] },
-  { label: "Map, train positions", needs: ["itc", "eot", "hot"], mode: true },
+  { label: "Locomotive numbers, direction, speed, length, signals, radio towers", needs: ["itc"] },
+  { label: "Rear devices, brake air pressure, motion, speed from the rear device", needs: ["eot"] },
+  { label: "Length from the rear device", needs: ["itc", "eot"] },
+  { label: "Front devices and their messages", needs: ["hot"] },
+  { label: "Remote locomotives", needs: ["dpu"], dpu: true },
+  { label: "Track diagram", needs: ["itc"] },
+  { label: "Map with train positions", needs: ["itc", "eot", "hot"], mode: true },
 ];
 
+const at = (ms) => esc(fmtDateTime(ms, { seconds: false }));
+const chips = (ks) => ks.map((k) => `<span class="muted">${rxName(k)}</span>`).join(", ");
+const signed = (n) => `${n > 0 ? "+" : ""}${esc(num(n, 0))} Hz`;
 const MHZ = (hz, d = 4) => (hz == null ? "—" : (hz / 1e6).toFixed(d));
 const int = (n) => (n == null ? "—" : Number(n).toLocaleString("en-US"));
 const pct = (x, d = 0) => (x == null ? "—" : `${num(x * 100, d)}%`);
@@ -119,105 +123,109 @@ function servers(insts, k) {
   return insts.filter((i) => i.channels.some((c) => sourcesOf(c.stats).includes(k))).map((i) => i.name);
 }
 
-/** One tile per shown source: live / not live, since when, by which fredd; DPU per band. */
+/** One tile per shown source: on / no report, since when, by which fredd; DPU per band. */
 export function sourceTilesHtml(src, insts, shown, now = Date.now()) {
   const s = src.get();
   return shown.map((k) => {
     const e = s.src[k];
     const live = src.isLive(k);
     const who = servers(insts, k);
-    let big = live ? "live" : "not live";
+    let big = live ? "On" : "No report";
     const x = [];
     if (k === "dpu") {
       const bands = Object.entries(s.bands).sort();
       const on = bands.filter(([, b]) => b.live).map(([b]) => b);
       const off = bands.filter(([, b]) => !b.live).map(([b]) => b);
-      if (live && off.length) big = `live · ${on.join(", ")} band only`;
+      if (live && off.length) big = `On, ${on.join(", ")} MHz only`;
       for (const [b, v] of bands) {
         const by = insts.find((i) => i.channels.some((c) => dpuBand(c.stats?.channel) === b));
-        x.push(`${b} band ${v.live ? "live" : "not live"}${by ? ` on ${esc(by.name)}` : ""}`);
+        x.push(`${b} MHz: ${v.live ? "on" : "no report"}${by ? ` (${esc(by.name)})` : ""}.`);
       }
-    } else if (who.length) x.push(esc(who.join(", ")));
-    if (live && e.since_ms != null) x.push(`since ${esc(fmtDateTime(e.since_ms, { seconds: false }))}`);
-    if (live && e.last_ms != null) x.push(`last stats ${esc(ago(e.last_ms, now))}`);
-    if (!live) x.push(e.last_ms != null ? `last stats ${esc(fmtDateTime(e.last_ms, { seconds: false }))} (${esc(ago(e.last_ms, now))})` : "no stats since the hub started");
-    return `<div class="tile src-tile${live ? "" : " down"}" data-src="${k}" style="--c:var(--src-${k})"><small>${esc(NAMES[k])} ${srcChip(k, live)}</small><b>${big}</b><div class="x">${x.join(" · ")}</div></div>`;
+    } else if (who.length) x.push(`Program: ${esc(who.join(", "))}.`);
+    if (live && e.since_ms != null) x.push(`On since ${at(e.since_ms)}.`);
+    if (live && e.last_ms != null) x.push(`Last report: ${esc(ago(e.last_ms, now).toLowerCase())}.`);
+    if (!live) x.push(e.last_ms != null ? `Last report: ${at(e.last_ms)} (${esc(ago(e.last_ms, now).toLowerCase())}).` : "No report after fredhub started.");
+    return `<div class="tile src-tile${live ? "" : " down"}" data-src="${k}" style="--c:var(--src-${k})"><small>${term(RECEIVERS[k].word, rxName(k))}</small><b>${big}</b><div class="x">${x.join(" ")}</div></div>`;
   }).join("");
 }
 
-/** The table-view banner (null in full view). */
+/** The banner while the map is off (null in full view). */
 export const modeBanner = (src) => {
-  const t = bannerText(src.get(), (ms) => fmtTime(ms, { seconds: false }));
-  return t ? `<div class="banner" data-banner><b>Table view.</b><span>${esc(t)} Fields that need a decoder that is not live are hidden on every page until it is back (a decoder counts as live while it has sent stats in the last 5 minutes).</span></div>` : "";
+  const t = bannerText(src.get());
+  return t ? `<p class="muted" data-banner>The pages do not show new data from a receiver that sent no report for 5 minutes.</p>` : "";
 };
 
-/** Settings line of an instance: input, sample rate, gain, PPM, centre (what fredd reports). */
+/** Settings line of an instance: input, sample rate, gain, PPM, center (what fredd reports). */
 export function settingsText(inst) {
   const p = [];
   if (inst.input) p.push(esc(inst.input));
   if (inst.sample_rate) p.push(`${num(inst.sample_rate / 1e6, 3)} MS/s`);
-  if (inst.gain_db !== undefined) p.push(inst.gain_db == null ? "gain auto" : `gain ${esc(num(inst.gain_db, 1))} dB`);
+  if (inst.gain_db !== undefined) p.push(inst.gain_db == null ? "automatic gain" : `gain ${esc(num(inst.gain_db, 1))} dB`);
   if (inst.ppm != null) p.push(`${inst.ppm > 0 ? "+" : ""}${esc(inst.ppm)} ppm`);
-  if (inst.center_hz) p.push(`centre ${MHZ(inst.center_hz)} MHz`);
-  return p.join(" · ");
+  if (inst.center_hz) p.push(`center ${MHZ(inst.center_hz)} MHz`);
+  return p.join(", ");
 }
 
 /** The status cell of an instance or channel. */
 function statusHtml(inst, now) {
-  if (inst.disabled) return `<span class="chip" title="FREDD_ENABLED=false: the SDR is not opened">disabled</span>`;
-  if (!inst.live) return `<span class="bad">not live</span> <span class="muted">· last stats ${esc(ago(inst.received_ms, now))}</span>`;
-  return `<span class="${inst.late ? "warn" : "ok"}">live</span> <span class="muted">· ${inst.since_ms != null ? `up ${esc(dur(now - inst.since_ms))}` : ""}${inst.late ? ` · last stats ${esc(ago(inst.received_ms, now))}` : ""}</span>`;
+  if (inst.disabled) return `<span class="chip"${tip("Setting: FREDD_ENABLED=false. The receiver does not open its radio.")}>Disabled</span>`;
+  const last = `Last report: ${esc(ago(inst.received_ms, now).toLowerCase())}.`;
+  if (!inst.live) return `<span class="bad">No report</span> <span class="muted">${last}</span>`;
+  const up = inst.since_ms != null ? ` for ${esc(dur(now - inst.since_ms))}` : "";
+  return inst.late ? `<span class="warn">Late report</span> <span class="muted">${last}</span>` : `<span class="ok">On</span><span class="muted">${up}</span>`;
 }
 
-/** What a channel is called: eot, hot, itc ×9, dpu 457.925. */
+/** What a channel is called, with its technical name. */
 function chName(s = {}) {
   const c = String(s.channel || "");
-  if (c === "itc") return `itc ×${(s.itc_channels || []).length || "?"}`;
-  if (c.startsWith("dpu-")) return "dpu";
-  if (c.startsWith("probe-")) return "probe";
-  return c || "—";
+  if (c === "itc") return `${RECEIVERS.itc.name}, ${count((s.itc_channels || []).length, "channel")}`;
+  if (c.startsWith("dpu-")) return rxName("dpu");
+  if (c.startsWith("probe-")) return "Test channel";
+  if (c === "eot+hot") return `${rxName("eot")}, ${rxName("hot")}`;
+  return RECEIVERS[c] ? rxName(c) : c || "—";
 }
 
 function chMhz(s = {}) {
   if (s.channel === "itc") {
     const fs = (s.itc_channels || []).map((c) => c.freq_hz).filter(Boolean).sort((a, b) => a - b);
-    return fs.length ? `${MHZ(fs[0], 3)}–${MHZ(fs[fs.length - 1], 3)}` : "—";
+    return fs.length ? `${MHZ(fs[0], 3)} to ${MHZ(fs[fs.length - 1], 3)}` : "—";
   }
   return MHZ(s.freq_hz);
 }
 
 /** Frames of a channel since fredd started: the channel's own count. */
 function chCount(s = {}) {
-  if (s.channel === "itc") return `${int((s.itc_channels || []).reduce((n, c) => n + (c.packets || 0), 0))} pkts`;
-  if (s.channel === "hot") return `${int(s.hot_frames ?? s.frames)} frames`;
-  if (String(s.channel || "").startsWith("dpu-")) return `${int(s.frames)} msgs`;
-  return `${int(s.frames)} frames`;
+  if (s.channel === "itc") return `${int((s.itc_channels || []).reduce((n, c) => n + (c.packets || 0), 0))}`;
+  if (s.channel === "hot") return `${int(s.hot_frames ?? s.frames)}`;
+  if (String(s.channel || "").startsWith("dpu-")) return `${int(s.frames)}`;
+  return `${int(s.frames)}`;
 }
 
 /** The power column: mean / peak dBFS, or the gate duty for ITC. */
 function chPower(s = {}) {
-  if (s.channel === "itc") return s.itc_gate_duty != null ? `gate ${pct(s.itc_gate_duty)}` : "—";
+  if (s.channel === "itc") return s.itc_gate_duty != null ? `In use: ${pct(s.itc_gate_duty)}` : "—";
   if (s.power_mean_dbfs == null) return "—";
   const keyed = s.power_peak_dbfs != null && s.power_peak_dbfs - s.power_mean_dbfs > 10;
-  return `${esc(num(s.power_mean_dbfs, 1))} / <span class="${keyed ? "warn" : ""}"${keyed ? ` title="a carrier keyed up in this interval"` : ""}>${esc(num(s.power_peak_dbfs, 1))}</span>`;
+  return `${esc(num(s.power_mean_dbfs, 1))} / <span class="${keyed ? "warn" : ""}"${keyed ? tip("A radio transmitted in this time.") : ""}>${esc(num(s.power_peak_dbfs, 1))}</span>`;
 }
 
 /** One card per fredd instance: status, settings, CPU, and its channels. */
 export function instanceHtml(inst, now = Date.now()) {
-  const head = `<header><b>${esc(inst.name)}</b> ${inst.sources.map((k) => srcChip(k, inst.live)).join(" ")}<span class="right">${statusHtml(inst, now)}</span></header>`;
+  const what = inst.sources.map(rxName).join(", ") || "Test channels";
+  const head = `<header><b>${what}</b> <span class="muted">${esc(inst.name)}</span><span class="right">${statusHtml(inst, now)}</span></header>`;
   const facts = [];
   const fact = (label, html, cls = "") => facts.push(`<span class="fact${cls}"><small>${label}</small> ${html}</span>`);
   const set = settingsText(inst);
-  if (set) fact("Input", `<span class="mono">${set}</span>`);
-  if (inst.cpu_pct != null && !inst.disabled) fact("CPU", `${esc(num(inst.cpu_pct, 0))}% of one core${inst.live ? "" : " (last report)"}`);
-  if (inst.itc_offset_hz != null) fact("Carrier offset", `${inst.itc_offset_hz > 0 ? "+" : ""}${esc(num(inst.itc_offset_hz, 0))} Hz <span class="muted">(ITC beacons, after FREDD_PPM)</span>`);
-  if (!inst.disabled) fact("Overflows", `${int(inst.overflows ?? 0)}${inst.reconnects ? ` · <span class="warn">${int(inst.reconnects)} reconnects</span>` : ""}`, inst.overflows ? " warn" : "");
-  if (inst.since_ms != null && inst.live) fact("Since", esc(fmtDateTime(inst.since_ms, { seconds: false })));
+  if (inst.cpu_pct != null) fact("Processor use", `${esc(num(inst.cpu_pct, 0))}% of one core${inst.live ? "" : " (last report)"}`);
+  if (inst.itc_offset_hz != null) fact(term("frequency-error"), signed(inst.itc_offset_hz));
+  fact(term("lost-data"), count(inst.overflows ?? 0, "time"), inst.overflows ? " warn" : "");
+  if (inst.reconnects) fact("New connections", `<span class="warn">${int(inst.reconnects)}</span>`);
   const body = inst.disabled
-    ? `<div class="body muted">Switched off in compose (FREDD_ENABLED=false): it reports, but opens no SDR.</div>`
+    ? `<div class="body muted">This receiver is disabled in the configuration (FREDD_ENABLED).</div>`
     : `<div class="body facts">${facts.join("")}</div>
-<div class="scroll"><table class="cards"><thead><tr><th>Channel</th><th class="num">MHz</th><th class="num">Realtime</th><th class="num">Power (mean / peak dBFS)</th><th class="num">Since start</th><th class="num">Check failed</th><th>Last stats</th></tr></thead><tbody>
-${inst.channels.map((c) => channelRow(c, inst, now)).join("")}</tbody></table></div>`;
+<div class="scroll"><table class="cards"><thead><tr><th>Channel</th><th class="num">MHz</th><th class="num">${term("processing-speed")}</th><th class="num">${term("signal-level", "Signal level (average / highest, dBFS)")}</th><th class="num">Messages</th><th class="num">${term("damaged")}</th><th>Last report</th></tr></thead><tbody>
+${inst.channels.map((c) => channelRow(c, inst, now)).join("")}</tbody></table></div>
+${set ? `<div class="body"><details data-fold="set-${esc(inst.name)}"><summary>Radio settings</summary><p class="mono" style="margin:6px 0 0">${set}</p></details></div>` : ""}`;
   return `<section class="card dec-inst${inst.live || inst.disabled ? "" : " stale"}" data-inst="${esc(inst.name)}">${head}${body}</section>`;
 }
 
@@ -225,15 +233,15 @@ function channelRow(c, inst, now) {
   const s = c.stats || {};
   const rt = s.realtime;
   return `<tr class="row"><td class="c1"><b>${esc(chName(s))}</b></td><td class="num" data-l="MHz">${esc(chMhz(s))}</td>`
-    + `<td class="num ${inst.live ? rtClass(rt) : ""}" data-l="rt">${rt == null ? "—" : esc(rt.toFixed(3))}</td>`
-    + `<td class="num" data-l="dBFS">${chPower(s)}</td><td class="num" data-l="count">${chCount(s)}</td>`
-    + `<td class="num" data-l="failed">${int((s.channel === "itc" ? s.itc_crc_fail : s.bch_failed) ?? 0)}</td>`
-    + `<td data-l="last" class="${inst.live ? "" : "bad"}">${esc(ago(c.received_ms, now))}</td></tr>`;
+    + `<td class="num ${inst.live ? rtClass(rt) : ""}" data-l="Processing speed">${rt == null ? "—" : esc(rt.toFixed(3))}</td>`
+    + `<td class="num" data-l="Signal level, dBFS">${chPower(s)}</td><td class="num" data-l="Messages">${chCount(s)}</td>`
+    + `<td class="num" data-l="Damaged">${int((s.channel === "itc" ? s.itc_crc_fail : s.bch_failed) ?? 0)}</td>`
+    + `<td data-l="Last report" class="${inst.live ? "" : "bad"}">${esc(ago(c.received_ms, now))}</td></tr>`;
 }
 
 /**
  * fredd-itc's receiver and its channels over the last hour (/api/itc/stats?hours=1). Left out
- * when there is no report; while ITC is not live, the last report greyed.
+ * when there is no report; while ITC is not live, the last report in gray.
  */
 export function itcRxHtml(stats, itcLive, now = Date.now()) {
   const rx = (stats?.receiver || [])[0];
@@ -242,37 +250,36 @@ export function itcRxHtml(stats, itcLive, now = Date.now()) {
   const chs = (stats.channels || []).filter((c) => c.rx).sort((a, b) => a.freq_hz - b.freq_hz);
   const share = rx.packets + rx.crc_fail > 0 ? rx.crc_fail / (rx.packets + rx.crc_fail) : null;
   const facts = [
-    `<dt>Packets</dt><dd>${int(rx.packets)} <span class="muted">since fredd-itc started</span></dd>`,
-    `<dt>CRC fail</dt><dd>${int(rx.crc_fail)} (${pct(share, 1)})</dd>`,
-    `<dt>Gate duty</dt><dd>${pct(rx.gate_duty)}</dd>`,
-    `<dt>Carrier offset</dt><dd>${rx.offset_hz == null ? "no beacons yet" : `${rx.offset_hz > 0 ? "+" : ""}${esc(num(rx.offset_hz, 0))} Hz from ${int(rx.offset_beacons)} beacons`}</dd>`,
+    `<dt>Messages</dt><dd>${int(rx.packets)} <span class="muted">after the receiver started</span></dd>`,
+    `<dt>${term("damaged")}</dt><dd>${int(rx.crc_fail)} (${pct(share, 1)})</dd>`,
+    `<dt>${term("channel-use", "Channels in use")}</dt><dd>${pct(rx.gate_duty)} of the time</dd>`,
+    `<dt>${term("frequency-error")}</dt><dd>${rx.offset_hz == null ? "No data" : `${signed(rx.offset_hz)}, from ${count(rx.offset_beacons ?? 0, "tower ID message")}`}</dd>`,
   ].join("");
   const rows = chs.map((c) => {
     const r = c.rx;
-    return `<tr class="row"><td class="c1 mono">${esc(MHZ(c.freq_hz))}</td><td class="num" data-l="floor">${r.floor_dbfs == null ? "—" : `${esc(num(r.floor_dbfs, 0))} dBFS`}</td>`
-      + `<td class="num" data-l="gate">${pct(r.duty)}</td><td class="num" data-l="CRC/10 min">${esc(num(r.crc_fail / (hours * 6), 1))}</td>`
-      + `<td class="num" data-l="CRC share">${pct(r.crc_fail_share, 1)}</td><td class="num" data-l="pkts">${int(r.packets)}</td></tr>`;
+    return `<tr class="row"><td class="c1 mono">${esc(MHZ(c.freq_hz))}</td><td class="num" data-l="Background noise">${r.floor_dbfs == null ? "—" : `${esc(num(r.floor_dbfs, 0))} dBFS`}</td>`
+      + `<td class="num" data-l="In use">${pct(r.duty)}</td><td class="num" data-l="Damaged in 10 minutes">${esc(num(r.crc_fail / (hours * 6), 1))}</td>`
+      + `<td class="num" data-l="Damaged">${pct(r.crc_fail_share, 1)}</td><td class="num" data-l="Messages">${int(r.packets)}</td></tr>`;
   }).join("");
-  const note = itcLive ? `last report ${esc(ago(rx.ms, now))}` : `ITC not live: fredd-itc's last report, ${esc(fmtDateTime(rx.ms, { seconds: false }))}`;
-  return `<section class="card dec-itc${itcLive ? "" : " stale"}" data-sec="itc-rx"><header>ITC receiver ${srcChip("itc", itcLive)}<span class="right muted">${note}</span></header>
+  return `<section class="card dec-itc${itcLive ? "" : " stale"}" data-sec="itc-rx"><header>Train-control receiver, last ${hours === 1 ? "hour" : `${hours} hours`}<span class="right muted">Last report: ${itcLive ? esc(ago(rx.ms, now).toLowerCase()) : at(rx.ms)}</span></header>
 <div class="body"><dl class="kv">${facts}</dl></div>
-${rows ? `<div class="scroll"><table class="cards"><thead><tr><th>Channel MHz</th><th class="num">Floor</th><th class="num">Gate duty</th><th class="num">CRC fail / 10 min</th><th class="num">CRC fail share</th><th class="num">Packets (${hours} h)</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
-<div class="body muted" style="font-size:12px">Bases, channels and traffic: <a href="#/itc">ITC network</a>.</div></section>`;
+${rows ? `<div class="scroll"><table class="cards"><thead><tr><th>Channel MHz</th><th class="num">${term("noise")}</th><th class="num">${term("channel-use", "In use")}</th><th class="num">Damaged in 10 minutes</th><th class="num">Damaged</th><th class="num">Messages</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+<div class="body muted" style="font-size:12px"><a href="#/itc">See Train-control radio →</a></div></section>`;
 }
 
-/** What is stored, per shown source (the old Dashboard's counters), with links to Raw data. */
+/** What is stored, per shown source with links to the Message log. */
 export function storedHtml(stats, shown, now = Date.now()) {
   if (!stats) return "";
   const t = stats.totals || {};
   const st = storedOf(stats);
   const tiles = [];
-  const tile = (k, label, n, x, href) => tiles.push(`<div class="tile" data-stored="${k}"><small>${esc(label)} ${k === "probe" ? "" : srcChip(k)}</small><b><a href="${href}">${int(n)}</a></b><div class="x">${x}</div></div>`);
-  if (shown.includes("eot")) tile("eot", "EOT frames", st.eot, `${int(t.passes)} passes · ${int(t.units)} units${t.last_frame_ms ? ` · last ${esc(ago(t.last_frame_ms, now))}` : ""}`, "#/raw/eot");
-  if (shown.includes("hot")) tile("hot", "HOT commands", st.hot, "polls and commands to EOT units", "#/raw/hot");
-  if (shown.includes("dpu")) tile("dpu", "DPU messages", st.dpu, "lead and remote", "#/raw/dpu");
-  if (shown.includes("itc")) tile("itc", "ITC packets", st.itc, "raw CNTL, QSTAT, ACK kept 7 days", "#/raw/itc");
-  if (st.probe > 0) tile("probe", "Probe frames", st.probe, "EOT/HOT framing on other channels", "#/raw/probe");
-  return tiles.length ? `<section class="dec-stored" data-sec="stored"><h3 class="sec-h">Stored</h3><div class="tiles">${tiles.join("")}</div></section>` : "";
+  const tile = (k, label, n, x, href) => tiles.push(`<div class="tile" data-stored="${k}"><small>${esc(label)}</small><b><a href="${href}">${int(n)}</a></b><div class="x">${x}</div></div>`);
+  if (shown.includes("eot")) tile("eot", rxName("eot"), st.eot, `${count(t.passes ?? 0, "visit")} of ${count(t.units ?? 0, "device")}.${t.last_frame_ms ? ` Last message: ${esc(ago(t.last_frame_ms, now).toLowerCase())}.` : ""}`, "#/raw/eot");
+  if (shown.includes("hot")) tile("hot", rxName("hot"), st.hot, "Messages to rear devices.", "#/raw/hot");
+  if (shown.includes("dpu")) tile("dpu", rxName("dpu"), st.dpu, "Lead and remote locomotives.", "#/raw/dpu");
+  if (shown.includes("itc")) tile("itc", rxName("itc"), st.itc, "fredhub keeps control messages for 7 days.", "#/raw/itc");
+  if (st.probe > 0) tile("probe", "Test channels", st.probe, "Their true meaning is unknown.", "#/raw/probe");
+  return tiles.length ? `<section class="dec-stored" data-sec="stored"><h3 class="sec-h">Messages kept</h3><div class="tiles">${tiles.join("")}</div></section>` : "";
 }
 
 /** The newest probe matches (only when there are probe channels or probe frames). */
@@ -280,27 +287,26 @@ export function probesHtml(rows = [], insts = []) {
   const probing = insts.some((i) => i.channels.some((c) => String(c.stats?.channel || "").startsWith("probe-")));
   if (!rows.length && !probing) return "";
   const body = rows.length
-    ? `<div class="scroll"><table class="cards"><thead><tr><th>Time</th><th class="num">MHz</th><th>Framing</th><th>Unit</th><th>Fields (as decoded)</th><th class="num">Signal</th></tr></thead><tbody>${rows.slice(0, 10).map(probeRow).join("")}</tbody></table></div>`
-    : `<div class="body muted">Nothing with EOT or HOT framing heard on the probe channels yet.</div>`;
-  return `<section class="card" data-sec="probes"><header>Probe matches <span class="right muted">fields as if EOT or HOT; they may mean something else · <a href="#/raw/probe">all</a></span></header>${body}</section>`;
+    ? `<div class="scroll"><table class="cards"><thead><tr><th>Time</th><th class="num">MHz</th><th>Looks like</th><th>Device number</th><th>Contents</th><th class="num">Signal level (dBFS)</th></tr></thead><tbody>${rows.slice(0, 10).map(probeRow).join("")}</tbody></table></div>`
+    : `<div class="body muted">fredhub heard no messages on the test channels.</div>`;
+  return `<section class="card" data-sec="probes"><header>Test channels <span class="right"><a href="#/raw/probe">All messages →</a></span></header><p class="card-intro">These messages look like device messages. Their true meaning is unknown.</p>${body}</section>`;
 }
+
+/** What a front device message asks. */
+export const HOT_COMMAND = { status_request: "Status request", emergency: "Emergency brake command", unknown: "Unknown command" };
 
 export function probeRow(r) {
   const k = r.probe_as || "eot", f = r[k] || {};
-  const what = k === "hot" ? `HOT ${esc(f.command || "")}` : `EOT ${esc(f.pressure_psig ?? "?")} psi${f.motion ? " · moving" : ""}`;
+  const what = k === "hot" ? esc(HOT_COMMAND[f.command] || f.command || "No data") : `${esc(f.pressure_psig ?? "—")} psi${f.motion ? ", moves" : ""}`;
   return `<tr class="row"><td class="c1 mono">${esc(fmtTime(r.ts_ms))}</td><td class="num" data-l="MHz">${esc(MHZ(r.freq_hz))}</td>`
-    + `<td data-l="as">${esc(k.toUpperCase())}${r.inverted ? " (inverted)" : ""}</td><td data-l="unit">${esc(f.unit_addr ?? "—")}</td><td data-l="fields">${what}</td>`
-    + `<td class="num" data-l="dBFS">${esc(num(r.level_dbfs, 1))}</td></tr>`;
+    + `<td data-l="Looks like">${esc(k.toUpperCase())}${r.inverted ? " (inverted)" : ""}</td><td data-l="Device number">${esc(f.unit_addr ?? "—")}</td><td data-l="Contents">${what}</td>`
+    + `<td class="num" data-l="Signal level, dBFS">${esc(num(r.level_dbfs, 1))}</td></tr>`;
 }
 
-/** "shown" / "hidden" / "table view" for a field group now. */
-export function groupState(src, g) {
-  const ok = g.needs.every((k) => src.isLive(k));
-  if (ok) return "shown";
-  return g.mode ? "table view" : "hidden";
-}
+/** "Shown" / "Not shown" for a field group now. */
+export const groupState = (src, g) => (g.needs.every((k) => src.isLive(k)) ? "Shown" : "Not shown");
 
-/** The table "What the pages show now". */
+/** The table "What the other pages show now". */
 export function fieldsHtml(src) {
   const s = src.get();
   const rows = FIELD_GROUPS.map((g) => {
@@ -308,22 +314,22 @@ export function fieldsHtml(src) {
     let note = "";
     if (g.dpu) {
       const off = Object.entries(s.bands).filter(([, b]) => !b.live).map(([b]) => b);
-      if (st === "shown" && off.length) note = ` <span class="muted">· ${esc(off.join(", "))} band not live</span>`;
+      if (st === "Shown" && off.length) note = ` <span class="muted">(${esc(off.join(", "))} MHz: no report)</span>`;
     }
-    const needs = g.needs.map((k) => srcChip(k, src.isLive(k))).join(" + ");
-    return `<tr data-group="${esc(g.label)}"><td>${esc(g.label)}</td><td>${needs}</td><td class="${st === "shown" ? "ok" : "bad"}">${st}${note}</td></tr>`;
+    const needs = chips(g.needs);
+    return `<tr data-group="${esc(g.label)}"><td>${esc(g.label)}</td><td>${needs}</td><td class="${st === "Shown" ? "ok" : "bad"}">${st}${note}</td></tr>`;
   }).join("");
-  return `<section class="card" data-sec="fields"><header>What the pages show now <span class="right muted">past records keep what was recorded</span></header>
-<div class="scroll"><table><thead><tr><th>Field group</th><th>Needs</th><th>Now</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  return `<section class="card" data-sec="fields"><header>What the other pages show now</header><p class="card-intro">Old train records do not change when a receiver stops.</p>
+<div class="scroll"><table><thead><tr><th>Information</th><th>Receiver</th><th>Now</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
-/** The whole page. `d`: { decoders, itcStats, stats, probes }; `opts.now`, `opts.liveMs`. */
+/** The whole page. `d`: { decoders, itcStats, stats, probes, noPlace }; `opts.now`, `opts.liveMs`. */
 export function pageHtml(d, src, { now = Date.now(), liveMs = 300_000 } = {}) {
   const insts = instances(d.decoders || [], { now, liveMs });
   const stored = storedOf(d.stats);
   const { shown, hidden } = shownSources(src, insts, stored);
   const empty = !insts.length
-    ? `<section class="card"><div class="body muted">No decoder has reported yet (fredd sends stats to its UDP/TCP outputs every FREDD_STATS_INTERVAL seconds).</div></section>`
+    ? `<section class="card"><div class="body muted"><span class="term"${tip("fredd sends a report to its UDP or TCP outputs. The setting FREDD_STATS_INTERVAL gives the time between two reports.")}>No receiver has sent a report.</span></div></section>`
     : "";
   return `<div class="stack decoders">
 <div class="tiles src-tiles" data-sec="sources">${sourceTilesHtml(src, insts, shown, now)}</div>
@@ -333,6 +339,7 @@ ${itcRxHtml(d.itcStats, src.isLive("itc"), now)}
 ${storedHtml(d.stats, shown, now)}
 ${probesHtml(d.probes || [], insts)}
 ${fieldsHtml(src)}
-${hidden.length ? `<p class="muted dec-hidden" data-hidden="${hidden.join(",")}">Not set up: ${hidden.map((k) => esc(NAMES[k])).join(", ")} (no decoder has reported and nothing is stored).</p>` : ""}
+${hidden.length ? `<p class="muted dec-hidden" data-hidden="${hidden.join(",")}">Not configured: ${hidden.map((k) => RECEIVERS[k].name.toLowerCase() + ` (${RECEIVERS[k].tech})`).join(", ")}.</p>` : ""}
+${d.noPlace ? `<p class="muted dec-place">Not configured: the position of the receiver (FREDHUB_LAT, FREDHUB_LON).</p>` : ""}
 </div>`;
 }

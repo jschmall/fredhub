@@ -1,46 +1,48 @@
-// ITC network page (#/itc): pure functions from /api/itc/stats (A8) to HTML, so that the
-// node tests can check them (docs/ui-design.md, "ITC network").
+// Train-control radio page (#/itc): pure functions from /api/itc/stats (A8) to HTML, so that the
+// node tests can check them (docs/ui-design.md, "Train-control radio").
 //
 // Source rule: everything here comes from ITC. While no ITC decoder is live, the page shows the
-// last known values greyed, with their time ("ITC not live since …"), and leaves out what only
+// last known values in gray, with their time, and leaves out what only
 // means something now: the locomotives now and the packet rate of the last minutes. The
 // receiver's own numbers (CRC fails, floor, gate duty, offset) are fredd-itc's last report.
 
-import { esc, num, fmtTime, fmtDateTime, ago, withStation } from "./fmt.js";
+import { esc, num, fmtHm, fmtDateTime, ago, dur, tip, term, stationName } from "./fmt.js";
+import { count } from "./words.js";
 
 const MIN = 60_000;
 const H = 60 * MIN;
 
 export const RANGES = [
-  { key: "1h", label: "1 h", hours: 1 },
-  { key: "24h", label: "24 h", hours: 24 },
-  { key: "7d", label: "7 d", hours: 168 },
+  { key: "1h", label: "1 hour", hours: 1 },
+  { key: "24h", label: "24 hours", hours: 24 },
+  { key: "7d", label: "7 days", hours: 168 },
 ];
 export const rangeOf = (key) => RANGES.find((r) => r.key === key) || RANGES[1];
 
 /** Packet groups of the traffic chart, in stacking order (bottom first). */
 export const GROUPS = [
-  { key: "cntl", label: "CNTL", types: [0x05], color: "var(--src-itc)" },
-  { key: "wayside", label: "wayside (0x33/0x34)", types: [0x33, 0x34], color: "var(--src-eot)" },
-  { key: "qstat", label: "QSTAT", types: [0x01], color: "var(--asp-approach)" },
-  { key: "other", label: "beacon, TIME, timing, unicast, ACK, ACQ, other", types: null, color: "var(--src-hot)" },
+  { key: "cntl", label: "Control (CNTL)", types: [0x05], color: "var(--src-itc)" },
+  { key: "wayside", label: "Signal reports", types: [0x33, 0x34], color: "var(--src-eot)" },
+  { key: "qstat", label: "Queue status (QSTAT)", types: [0x01], color: "var(--asp-approach)" },
+  { key: "other", label: "Other types", types: null, color: "var(--src-hot)" },
 ];
 const groupOf = (t) => GROUPS.find((g) => g.types?.includes(t)) || GROUPS[GROUPS.length - 1];
 
 /** What each link type carries, with the confidence of the parsing (docs/itc.md, "Link types"). */
 export const PARSED = {
-  0x01: [["radio IDs", "confirmed"]],
-  0x02: [["position, channels", "confirmed"], ["util", "probable"]],
-  0x03: [["radio IDs", "probable"]],
-  0x04: [["radio IDs", "probable"]],
-  0x05: [["radio IDs", "confirmed"]],
-  0x06: [["radio ID, UTC time", "probable"]],
-  0x07: [["base, sequence", "confirmed"], ["offset, channel", "probable"], ["2 bytes unknown", "unknown"]],
-  0x33: [["WIU, devices", "confirmed"], ["aspect names", "inferred"]],
-  0x34: [["WIU, devices", "confirmed"], ["aspect names", "inferred"]],
-  0x70: [["locomotive addresses", "confirmed"], ["headers", "probable"]],
+  0x01: [["Radio IDs", "confirmed"]],
+  0x02: [["Position, channels", "confirmed"], ["traffic level", "probable"]],
+  0x03: [["Radio IDs", "probable"]],
+  0x04: [["Radio IDs", "probable"]],
+  0x05: [["Radio IDs", "confirmed"]],
+  0x06: [["Radio ID, UTC time", "probable"]],
+  0x07: [["Tower, sequence number", "confirmed"], ["offset, channel", "probable"], ["2 bytes unknown", "unknown"]],
+  0x33: [["Site ID, switches and signals", "confirmed"], ["meaning of the signal codes", "inferred"]],
+  0x34: [["Site ID, switches and signals", "confirmed"], ["meaning of the signal codes", "inferred"]],
+  0x70: [["Locomotive addresses", "confirmed"], ["start of the message", "probable"]],
 };
-const NAMES = { 0x01: "QSTAT", 0x02: "beacon", 0x03: "ACK", 0x04: "ACQ", 0x05: "CNTL", 0x06: "TIME", 0x07: "base timing", 0x33: "wayside status (HR)", 0x34: "wayside status (FR)", 0x70: "unicast" };
+/** Plain names of the message types, with the technical name second (the Message log uses them too). */
+export const TYPE_NAMES = { 0x01: "Queue status (QSTAT)", 0x02: "Tower ID message (beacon)", 0x03: "Receipt (ACK)", 0x04: "Channel request (ACQ)", 0x05: "Control (CNTL)", 0x06: "Time (TIME)", 0x07: "Tower timing (base timing)", 0x33: "Signal report (HR)", 0x34: "Signal report (FR)", 0x70: "Direct message (unicast)" };
 
 /** A base heard this few times without a beacon is most likely a misread radio ID. */
 export const RARE = 10;
@@ -52,7 +54,7 @@ export const channelMhz = (n) => (n == null ? null : ((217_587_500 + 25_000 * n)
 export const mhz = (hz) => (hz == null ? "—" : (hz / 1e6).toFixed(4));
 const pct = (x, d = 0) => (x == null ? "—" : `${num(x * 100, d)}%`);
 const int = (n) => (n == null ? "—" : Number(n).toLocaleString("en-US"));
-const conf = (c) => (c && c !== "confirmed" ? ` <span class="cf ${esc(c)}">${esc(c)}</span>` : "");
+const conf = (c) => ({ probable: " (likely)", possible: " (possible)", inferred: " (estimated)" }[c] || "");
 
 /**
  * The page's view of the sources: ITC live or not, since when, and the groups shown.
@@ -76,12 +78,12 @@ export function notLiveText(v, fmt = (ms) => fmtDateTime(ms, { seconds: false })
   if (v.itcLive) return null;
   const when = v.itcSince ?? v.lastMs;
   return when != null
-    ? `ITC not live since ${fmt(when)}: the last known values, greyed.`
-    : "ITC not live: nothing heard yet.";
+    ? `The train-control receiver (ITC) sent no report after ${fmt(when)}. The page shows the last known values in gray.`
+    : "The train-control receiver (ITC) sent no report.";
 }
 
 const staleCls = (v) => (v.itcLive ? "" : " stale");
-const lastTag = (v, ms) => (v.itcLive || ms == null ? "" : ` <span class="last-known">last known · ${esc(fmtTime(ms, { seconds: false }))}</span>`);
+const lastTag = (v, ms) => (v.itcLive || ms == null ? "" : ` <span class="last-known">Last known: ${esc(fmtHm(ms))}</span>`);
 
 /** Bases worth listing: heard more than RARE times, or with a beacon. Rare ones are counted apart. */
 export function splitBases(bases = []) {
@@ -92,7 +94,7 @@ export function splitBases(bases = []) {
 }
 
 /** The tiles. Returns HTML; hidden tiles are left out. */
-export function tilesHtml(stats, v, now = Date.now()) {
+export function tilesHtml(stats, v, now = Date.now(), gapMs = 600_000) {
   const rx = (stats.receiver || [])[0] || null;
   const { keep } = splitBases(stats.bases);
   const heard = keep.filter((b) => b.packets > 0);
@@ -102,28 +104,28 @@ export function tilesHtml(stats, v, now = Date.now()) {
   const tile = (label, big, x = "", cls = "") => `<div class="tile${cls}" data-tile="${esc(label)}"><small>${esc(label)}</small><b>${big}</b><div class="x">${x}</div></div>`;
   const rate = v.now ? stats.recent_per_min : stats.per_min;
   const rateX = [
-    rx && v.receiver ? `CRC fail ${pct(rx.packets + rx.crc_fail > 0 ? rx.crc_fail / (rx.packets + rx.crc_fail) : null, 1)}` : null,
-    rx && v.receiver ? `gate duty ${pct(rx.gate_duty)}` : null,
-    v.now ? "last 10 min" : `over ${esc(rangeLabel(stats.hours))}`,
-  ].filter(Boolean).join(" · ");
+    rx && v.receiver ? `Damaged: ${pct(rx.packets + rx.crc_fail > 0 ? rx.crc_fail / (rx.packets + rx.crc_fail) : null, 1)}.` : null,
+    rx && v.receiver ? `Channels in use: ${pct(rx.gate_duty)} of the time.` : null,
+    v.now ? "Last 10 minutes." : `Last ${esc(rangeLabel(stats.hours))}.`,
+  ].filter(Boolean).join(" ");
   const fs = active.map((c) => c.freq_hz).sort((a, b) => a - b);
   const out = [
-    tile("Packets / min", esc(num(rate, 0)), rateX),
-    tile("Bases heard", String(heard.length), `${near} within 10 mi`),
-    tile("Channels active", `${active.length} / ${ch.length}`, fs.length ? `${mhz(fs[0])}–${mhz(fs[fs.length - 1])} MHz` : "none heard"),
+    tile("Messages per minute", esc(num(rate, 0)), rateX),
+    tile("Radio towers heard", String(heard.length), `${near} within 10 miles`),
+    tile("Channels with messages", `${active.length} of ${ch.length}`, fs.length ? `${mhz(fs[0])} to ${mhz(fs[fs.length - 1])} MHz` : ""),
   ];
-  if (v.now) out.push(tile("Locomotives now", String(stats.locos_now ?? 0), `heard in the last visit gap · <a href="#/equipment/locos">Equipment</a>`));
+  if (v.now) out.push(tile("Locomotives now", String(stats.locos_now ?? 0), `Heard in the last ${dur(gapMs)}. <a href="#/equipment/locos">See Equipment →</a>`));
   if (v.receiver && rx) {
     const off = rx.offset_hz;
     const ok = off == null ? null : Math.abs(off) <= OFFSET_OK_HZ;
-    out.push(tile("Receiver offset", off == null ? "—" : `${off > 0 ? "+" : ""}${esc(num(off, 0))} Hz`,
-      off == null ? "no beacons yet" : `from ${int(rx.offset_beacons)} beacons · ${ok ? "FREDD_PPM ok" : "check FREDD_PPM"}`,
+    out.push(tile("Frequency error", off == null ? "No data" : `${off > 0 ? "+" : ""}${esc(num(off, 0))} Hz`,
+      off == null ? "fredhub has not heard a tower ID message." : `<span class="term"${tip(`Measured from ${count(rx.offset_beacons ?? 0, "tower ID message")}. Setting: FREDD_PPM.`, { word: "frequency-error" })}>${ok ? "The frequency correction is good." : "Adjust the frequency correction (FREDD_PPM)."}</span>`,
       ok === false ? " warn" : ""));
   }
   return out.join("");
 }
 
-const rangeLabel = (hours) => (hours >= 168 ? "7 d" : `${hours} h`);
+const rangeLabel = (hours) => (hours >= 168 ? "7 days" : hours === 1 ? "hour" : `${hours} hours`);
 
 /** Packets per 10 min per group, from `series`. */
 export function trafficModel(series = []) {
@@ -135,10 +137,10 @@ export function trafficModel(series = []) {
 }
 
 /** Stacked area chart of `trafficModel` rows (SVG). */
-export function trafficSvg(rows, { width = 1000, height = 180, fmt = (ms) => fmtTime(ms, { seconds: false }) } = {}) {
+export function trafficSvg(rows, { width = 1000, height = 180, fmt = (ms) => fmtHm(ms) } = {}) {
   const L = 44, R = 6, T = 8, B = 24;
   const w = width - L - R, h = height - T - B;
-  if (!rows.length) return `<p class="muted">No packets in this range.</p>`;
+  if (!rows.length) return `<p class="muted">No messages in this time.</p>`;
   const max = Math.max(1, ...rows.map((r) => r.total));
   const step = niceStep(max);
   const top = Math.ceil(max / step) * step;
@@ -155,7 +157,7 @@ export function trafficSvg(rows, { width = 1000, height = 180, fmt = (ms) => fmt
     `<line x1="${L}" x2="${width - R}" y1="${y(n).toFixed(1)}" y2="${y(n).toFixed(1)}"/><text x="${L - 6}" y="${(y(n) + 3).toFixed(1)}" text-anchor="end">${esc(short(n))}</text>`).join("");
   const ticks = [0, Math.floor((rows.length - 1) / 2), rows.length - 1].filter((v, i, a) => a.indexOf(v) === i)
     .map((i, k, a) => `<text x="${x(i).toFixed(1)}" y="${height - 6}" text-anchor="${k === 0 && a.length > 1 ? "start" : k === a.length - 1 && a.length > 1 ? "end" : "middle"}">${esc(fmt(rows[i].ms))}</text>`).join("");
-  return `<svg class="chart itc-traffic" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Packets per 10 minutes by link type">
+  return `<svg class="chart itc-traffic" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Messages in each 10 minutes, by type">
 <g class="grid">${grid}</g>${paths}${ticks}</svg>`;
 }
 
@@ -175,76 +177,75 @@ export function spark(values = []) {
   return `<svg class="spark" viewBox="0 0 110 22" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--src-itc)" stroke-width="1.5"/></svg>`;
 }
 
-/** The bases table. */
-export function basesHtml(stats, v, now = Date.now()) {
+/** The radio towers. `open`: IDs of the towers whose details are open. */
+export function basesHtml(stats, v, now = Date.now(), open = new Set()) {
   const { keep, rare } = splitBases(stats.bases);
-  if (!keep.length) return `<div class="body"><p class="muted">No base heard in this range.</p></div>`;
+  if (!keep.length) return `<div class="body"><p class="muted">fredhub heard no radio tower in this time.</p></div>`;
   const rows = keep.map((b) => {
     const bc = b.beacon || {};
     const f = bc.last?.fields || {};
     const local = f.local_channel?.v ?? bc.local_channel;
     const util = f.util?.v ?? bc.util_raw;
     const t = b.base_timing?.fields;
-    const types = (b.types || []).map((x) => NAMES[x.type] || `0x${x.type.toString(16).padStart(2, "0")}`);
-    return `<tr class="row" data-base="${esc(b.base_id)}"><td class="c1 mono" title="${esc(`link types: ${types.join(", ")}`)}"><b>${esc(b.base_id)}</b></td>
-<td data-l="ch">${local != null ? esc(channelMhz(local)) : "—"}</td>
-<td class="num" data-l="dist">${b.distance_mi != null ? `${esc(num(b.distance_mi, b.distance_mi < 10 ? 1 : 0))} mi` : "—"}</td>
-<td class="num" data-l="beacons">${int(b.beacons)}</td>
-<td class="hide-n" title="beacon util byte ${util ?? "—"} (probable)">${util != null ? `<div class="bar"><i style="width:${Math.min(100, (util / 255) * 100).toFixed(0)}%"></i></div>` : "—"}</td>
-<td data-l="timing">${t ? `offset ${esc(num(t.offset_ms?.v, 0))} ms${conf(t.offset_ms?.c)} · seq ${esc(num(t.seq?.v, 0))}` : "—"}</td>
-<td data-l="types" class="hide-n muted">${esc(types.join(", "))}</td>
-<td data-l="last" class="${now - (b.last_ms ?? 0) > H ? "muted" : ""}">${b.last_ms != null ? esc(fmtTime(b.last_ms, { seconds: false })) : "—"}</td></tr>`;
+    const types = (b.types || []).map((x) => TYPE_NAMES[x.type] || `0x${x.type.toString(16).padStart(2, "0")}`);
+    const isOpen = open.has(b.base_id);
+    return `<tr class="row" data-base="${esc(b.base_id)}"><td class="c1 mono"><button class="linkish" aria-expanded="${isOpen}"><b>${esc(b.base_id)}</b> ${isOpen ? "▾" : "▸"}</button></td>
+<td data-l="Channel">${local != null ? esc(channelMhz(local)) : "—"}</td>
+<td class="num" data-l="Distance">${b.distance_mi != null ? `${esc(num(b.distance_mi, b.distance_mi < 10 ? 1 : 0))} miles` : "—"}</td>
+<td class="num" data-l="ID messages">${int(b.beacons)}</td>
+<td class="hide-n">${util != null ? `<div class="bar"${tip(`Traffic level: ${Math.round((util / 255) * 100)}% (value ${util}).`, { word: "traffic-level" })}><i style="width:${Math.min(100, (util / 255) * 100).toFixed(0)}%"></i></div>` : "—"}</td>
+<td data-l="Last heard" class="${now - (b.last_ms ?? 0) > H ? "muted" : ""}">${b.last_ms != null ? esc(fmtHm(b.last_ms)) : "—"}</td></tr>${isOpen ? `<tr class="more"><td colspan="6"><dl class="kv"><dt>Tower timing</dt><dd>${t ? `Offset ${esc(num(t.offset_ms?.v, 0))} ms${conf(t.offset_ms?.c)}, sequence number ${esc(num(t.seq?.v, 0))}` : "No data"}</dd><dt>Message types</dt><dd>${esc(types.join(", ") || "No data")}</dd></dl></td></tr>` : ""}`;
   }).join("");
-  const note = rare.length ? `<div class="body muted" style="font-size:12px">${rare.length} more base ID${rare.length > 1 ? "s" : ""} heard ${RARE} times or fewer without a beacon (most likely misread radio IDs): ${rare.map((b) => esc(b.base_id)).join(", ")}</div>` : "";
-  return `<div class="scroll${staleCls(v)}"><table class="cards itc-bases"><thead><tr><th>Base</th><th>Channel</th><th class="num" title="${esc(withStation("from the station"))}">Distance</th><th class="num">Beacons</th><th>Utilisation <span class="cf probable">probable</span></th><th>Base timing</th><th>Link types</th><th>Last</th></tr></thead><tbody>${rows}</tbody></table></div>${note}`;
+  const note = rare.length ? `<div class="body muted" style="font-size:12px">${count(rare.length, "more tower ID")}, heard ${RARE} times or less. ${rare.length > 1 ? "They are probably reception errors" : "It is probably a reception error"}: ${rare.map((b) => esc(b.base_id)).join(", ")}</div>` : "";
+  return `<div class="scroll${staleCls(v)}"><table class="cards itc-bases"><thead><tr><th>Tower</th><th>Channel (MHz)</th><th class="num"${tip(`The distance from ${stationName()} to the tower.`)}>Distance</th><th class="num">ID messages</th><th>${term("traffic-level", "Traffic level (estimated)")}</th><th>Last heard</th></tr></thead><tbody>${rows}</tbody></table></div>${note}`;
 }
 
 /** The channels table: stored packet counts, and fredd-itc's counters while it reports. */
 export function channelsHtml(stats, v) {
   const ch = stats.channels || [];
-  if (!ch.length) return `<div class="body"><p class="muted">No channel heard in this range.</p></div>`;
+  if (!ch.length) return `<div class="body"><p class="muted">fredhub heard no messages in this time.</p></div>`;
   const rows = ch.map((c) => {
     const rx = v.receiver ? c.rx : null;
     return `<tr class="row" data-ch="${c.freq_hz}"><td class="c1"><b>${esc(mhz(c.freq_hz))}</b></td>
-<td class="num" data-l="pkts/min">${esc(num(c.per_min, c.per_min < 10 ? 1 : 0))}</td>
+<td class="num" data-l="Messages per minute">${esc(num(c.per_min, c.per_min < 10 ? 1 : 0))}</td>
 <td class="hide-n">${spark(c.series)}</td>
-<td class="num" data-l="bases">${(c.bases || []).length}</td>
-${v.receiver ? `<td class="num" data-l="floor">${rx?.floor_dbfs != null ? `${esc(num(rx.floor_dbfs, 0))} dBFS` : "—"}</td>
-<td class="num" data-l="gate">${pct(rx?.duty)}</td>
-<td class="num" data-l="CRC fail">${pct(rx?.crc_fail_share, 1)}</td>` : ""}
-<td data-l="last">${c.last_ms != null ? esc(fmtTime(c.last_ms, { seconds: false })) : "—"}</td></tr>`;
+<td class="num" data-l="Towers">${(c.bases || []).length}</td>
+${v.receiver ? `<td class="num" data-l="Background noise">${rx?.floor_dbfs != null ? `${esc(num(rx.floor_dbfs, 0))} dBFS` : "—"}</td>
+<td class="num" data-l="In use">${pct(rx?.duty)}</td>
+<td class="num" data-l="Damaged">${pct(rx?.crc_fail_share, 1)}</td>` : ""}
+<td data-l="Last heard">${c.last_ms != null ? esc(fmtHm(c.last_ms)) : "—"}</td></tr>`;
   }).join("");
-  const rxHead = v.receiver ? `<th class="num">Floor</th><th class="num">Gate duty</th><th class="num">CRC fail</th>` : "";
-  return `<div class="scroll${staleCls(v)}"><table class="cards itc-channels"><thead><tr><th>MHz</th><th class="num">Pkts / min</th><th>Over the range</th><th class="num">Bases</th>${rxHead}<th>Last</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  const rxHead = v.receiver ? `<th class="num">${term("noise", "Background noise")}</th><th class="num">${term("channel-use", "In use")}</th><th class="num">${term("damaged", "Damaged")}</th>` : "";
+  return `<div class="scroll${staleCls(v)}"><table class="cards itc-channels"><thead><tr><th>MHz</th><th class="num">Messages per minute</th><th>Activity</th><th class="num">Towers</th>${rxHead}<th>Last heard</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** The link types table. */
 export function typesHtml(stats, v) {
   const lt = [...(stats.link_types || [])].sort((a, b) => b.packets - a.packets);
-  if (!lt.length) return `<div class="body"><p class="muted">No packets in this range.</p></div>`;
+  if (!lt.length) return `<div class="body"><p class="muted">No messages in this time.</p></div>`;
   const rows = lt.map((t) => {
-    const parsed = (PARSED[t.type] || [["raw bytes only", "unknown"]]).map(([w, c]) => `${esc(w)}${conf(c)}`).join(" · ");
-    return `<tr class="row" data-type="${t.type}"><td class="mono c1">${esc(t.hex)}</td><td>${esc(NAMES[t.type] || t.name)}</td>
-<td class="num" data-l="n">${int(t.packets)}</td>
+    const parsed = (PARSED[t.type] || [["Contents unknown", "confirmed"]]).map(([w, c]) => `${esc(w)}${conf(c)}`).join(", ");
+    return `<tr class="row" data-type="${t.type}"><td class="mono c1">${esc(t.hex)}</td><td>${esc(TYPE_NAMES[t.type] || (t.name && t.name !== "raw" ? t.name : "Unknown type"))}</td>
+<td class="num" data-l="Messages">${int(t.packets)}</td>
 <td class="hide-n"><div class="bar"><i style="width:${Math.max(0.5, t.share * 100).toFixed(1)}%"></i></div></td>
 <td class="num hide-n">${pct(t.share, 1)}</td>
-<td>${parsed}</td><td><a href="#/raw/itc?type=${esc(t.hex)}">packets →</a></td></tr>`;
+<td>${parsed}</td><td><a href="#/raw/itc?type=${esc(t.hex)}">Messages →</a></td></tr>`;
   }).join("");
-  return `<div class="scroll${staleCls(v)}"><table class="cards itc-types"><thead><tr><th>Type</th><th>Name</th><th class="num">Packets</th><th>Share</th><th class="num"></th><th>Parsed</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll${staleCls(v)}"><table class="cards itc-types"><thead><tr><th>Code</th><th>Name</th><th class="num">Messages</th><th>Share</th><th class="num"></th><th>What fredhub reads</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** The whole page body below the top bar (tiles and sections) for one answer. */
-export function pageHtml(stats, v, { now = Date.now(), range = "24h", chartWidth = 1000 } = {}) {
+export function pageHtml(stats, v, { now = Date.now(), range = "24h", chartWidth = 1000, open, gapMs } = {}) {
   const r = rangeOf(range);
   const nl = notLiveText(v);
   return `${nl ? `<p class="banner" id="itc-banner">${esc(nl)}</p>` : ""}<div class="stack">
-<div class="tiles${staleCls(v)}">${tilesHtml(stats, v, now)}</div>
-<section class="card" data-sec="traffic"><header>Traffic by link type${lastTag(v, v.lastMs)} <span class="right muted">packets per 10 min, stacked · ${esc(r.label)}</span></header>
+<div class="tiles${staleCls(v)}">${tilesHtml(stats, v, now, gapMs)}</div>
+<section class="card" data-sec="traffic"><header>Messages by type${lastTag(v, v.lastMs)} <span class="right muted">Messages in each 10 minutes, last ${esc(rangeLabel(r.hours))}</span></header>
 <div class="body${staleCls(v)}">${trafficSvg(trafficModel(stats.series), { width: chartWidth, height: chartWidth < 600 ? 200 : 180 })}${trafficLegend()}</div></section>
 <div class="itc-two">
-<section class="card" data-sec="bases"><header>Bases${lastTag(v, v.lastMs)} <span class="right muted">from beacons and the packets that name them</span></header>${basesHtml(stats, v, now)}</section>
-<section class="card" data-sec="channels"><header>Channels${lastTag(v, v.lastMs)} <span class="right muted">${(stats.channels || []).length} heard${v.receiver && !v.itcLive && stats.receiver?.[0] ? ` · fredd-itc's last report ${esc(ago(stats.receiver[0].ms, now))}` : ""}</span></header>${channelsHtml(stats, v)}</section>
+<section class="card" data-sec="bases"><header>Radio towers${lastTag(v, v.lastMs)}</header>${basesHtml(stats, v, now, open)}</section>
+<section class="card" data-sec="channels"><header>Channels${lastTag(v, v.lastMs)}${v.receiver && !v.itcLive && stats.receiver?.[0] ? ` <span class="right muted">Last report of the receiver: ${esc(ago(stats.receiver[0].ms, now).toLowerCase())}</span>` : ""}</header>${channelsHtml(stats, v)}</section>
 </div>
-<section class="card" data-sec="types"><header>Link types${lastTag(v, v.lastMs)} <span class="right muted">${esc(r.label)} · what the parser reads, with its confidence (docs/itc.md)</span></header>${typesHtml(stats, v)}</section>
+<section class="card" data-sec="types"><header>Message types${lastTag(v, v.lastMs)}</header><p class="card-intro">Last ${esc(rangeLabel(r.hours))}. The railroads do not publish these types. Some meanings are estimated.</p>${typesHtml(stats, v)}</section>
 </div>`;
 }

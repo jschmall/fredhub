@@ -60,15 +60,15 @@ test("page sections and tiles while ITC is live", () => {
   const v = I.view(src(["itc"]), STATS);
   const html = I.pageHtml(STATS, v, { now: NOW, range: "1h" });
   for (const sec of ["traffic", "bases", "channels", "types"]) assert.match(html, new RegExp(`data-sec="${sec}"`));
-  assert.deepEqual(tileNames(html), ["Packets / min", "Bases heard", "Channels active", "Locomotives now", "Receiver offset"]);
-  assert.doesNotMatch(html, /stale|last known|not live/);
+  assert.deepEqual(tileNames(html), ["Messages per minute", "Radio towers heard", "Channels with messages", "Locomotives now", "Frequency error"]);
+  assert.doesNotMatch(html, /stale|Last known|no report/);
   assert.match(html, /<b>17<\/b>/); // the last 10 minutes' rate
-  assert.match(html, /CRC fail 3\.8%/);
-  assert.match(html, /gate duty 33%/);
-  assert.match(html, /<b>2<\/b><div class="x">1 within 10 mi/); // the misread ID is not a base heard
-  assert.match(html, /<b>2 \/ 3<\/b><div class="x">220\.4375–220\.7125 MHz/);
+  assert.match(html, /Damaged: 3\.8%/);
+  assert.match(html, /Channels in use: 33% of the time/);
+  assert.match(html, /<b>2<\/b><div class="x">1 within 10 miles/); // the misread ID is not a base heard
+  assert.match(html, /<b>2 of 3<\/b><div class="x">220\.4375 to 220\.7125 MHz/);
   assert.match(html, /\+38 Hz/);
-  assert.match(html, /FREDD_PPM ok/);
+  assert.match(html, /The frequency correction is good/);
 });
 
 test("bases: beacon channel, distance, timing, misread IDs apart", () => {
@@ -77,11 +77,14 @@ test("bases: beacon channel, distance, timing, misread IDs apart", () => {
   const rows = [...html.matchAll(/data-base="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(rows, ["48f001", "48f002"]);
   assert.match(html, /220\.1375/); // channel 102
-  assert.match(html, /1\.2 mi/);
-  assert.match(html, /15 mi/);
-  assert.match(html, /offset 28 ms <span class="cf probable">probable<\/span> · seq 7/);
-  assert.match(html, /1 more base ID heard 10 times or fewer without a beacon \(most likely misread radio IDs\): 48abcd/);
-  assert.match(html, /beacon, CNTL, base timing/);
+  assert.match(html, /1\.2 miles/);
+  assert.match(html, /15 miles/);
+  assert.doesNotMatch(html, /Tower timing/); // opens with the row
+  const opened = I.basesHtml(STATS, v, NOW, new Set(["48f001"]));
+  assert.match(opened, /Offset 28 ms \(likely\), sequence number 7/);
+  assert.match(opened, /aria-expanded="true"/);
+  assert.match(html, /1 more tower ID, heard 10 times or less\. It is probably a reception error: 48abcd/);
+  assert.match(opened, /Tower ID message \(beacon\), Control \(CNTL\), Tower timing \(base timing\)/);
 });
 
 test("channels, link types and the traffic chart", () => {
@@ -89,37 +92,37 @@ test("channels, link types and the traffic chart", () => {
   const ch = I.channelsHtml(STATS, v);
   assert.equal([...ch.matchAll(/data-ch=/g)].length, 3);
   assert.match(ch, /-61 dBFS/);
-  assert.match(ch, /data-l="gate">41%/);
-  assert.match(ch, /data-l="CRC fail">4%/);
+  assert.match(ch, /data-l="In use">41%/);
+  assert.match(ch, /data-l="Damaged">4%/);
   assert.match(ch, /<polyline/);
   const t = I.typesHtml(STATS, v);
   assert.deepEqual([...t.matchAll(/data-type="(\d+)"/g)].map((m) => +m[1]), [5, 0x34, 0x0e]);
-  assert.match(t, /raw bytes only <span class="cf unknown">unknown<\/span>/);
-  assert.match(t, /WIU, devices · aspect names <span class="cf inferred">inferred<\/span>/);
+  assert.match(t, /Contents unknown/);
+  assert.match(t, /Site ID, switches and signals, meaning of the signal codes \(estimated\)/);
   assert.match(t, /href="#\/raw\/itc\?type=0x05"/);
   const rows = I.trafficModel(STATS.series);
   assert.deepEqual(rows[0], { ms: B0, cntl: 100, wayside: 50, qstat: 10, other: 3, total: 163 });
   assert.equal(rows[3].total, 0);
   const svg = I.trafficSvg(rows, { fmt: (ms) => String(ms) });
   for (const g of I.GROUPS) assert.match(svg, new RegExp(`class="g-${g.key}"`));
-  assert.match(I.trafficSvg([]), /No packets/);
+  assert.match(I.trafficSvg([]), /No messages/);
 });
 
 test("ITC not live: last known values greyed with the time, no 'now' parts", () => {
   const v = I.view(src(["eot", "hot"]), STATS);
   assert.equal(v.itcLive, false);
   const html = I.pageHtml(STATS, v, { now: NOW, range: "1h" });
-  assert.match(html, /ITC not live since .*: the last known values, greyed\./);
+  assert.match(html, /The train-control receiver \(ITC\) sent no report after .*\. The page shows the last known values in gray\./);
   assert.match(html, /class="tiles stale"/);
   assert.equal([...html.matchAll(/class="scroll stale"/g)].length, 3);
-  assert.match(html, /last known · /);
-  assert.deepEqual(tileNames(html), ["Packets / min", "Bases heard", "Channels active", "Receiver offset"]);
+  assert.match(html, /Last known: /);
+  assert.deepEqual(tileNames(html), ["Messages per minute", "Radio towers heard", "Channels with messages", "Frequency error"]);
   assert.match(html, /<b>14<\/b>/); // the range's rate, not the last minutes'
-  assert.match(html, /over 1 h/);
-  assert.match(html, /fredd-itc's last report/);
+  assert.match(html, /Last hour\./);
+  assert.match(html, /Last report of the receiver/);
   // nothing heard at all: the banner says so
   const never = S.createStore(S.fromConfig({ now_ms: NOW, sources: {} }, NOW));
-  assert.equal(I.notLiveText(I.view(never, { receiver: [] })), "ITC not live: nothing heard yet.");
+  assert.equal(I.notLiveText(I.view(never, { receiver: [] })), "The train-control receiver (ITC) sent no report.");
 });
 
 test("hidden groups per source subset: only ITC matters, the receiver needs a report", () => {
@@ -131,7 +134,7 @@ test("hidden groups per source subset: only ITC matters, the receiver needs a re
       const ref = I.pageHtml(STATS, I.view(src(itc ? ["itc"] : []), STATS), { now: NOW });
       assert.equal(html, ref, `sources ${live.join(",")}`);
       assert.equal(tileNames(html).includes("Locomotives now"), itc);
-      assert.ok(tileNames(html).includes("Receiver offset"));
+      assert.ok(tileNames(html).includes("Frequency error"));
     }
   }
   // no report from fredd-itc and ITC not live: the receiver columns and tile are left out
@@ -139,12 +142,12 @@ test("hidden groups per source subset: only ITC matters, the receiver needs a re
   const v = I.view(src([]), none);
   assert.equal(v.receiver, false);
   const html = I.pageHtml(none, v, { now: NOW });
-  assert.ok(!tileNames(html).includes("Receiver offset"));
-  assert.doesNotMatch(I.channelsHtml(none, v), /Gate duty|dBFS/);
-  assert.doesNotMatch(html, /CRC fail/);
+  assert.ok(!tileNames(html).includes("Frequency error"));
+  assert.doesNotMatch(I.channelsHtml(none, v), /In use|dBFS/);
+  assert.doesNotMatch(html, /Damaged/);
   // live without a report yet: columns there, values "—"
   const v2 = I.view(src(["itc"]), none);
-  assert.match(I.channelsHtml(none, v2), /Gate duty/);
+  assert.match(I.channelsHtml(none, v2), /In use/);
 });
 
 test("receiver offset outside the comfortable range asks to check FREDD_PPM", () => {
@@ -152,7 +155,7 @@ test("receiver offset outside the comfortable range asks to check FREDD_PPM", ()
   const html = I.tilesHtml(s, I.view(src(["itc"]), s), NOW);
   assert.match(html, /class="tile warn"/);
   assert.match(html, /-1210 Hz|−1210 Hz|-1,210 Hz/);
-  assert.match(html, /check FREDD_PPM/);
+  assert.match(html, /Adjust the frequency correction \(FREDD_PPM\)/);
   assert.equal(I.channelMhz(102), "220.1375");
   assert.equal(I.rangeOf("x").key, "24h");
 });

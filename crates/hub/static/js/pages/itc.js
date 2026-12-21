@@ -1,10 +1,10 @@
-// ITC network (#/itc): bases, channels, packet rates and the link-type mix over a range, from
+// Train-control radio (#/itc): radio towers, channels, message rates and types over a range, from
 // /api/itc/stats (A8). The range lives in the route's query. Reloads every 60 s (every 20 s for
-// the last hour); while ITC is not live the last known values stay, greyed (itc-model.js).
+// the last hour); while ITC is not live the last known values stay, in gray (itc-model.js).
 
 import { api } from "../api.js";
-import { esc } from "../fmt.js";
-import { sources } from "../store.js";
+import { esc, errorHtml } from "../fmt.js";
+import { sources, config } from "../store.js";
 import { RANGES, rangeOf, view, pageHtml } from "../itc-model.js";
 
 let el = null;
@@ -13,6 +13,7 @@ let stats = null;
 let timer = null;
 let unsub = null;
 let seq = 0;
+const open = new Set(); // towers with open details
 
 const onScreen = () => el && el.isConnected && el.dataset.page === "itc";
 
@@ -33,11 +34,11 @@ function draw() {
   if (!onScreen()) return stop();
   el.querySelector("#itc-ranges").innerHTML = RANGES.map((r) => `<button data-range="${r.key}"${r.key === range ? ` class="on"` : ""}>${esc(r.label)}</button>`).join("");
   if (!stats) return;
-  el.querySelector("#itc-body").innerHTML = pageHtml(stats, view(sources, stats), { now: Date.now(), range, chartWidth: window.matchMedia("(max-width: 760px)").matches ? 380 : 1000 });
+  el.querySelector("#itc-body").innerHTML = pageHtml(stats, view(sources, stats), { now: Date.now(), range, open, gapMs: config.current?.itc_visit_gap_ms, chartWidth: window.matchMedia("(max-width: 760px)").matches ? 380 : 1000 });
 }
 
 function showError(e) {
-  if (onScreen()) el.querySelector("#itc-body").innerHTML = `<section class="card"><div class="body err-box">${esc(e?.message || e)}</div></section>`;
+  if (onScreen()) el.querySelector("#itc-body").innerHTML = `<section class="card">${errorHtml(e)}</section>`;
 }
 
 function every() {
@@ -52,10 +53,15 @@ export async function renderItc(page, q = {}) {
   el.classList.add("itc-page");
   range = rangeOf(q.range).key;
   stats = null;
-  document.getElementById("page-sub").textContent = "220 MHz PTC radio: bases, channels and traffic";
-  el.innerHTML = `<div class="top"><div class="right"><span class="seg" id="itc-ranges" role="group" aria-label="Range"></span></div></div>
-<div id="itc-body"><p class="muted">Loading…</p></div>`;
+  el.innerHTML = `<div class="top"><div class="right"><span class="seg" id="itc-ranges" role="group" aria-label="Time"></span></div></div>
+<div id="itc-body"><p class="muted">Please wait…</p></div>`;
   el.addEventListener("click", (e) => {
+    const tower = e.target.closest("tr[data-base]")?.dataset.base;
+    if (tower) {
+      open[open.has(tower) ? "delete" : "add"](tower);
+      draw();
+      return el.querySelector(`tr[data-base="${CSS.escape(tower)}"] button`)?.focus();
+    }
     const b = e.target.closest("button[data-range]");
     if (!b || b.dataset.range === range) return;
     range = b.dataset.range;
