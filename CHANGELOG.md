@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-21
+
+Each end-of-train message now tells if it came from the train itself or from a repeater, which makes the time when the rear passed better.
+
 ### Added
 - EOT: `repeater` in each message tells if the train itself sent it, or if a repeater on the ground sent a copy. Train details and
   the Message log show it. This idea and the meaning of the bit come from [xng](https://github.com/airframesio/xng). Thank you!
@@ -978,7 +982,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/jschmall/fredhub/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/jschmall/fredhub/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/jschmall/fredhub/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/jschmall/fredhub/compare/v0.23.0...v0.24.0

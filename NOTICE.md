@@ -20,7 +20,7 @@ fredhub is an independent implementation. No code from the projects below is inc
   - HOT: the three copies of each command, and the chaining and message type bits.
   - EOT: the correct place and meaning of the battery charge bits.
 
-  After 0.26.0: the bit after an EOT frame that tells a repeater copy from a frame of the train itself, from the EOT work of
+  fredhub 0.27.0: the bit after an EOT frame that tells a repeater copy from a frame of the train itself, from the EOT work of
   taclane there.
 
   Each point was checked on fredhub's own recordings and then written new for fredhub; no code is used. Thank you to Kevin Elliott
