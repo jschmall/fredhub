@@ -668,6 +668,75 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// [`Db::passes_between`], with the passes before and after it that belong to the same
+    /// presence of a unit (gaps up to `gap_ms`): each presence is whole, so its start does not
+    /// move with the window.
+    pub fn whole_presences(&self, from_ms: i64, to_ms: i64, gap_ms: i64) -> Result<Vec<Pass>> {
+        let mut out = self.passes_between(from_ms, to_ms)?;
+        let mut units: std::collections::BTreeMap<i64, (i64, i64)> = Default::default();
+        for p in &out {
+            let u = units.entry(p.unit_addr).or_insert((p.start_ms, p.end_ms));
+            *u = (u.0.min(p.start_ms), u.1.max(p.end_ms));
+        }
+        let mut before = self.conn.prepare_cached(&format!(
+            "SELECT {PASS_COLS} FROM passes
+             WHERE unit_addr = ?1 AND end_ms >= ?2 AND end_ms < ?3 AND {CORROBORATED}"
+        ))?;
+        let mut after = self.conn.prepare_cached(&format!(
+            "SELECT {PASS_COLS} FROM passes
+             WHERE unit_addr = ?1 AND end_ms > ?2 AND start_ms > ?2 AND start_ms <= ?3 AND {CORROBORATED}"
+        ))?;
+        for (unit, (mut start, mut end)) in units {
+            let mut read_from = from_ms;
+            while start - gap_ms < read_from {
+                let n = out.len();
+                for p in before.query_map(params![unit, start - gap_ms, read_from], pass_row)? {
+                    out.push(p?);
+                }
+                read_from = start - gap_ms;
+                start = out[n..].iter().map(|p| p.start_ms).fold(start, i64::min);
+            }
+            let mut read_to = to_ms;
+            while end.saturating_add(gap_ms) > read_to {
+                let n = out.len();
+                for p in after.query_map(params![unit, read_to, end + gap_ms], pass_row)? {
+                    out.push(p?);
+                }
+                read_to = end + gap_ms;
+                end = out[n..].iter().map(|p| p.end_ms).fold(end, i64::max);
+            }
+        }
+        out.sort_by_key(|p| (p.start_ms, p.id));
+        Ok(out)
+    }
+
+    /// DPU messages since `from_ms`, oldest first, with the earlier ones of the trains that were
+    /// already heard then (gaps up to `gap_ms`): the first message of each train is its real first.
+    pub fn whole_dpu_since(&self, from_ms: i64, gap_ms: i64) -> Result<Vec<DpuRow>> {
+        let mut out = self.dpu_since(from_ms)?;
+        let mut first: std::collections::BTreeMap<(Option<String>, i64, String), i64> =
+            Default::default();
+        for r in out.iter().take_while(|r| r.ts_ms - gap_ms < from_ms) {
+            first
+                .entry((r.station.clone(), r.freq_hz, r.train_key.clone()))
+                .or_insert(r.ts_ms);
+        }
+        for ((station, freq, key), mut start) in first {
+            let mut read_from = from_ms;
+            while start - gap_ms < read_from {
+                let rows = self.dpu_where(
+                    "WHERE ts_ms >= ?1 AND ts_ms < ?2 AND station IS ?3 AND freq_hz = ?4 AND train_key = ?5",
+                    params![start - gap_ms, read_from, station, freq, key],
+                )?;
+                read_from = start - gap_ms;
+                start = rows.first().map_or(start, |r| r.ts_ms);
+                out.extend(rows);
+            }
+        }
+        out.sort_by_key(|r| (r.ts_ms, r.id));
+        Ok(out)
+    }
+
     /// The frames of one unit in [from_ms, to_ms], oldest first, reduced to [`Point`]s.
     pub fn unit_points(&self, unit: i64, from_ms: i64, to_ms: i64) -> Result<Vec<Point>> {
         let mut st = self.conn.prepare_cached(

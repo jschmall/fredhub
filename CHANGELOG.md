@@ -82,6 +82,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub: after an internal error (a panic) the hub could continue to run without storing anything, while its health check said that all was
   well. The hub now stops with exit code 101, and Docker starts it again if the compose file has a `restart` line, as the example has. The
   reason is in the log.
+- A rear device or a distributed power train that is heard for more than about 6 hours got a new start time, part name and train ID
+  again and again, and links to it stopped working. It now keeps its real start and one ID, and its page shows the whole time. Links
+  made before still find the train. A train that stays for more than a day also keeps its end time up to date.
 
 ### Security
 - Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this

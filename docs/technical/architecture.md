@@ -96,7 +96,7 @@ from `FREDHUB_TRACK_DISTANCE_M` or the nearest main line in OpenStreetMap.
 One record per train passage at the station, joining what each decoder adds
 (`crates/hub/src/train_model.rs`). Stored in `train_records`, built from the stored data at start-up a day at a
 time (again when the model version changes or line data is imported), then the last day again every
-minute. A record keeps its id while one of its parts (EOT presence, wayside track, locomotive visit, DPU train)
+5 minutes. A record keeps its id while one of its parts (EOT presence, wayside track, locomotive visit, DPU train)
 is the same.
 
 The records are kept longer (`FREDHUB_RETENTION_DAYS`) than the ITC history they come from (`FREDHUB_ITC_RETENTION_DAYS`).
@@ -160,6 +160,10 @@ of 36 h, every 5 minutes; the fast update the last 3 h from 6 h of data, within 
 each wayside's last state before their data: a drop is a change from a proceed code, and a wayside quiet for
 longer than the fast update's 6 h had no state there, so its drop as the next train passed went unseen. The two
 updates then built different tracks for one train, with other record ids and locomotives (0.13.0 and 0.14.0).
+An EOT presence or a DPU train that is only partly in this data is read whole, back to its first message
+(`Db::whole_presences`, `Db::whole_dpu_since`): that message is in the key of the part, so the record keeps its id. (Up to
+0.30.0 it was cut: a rear device heard for longer than 6 h got a new start, part and record id at almost each fast update.)
+A record anchored more than a day ago whose train is still heard gets its new state from the full update.
 
 #### Read connections
 

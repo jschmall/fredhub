@@ -1021,6 +1021,128 @@ fn lookup_follows_a_track_whose_first_passage_changed() {
     );
 }
 
+/// The hub's updates run while two rear devices and a distributed power train are heard for
+/// longer than the updates read back (6 h fast, 36 h full).
+#[test]
+fn a_long_presence_keeps_one_id() {
+    const H: i64 = 60 * MIN;
+    let gap = 15 * MIN;
+    let mut d = Db::open(":memory:", 120_000).unwrap();
+    d.itc_model_prepare().unwrap();
+    let db = std::sync::Mutex::new(d);
+    let end = T0 + 41 * H;
+    // unit 7: heard for 8 h every minute, unit 8: for 40 h every 10 minutes (each a pass of its
+    // own); both get near the receiver, and nearer, again and again: the closest approach moves
+    let eot = |unit: i64, t: i64| {
+        let k = (t - T0) / MIN;
+        let level = -60.0
+            + if k % 90 == 0 {
+                20.0 + k as f64 / 100.0
+            } else {
+                0.0
+            };
+        json!({"schema": 1, "type": "eot", "station": "test", "rf_dbfs": level,
+               "freq_offset_hz": 10.0, "repeater": false, "freq_quality": 0.95,
+               "eot": {"unit_addr": unit, "pressure_psig": 80, "motion": true}})
+    };
+    let dpu = json!({"schema": 1, "type": "dpu", "station": "test", "freq_hz": 457_925_000,
+        "dpu": {"role": "lead", "kind": "poll", "addr": "0102", "train_key": "55", "seq": 1}});
+    let mut ids: BTreeMap<String, std::collections::BTreeSet<i64>> = BTreeMap::new();
+    let mut ends: BTreeMap<String, i64> = BTreeMap::new();
+    let (mut t, mut first_dpu) = (T0, None);
+    while t <= end {
+        let k = (t - T0) / MIN;
+        {
+            let mut d = db.lock().unwrap();
+            if t < T0 + 8 * H {
+                d.insert(t, eot(7, t)).unwrap();
+            }
+            if t < T0 + 40 * H && k % 10 == 0 {
+                for i in 0..2 {
+                    d.insert(t + i, eot(8, t)).unwrap();
+                }
+                let id = d.insert_dpu(t, &dpu).unwrap();
+                first_dpu.get_or_insert(id);
+            }
+        }
+        if k % 5 == 0 {
+            let how = if k % 30 == 0 {
+                Update::Full
+            } else {
+                Update::Fast
+            };
+            update(&db, how, t, gap, None, None).unwrap();
+            for r in db.lock().unwrap().train_records(0, 100).unwrap() {
+                let part = r["parts"][0].as_str().unwrap().to_owned();
+                ids.entry(part.clone())
+                    .or_default()
+                    .insert(r["id"].as_i64().unwrap());
+                ends.insert(part, r["span"]["end_ms"].as_i64().unwrap());
+            }
+        }
+        t += MIN;
+    }
+    let want: Vec<String> = [7, 8].iter().map(|u| format!("eot:{u}:{T0}")).collect();
+    let got: Vec<&String> = ids.keys().filter(|k| k.starts_with("eot:")).collect();
+    assert_eq!(got, want.iter().collect::<Vec<_>>(), "one start");
+    assert!(want.iter().all(|w| ids[w].len() == 1), "one id: {ids:?}");
+    // (the DPU train overlaps both, so it is a record of its own at times)
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    // and the records follow to the end, also after more than a day
+    assert_eq!(ends[&want[0]], T0 + 8 * H - MIN);
+    assert_eq!(ends[&want[1]], T0 + 40 * H - 10 * MIN + 1);
+    let d = db.lock().unwrap();
+    let all = d.train_records(0, 100).unwrap();
+    let parts: Vec<&str> = all
+        .iter()
+        .flat_map(|r| r["parts"].as_array().unwrap())
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    let dpu_part = format!("dpu:{}", first_dpu.unwrap());
+    assert_eq!(parts.len(), 3, "{parts:?}");
+    assert!(parts.contains(&dpu_part.as_str()), "{parts:?}");
+    // the parts and ids that 0.30.0 made for the same trains still lead to them
+    let find = |p: &str| d.train_record_lookup(Some(p), None, None).unwrap();
+    for (p, cut) in [
+        (want[1].as_str(), format!("eot:8:{}", T0 + 20 * H)),
+        (
+            dpu_part.as_str(),
+            format!("dpu:{}", first_dpu.unwrap() + 100),
+        ),
+    ] {
+        assert!(find(p).is_some());
+        assert_eq!(find(&cut), find(p), "{cut}");
+        d.conn
+            .execute(
+                "INSERT INTO train_records_retired (id, anchor_ms, start_ms, end_ms, keys) VALUES (999, ?1, ?1, ?1, ?2)",
+                params![T0, cut],
+            )
+            .unwrap();
+        assert_eq!(
+            d.train_record_lookup(None, Some(999), None).unwrap(),
+            find(p)
+        );
+        d.conn
+            .execute("DELETE FROM train_records_retired WHERE id = 999", [])
+            .unwrap();
+    }
+    assert_eq!(find(&format!("eot:8:{}", T0 - H)), None);
+    assert_eq!(find(&format!("eot:9:{}", T0 + 20 * H)), None);
+    drop(d);
+    // built again from the stored data, a day at a time: the same two presences, whole
+    rebuild_all(&db, end, i64::MIN, gap, None, None).unwrap();
+    let again = db.lock().unwrap().train_records(0, 100).unwrap();
+    for w in &want {
+        let r: Vec<&Value> = again
+            .iter()
+            .filter(|r| r["parts"].as_array().unwrap().contains(&json!(w)))
+            .collect();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0]["eot"]["end_ms"].as_i64().unwrap(), ends[w]);
+    }
+    assert_eq!(again.iter().filter(|r| r["eot"].is_object()).count(), 2);
+}
+
 /// The ITC history is kept for a shorter time than the records: a rebuild must not take the
 /// signal sites, speed, length and locomotives from the older ones.
 #[test]

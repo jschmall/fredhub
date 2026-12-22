@@ -112,7 +112,8 @@ the record whose anchor is nearest `t` (ms). A record keeps its id while one of 
 track's key is its first passage, so a track heard from an earlier wayside later (or a model rebuild) gives a
 record with no part in common and a new id. The ids that go away are kept in `train_records_retired` (id, parts,
 span; pruned with the records): the lookup finds a record that shares one of the old parts, else a track on the
-same line in the same direction whose span overlaps the old one, nearest the old anchor. New ids are never ids
+same line in the same direction whose span overlaps the old one, nearest the old anchor. An `eot:` or `dpu:` part that starts
+in the middle of a presence (0.30.0 and older made these) finds the record of that presence. New ids are never ids
 handed out before (SQLite would give the id of a deleted last row again).
 
 `/api/stats` `train_model` shows the cost: `full_runs`, `fast_runs`, the running totals `full_ms`, `fast_ms`
