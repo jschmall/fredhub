@@ -5,33 +5,50 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
-## Unreleased
+Each version starts with one sentence that says what it brings. These marks show what to look at before an update:
+**Breaking** (a setup, a script or an API client can stop working), **Database** (stored data changes), **Setting** (a new or
+changed setting) and **Update** (something to do). Entries use the file names and page names of their version.
+
+## [Unreleased]
 
 ### Added
 - A logo, in `docs/images/`.
 - Forms on GitHub for reception reports, bugs and corrections. The README links to them.
+- Documentation: links to the ITC capture kit, for recordings from other areas.
 
 ### Changed
 - Documentation: a short README with "Will it work where I live?", and separate guides for install, configuration, line data,
   the pages and troubleshooting. Positions and arrival times outside the first line are described as work in progress. New demo
   screenshots. Technical documents moved to `docs/technical/`, old plans and mockups to `docs/archive/`.
+- Documentation: the page about line data says that it is optional and experimental, and that the file formats can
+  change.
+- This changelog covers all versions in one style, with marks for updates and links that compare the versions.
 
 ### Fixed
 - Documentation: the Doppler shift of EOT is about 1.4 Hz per mph across a pass, not 3 to 3.4. The speed calculation was correct.
+- **Update:** Documentation and `docker-compose.example.yml`: build the images with `docker compose build fredd-eot
+  fredhub`, then start with `docker compose up -d`. The old instruction `docker compose up -d --build` can fail, because
+  three services share one image.
 
-## 0.25.0 - 2026-12-21
+## [0.25.0] - 2026-12-21
+
+The web pages use plain words, and a new page explains them.
+
+### Added
+- Web UI: explanations open in a text box with the mouse, a tap or the keyboard, so they also work on a phone. A link in
+  the box opens the word on the words page.
 
 ### Changed
 - Web UI: all pages use plain words. The plain name comes first and the technical name (EOT, HOT, DPU, ITC, wayside)
   comes second or in a text box. All shared words are in one file, `js/words.js`. The new page "What do these words
   mean?" (`#/words`) explains each word and gives its old name.
 - Web UI: the menu has new names. "Waysides" is now "Signals", "ITC network" is "Train-control radio", "Decoders" is
-  "Receivers", and "Raw data" is "Message log". The routes and the API did not change.
+  "Receivers", and "Raw data" is "Message log". The addresses of the existing pages and the API did not change.
 - Web UI: one text tells if all receivers operate. It replaces the four source chips. Times use a 12-hour clock, and
   seconds show only on pages with technical data.
 - Live: each train has a sentence that tells where it is and when it arrives. Its state is "On the way", "Here now",
-  "Moves away" or "Position unknown". Technical values are in "Technical details". The line diagram is now the "Track
-  diagram", and the map key has plain signal names.
+  "Just passed", "Moves away" or "Position unknown". Technical values are in "Technical details". The line diagram is
+  now the "Track diagram", and the map key has plain signal names.
 - Trains: the table shows time, direction, locomotives, speed and length. "Show technical columns" adds the other
   columns, and "Other records" shows records that are not a train.
 - Train details: plain labels and short explanations. The evidence and the technical values are in sections that open.
@@ -42,54 +59,79 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Message log: plain column names and message types with the technical code. Rows open to show codes and parity.
 - Documentation: `docs/glossary.html` has the words of the pages, their old names and the technical terms.
   `scripts/js/build-glossary.mjs` makes it from `js/words.js`, and a test fails when the two do not agree.
+- Web UI: the map no longer shows the radio towers (ITC bases) at first. Select "Radio towers" on the map to show them;
+  the browser remembers the choice.
+- Live: a train length of more than 4 miles shows as "Not reliable", and a length with a large error as "less than N
+  miles". The values in the API did not change.
 
-## 0.24.0 - 2026-12-21
+### Removed
+- Web UI: some table columns. "Earlier today" on the Live page has no EOT, DPU and sources columns. The tables on
+  Equipment have no radio ID, visits, number source, brake pipe and HOT polling columns; the details of a unit have this
+  data. The menu does not count the receivers that are not live.
+
+## [0.24.0] - 2026-12-21
+
+An easier example compose file, a better automatic center frequency, and small corrections of the web pages.
 
 ### Changed
 - `docker-compose.example.yml`: choose decoders and dongles only. Every decoder has `FREDD_ENABLED` and lists the
-  frequencies it receives; `FREDD_CENTER` and the default sample rates are commented out, with the values fredd uses
-  by itself (#8). Existing compose files keep working.
-- fredd: the automatic center covers more channel sets: DPU channels of both bands on a wideband SDR without both
-  `eot` and `hot`, probes further from the main channel, and other ITC channels (none is left on the SDR's DC spike).
-  The usual EOT, HOT, DPU and ITC setups keep their center, and `FREDD_CENTER` still overrides it (#8).
-- fredd: when the enabled channels do not fit one SDR, the error says so and names the settings to change (#8).
+  frequencies it receives; `FREDD_CENTER` and the default sample rates are commented out, with the values fredd uses by
+  itself. Existing compose files keep working.
+- fredd: the automatic center covers more channel sets: DPU channels of both bands on a wideband SDR without both `eot`
+  and `hot`, probes further from the main channel, and other ITC channels. It keeps the channels away from the SDR's DC
+  spike where that is possible. The usual EOT, HOT, DPU and ITC setups keep their center, and `FREDD_CENTER` still
+  overrides it.
+- fredd: when the enabled channels do not fit one SDR and `FREDD_CENTER` is not set, the error says so and names the
+  settings to change.
 - Web UI: the auto / light / dark switch is three equal parts over the width of the sidebar (and of the phone's "More"
-  sheet), no longer bunched at the left (#10).
+  sheet), no longer bunched at the left.
 - Web UI: the Live page's header gives the distance to the nearest main line (else the nearest track) and its name, from
   the OpenStreetMap rail data: "Live - Nearest Line 850m (0.53 mi) - Example Subdivision". The line, milepost and
   direction text beside it and the text under the map are gone; under the map only a problem with the rail data is
-  shown (#6).
+  shown.
 
 ### Fixed
 - Web UI: on a phone, the map no longer covers the open "More" sheet or the tab bar, and its symbols no longer take
   taps meant for them.
 
-## 0.23.0 - 2026-12-21
+## [0.23.0] - 2026-12-21
+
+The map gets the railway lines along the whole line, not only around the station.
 
 ### Changed
 - Railway lines from OpenStreetMap: besides the circle around the station (`FREDHUB_TRACKS_RADIUS_M`), the hub fetches
   the rail within 2 km of the station's line along its whole length, in the same Overpass query, so the map draws the
-  whole line on the rail, not only its part near the station (#5). Fetched again when the line's waysides change
-  (checked every 5 minutes), for example after a line or wayside import. `/api/tracks` has `corridor_m` and
-  `corridor_points`. A cache from an older version is shown until the first fetch with the corridor replaces it.
+  whole line on the rail, not only its part near the station. Fetched again when the line's waysides change (checked
+  every 5 minutes), for example after a line or wayside import. `/api/tracks` has `corridor_m` and `corridor_points`. A
+  cache from an older version is shown until the first fetch with the corridor replaces it.
+- Privacy: with line data, the hub also sends the positions of the line's waysides to the Overpass server (at most 200,
+  rounded to about 10 m), not only the position of the station. `FREDHUB_MAP=off` stops these requests.
 
-## 0.22.1 - 2026-12-21
+## [0.22.1] - 2026-12-21
+
+The line on the map follows the rails, the map key is shorter, and the ITC base symbols have their style again.
+
+### Added
+- Documentation: `docs/glossary.html` explains the terms, labels and abbreviations of the web pages.
 
 ### Changed
-- Web UI: the station's line and the train bands on the map follow the OSM railway lines between waysides, no longer
-  a straight segment from wayside to wayside (#5). The route prefers main line over sidings, yards and spurs; a wayside
-  more than 300 m from any fetched rail (e.g. beyond `FREDHUB_TRACKS_RADIUS_M`) keeps the straight segment.
+- Web UI: the station's line and the train bands on the map follow the OSM railway lines between waysides, no longer a
+  straight segment from wayside to wayside. The route prefers main line over sidings, yards and spurs; a wayside more
+  than 300 m from any fetched rail (e.g. beyond `FREDHUB_TRACKS_RADIUS_M`) keeps the straight segment.
 - Web UI: the map key is one line, each term capitalized, in the order Proceed, Approach, Restricting, Stop, Dark,
-  Unknown, ITC Base (#7).
-- `docker-compose.example.yml`: the decoders send frames to the hub only, no longer also to stdout, where every frame
-  landed in the container log (hundreds of MB a day with ITC). Statistics and errors are still logged. Add
-  `,json:stdout` to `FREDD_OUTPUT` to see frames in `docker logs`.
+  Unknown, ITC Base.
+- **Update:** `docker-compose.example.yml`: the decoders send frames to the hub only, no longer also to stdout, where
+  every frame landed in the container log (hundreds of MB a day with ITC). Statistics and errors are still logged. Add
+  `,json:stdout` to `FREDD_OUTPUT` to see frames in `docker logs`. An existing compose file does not change by itself:
+  remove `,json:stdout` there.
 
 ### Fixed
-- Web UI: the ITC base symbols on the map and the "show all bases" button drew black: their styles were removed
-  with the old pages in 0.20.0 (#4). The beacon ring, the map note and the dark OSM tiles had lost theirs too.
+- Web UI: the ITC base symbols on the map and the "show all bases" button drew black: their styles were removed with the
+  old pages in 0.20.0. The beacon ring, the map note and the dark OSM tiles had lost theirs too.
 
-## 0.22.0 - 2026-12-19
+## [0.22.0] - 2026-12-19
+
+Tools that get public rail data for the wayside files. The programs did not change.
 
 ### Added
 - `scripts/fetch-rail-data.py` (development tool; the hub does not run it): `fetch` gets one line's public data into a
@@ -100,44 +142,45 @@ The JSON message format has its own `schema` number, raised only when it changes
 - `scripts/wayside-positions.py`: `--fetched DIR` reads that folder; `--mileposts-subdiv REGEX` keeps the milepost
   points of one NTAD subdivision.
 
-## 0.21.0 - 2026-12-19
+## [0.21.0] - 2026-12-19
+
+More accurate train records: fewer false radios, better lengths and better times.
 
 ### Changed
 - Web UI: the map credits (OpenStreetMap, Esri, CARTO, Leaflet) fold behind an (i) button at the bottom right
   of the map: one click shows them with their links, the next hides them.
-- ITC parser: an ID found at payload byte 3 of a CNTL or byte 6 of an ACK is no longer read as a radio. That
-  byte belongs to the sender (it takes nearly all 256 values, with the two bytes after it), so `49…` / `83…`
-  read as locomotives and `48…` as a base there; no bound radio is ever at those places. The hub drops them
-  too when an older fredd still sends them. On a copy of prod's data (26 h): radios without a road number
-  20 → 8, visits 294 → 240; the test recordings still give 120 of 120 locomotive addresses.
-- Train model: a locomotive visit heard at one base only (no handover), of a radio joined to a train whose
-  waysides or joined visit it overlaps or comes within 60 min of, is a fragment of that train's presence: it
-  joins that train (record field `fragments`, its part `visit:ID`) instead of a "Locomotives only" record of
-  its own, and does not widen the train's span. A visit with a handover of its own, or further away, stays
-  apart. Copy of prod's data: locos_only records 151 → 88; 12-10 replay 5 → 2.
-- Train model: block clears give the length, the rear and the end of a track's span only when they are the
-  rear passing: at an intermediate signal unless later than 3 times the track's median intermediate delay
-  (at least 10 min), at a control point (a wayside with a switch, whose signals rest at stop and clear for
-  the next route) only within 1.5 times that median (at least 2 min more), and never at a control point when
-  the track has no intermediate clear. A late clear no longer stretches the span, "In range" or the Live
-  page's newest evidence. Each wayside of a record says `clear_rear` and `control_point`. Copy of prod's
-  data: spans stretched by a late clear 1 → 0, records with a block length 14 → 13.
-- Train model: a locomotive visit that hands over back and forth between bases (the shuttle rule) for 3 h
-  or more is a unit working near the station: when its handovers fit more than one train it joins none, and
-  the note "fits N trains: not joined" (with "a local or yard unit") goes on its own record instead of on every
-  train it fits. With one train only it still joins it (possible), as before. Copy of prod's data: train
-  records noting an ambiguous radio 15 → 4, largest "fits N" 15 → 2.
-- Hub: a wayside repeats a new state every 4 s for 120 s, then about every 15 min. Each wayside change now
-  stores the wayside's packet before it and the transmissions heard in the 130 s after (new columns
-  `prev_ms`, `burst_n`, `burst_ms` of `itc_wayside_changes`), so the train model knows how much earlier than
-  first heard it may have happened: 0 when its burst was heard, up to the missed part of a short burst, and
-  any time since the previous packet when it was first heard in a single packet (a keepalive: about 3 % of the
-  changes on a copy of prod's data, 1 in 3 at one far wayside).
-- Train model: sharper head times. A drop that may have come earlier is placed at constant speed between the
-  nearest well-timed passages on either side, inside its window (`head_ms`; `head_heard_ms` when it moved,
-  `head_window_s`); tracks chain across such a drop instead of splitting there; a block clear first heard in a
-  keepalive is not the rear. Copy of prod's data: 22 heads with a window over 8 s, 4 re-timed (38-166 s
-  earlier), 9 more clears not taken as the rear, one more passage kept in its track.
+- ITC parser: an ID found at payload byte 3 of a CNTL or byte 6 of an ACK is no longer read as a radio. That byte
+  belongs to the sender (it takes nearly all 256 values, with the two bytes after it), so it gave false locomotives and
+  bases; no bound radio is ever at those places. The hub drops them too when an older fredd still sends them. On a real
+  database (26 h): radios without a road number 20 → 8, visits 294 → 240; the test recordings still give 120 of 120
+  locomotive addresses.
+- Train model: a locomotive visit heard at one base only (no handover), of a radio joined to a train whose waysides or
+  joined visit it overlaps or comes within 60 min of, is a fragment of that train's presence: it joins that train
+  (record field `fragments`, its part `visit:ID`) instead of a "Locomotives only" record of its own, and does not widen
+  the train's span. A visit with a handover of its own, or further away, stays apart. On a real database: locos_only
+  records 151 → 88.
+- Train model: block clears give the length, the rear and the end of a track's span only when they are the rear passing:
+  at an intermediate signal unless later than 3 times the track's median intermediate delay (at least 10 min), at a
+  control point (a wayside with a switch, whose signals rest at stop and clear for the next route) only within 1.5 times
+  that median (at least 2 min more), and never at a control point when the track has no intermediate clear. A late clear
+  no longer stretches the span, "In range" or the Live page's newest evidence. Each wayside of a record says
+  `clear_rear` and `control_point`. On a real database: spans stretched by a late clear 1 → 0, records with a block
+  length 14 → 13.
+- Train model: a locomotive visit that hands over back and forth between bases (the shuttle rule) for 3 h or more is a
+  unit working near the station: when its handovers fit more than one train it joins none, and the note "fits N trains:
+  not joined" (with "a local or yard unit") goes on its own record instead of on every train it fits. With one train
+  only it still joins it (possible), as before. On a real database: train records noting an ambiguous radio 15 → 4,
+  largest "fits N" 15 → 2.
+- Hub: a wayside repeats a new state every 4 s for 120 s, then about every 15 min. Each wayside change now stores the
+  wayside's packet before it and the transmissions heard in the 130 s after (new columns `prev_ms`, `burst_n`,
+  `burst_ms` of `itc_wayside_changes`), so the train model knows how much earlier than first heard it may have happened:
+  0 when its burst was heard, up to the missed part of a short burst, and any time since the previous packet when it was
+  first heard in a single packet (a keepalive: about 3 % of the changes on a real database).
+- Train model: sharper head times. A drop that may have come earlier is placed at constant speed between the nearest
+  well-timed passages on either side, inside its window (`head_ms`; `head_heard_ms` when it moved, `head_window_s`);
+  tracks chain across such a drop instead of splitting there; a block clear first heard in a keepalive is not the rear.
+  On a real database: 22 heads with a window over 8 s, 4 re-timed (38-166 s earlier), 9 more clears not taken as the
+  rear, one more passage kept in its track.
 - `scripts/wayside-mileposts.py`: applies the line's milepost equations (`--equation BACK=AHEAD`): without
   them the speed across an equation was too high and no train passed the steady-speed check; spreads are in
   real miles. Leaves out heads first heard late (`--max-window`, default 8 s). `--records FILE` reads records
@@ -146,18 +189,17 @@ The JSON message format has its own `schema` number, raised only when it changes
   point per whole milepost, no subdivision column, so only points of the railroad and state that snap to the
   line in milepost order are kept), `--mileposts-for approx` uses them only for approximate (`~`) mileposts;
   `--test` checks the reader on made-up rows.
-- Train model: a head time at the station is extrapolated past the end of a track only when no wayside of the
-  line lies between that end and the station (the train would have dropped it: it started or stopped in
-  between). Copy of prod's data: one of 2 extrapolated heads goes (a train that came out of the control point
-  2 miles past the station); the other tracks that never reach the station start or end beyond it.
-- Hub: ITC model version 4 and train model version 2: the visits, wayside history and train records are
-  built again from the stored data at the first start.
+- Train model: a head time at the station is extrapolated past the end of a track only when no wayside of the line lies
+  between that end and the station (the train would have dropped it: it started or stopped in between). On a real
+  database: one of 2 extrapolated heads goes.
+- **Database:** Hub: ITC model version 4 and train model version 2: the visits, wayside history and train records are
+  built again from the stored data at the first start. Most ITC packets are stored for `FREDHUB_ITC_RAW_DAYS` only
+  (default 7), so locomotive visits that are older can be incomplete or missing afterwards. Copy the database first if
+  you need them. 0.20.0 can open the database, but builds the data again too.
 
-### Docs
-- Tests, a code comment and ui-design.md used real mileposts and a real line number of the site; they now use
-  made-up values (the tests check the same logic with a made-up milepost equation).
+## [0.20.0] - 2026-12-19
 
-## 0.20.0 - 2026-12-19
+New Decoders and Raw data pages. The old pages and three old API endpoints are gone.
 
 ### Added
 - Web UI: the Decoders page (`#/decoders`): one tile per source (EOT, HOT, DPU, ITC: live or not, since when,
@@ -179,8 +221,8 @@ The JSON message format has its own `schema` number, raised only when it changes
   (off by default), throttled to 10 rows a second; rows beyond that are counted as skipped, so a busy ITC channel
   cannot freeze the browser (300 packets a second for 10 s: 10 rows a second shown, longest frame 33 ms). A tab
   is shown while its decoder is live or something of it is stored; the tail only for a live decoder.
-- Hub: `GET /api/raw/{kind}` (eot, hot, dpu, itc, probe): one page newest first (`limit`, `before`,
-  `next_before`) with the filters above; a filter the kind does not take is refused (400).
+- Hub: `GET /api/raw/{kind}` (eot, hot, dpu, itc, probe): one page newest first (`limit`, `before`, `next_before`) with
+  the filters above; a filter the kind does not take is refused (400). `limit` is 100 by default and at most 500.
 - Hub: the live socket's `itc_packet` topic takes `type=` (link types, numbers or names, `wayside` = 0x33 and
   0x34) and `channel=` (MHz, Hz or ITC channel number), and sends only the packets that match.
 - fredd: the stats message carries `cpu_pct` (CPU of the fredd process, % of one core, Linux) and, for an SDR
@@ -194,11 +236,7 @@ The JSON message format has its own `schema` number, raised only when it changes
   Hilltop", the reasons for a missing value, the Trains sort and the ITC base distance) instead of "station".
 - Web UI: the Decoders nav entry counts the decoders that reported and are not live now.
 - README: the pages, the Raw data API and the new stats fields; screenshots renewed from the demo database.
-
-### Fixed
-- Hub: finding the first ITC packet after a time read the whole packet table (`MIN(id), MAX(id)` in one query):
-  70 ms at 0.9 M packets on every unfiltered `/api/itc/packets` and Raw data page, now under 1 ms (a copy of
-  prod's packets: first page 72 → 3 ms, 20 pages back 1.5 s → 41 ms).
+- Hub: `/api/live` answers 400 when it cannot read `type=` or `channel=`.
 
 ### Removed
 - Web UI: the pages from before the redesign (`js/legacy/`, `css/legacy.css`) and the old Dashboard. Their
@@ -206,17 +244,23 @@ The JSON message format has its own `schema` number, raised only when it changes
   → the page itself; `#/trains?kind=dpu` and `#/dpu` → `#/raw/dpu?by=train`; `#/raw/eot?by=pass` and `#/passes`
   → `#/raw/eot`; `#/pass/{id}` → `#/raw/eot?pass={id}`; `#/train/{unit}/{start}` → the record holding it, else
   `#/eot/{unit}`; `#/dpu/{id}` → the record holding it, else `#/raw/dpu?train={id}`.
-- Hub API (used only by the old pages; each now answers 410 Gone naming its replacement):
-  `GET /api/bursts` (EOT/HOT unit passes with frames: use `/api/raw/eot` and `/api/raw/hot`),
-  `GET /api/frames` (newest frames: `/api/raw/eot`, `/api/raw/hot`),
-  `GET /api/trains/{unit}/{start_ms}` (an EOT presence: `/api/trains/lookup?part=eot:UNIT:START_MS`).
-  No field of the other endpoints was removed: the ones the old pages read are also read by a new page, a script
-  or the prod-copy recipe, or documented to stay until 1.0 (the top-level EOT-presence pair of `/api/trains`).
+- **Breaking:** Hub API (used only by the old pages; each now answers 410 Gone naming its replacement): `GET
+  /api/bursts` (EOT/HOT unit passes with frames: use `/api/raw/eot` and `/api/raw/hot`), `GET /api/frames` (newest
+  frames: `/api/raw/eot`, `/api/raw/hot`), `GET /api/trains/{unit}/{start_ms}` (an EOT presence:
+  `/api/trains/lookup?part=eot:UNIT:START_MS`, which gives the `id` for `/api/trains/{id}`). No field of the other
+  endpoints was removed: the ones the old pages read are also read by a new page, a script or a test, or documented to
+  stay until 1.0 (the top-level EOT-presence pair of `/api/trains`).
+- Web UI: the graphs on the old page of a DPU train (throttle and pressures of the remote locomotives). The messages
+  with these values are on the Raw data page.
 
-### Docs
-- design.md: the cost note no longer names the development machine.
+### Fixed
+- Hub: finding the first ITC packet after a time read the whole packet table (`MIN(id), MAX(id)` in one query): 70 ms at
+  0.9 M packets on every unfiltered `/api/itc/packets` and Raw data page, now under 1 ms (a real database: first page 72
+  → 3 ms, 20 pages back 1.5 s → 41 ms).
 
-## 0.19.0 - 2026-12-19
+## [0.19.0] - 2026-12-19
+
+A page with statistics of the ITC network, and pages that do not wait for the train model.
 
 ### Added
 - Web UI: the ITC network page (`#/itc`), over 1 h, 24 h or 7 d: tiles (packets a minute with fredd-itc's CRC fail
@@ -229,25 +273,23 @@ The JSON message format has its own `schema` number, raised only when it changes
   ITC not live: the last known values greyed, with their time ("ITC not live since …"), without "Locomotives now"
   and with the range's packet rate; fredd-itc's numbers are its last report, left out when there is none.
 - Hub: `GET /api/itc/stats?hours=` (A8): packets per link type per 10 min, per channel (packets, bases heard, last
-  heard, packets per bucket, fredd-itc's packets, CRC fails, floor and gate duty) and per base (link types,
-  channels, beacons, distance, the newest beacon and base timing fields, last heard), and each fredd-itc's last ITC
-  stats. Fields in docs/design.md, "ITC network stats".
-- Hub: the network stats are stored (new tables `itc_stat_buckets`, `itc_rx_buckets`, `itc_rx_last`, kept 8 days),
-  so they stay across restarts. Packets are counted as they are stored; at the first start of 0.19.0 the stored
-  packets of the last 8 days are counted once (805,992 packets in 3.9 s on a copy of prod's data).
+  heard, packets per bucket, fredd-itc's packets, CRC fails, floor and gate duty) and per base (link types, channels,
+  beacons, distance, the newest beacon and base timing fields, last heard), and each fredd-itc's last ITC stats. `hours`
+  is 1 to 192, default 24. Fields in docs/design.md, "ITC network stats".
+- **Database:** Hub: the network stats are stored (new tables `itc_stat_buckets`, `itc_rx_buckets`, `itc_rx_last`, kept
+  8 days), so they stay across restarts. Packets are counted as they are stored; at the first start of 0.19.0 the stored
+  packets of the last 8 days are counted once (about 800,000 packets in 3.9 s on a real database).
 
 ### Changed
-- Hub: the API's GET handlers read through 3 read-only database connections, so a page no longer waits while the
-  train model holds the database (WAL). On a copy of prod's data with full model updates running back to back,
-  `/api/units` took at most 3.8 ms instead of 250 ms.
-- Web UI: the made-up WIU address in a `waysides-model.js` comment.
+- Hub: the API's GET handlers read through 3 read-only database connections, so a page no longer waits while the train
+  model holds the database (WAL). On a real database with full model updates running back to back, `/api/units` took at
+  most 3.8 ms instead of 250 ms.
+- Documentation: `ui-design.md` explains that the busiest radios without a road number are not radios but one varying
+  byte of CNTL and ACK packets that was read as an ID.
 
-### Docs
-- ui-design.md, notes from Session 14: the busiest radios without a road number (pairs `49…` / `83…`) are not
-  radios but one varying byte of CNTL and ACK packets read as an ID; a parser rule is proposed for the join tuning
-  session (not built).
+## [0.18.0] - 2026-12-19
 
-## 0.18.0 - 2026-12-19
+A page that shows the signals of the line over time.
 
 ### Added
 - Web UI: the Waysides page (`#/waysides`): one lane per wayside of the line, highest milepost on top, coloured
@@ -276,7 +318,9 @@ The JSON message format has its own `schema` number, raised only when it changes
   copies of the replay as parsed messages took about 2.9 GB, and with the other replay tests running at the same
   time the hub's test run swapped on a 4 GB machine (126 to 260 s); it now takes about 16 s.
 
-## 0.17.0 - 2026-12-19
+## [0.17.0] - 2026-12-19
+
+A page that lists the locomotives and EOT units heard at the station.
 
 ### Added
 - Web UI: the Equipment page (`#/equipment/locos`, `/eot`, `/dpu`): every unit the site has heard, the list and the
@@ -304,7 +348,12 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Development: `scripts/ui-dev.sh HUB --api DIR` serves `/api/{path}` from `DIR/{path}.json` when the file is
   there (answers of the new code on an older hub's data, from the ignored test `prod_equipment`).
 
-## 0.16.0 - 2026-12-19
+### Changed
+- Hub: `/api/itc/locos/{radio}` returns 200 visits by default, not 100.
+
+## [0.16.0] - 2026-12-19
+
+A new page for each train, with a chart of time and position.
 
 ### Added
 - Web UI: the Train page (`#/train/{id}`): the train's name (road numbers in handover order, else its EOT unit or
@@ -341,7 +390,9 @@ The JSON message format has its own `schema` number, raised only when it changes
   link could open another train). The ids that go away are kept, with their parts and times, in the new table
   `train_records_retired` (pruned with the records).
 
-## 0.15.0 - 2026-12-19
+## [0.15.0] - 2026-12-19
+
+A new list of trains with search, filters and CSV export.
 
 ### Added
 - Web UI: the Trains list (`#/trains`): every record of the train model, newest first by its time at the
@@ -355,15 +406,14 @@ The JSON message format has its own `schema` number, raised only when it changes
   empty). An EOT joined while its train approached is marked "possible" until its closest approach confirms
   it. Every record is listed, also the tracks that the Live page holds back. The old list stays at
   `#/trains?view=old` until the old pages go.
-- Hub: `/api/trains` list parameters (A1, A12): `since` / `until` (ms, records whose span overlaps the range),
-  `sort` (`anchor`, or `end` as before), `class`, `q`, `dir`, `offset` / `limit`, `format=csv`. The reply adds
-  `total`, `counts` per class, `ambiguous`, and on each row `class` (`train`, `locos_only`, `polling`, `idle`,
-  `dpu_only`) and more reasons in `none` for the empty cells (A5: `locos`, `direction`, `doppler`,
-  `brake_pipe`, `hot`, `dpu`). Without the new parameters the reply is unchanged.
+- Hub: `/api/trains` list parameters (A1, A12): `since` / `until` (ms, records whose span overlaps the range), `sort`
+  (`anchor`, or `end` as before), `class`, `q`, `dir`, `offset` / `limit`, `format=csv`. The reply adds `total`,
+  `counts` per class, `ambiguous`, and on each row `class` (`train`, `locos_only`, `polling`, `idle`, `dpu_only`) and
+  more reasons in `none` for the empty cells (A5: `locos`, `direction`, `doppler`, `brake_pipe`, `hot`, `dpu`). `limit`
+  is 100 by default and at most 1000; the CSV has all records that pass the filters. Without the new parameters the
+  reply is unchanged.
 - Hub: `/api/stats` `train_model` adds per-run averages (`full_avg_ms`, `fast_avg_ms`), the last run's times
   (`full_last_ms`, `fast_last_ms`) and the first full update's (`full_first_ms`); the totals stay.
-- Docs: the time fields of a record (A1): `span`, `anchor_ms` and `eot.start_ms` / `end_ms`; the top-level
-  `start_ms` / `end_ms` are the EOT presence (legacy, to go at 1.0).
 
 ### Changed
 - Hub: a record's `locos` are in handover order (a locomotive visit without a handover last).
@@ -372,15 +422,20 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Web UI: Live loads "Earlier today" again every minute, so a record that the model replaced since the page
   loaded no longer shows there.
 
-### Fixed
-- Hub: the fast update of the open records and the full update could build one train differently: other
-  waysides, record ids and locomotives (seen as "Last: …" naming one locomotive and the active card naming
-  others). The fast update reads 6 h of wayside changes, and a wayside quiet for longer had no earlier state
-  there, so its drop as the next train passed went unseen. Both updates now read each wayside's last state
-  before their data. A replay test runs the hub's update sequence on the 12-10 replay with quiet gaps of 7 h
-  and compares the stored records with a full update at every step.
+### Deprecated
+- Hub: the top-level `start_ms` and `end_ms` of a record in `/api/trains` (the EOT presence) go at 1.0. Use `span`,
+  `anchor_ms`, and `eot.start_ms` / `eot.end_ms`.
 
-## 0.14.0 - 2026-12-19
+### Fixed
+- Hub: the fast update of the open records and the full update could build one train differently: other waysides, record
+  ids and locomotives (seen as "Last: …" naming one locomotive and the active card naming others). The fast update reads
+  6 h of wayside changes, and a wayside quiet for longer had no earlier state there, so its drop as the next train
+  passed went unseen. Both updates now read each wayside's last state before their data. A replay test runs the hub's
+  update sequence on a replay with quiet gaps of 7 h and compares the stored records with a full update at every step.
+
+## [0.14.0] - 2026-12-19
+
+The Live page shows trains on the map and on a line diagram.
 
 ### Added
 - Web UI, Live page full view (ITC, EOT and HOT live): the map beside the train cards, restyled (muted base
@@ -402,10 +457,9 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Web UI: the Live page switches between the full view and the table view in place when a decoder goes down or
   comes back (after the 5-minute window), without a reload. Without line data the full view stays in the table
   view and says why.
-- Hub: the head position of an approaching or passing train is extrapolated between waysides at the speed of its
-  last 3 waysides (`position.method` = `extrapolated`, `error_mi` at least half the distance moved on), and the
-  state follows it: `passing` starts when that head reaches the station (`head_method` = `extrapolated`). In the
-  12-10 replay passing starts at 22:19:19Z instead of 22:19:44Z (head at the station 22:18:44Z).
+- Hub: the head position of an approaching or passing train is extrapolated between waysides at the speed of its last 3
+  waysides (`position.method` = `extrapolated`, `error_mi` at least half the distance moved on), and the state follows
+  it: `passing` starts when that head reaches the station (`head_method` = `extrapolated`).
 - Hub: the ETA of an approaching train uses the speed of its last 3 waysides only, so a train slowing down
   near the station gets a later ETA; the error floor of 0.13.0 stays.
 - Hub: an approaching train more than 15 mi out (`too_far`), or more than 3 mi out and less than 1 mi closer
@@ -414,11 +468,15 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Web UI: while ITC is live the table-view banner says that only the map is gone (the line diagram stays).
 - Hub: `train` live messages also follow the head position in quarter-mile steps (the band and the bar move
   between waysides).
+- Privacy: the Satellite button loads images from Esri. It is off by default.
 
-### Fixed
-- Tests: the HOT frame test uses a made-up unit address (codeword encoded again with the BCH encoder).
+### Removed
+- Web UI: the layer menu of the map, with the OpenRailwayMap layer and the choice of the background. The background is
+  the one from `FREDHUB_MAP_TILES`, or the one that this browser selected before.
 
-## 0.13.0 - 2026-12-19
+## [0.13.0] - 2026-12-19
+
+The Live page shows the trains that approach, pass and leave.
 
 ### Added
 - Web UI: the Live page (`#/`), table view: "Passing now" lists the active trains (state approaching /
@@ -428,20 +486,24 @@ The JSON message format has its own `schema` number, raised only when it changes
   the line diagram around them come with the full view). "Locomotives heard, not on a train" and "Earlier
   today" (linking to the train page). Fields of a decoder that is not live are left out ("Hidden now: ...");
   a value the decoder did not measure shows "—" with the reason. Updates in place from the live socket.
-- Hub: `GET /api/trains/active`: trains approaching, passing and just passed (state, position at the last
-  wayside and milepost, direction, speed, ETA at the station with its error, locomotives, EOT/HOT/DPU,
-  sources, reasons for missing values) and the locomotives heard on no train. A train is active from its
-  first evidence and leaves 5 minutes after it clears.
-- Hub: live socket messages `train` (new / update / leave), `wayside` (state change) and `loco` (sighting,
+- Hub: `GET /api/trains/active`: trains approaching, passing and just passed (state, position at the last wayside and
+  milepost, direction, speed, ETA at the station with its error, locomotives, EOT/HOT/DPU, sources, reasons for missing
+  values) and the locomotives heard on no train. A train is active from its first evidence and leaves 5 minutes after it
+  clears, or after 10 minutes without new evidence.
+- Hub: live socket messages `train` (new / update / leave), `wayside` (state change) and `loco` (visit, handover,
   binding); `/api/live?topics=itc_packet` also sends every stored ITC packet (off by default).
 - Hub: `/api/stats` adds `live_messages` (sent, by kind), `train_model` (update counts and time) and `started_ms`.
 - Development: `scripts/itc-replay.py` replays a decoded ITC log into a hub at its own pace, for the Live page.
+- Hub: train records have the field `none`, with the reason for each missing value, for example `not_at_station`.
 
 ### Changed
 - Hub: open train records update within about 5 s of new evidence (a frame, a DPU message, a wayside or
   locomotive change); the full rebuild of the last day runs every 5 minutes instead of every minute.
+- Hub: `/api/live` sends the new messages to every client. A client must ignore a `kind` that it does not know.
 
-## 0.12.0 - 2026-12-18
+## [0.12.0] - 2026-12-18
+
+A new frame for the web pages, with new navigation and addresses.
 
 ### Added
 - Web UI: a new shell (the first step of the UI redesign, docs/ui-design.md): left navigation in three groups
@@ -456,8 +518,9 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Hub: `/api/config` adds `mode`, `sources.*.since_ms`, `dpu_bands`, `line` and `lines` (direction names and
   the station milepost from the line data), `station_label`, `timezone`, `version` and `now_ms`.
 - Hub: `/api/trains/lookup?part=&t=` finds the record holding a part, else the one nearest a time.
-- Hub: `FREDHUB_STATION_LABEL` (the station's name on the map; default `station`) and `FREDHUB_TIMEZONE`
-  (the zone the pages show times in; default: the browser's).
+- **Setting:** Hub: `FREDHUB_STATION_LABEL` (the station's name on the map; default `station`) and `FREDHUB_TIMEZONE`
+  (the zone the pages show times in; default: the browser's). The hub does not start when the zone name has characters
+  that are not possible in a zone name.
 - Development: `scripts/js-test.sh` (format helpers, redirects and the hide rule with `node --test`, no npm
   packages; `--smoke URL` opens every route in headless Chromium) and `scripts/ui-dev.sh HUB_URL` (serves the
   static files against a hub's API, read-only by default).
@@ -466,8 +529,14 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Web UI: the browser code is split into ES modules (`crates/hub/static/js/`, no build step) with one
   stylesheet of design tokens for both themes, signal aspects and source colours; all files under
   `crates/hub/static/` are embedded in the binary and served with an ETag.
+- Web UI: the map shows only while the EOT, HOT and ITC decoders are all live. Without an ITC decoder there is no map.
 
-## 0.11.0 - 2026-12-18
+### Removed
+- Web UI: the summary tiles and the list of the last 24 hours of the Dashboard.
+
+## [0.11.0] - 2026-12-18
+
+One record for each train, made from the data of all decoders.
 
 ### Added
 - Hub: a train model. One record per train passage at the station joins the EOT presence (with its HOT
@@ -476,15 +545,15 @@ The JSON message format has its own `schema` number, raised only when it changes
   train. Each value says its source decoder and confidence; parts that fit no record clearly stay records of
   their own, and ambiguous candidates are listed in `notes`. Stored in `train_records`, built from the stored
   data at start-up, then the last day again every minute.
-- Hub: direction from the wayside sequence, the handovers and each locomotive's base order (`disagree` when
-  they do not agree); wayside speed near the station with its error, across milepost equations; train length
-  from block clearing and from the EOT closest approach after the head, both estimated with an error; Doppler
-  speed compared with the wayside speed (`disagree` beyond 10 mph or 3 sigma).
+- Hub: direction from the wayside sequence, the handovers and each locomotive's base order (`disagree` when they do not
+  agree); wayside speed near the station with its error, across milepost equations; train length from block clearing and
+  from the EOT closest approach after the head, both estimated with an error; Doppler speed compared with the wayside
+  speed (`disagree` when the difference is more than 10 mph and more than 3 sigma).
 - Hub: line data (`itc_lines`): what rising group numbers mean, which way signal 1 faces, milepost equations,
   from `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token). Site data, not in code.
-- Hub API: `/api/trains` returns the joined records (the EOT presence's fields stay at the top level, so older
-  clients work; `model_ready` false while the model is first built); `/api/trains/{id}` one record with its
-  bursts, HOT frames and visits. `/api/trains/{unit}/{start_ms}` is unchanged.
+- Hub API: `/api/trains` returns the joined records (the EOT presence's fields stay at the top level, so older clients
+  can read the records that have an EOT; `model_ready` false while the model is first built); `/api/trains/{id}` one
+  record with its bursts, HOT frames and visits. `/api/trains/{unit}/{start_ms}` is unchanged.
 - Hub UI: locomotives, direction and wayside speed columns on the trains page, an "ITC trains" section and a
   page per joined train, all only while the ITC decoder is live.
 - Core: link type 0x07 is `base_timing` (length 10 only: base ID, sequence, offset to the base's slot cycle in
@@ -492,14 +561,21 @@ The JSON message format has its own `schema` number, raised only when it changes
   hub reads stored 0x07 packets with the new fields.
 - Core: code tables have a `class` column (occupied, proceed); UP 14 and 15 are occupied (inferred).
 
-### Fixed
-- Hub: EOT bursts are no longer split into a false second transmitter (issue #1). An EOT carrier reads
-  200-300 Hz high in the first 0.3 s of each transmission and settles only after about 0.9 s; short
-  transmissions never settle. Burst offsets now come from settled frames, unsettled bursts join the transmitter
-  whose settling range holds them, and the speed fit uses settled bursts only. Transmitters gain
-  `settled_bursts`, `keyup_step_hz` and `keyup_only`; bursts gain `settled` and `keyup_hz`.
+### Changed
+- **Breaking:** Hub API: `/api/trains` also lists trains without an EOT unit. Their `unit_addr` is null and their `kind`
+  is `itc` or `dpu`. A client that needs a unit must skip them.
+- Hub: train records are deleted after `FREDHUB_RETENTION_DAYS` (default 365), like the frames.
 
-## 0.10.3 - 2026-12-18
+### Fixed
+- Hub: EOT bursts are no longer split into a false second transmitter. An EOT carrier reads 200-300 Hz high in the first
+  0.3 s of each transmission and settles only after about 0.9 s; short transmissions never settle. Burst offsets now
+  come from settled frames, unsettled bursts join the transmitter whose settling range holds them, and the speed fit
+  uses settled bursts only. Transmitters gain `settled_bursts`, `keyup_step_hz` and `keyup_only`; bursts gain `settled`
+  and `keyup_hz`.
+
+## [0.10.3] - 2026-12-18
+
+Waysides on the map, with their names, positions and signals.
 
 ### Added
 - Hub: waysides on the map: a point per wayside with a position, coloured by its signals, with a popup (name,
@@ -518,33 +594,38 @@ The JSON message format has its own `schema` number, raised only when it changes
 ### Changed
 - Core: only link types 0x33 (half rate) and 0x34 (full rate) are wayside status; 0x30-0x32 and 0x35-0x38 were
   misread headers in older notes and are now raw. `/api/itc/packets?type=wayside` finds both types.
-- Hub: wayside history is read again when a layout or the code tables change; this version rebuilds the ITC model
-  from the stored packets once at start-up (model version 3).
+- **Database:** Hub: wayside history is read again when a layout or the code tables change; this version rebuilds the
+  ITC model from the stored packets once at start-up (model version 3).
+- fredd: in `itc_packet` messages, a signal code without a name has the confidence `unknown`, not `inferred`.
 
 ### Fixed
 - Hub: the raw packet prune waits until a model rebuild is finished, so it no longer deletes wayside packets the
   rebuilt history still needs.
+- Hub: `/api/itc/packets?type=wayside` did not find the wayside packets (0x33 and 0x34).
 
-## 0.10.2 - 2026-12-18
+## [0.10.2] - 2026-12-18
+
+ITC packets need much less disk space. The database is converted, and this blocks a rollback.
 
 ### Changed
 - Hub: ITC packets are stored compactly (typed columns and the payload bytes instead of the message JSON; the parsed
   fields are rebuilt on read), and the table of IDs per packet is gone (a search by ID looks in the payload). Sightings
   are condensed: a run of one radio by one base, link type and channel (gaps of 5 minutes at most) is one row with a
   count. About 74 bytes a packet instead of about 1,090 (2 hours of real traffic).
-- Hub: raw CNTL, QSTAT and ACK packets, and wayside packets that changed no state, are kept `FREDHUB_ITC_RAW_DAYS`
-  (default 7); everything else, and the sightings, visits and wayside history, `FREDHUB_ITC_RETENTION_DAYS`. About
-  90 MB a day kept for a week, about 7 MB a day kept for 90 days.
-- Hub: a database from 0.10.0/0.10.1 is converted in place at start-up (packet ids and locomotives kept, VACUUM once,
-  the model rebuilt): about 30 s per million packets during which the hub does not answer.
+- **Setting:** Hub: raw CNTL, QSTAT and ACK packets, and wayside packets that changed no state, are kept
+  `FREDHUB_ITC_RAW_DAYS` (default 7; 0 = as long as the others); everything else, and the sightings, visits and wayside
+  history, `FREDHUB_ITC_RETENTION_DAYS`. About 90 MB a day kept for a week, about 7 MB a day kept for 90 days.
+- **Database:** Hub: a database from 0.10.0/0.10.1 is converted in place at start-up (packet ids and locomotives kept,
+  VACUUM once, the model rebuilt): about 30 s for 1.5 million packets, during which the hub does not answer. **A
+  rollback is not possible:** 0.10.0 and 0.10.1 cannot use the converted database. Copy the database before the update.
+- **Breaking:** Hub API: each sighting in `/api/itc/locos/{radio}` is a run with `first_ms`, `last_ms`, `n` and
+  `first_packet_id`. These fields replace `ts_ms`, `offset` and `packet_id`.
+- Hub API: `/api/itc/packets?id=` without `since` searches only the last day before the newest packet. Stored packets no
+  longer have `stream_offset_s`.
 
-## 0.10.1 - 2026-12-18
+## [0.10.1] - 2026-12-18
 
-### Changed
-- fredd: the ITC channels share one overlap-save FFT channelizer (one forward FFT per block, then a small inverse
-  FFT per channel) instead of a mixer and two FIR stages each. Same filter response and packet times.
-  The channelizer alone uses about 1/6 of the CPU (nine channels at 2.4 MS/s, development machine: 15.2% → 2.3% of
-  one core); fredd on the synthetic test capture: 32.7% → 19.7% with the gate, with the same 4,738 of 4,743 packets.
+ITC decoding needs less CPU, and the hub lists ITC locomotives and waysides.
 
 ### Added
 - Hub: an ITC model built from the stored packets. Locomotives (`itc_locos`): radio ID → road number from the
@@ -560,11 +641,18 @@ The JSON message format has its own `schema` number, raised only when it changes
   `/api/itc/waysides/{wiu}`, `/api/itc/packets` (paged). `/api/config` gives `sources`: which decoders (eot, hot, itc,
   dpu) sent stats in the last 5 minutes.
 - Hub UI: plain "Locomotives" and "Waysides" table pages.
+- **Setting:** `FREDHUB_ITC_VISIT_GAP` (default 10): a locomotive that is silent for more than this number of minutes
+  starts a new visit.
 
-### Fixed
-- Hub tests use a made-up ITC base ID.
+### Changed
+- fredd: the ITC channels share one overlap-save FFT channelizer (one forward FFT per block, then a small inverse
+  FFT per channel) instead of a mixer and two FIR stages each. Same filter response and packet times.
+  The channelizer alone uses about 1/6 of the CPU (nine channels at 2.4 MS/s, development machine: 15.2% → 2.3% of
+  one core); fredd on the synthetic test capture: 32.7% → 19.7% with the gate, with the same 4,738 of 4,743 packets.
 
-## 0.10.0 - 2026-12-18
+## [0.10.0] - 2026-12-18
+
+fredd decodes ITC, the 220 MHz radio of positive train control.
 
 ### Added
 - Core: ITC (220 MHz PTC radio) receiver for one 25 kHz channel: π/4-DQPSK at half and full rate, tail-biting
@@ -583,23 +671,38 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Hub: `itc_packet` messages on the UDP input. Every packet is stored in the new table `itc_packets` (with the IDs it
   names in `itc_packet_ids`), deleted after `FREDHUB_ITC_RETENTION_DAYS` (default 90). Beacons update the base
   stations, including bases not seen before. `/api/stats` counts the stored packets per link type (`itc_packets`).
+- **Setting:** `FREDD_ITC_CHANNELS` (default: the nine channels), `FREDD_ITC_GATE` (default `true`) and
+  `FREDHUB_ITC_RETENTION_DAYS` (default 90, 0 = keep all). ITC needs a fredd of its own, without `eot`, `hot`,
+  `FREDD_DPU` or `FREDD_PROBE`, and a sample rate that is a multiple of 48000.
+- fredd: `iqfile:PATH:cs16` reads files with signed 16-bit IQ samples.
 
-## 0.9.2 - 2026-12-15
+### Changed
+- `docker-compose.example.yml`: the ITC service is on. It was only a placeholder before. **Update:** in an existing
+  compose file, remove `FREDD_ENABLED: "false"` from it to decode ITC.
+
+## [0.9.2] - 2026-12-15
+
+No more impossible train speeds.
 
 ### Fixed
 - Hub: no more impossible train speeds (one real pass showed 100.7 mph instead of about 34). The Doppler fit no longer
   fits across a gap of more than 4 minutes in the EOT's bursts at closest approach, and a best fit at the fastest
   speed searched (45 m/s, about 100 mph) now gives no speed ("no clear pass") instead of that limit.
 
-## 0.9.1 - 2026-12-10
+## [0.9.1] - 2026-12-10
+
+ITC base stations on the map, from an outside receiver.
 
 ### Added
 - Hub: ITC (220 MHz PTC radio) base stations on the dashboard map. Each has a fixed symbol that sends out a ring
   when one of its beacons is received; `"type":"itc"` messages on the UDP input, `/api/itc`.
-- Hub: `POST /api/ingest` takes ITC messages over HTTP when `FREDHUB_INGEST_TOKEN` is set.
+- **Setting:** Hub: `POST /api/ingest` takes ITC messages over HTTP when `FREDHUB_INGEST_TOKEN` is set (default: empty,
+  which means off). Send the token as `Authorization: Bearer TOKEN`.
 - `scripts/itc-feed.py` sends the beacons in an OpenITC monitor log to the hub, live or as a replay.
 
-## 0.9.0 - 2026-12-10
+## [0.9.0] - 2026-12-10
+
+fredd decodes the distributed power (DPU) messages between locomotives.
 
 ### Added
 - fredd: decodes distributed power (DPU) messages between the lead and remote locomotives of a train
@@ -609,44 +712,59 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Hub: "Distributed power" page with one row per train (channel, lead and remote radio addresses, remote
   throttle and brake pipe), and a page per train with throttle and pressure graphs and every message; "DPU in range" on
   the dashboard; `/api/dpu`; `fredhub_frames{type="dpu"}`.
+- **Setting:** `FREDD_DPU` (default: empty). With it, `FREDD_PROTOCOLS` can be empty.
+- Hub API: `/api/dpu/{id}` gives one DPU train with its messages.
 
 ### Changed
 - Hub: the decoders' "BCH failed" column is now "Check failed" (it also counts DPU checksum failures).
 - fredd: a channel in both `FREDD_DPU` and `FREDD_PROBE` is decoded as DPU instead of probed.
+- **Update:** a channel that moves from `FREDD_PROBE` to `FREDD_DPU` is recorded as `dpu`, not `probe`. Change
+  `FREDD_RECORD_CHANNELS` too.
 
-## 0.8.1 - 2026-12-08
+### Fixed
+- fredd: the container of a fredd with only `FREDD_PROBE` channels was always unhealthy, because fredd did not write its
+  status file (0.7.0 to 0.8.1).
+
+## [0.8.1] - 2026-12-08
+
+fredd recovers by itself when the connection to the SDR fails.
+
+### Added
+- `reconnects` in fredd's stats (hub: Reconnects column, `fredhub_decoder_reconnects` metric).
 
 ### Fixed
 - fredd: a SoapyRemote server restart no longer leaves fredd hung. A stream error (`-2`, e.g. connection reset) or
   another readStream error after start-up now closes the device and reopens it with the same args, after 5, 10, 20,
   40, 60 ... s; after 10 attempts without samples fredd exits so the container restarts it.
-- fredd: new watchdog (`FREDD_WATCHDOG_S`, default 30 s): if an SDR call never returns, fredd exits with code 3 and is
-  restarted; it also exits 10 s after a stop request that the decode loop can't act on.
+- **Setting:** fredd: new watchdog (`FREDD_WATCHDOG_S`, default 30 s, 0 = off): if an SDR call never returns, fredd
+  exits with code 3 and is restarted; it also exits 10 s after a stop request that the decode loop can't act on.
 
-### Added
-- `reconnects` in fredd's stats (hub: Reconnects column, `fredhub_decoder_reconnects` metric).
+## [0.8.0] - 2026-12-07
 
-## 0.8.0 - 2026-12-07
-
-### Changed
-- fredd: `rtlsdr:VALUE` now always selects the dongle whose serial number is exactly VALUE, also a numeric
-  one such as `01` (rtl_sdr took a number below the device count as an index first). Use `rtlsdr:index=N` to
-  pick by position; the default input is now `rtlsdr:index=0`. fredd logs every dongle found (index and
-  serial) and stops with a clear message if the serial matches none or several. **Upgrade note:** an input
-  like `rtlsdr:0` that meant "first dongle" must become `rtlsdr:index=0`.
+RTL-SDR dongles are selected by their exact serial number.
 
 ### Added
 - README: "SDR setups" section (one wideband SDR vs one RTL-SDR per channel, bit packing, SoapyRemote
   bandwidth, non-numeric RTL-SDR serial numbers).
 - docs/native-sdr.md: plan for native Airspy and HydraSDR inputs.
 
-## 0.7.0 - 2026-12-07
+### Changed
+- **Breaking:** fredd: `rtlsdr:VALUE` now always selects the dongle whose serial number is exactly VALUE, also a numeric
+  one such as `01` (rtl_sdr took a number below the device count as an index first). Use `rtlsdr:index=N` to pick by
+  position; the default input is now `rtlsdr:index=0`. fredd logs every dongle found (index and serial) and stops with a
+  clear message if the serial matches none or several. **Update:** an input like `rtlsdr:0` that meant "first dongle"
+  must become `rtlsdr:index=0`.
+
+## [0.7.0] - 2026-12-07
+
+Support for one fredd for each dongle.
 
 ### Added
-- fredd: `FREDD_ENABLED=false` keeps the container running without opening the SDR; it still sends stats
-  (`"enabled":false`) and keeps the healthcheck green. The hub shows such a decoder as "disabled" and
-  exports `fredhub_decoder_enabled`.
-- fredd: `FREDD_NAME` labels a fredd (its dongle's role) in every message; the hub's decoder names include it.
+- **Setting:** fredd: `FREDD_ENABLED=false` keeps the container running without opening the SDR; it still sends stats
+  (`"enabled":false`) and keeps the healthcheck green. The hub shows such a decoder as "disabled" and exports
+  `fredhub_decoder_enabled`.
+- **Setting:** fredd: `FREDD_NAME` labels a fredd (its dongle's role) in every message; the hub's decoder names include
+  it.
 - fredd: a probe-only fredd (`FREDD_PROTOCOLS` empty, `FREDD_PROBE` set), e.g. for a DPU dongle; its centre
   defaults to 200 kHz below the first probe channel. `FREDD_PROTOCOLS=itc` stops with "not implemented yet".
 - docker-compose.example.yml: one fredd service per RTL-SDR dongle (EOT, HOT/DPU, ITC placeholder), the
@@ -654,14 +772,25 @@ The JSON message format has its own `schema` number, raised only when it changes
 - docs/positioning.md: train-position plan (Doppler along the track, PTC 220 MHz ITC radio, defect
   detectors, ATCS status) and a signal survey checklist.
 
-## 0.6.1 - 2026-12-06
+## [0.6.1] - 2026-12-06
+
+SoapyRemote streams start without a long wait.
 
 ### Fixed
 - fredd: a SoapyRemote stream could stay without samples after start-up for minutes. fredd slept 5 ms
   after every empty read, so it fell behind the burst of empty packets the server sends while the device
   starts, and never caught up. Empty reads are now read again at once (for up to 100 ms per call).
 
-## 0.6.0 - 2026-12-06
+## [0.6.0] - 2026-12-06
+
+A new layout for the web pages, with a dashboard and a dark theme.
+
+### Added
+- **Setting:** Hub map backgrounds in light and dark: OpenStreetMap, Esri gray and CARTO (needs `FREDHUB_CARTO_KEY`,
+  free from CARTO). `FREDHUB_MAP_TILES` (`osm`, `esri` or `carto`) sets the default: `carto` with a key, else `osm`. The
+  hub does not start with `carto` and no key; each browser remembers its choice.
+- **Update:** the CARTO key goes to every browser that opens the hub. Restrict it to the address of your hub in your
+  CARTO account.
 
 ### Changed
 - Hub: new layout with a sidebar: Dashboard, Trains, EOT decodes, HOT decodes, Passes, Units, Decoders.
@@ -671,17 +800,13 @@ The JSON message format has its own `schema` number, raised only when it changes
   figure each decoder reports, and the probe channels. `/map` now leads to the dashboard.
 - Hub: light, dark or automatic theme (sidebar), remembered per browser; the map follows it.
 
-### Added
-- Hub map backgrounds in light and dark: OpenStreetMap, Esri gray and CARTO (needs `FREDHUB_CARTO_KEY`,
-  free from CARTO). `FREDHUB_MAP_TILES` sets the default; each browser remembers its choice.
-
 ### Fixed
 - Hub: "unit passs" in the pager.
-
-### Fixed
 - fredd image build: the SoapySDR module check could fail at random (`grep -q` closing the pipe early, exit 141).
 
-## 0.5.0 - 2026-12-06
+## [0.5.0] - 2026-12-06
+
+Trains, train speed and a map.
 
 ### Added
 - Hub: **Trains** page. A unit's passes less than `FREDHUB_TRAIN_GAP` (15 min) apart form one train, listed
@@ -698,14 +823,22 @@ The JSON message format has its own `schema` number, raised only when it changes
 - fredd: frames from an SDR carry `rf_dbfs`, the RF level of the channel during the frame. Unlike `level_dbfs`
   (the FM audio level, nearly constant), it falls with distance.
 - Hub: a notice on the live page when a decoder stops reporting.
+- **Setting:** `FREDHUB_TRAIN_GAP`, `FREDHUB_SPEED_UNITS`, `FREDHUB_LAT`, `FREDHUB_LON`, `FREDHUB_MAP` and
+  `FREDHUB_TRACK_DISTANCE_M` (see above). Also `FREDHUB_TRACKS_RADIUS_M` (default 25000), the radius in which the hub
+  gets railway lines, and `FREDHUB_OVERPASS_URL`, the server that supplies them.
+- Hub API: `/api/config` (settings of the hub, with the position) and `/api/tracks` (railway lines near the station).
 
 ### Changed
 - Hub: a single frame that needed BCH correction from a unit not otherwise heard is no longer shown as a
   pass or unit until a second frame confirms it; such frames were mostly noise.
-- fredd: the recorder keeps the newest `FREDD_RECORD_MAX` files per channel and deletes older ones, instead
-  of stopping at the limit.
+- **Update:** fredd: the recorder keeps the newest `FREDD_RECORD_MAX` files per channel and deletes older ones, instead
+  of stopping at the limit. Files from earlier runs count too: move the recordings that you want to keep before the
+  update.
+- **Database:** new columns are filled from all stored messages at the first start, before the hub answers.
 
-## 0.4.2 - 2026-12-05
+## [0.4.2] - 2026-12-05
+
+fredd starts a silent SoapySDR stream again before it opens the device again.
 
 ### Changed
 - fredd: a SoapySDR stream that returns only empty reads for 3 s is deactivated and activated again
@@ -713,7 +846,9 @@ The JSON message format has its own `schema` number, raised only when it changes
   `airspy_start_rx`, and the stream then delivers nothing at all; a second start usually works.
   A stream now counts as stalled after 15 s without samples (was 10 s).
 
-## 0.4.1 - 2026-12-05
+## [0.4.1] - 2026-12-05
+
+fredd recovers from a stalled SoapySDR stream without a restart.
 
 ### Changed
 - fredd: when a SoapySDR stream stops delivering samples for 10 s, fredd closes it and reopens it itself
@@ -727,13 +862,15 @@ The JSON message format has its own `schema` number, raised only when it changes
 - fredd container: the restart back-off after an error no longer exceeds s6's 5 s limit for finish
   scripts (which logged "finish script lifetime reached maximum value").
 
-## 0.4.0 - 2026-12-05
+## [0.4.0] - 2026-12-05
+
+fredd can examine extra channels, and strong neighbor channels no longer block EOT frames.
 
 ### Added
-- fredd `--probe FREQ,...` (`FREDD_PROBE`): survey extra channels, e.g. `457925000,452925000` for distributed
-  power (DPU). Anything with EOT or HOT framing there (also with mark and space swapped) is sent as a
+- **Setting:** fredd `--probe FREQ,...` (`FREDD_PROBE`): survey extra channels, e.g. `457925000,452925000` for
+  distributed power (DPU). Anything with EOT or HOT framing there (also with mark and space swapped) is sent as a
   `"type":"probe"` message. A probe close to an existing channel shares its first stage, so it costs little CPU.
-- fredd `--record-channels` (`FREDD_RECORD_CHANNELS`): record only some channels, e.g. `probe`.
+- **Setting:** fredd `--record-channels` (`FREDD_RECORD_CHANNELS`): record only some channels, e.g. `probe`.
 - Every frame from an IQ input carries `freq_offset_hz`, the measured carrier offset (frequency error plus
   Doppler shift), for a later train speed estimate. The hub stores it.
 - Hub: probe frames are stored apart from passes, listed at `/api/probe` and in a "Probe channels" section
@@ -744,22 +881,29 @@ The JSON message format has its own `schema` number, raised only when it changes
   next to EOT at 457.9375) reached the decoder and could block EOT frames. It now passes ±6 kHz and stops
   a 10 dB stronger neighbour.
 
-## 0.3.0 - 2026-12-05
+## [0.3.0] - 2026-12-05
+
+EOT units and HOT commands have separate sections on the live page.
 
 ### Changed
 - Hub: the live page has separate "Recent EOT units" and "Recent HOT commands" sections, 10 unit passes
   per page each with its own pager. Each section has columns for its own protocol: EOT shows brake
   pipe, motion, marker, battery and arm status; HOT shows the unit addressed, command, frame and
   transmission counts and parity. The station/SDR name is no longer shown in these sections.
-- `/api/bursts` takes `kind=eot|hot` (default `eot`) and returns 10 groups per page by default.
+- **Breaking:** `/api/bursts` takes `kind=eot|hot` (default `eot`) and returns 10 groups per page by default, not 20.
+  Before, it gave EOT and HOT together: use `kind=hot` to get the HOT commands.
 
-## 0.2.1 - 2026-12-05
+## [0.2.1] - 2026-12-05
+
+The battery charge shows only when the unit reports it.
 
 ### Changed
 - Hub: the battery column shows the charge level only when the unit reports one. Units that send 0
   (no level reported) show just the condition, e.g. "ok", instead of a misleading "ok · 0%".
 
-## 0.2.0 - 2026-12-05
+## [0.2.0] - 2026-12-05
+
+fredd also decodes HOT, the messages from the head of the train.
 
 ### Added
 - HOT (head-of-train, 452.9375 MHz) decoding: unit address and command (status request, emergency).
@@ -769,12 +913,20 @@ The JSON message format has its own `schema` number, raised only when it changes
 - Hub: the live page groups each unit's pass into one row, expandable to its radio bursts and their frames,
   20 units per page.
 - Hub: version shown in the header.
+- **Setting:** `FREDD_PROTOCOLS` (default `eot`), `FREDD_HOT_FREQ` (452937500), `FREDD_HOT_MAX_BCH_ERRORS` (3),
+  `FREDD_RECORD_DIR` (off), `FREDD_RECORD_THRESHOLD` (10 dB over the noise) and `FREDD_RECORD_MAX` (200 files for each
+  channel, then the recording stops).
+- Hub API: `/api/bursts` gives the latest passes with their frames, in pages.
 
 ### Changed
 - Power and signal levels are shown with at most 3 decimals; long uptimes read as days and hours.
 - The compose example builds the images itself (`docker compose up -d --build`).
+- **Breaking:** Hub metrics: `fredhub_frames` has the label `type` (`eot` or `hot`), and the name of a decoder ends with
+  its channel. Change queries that use them.
 
-## 0.1.0 - 2026-12-05
+## [0.1.0] - 2026-12-05
+
+The first version: an EOT decoder and a web hub.
 
 ### Added
 - fredd: EOT decoder (1200 baud FFSK, BCH(63,45) error correction) with RTL-SDR, rtl_tcp, SoapySDR
@@ -783,3 +935,41 @@ The JSON message format has its own `schema` number, raised only when it changes
 - fredhub: web hub with live feed, train passes, unit history, brake-pressure graphs, JSON API and
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
+
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/jschmall/fredhub/compare/v0.24.0...v0.25.0
+[0.24.0]: https://github.com/jschmall/fredhub/compare/v0.23.0...v0.24.0
+[0.23.0]: https://github.com/jschmall/fredhub/compare/v0.22.1...v0.23.0
+[0.22.1]: https://github.com/jschmall/fredhub/compare/v0.22.0...v0.22.1
+[0.22.0]: https://github.com/jschmall/fredhub/compare/v0.21.0...v0.22.0
+[0.21.0]: https://github.com/jschmall/fredhub/compare/v0.20.0...v0.21.0
+[0.20.0]: https://github.com/jschmall/fredhub/compare/v0.19.0...v0.20.0
+[0.19.0]: https://github.com/jschmall/fredhub/compare/v0.18.0...v0.19.0
+[0.18.0]: https://github.com/jschmall/fredhub/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/jschmall/fredhub/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/jschmall/fredhub/compare/v0.15.0...v0.16.0
+[0.15.0]: https://github.com/jschmall/fredhub/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/jschmall/fredhub/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/jschmall/fredhub/compare/v0.12.0...v0.13.0
+[0.12.0]: https://github.com/jschmall/fredhub/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/jschmall/fredhub/compare/v0.10.3...v0.11.0
+[0.10.3]: https://github.com/jschmall/fredhub/compare/v0.10.2...v0.10.3
+[0.10.2]: https://github.com/jschmall/fredhub/compare/v0.10.1...v0.10.2
+[0.10.1]: https://github.com/jschmall/fredhub/compare/v0.10.0...v0.10.1
+[0.10.0]: https://github.com/jschmall/fredhub/compare/v0.9.2...v0.10.0
+[0.9.2]: https://github.com/jschmall/fredhub/compare/v0.9.1...v0.9.2
+[0.9.1]: https://github.com/jschmall/fredhub/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/jschmall/fredhub/compare/v0.8.1...v0.9.0
+[0.8.1]: https://github.com/jschmall/fredhub/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/jschmall/fredhub/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/jschmall/fredhub/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/jschmall/fredhub/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/jschmall/fredhub/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/jschmall/fredhub/compare/v0.4.2...v0.5.0
+[0.4.2]: https://github.com/jschmall/fredhub/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/jschmall/fredhub/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/jschmall/fredhub/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/jschmall/fredhub/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/jschmall/fredhub/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/jschmall/fredhub/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/jschmall/fredhub/releases/tag/v0.1.0

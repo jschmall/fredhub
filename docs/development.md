@@ -18,7 +18,7 @@ How the program works: [architecture.md](technical/architecture.md). Rules for t
   [protocols.md](technical/protocols.md) or [itc.md](technical/itc.md), with their confidence: confirmed, inferred or unknown.
 - Nothing that identifies a person or a site: no host names, internal addresses, serial numbers, station names, positions or real
   recordings. Use `192.0.2.x`, `my-station` and `Hilltop`. Screenshots come from demo data.
-- Each change that a user can see gets a line under `## Unreleased` in [CHANGELOG.md](../CHANGELOG.md), in the same commit.
+- Each visible change has its entry in [CHANGELOG.md](../CHANGELOG.md), in the same commit. The rules are in [Changelog](#changelog).
 
 ## Build and test
 
@@ -31,6 +31,8 @@ scripts/cargo.sh fmt --all --check
 scripts/cargo.sh clippy --workspace --all-targets -- -D warnings
 scripts/cargo.sh test --release --workspace
 scripts/js-test.sh                                 # browser code; Node 20 or its container
+scripts/test_check_changelog.py                    # tests of the next script
+scripts/check-changelog.py                         # CHANGELOG.md, the version tags and Cargo.toml agree
 ```
 
 Try the decoder with the recording:
@@ -82,12 +84,64 @@ need QEMU for the other platform. To build for one small computer without a regi
 
 `.github/workflows/images.yml` tests and builds both images. It runs only by hand, and no images are published yet.
 
+## Changelog
+
+[CHANGELOG.md](../CHANGELOG.md) follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). It is for people who use fredhub,
+operate it, or read its API. They did not see the code or the private issues.
+
+**Which changes need an entry.** Write the entry under `## [Unreleased]` in the same commit as the change.
+
+| Entry | No entry |
+|---|---|
+| Pages, texts and behavior that a user sees | Refactors, code comments, formatting, lint |
+| Settings, options, defaults, the compose example, the images | Tests and test data |
+| The API, the JSON messages, metrics, log messages, exit codes | Changes to a thing that is not released yet: correct its entry |
+| The database: new tables, conversions, storage time | Merges and release commits |
+| Corrected errors, also in the user guides | Spelling and small changes to documents |
+| New guides, and tools in `scripts/` that others can use | Plans and notes |
+
+If you are not sure, ask: must a person who updates know this, or can that person see it? If yes, write an entry.
+
+**Which group.** Only these six, in this order. Leave out empty groups. Documents have no group of their own.
+
+| Group | Content |
+|---|---|
+| Added | Something new |
+| Changed | Something that existed and is different now |
+| Deprecated | It still operates, but a later version removes it. Name the replacement |
+| Removed | It is gone. Name the replacement |
+| Fixed | It was wrong and is correct now. Say what a user saw |
+| Security | A weakness that is closed |
+
+**Marks.** Put a mark at the start of the entry when one applies, or before the sentence when it applies to one sentence only:
+
+- `**Breaking:**` an existing setup, script or API client can stop working. Say what to change.
+- `**Database:**` the update changes stored data. Say how long the first start takes if you know it, and if the previous version can
+  still open the database. If it cannot, tell the reader to copy the database first.
+- `**Setting:**` a new or changed setting or option, with its default. Also change [configuration.md](configuration.md).
+- `**Update:**` something the reader must do when they update.
+
+**How to write it.**
+
+- Plain words and short sentences. Say what changed for the reader, not how the code does it. No marketing.
+- Start with the part: `fredd:`, `Hub:`, `Hub API:`, `Web UI:`, `Documentation:` or the name of the script or file.
+- Write exact names of settings, routes and fields in backticks.
+- State only what is checked. Say where a measurement comes from in general words, for example "on a real database".
+- No issue numbers from the private issue list: on GitHub they point to other issues. Explain the item in words.
+- Nothing that identifies a site, as in [Ground rules](#ground-rules). That includes times of real trains, and entries that say where
+  such data was before.
+- Correct a released entry only when it is wrong.
+
 ## Releases
 
 - [Semantic versioning](https://semver.org/) (0.x), one version for all crates: `version` in the root `Cargo.toml`.
 - The JSON `schema` number changes only when the message format breaks.
 
-1. Rename `## Unreleased` in `CHANGELOG.md` to `## X.Y.Z - date`.
-2. Set the version in `Cargo.toml` and `Cargo.lock`.
-3. Commit "Release X.Y.Z", and make the annotated tag `vX.Y.Z`.
-4. Push the branch and the tag.
+1. Compare `git log vLAST..HEAD` with `## [Unreleased]`: each visible change has an entry.
+2. In `CHANGELOG.md`, put `## [X.Y.Z] - YYYY-MM-DD` below `## [Unreleased]`, so that the entries belong to the version. Below the
+   new heading, write one plain sentence that says what the version brings.
+3. At the end of the file, add the compare link of the version, and let the `[Unreleased]` link start at `vX.Y.Z`.
+4. Set the version in `Cargo.toml` and `Cargo.lock`.
+5. Run the [tests](#build-and-test), with `scripts/check-changelog.py`.
+6. Commit "Release X.Y.Z", and make the annotated tag `vX.Y.Z`.
+7. Run `scripts/check-changelog.py` again, then push the branch and the tag. Never move or delete a tag that is pushed.
