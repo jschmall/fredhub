@@ -322,7 +322,7 @@ export function itcSummary(p) {
   }
 }
 
-const FIELD = { address: "site ID", ss: "site number", utc: "UTC time", src: "from", dst: "to", loco: "locomotive", radios: "radio IDs", radio: "radio ID", devices: "switches and signals", base_id: "tower", local_channel: "channel", util: "traffic level value", seq: "sequence number", offset_ms: "offset (ms)", lat: "latitude", lon: "longitude", rest: "other data" };
+const FIELD = { address: "site ID", ss: "site number", utc: "UTC time", src: "from", dst: "to", loco: "locomotive", radios: "radio IDs", grants: "radios served (amount)", total: "total amount", segment: "first part", segments: "parts", radio: "radio ID", devices: "switches and signals", base_id: "tower", local_channel: "channel", util: "traffic level value", seq: "sequence number", offset_ms: "offset (ms)", lat: "latitude", lon: "longitude", rest: "other data" };
 
 /** The payload as hex pairs, radio IDs and the unicast address in bold. */
 export function payloadHex(p) {
@@ -341,7 +341,7 @@ export function fieldsHtml(f = {}) {
   for (const [k, x] of Object.entries(f)) {
     if (k === "kind" || x == null) continue;
     const val = v(x);
-    const text = Array.isArray(val) ? val.map((e) => (typeof e === "object" ? (e.id ?? e.text ?? (e.device ? `${e.device} ${v(e.state) ?? v(e.reading) ?? "unknown"} (${e.code != null ? `code ${e.code}` : `bits ${e.bits}`})` : JSON.stringify(e))) : e)).join(", ") : typeof val === "object" ? JSON.stringify(val) : String(val);
+    const text = Array.isArray(val) ? val.map((e) => (typeof e === "object" ? ((e.amount != null ? `${e.id} (${e.amount})` : e.id) ?? e.text ?? (e.device ? `${e.device} ${v(e.state) ?? v(e.reading) ?? "unknown"} (${e.code != null ? `code ${e.code}` : `bits ${e.bits}`})` : JSON.stringify(e))) : e)).join(", ") : typeof val === "object" ? JSON.stringify(val) : String(val);
     out.push(`<dt>${esc(cap(FIELD[k] || k.replace(/_/g, " ")))}</dt><dd class="mono">${esc(text)}${conf(x)}</dd>`);
   }
   return out.join("");

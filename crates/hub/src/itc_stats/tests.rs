@@ -76,7 +76,8 @@ fn stats(d: &Db) -> Value {
 
 #[test]
 fn base_of_each_packet_kind() {
-    let base = |lt: i64, p: &[u8]| packet_base(&pkt(T0, CH_A, lt, p)["fields"]);
+    let d = crate::itc::tests::db();
+    let base = |lt: i64, p: &[u8]| packet_base(&d.conn, &pkt(T0, CH_A, lt, p)["fields"]);
     assert_eq!(base(5, &cntl()).as_deref(), Some("48f001"));
     assert_eq!(base(2, &beacon()).as_deref(), Some("48f001"));
     assert_eq!(base(7, &timing(1)).as_deref(), Some("48f001"));

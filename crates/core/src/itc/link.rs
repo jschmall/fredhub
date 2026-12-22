@@ -121,9 +121,46 @@ pub fn is_sender_field(ty: u8, offset: usize) -> bool {
     matches!((ty, offset), (0x05, 3) | (0x03, 6))
 }
 
-/// Radio IDs of a QSTAT, ACK, ACQ or CNTL: [`scan_radios`] without the sender field
+/// A radio in the base position of its packet: a base, whatever its prefix.
+fn base_radio(id: u32, offset: usize) -> Radio {
+    Radio {
+        kind: RadioKind::Base,
+        ..radio(id, offset)
+    }
+}
+
+/// The two radios of a QSTAT, ACK or ACQ by position: the remote that sends it, then its base
+/// (QSTAT and ACK from byte 0, ACQ from byte 1). `None` for other types, a packet too short for
+/// both, or a base ID in the sender's place (a misread packet).
+pub fn remote_and_base(ty: u8, p: &[u8]) -> Option<[Radio; 2]> {
+    let at = match ty {
+        0x01 | 0x03 => 0,
+        0x04 => 1,
+        _ => return None,
+    };
+    if p.len() < at + 6 {
+        return None;
+    }
+    let (remote, base) = (u24(&p[at..]), u24(&p[at + 3..]));
+    let ok = remote != 0 && base != 0 && remote != base && radio_kind(remote) != RadioKind::Base;
+    ok.then(|| [radio(remote, at), base_radio(base, at + 3)])
+}
+
+/// Radio IDs of a QSTAT, ACK, ACQ or CNTL: by position ([`remote_and_base`], [`slots`]) when the
+/// packet has the known layout, else [`scan_radios`] without the sender field
 /// ([`is_sender_field`]).
 pub fn packet_radios(ty: u8, p: &[u8]) -> Vec<Radio> {
+    if let Some(r) = remote_and_base(ty, p) {
+        return r.into();
+    }
+    if let (0x05, Some(s)) = (ty, slots(p)) {
+        let mut r = vec![base_radio(u24(p), 0)];
+        for (i, g) in s.grants.v.iter().enumerate() {
+            let id = u32::from_str_radix(&g.id, 16).unwrap_or(0);
+            r.push(radio(id, SLOTS_AT + 4 * i));
+        }
+        return r;
+    }
     let mut r = scan_radios(p);
     r.retain(|x| !is_sender_field(ty, x.offset));
     r
@@ -137,6 +174,62 @@ pub fn channel_hz(n: u32) -> u64 {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RadioIds {
     pub radios: F<Vec<Radio>>,
+}
+
+/// One entry of a CNTL: a remote and what the base gives it (slots, probably).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Grant {
+    pub id: String,
+    pub amount: u8,
+}
+
+/// The slot part of a CNTL.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Slots {
+    /// +1 per CNTL of the base, wraps at 256.
+    pub seq: F<u8>,
+    /// Sum of the amounts.
+    pub total: F<u8>,
+    pub grants: F<Vec<Grant>>,
+    /// Bytes 4, 6-7 and 9-11, meaning unknown.
+    pub unknown: F<String>,
+}
+
+/// CNTL: the base and the remotes it serves. `slots` only when the whole packet agrees with the
+/// layout.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Cntl {
+    pub radios: F<Vec<Radio>>,
+    #[serde(flatten)]
+    pub slots: Option<Slots>,
+}
+
+/// Offset of the first entry of a CNTL.
+const SLOTS_AT: usize = 12;
+
+/// The slot part of a CNTL: base 3, sequence 1, unknown 1, total 1, unknown 2, `11` + entry
+/// count (6 bits), unknown 3, then 4 bytes per entry (radio ID 3, amount 1). `None` unless the
+/// count matches the length and the amounts add up to the total.
+pub fn slots(p: &[u8]) -> Option<Slots> {
+    if p.len() < SLOTS_AT || p[8] >> 6 != 3 || p.len() != SLOTS_AT + 4 * (p[8] & 0x3f) as usize {
+        return None;
+    }
+    let grants: Vec<Grant> = p[SLOTS_AT..]
+        .chunks_exact(4)
+        .map(|e| Grant {
+            id: format!("{:06x}", u24(e)),
+            amount: e[3],
+        })
+        .collect();
+    if grants.iter().map(|g| g.amount as u32).sum::<u32>() != p[5] as u32 {
+        return None;
+    }
+    Some(Slots {
+        seq: conf(p[3]),
+        total: conf(p[5]),
+        grants: prob(grants),
+        unknown: hexs(&[p[4], p[6], p[7], p[9], p[10], p[11]]),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -264,7 +357,7 @@ pub struct Address {
     pub truncated: bool,
 }
 
-/// A locomotive named by an `l.<rr>.<rr>+<number>` address, credited to the non-base end.
+/// A locomotive named by an `l.<rr>.<rr>+<number>` address, credited to its radio ([`loco_end`]).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Loco {
     pub radio: String,
@@ -278,9 +371,17 @@ pub struct Loco {
 pub struct Unicast {
     pub src: F<String>,
     pub dst: F<String>,
+    /// Serial number of the message these segments belong to.
     pub seq: F<u8>,
+    /// Same byte as `segment` (name from before its meaning was known).
     pub frag: F<u8>,
+    /// `priority` and `segments` as one byte (name from before its meaning was known).
     pub len: F<u8>,
+    /// Position in the message of this packet's first 12-byte segment.
+    pub segment: F<u8>,
+    pub priority: F<u8>,
+    /// Number of 12-byte segments in this packet.
+    pub segments: F<u8>,
     /// Network header and form; first packets (frag 0) only.
     pub network: Option<Network>,
     pub addresses: F<Vec<Address>>,
@@ -294,7 +395,7 @@ pub enum Message {
     Beacon(Beacon),
     Ack(RadioIds),
     Acq(RadioIds),
-    Cntl(RadioIds),
+    Cntl(Cntl),
     Time(Time),
     Wayside(Wayside),
     Unicast(Box<Unicast>),
@@ -342,7 +443,10 @@ pub fn parse(ty: u8, p: &[u8]) -> Message {
         0x02 => beacon(p).map_or(Message::Raw, Message::Beacon),
         0x03 => Message::Ack(ids(Confidence::Probable)),
         0x04 => Message::Acq(ids(Confidence::Probable)),
-        0x05 => Message::Cntl(ids(Confidence::Confirmed)),
+        0x05 => Message::Cntl(Cntl {
+            radios: ids(Confidence::Confirmed).radios,
+            slots: slots(p),
+        }),
         0x06 => time(p).map_or(Message::Raw, Message::Time),
         BASE_TIMING => base_timing(p).map_or(Message::Raw, Message::BaseTiming),
         WAYSIDE_HR | WAYSIDE_FR => wayside(p).map_or(Message::Raw, Message::Wayside),
@@ -702,20 +806,43 @@ fn network(p: &[u8]) -> Option<Network> {
     })
 }
 
+/// Which end of a unicast is the locomotive its address names: the radio a handshake gives for
+/// itself, else the end whose own address is the locomotive's, else the end that is not a base
+/// by its prefix. `None` when that is not clear.
+fn loco_end(src: u32, dst: u32, net: Option<&Network>) -> Option<u32> {
+    let is_loco = |a: &F<String>| loco_address(&a.v).is_some();
+    match net.map(|n| &n.form) {
+        Some(UnicastForm::Handshake { radio, .. }) => {
+            let r = u32::from_str_radix(&radio.v, 16).ok()?;
+            return (r == src || r == dst).then_some(r);
+        }
+        Some(UnicastForm::Addressed {
+            dst: to, src: from, ..
+        }) if is_loco(to) != is_loco(from) => {
+            return Some(if is_loco(from) { src } else { dst });
+        }
+        _ => {}
+    }
+    match [src, dst].map(|r| radio_kind(r) == RadioKind::Base) {
+        [true, false] => Some(dst),
+        [false, true] => Some(src),
+        _ => None,
+    }
+}
+
 fn unicast(p: &[u8]) -> Option<Unicast> {
     if p.len() < 9 {
         return None;
     }
     let (src, dst) = (u24(p), u24(&p[3..]));
+    let network = if p[7] == 0 { network(&p[9..]) } else { None };
     let addresses = scan_addresses(p);
     let loco = addresses
         .iter()
         .filter(|a| !a.truncated)
         .find_map(|a| loco_address(&a.text))
         .and_then(|(railroad, number, address)| {
-            let end = [src, dst]
-                .into_iter()
-                .find(|&r| radio_kind(r) != RadioKind::Base)?;
+            let end = loco_end(src, dst, network.as_ref())?;
             Some(prob(Loco {
                 radio: format!("{end:06x}"),
                 railroad,
@@ -727,9 +854,12 @@ fn unicast(p: &[u8]) -> Option<Unicast> {
         src: prob(format!("{src:06x}")),
         dst: prob(format!("{dst:06x}")),
         seq: prob(p[6]),
-        frag: unk(p[7]),
+        frag: prob(p[7]),
         len: prob(p[8]),
-        network: if p[7] == 0 { network(&p[9..]) } else { None },
+        segment: prob(p[7]),
+        priority: prob(p[8] >> 4),
+        segments: prob(p[8] & 0xf),
+        network,
         addresses: conf(addresses),
         loco,
     })
@@ -983,8 +1113,10 @@ mod tests {
         ));
         let ids = |ty| -> Vec<(String, usize)> {
             match parse(ty, &p) {
-                Message::Cntl(r) | Message::Ack(r) | Message::Qstat(r) => {
-                    r.radios.v.into_iter().map(|x| (x.id, x.offset)).collect()
+                Message::Cntl(Cntl { radios, .. })
+                | Message::Ack(RadioIds { radios })
+                | Message::Qstat(RadioIds { radios }) => {
+                    radios.v.into_iter().map(|x| (x.id, x.offset)).collect()
                 }
                 _ => panic!(),
             }
@@ -1011,5 +1143,110 @@ mod tests {
             .collect();
         assert_eq!(r, vec![0, 3]);
         assert!(!is_sender_field(0x05, 12) && !is_sender_field(0x04, 3));
+    }
+
+    /// Made-up CNTL of `base` with these entries.
+    fn cntl(base: u32, grants: &[(u32, u8)]) -> Vec<u8> {
+        let mut p = base.to_be_bytes()[1..].to_vec();
+        let total = grants.iter().map(|g| g.1).sum();
+        p.extend([0x07, 0, total, 0x40, 0x40, 0xc0 | grants.len() as u8]);
+        p.extend([0x80, 0, 0]);
+        for (id, n) in grants {
+            p.extend(&id.to_be_bytes()[1..]);
+            p.push(*n);
+        }
+        p
+    }
+
+    #[test]
+    fn cntl_entries_by_position() {
+        // no known prefix anywhere: the base and both remotes are still found
+        let p = cntl(0x38aa01, &[(0x21bb02, 6), (0x4c77cc, 20)]);
+        let Message::Cntl(c) = parse(5, &p) else {
+            panic!()
+        };
+        let r: Vec<_> = c
+            .radios
+            .v
+            .iter()
+            .map(|r| (r.id.as_str(), r.kind, r.offset))
+            .collect();
+        assert_eq!(
+            r,
+            [
+                ("38aa01", RadioKind::Base, 0),
+                ("21bb02", RadioKind::Other, 12),
+                ("4c77cc", RadioKind::Other, 16)
+            ]
+        );
+        let s = c.slots.unwrap();
+        assert_eq!((s.seq.v, s.total.v, s.grants.v.len()), (7, 26, 2));
+        assert_eq!(
+            (s.grants.v[1].amount, s.unknown.v.as_str()),
+            (20, "004040800000")
+        );
+        // one and no entries
+        assert_eq!(packet_radios(5, &cntl(0x48aa01, &[(0x49f0aa, 4)])).len(), 2);
+        assert_eq!(packet_radios(5, &cntl(0x48aa01, &[])).len(), 1);
+        // a wrong total or count: no slots, and only IDs with a known prefix
+        let mut bad = p.clone();
+        bad[5] += 1;
+        assert!(slots(&bad).is_none());
+        assert!(packet_radios(5, &bad).is_empty());
+        assert!(slots(&p[..p.len() - 4]).is_none());
+        // the JSON keeps `radios` and adds the slot fields beside it
+        let v = serde_json::to_value(parse(5, &p)).unwrap();
+        assert_eq!((&v["kind"], &v["total"]["v"]), (&"cntl".into(), &26.into()));
+        assert_eq!(v["radios"]["v"][1]["id"], "21bb02");
+    }
+
+    #[test]
+    fn remote_then_base_by_position() {
+        let got = |ty, h: &str| -> Vec<(String, RadioKind)> {
+            packet_radios(ty, &unhex(h))
+                .into_iter()
+                .map(|r| (r.id, r.kind))
+                .collect()
+        };
+        let want = [
+            ("21bb02".to_string(), RadioKind::Other),
+            ("38aa01".to_string(), RadioKind::Base),
+        ];
+        assert_eq!(got(0x01, "21bb0238aa01000000"), want);
+        assert_eq!(got(0x03, "21bb0238aa0183002a"), want);
+        assert_eq!(got(0x04, "0121bb0238aa010000"), want);
+        // a base in the sender's place, or a short packet: the prefix search
+        assert_eq!(got(0x01, "48aa0121bb02000000").len(), 1);
+        assert_eq!(got(0x01, "21bb02"), []);
+    }
+
+    #[test]
+    fn loco_end_without_known_prefixes() {
+        let hs = |radio: [u8; 3]| {
+            let mut b = b"$HS,".to_vec();
+            b.push(3);
+            b.extend(radio);
+            b.extend([3, 12]);
+            b.extend(b"l.xx.xx+1234\0\0");
+            b
+        };
+        let end = |src, dst, b: &[u8]| match parse(0x70, &unicast_packet(src, dst, b)) {
+            Message::Unicast(u) => u.loco.map(|l| l.v.radio),
+            _ => panic!(),
+        };
+        let (loco, base) = (0x21bb02, 0x38aa01);
+        // a handshake names its own radio, in both directions
+        let b = hs([0x21, 0xbb, 0x02]);
+        assert_eq!(end(loco, base, &b).as_deref(), Some("21bb02"));
+        assert_eq!(end(base, loco, &b).as_deref(), Some("21bb02"));
+        assert_eq!(end(loco, base, &hs([1, 2, 3])), None);
+        // addresses: the locomotive's end is the one with its address
+        let mut a = vec![0x18, 0, 0, 1, 2, 3, 0xc0];
+        a.extend(b"l.xx.xx+55.mdm\0b.xx.mdm1\0\0\0");
+        assert_eq!(end(base, loco, &a).as_deref(), Some("21bb02"));
+        // an address in some other form: the end that is not a base, if one is
+        let o = b"\x01\x02l.xx.xx+55\0\0";
+        assert_eq!(end(loco, base, o), None);
+        assert_eq!(end(0x48aa01, loco, o).as_deref(), Some("21bb02"));
     }
 }

@@ -37,8 +37,8 @@ the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 
 | 4-6 | message type (7 = arming; then bit 40 = 0 arming, 1 armed) |
 | 7-23 | unit address (17 bits) |
 | 24-30 | brake-pipe pressure, psig |
-| 31-37 | battery charge (0-127) |
-| 38 | spare |
+| 31 | spare |
+| 32-38 | battery charge **used**, percent (0-100; 101-127 = no valid data) |
 | 39 | valve circuit status |
 | 40 | confirmation indicator |
 | 41 | turbine status |
@@ -46,11 +46,14 @@ the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 
 | 43 | marker light battery weak |
 | 44 | marker light on |
 
+The battery field was read one bit off, and as charge left, before 0.26.0. On 75,000 stored frames bit 31 is set in 14. Units with
+battery condition `low` send 67 to 100 in bits 32-38 and units with `very_low` send 100, so the number is the charge used.
+
 ## HOT frame
 
 The head end sends HOT frames to its rear unit (a status request, or an emergency brake application).
 After an alternating preamble (some units add a few other bits, e.g. `0110011`, just before the
-frame sync), a frame is 88 bits:
+frame sync), a frame is the 24-bit frame sync and one block of 64 bits, sent **three times** in a row:
 
 | Bits | Content |
 |---|---|
@@ -58,15 +61,20 @@ frame sync), a frame is 88 bits:
 | 30 | data, LSB first per field |
 | 33 | BCH(63,30) check bits, MSB first, no key |
 | 1 | odd parity over the 63 code bits |
+| 2 x 64 | the same 64 bits again, twice |
 
 fredd searches for the 24-bit frame sync alone (up to 2 bit errors), since the bits before it vary. Generator polynomial: `1110011011010111000010110011111011` (degree 33). The code's
 minimum distance is at least 13, so fredd corrects up to 3 bit errors by default (`--hot-max-bch-errors`).
-The parity bit is reported (`parity_ok`) but not required. All real frames seen so far (first live
-test, 2026-12-05) were status requests (`0x55`) with header `3`.
+The parity bit is reported (`parity_ok`) but not required.
+When the first block cannot be corrected, fredd tries the second, the third, and then the majority of the three. These need the
+right parity and at most 2 corrected bits, so that more tries do not let more noise through. On 4,186 recordings this found 293
+commands more than the first block alone (4,294), and lost none. All 29,772 stored real frames have header `3`; 97 are emergency
+commands and the others are status requests (`0x55`).
 
 | Data bit(s) | Field |
 |---|---|
-| 0-4 | header (meaning unknown, reported as `header`) |
+| 0-1 | chaining (`chaining`; 3 = a message of one block) |
+| 2-4 | message type (`message_type`; 0 in all real frames so far) |
 | 5-21 | unit address of the EOT being commanded (17 bits) |
 | 22-29 | command: `0x55` status request, `0xAA` emergency |
 

@@ -29,6 +29,9 @@ impl Default for Config {
     }
 }
 
+/// Bit errors corrected in a HOT block after the first (see `Protocol::decode_block`).
+const REPEAT_MAX_BCH_ERRORS: u8 = 2;
+
 /// Which frame format a framer looks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -52,6 +55,45 @@ impl Protocol {
             Protocol::Eot => eot::PAYLOAD_BITS,
             Protocol::Hot => hot::PAYLOAD_BITS,
         }
+    }
+
+    /// How many times the payload is sent after one sync.
+    fn blocks(self) -> usize {
+        match self {
+            Protocol::Eot => 1,
+            Protocol::Hot => hot::BLOCKS,
+        }
+    }
+
+    /// Decode the newest block of a capture (`bits` ends with it). The first block is taken as
+    /// it is. A repeat, or the majority of all three, is one more chance for noise to pass, so
+    /// it must also have the right parity and need at most [`REPEAT_MAX_BCH_ERRORS`] corrections.
+    fn decode_block(self, bits: &[u8], cfg: &Config) -> Option<(Frame, u64, u8)> {
+        let n = self.payload_bits();
+        let block = bits.len() / n;
+        if block == 1 {
+            return self.decode(bits, cfg);
+        }
+        let strict = Config {
+            hot_max_bch_errors: cfg.hot_max_bch_errors.min(REPEAT_MAX_BCH_ERRORS),
+            ..*cfg
+        };
+        let repeat = |bits: &[u8]| {
+            self.decode(bits, &strict)
+                .filter(|(f, _, _)| matches!(f, Frame::Hot(h) if h.parity_ok))
+        };
+        repeat(&bits[(block - 1) * n..]).or_else(|| {
+            if block < self.blocks() {
+                return None;
+            }
+            let vote: Vec<u8> = (0..n)
+                .map(|i| {
+                    let ones: usize = (0..block).map(|b| bits[b * n + i] as usize).sum();
+                    (2 * ones > block) as u8
+                })
+                .collect();
+            repeat(&vote)
+        })
     }
 
     fn max_sync_errors(self, cfg: &Config) -> u8 {
@@ -115,7 +157,7 @@ pub struct Decoded {
     pub codeword: u64,
     pub bch_corrected: u8,
     pub sync_errors: u8,
-    /// Index (in input samples) of the last sample of the frame.
+    /// Index (in input samples) of the last sample of the frame (HOT: of its first block).
     pub end_sample: u64,
     /// RMS input level around the frame, dBFS.
     pub level_dbfs: f32,
@@ -152,9 +194,20 @@ pub struct Stats {
 }
 
 struct Capture {
-    bits: [u8; 64],
+    bits: [u8; hot::BLOCKS * hot::PAYLOAD_BITS],
     len: usize,
     sync_errors: u8,
+}
+
+/// A frame found by a [`Framer`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Framed {
+    pub frame: Frame,
+    pub codeword: u64,
+    pub corrected: u8,
+    pub sync_errors: u8,
+    /// Bits received after the first block: 0 unless a repeat had to be used.
+    pub late_bits: usize,
 }
 
 /// Bit stream -> frames of one protocol. Several captures can run at once, so a
@@ -189,9 +242,8 @@ impl Framer {
         }
     }
 
-    /// Push one bit; returns (frame, codeword, corrected, sync_errors) on success,
-    /// and counts BCH failures in `stats`.
-    pub fn push(&mut self, bit: u8, stats: &mut Stats) -> Option<(Frame, u64, u8, u8)> {
+    /// Push one bit; returns the frame on success, and counts BCH failures in `stats`.
+    pub fn push(&mut self, bit: u8, stats: &mut Stats) -> Option<Framed> {
         let mut result = None;
         let mut done_ok = false;
         let (proto, cfg, payload) = (self.proto, self.cfg, self.payload);
@@ -201,14 +253,22 @@ impl Framer {
             }
             c.bits[c.len] = bit;
             c.len += 1;
-            if c.len < payload {
+            if c.len % payload != 0 {
                 return true;
             }
-            match proto.decode(&c.bits[..payload], &cfg) {
-                Some((frame, fixed, n)) => {
-                    result = Some((frame, fixed, n, c.sync_errors));
+            let block = c.len / payload;
+            match proto.decode_block(&c.bits[..c.len], &cfg) {
+                Some((frame, codeword, corrected)) => {
+                    result = Some(Framed {
+                        frame,
+                        codeword,
+                        corrected,
+                        sync_errors: c.sync_errors,
+                        late_bits: c.len - payload,
+                    });
                     done_ok = true;
                 }
+                None if block < proto.blocks() => return true,
                 None => stats.bch_failed += 1,
             }
             false
@@ -223,7 +283,7 @@ impl Framer {
         if errs <= self.max_sync_errors && !done_ok {
             stats.syncs += 1;
             self.captures.push(Capture {
-                bits: [0; 64],
+                bits: [0; hot::BLOCKS * hot::PAYLOAD_BITS],
                 len: 0,
                 sync_errors: errs,
             });
@@ -297,8 +357,13 @@ impl Decoder {
             let bit = bit ^ self.invert_bits as u8;
             self.stats.bits += 1;
             for fr in &mut self.framers {
-                if let Some((frame, codeword, corrected, sync_errors)) =
-                    fr.push(bit, &mut self.stats)
+                if let Some(Framed {
+                    frame,
+                    codeword,
+                    corrected,
+                    sync_errors,
+                    late_bits,
+                }) = fr.push(bit, &mut self.stats)
                 {
                     self.stats.frames += 1;
                     if matches!(frame, Frame::Hot(_)) {
@@ -312,6 +377,7 @@ impl Decoder {
                     let n = (((sync_bits as usize + payload) as f64 / BAUD) * self.sample_rate)
                         as usize;
                     let n = n.clamp(1, self.recent.len());
+                    let late = (late_bits as f64 / BAUD * self.sample_rate) as u64;
                     let len = self.recent.len();
                     let sum: f64 = (1..=n)
                         .map(|k| self.recent[(self.recent_pos + len - k) % len] as f64)
@@ -322,7 +388,8 @@ impl Decoder {
                         codeword,
                         bch_corrected: corrected,
                         sync_errors,
-                        end_sample: self.stats.samples - 1,
+                        // of the first block, also when a repeat was decoded
+                        end_sample: (self.stats.samples - 1).saturating_sub(late),
                         level_dbfs: (10.0 * (self.power.max(1e-12)).log10() + 3.0103) as f32,
                         audio_mean,
                     });
@@ -345,7 +412,8 @@ mod tests {
                 pressure_psig: 88,
                 battery_cond: BatteryCondition::Low,
                 battery_charge_raw: 77,
-                battery_charge_pct: 0,
+                battery_used_pct: None,
+                battery_charge_pct: None,
                 message_type: 0,
                 arm_status: ArmStatus::Normal,
                 motion: true,
@@ -532,7 +600,8 @@ mod tests {
     fn hot_corrects_three_bit_errors_on_air() {
         let f = hot(31337, 0xAA);
         let mut bits = hot::air_bits(&f, 48);
-        let n = bits.len();
+        // the first of the three blocks
+        let n = bits.len() - 2 * hot::PAYLOAD_BITS;
         for k in [n - 60, n - 31, n - 5] {
             bits[k] ^= 1;
         }
@@ -553,5 +622,52 @@ mod tests {
             .map(|_| 0.3 * rng.gauss())
             .collect();
         assert!(decode_with(&audio, fs, &[Protocol::Eot, Protocol::Hot]).is_empty());
+    }
+
+    /// A HOT command whose first block is damaged is read from a repeat, once, with the time of
+    /// its first block.
+    #[test]
+    fn hot_repeats() {
+        let f = hot(13579, hot::CMD_STATUS_REQUEST);
+        let clean = hot::air_bits(&f, 48);
+        let at = clean.len() - hot::BLOCKS * hot::PAYLOAD_BITS;
+        let run = |bits: &[u8]| {
+            let mut fr = Framer::for_protocol(Config::default(), Protocol::Hot);
+            let mut st = Stats::default();
+            let got: Vec<Framed> = bits.iter().filter_map(|&b| fr.push(b, &mut st)).collect();
+            (got, st.bch_failed)
+        };
+        let hit = |bits: &mut [u8], block: usize, errors: &[usize]| {
+            for e in errors {
+                bits[at + block * hot::PAYLOAD_BITS + e] ^= 1;
+            }
+        };
+        let ten: Vec<usize> = (0..10).map(|i| 3 + 6 * i).collect();
+        let other: Vec<usize> = ten.iter().map(|e| e + 1).collect();
+        let third: Vec<usize> = ten.iter().map(|e| e + 2).collect();
+        // clean: once, from the first block
+        let (got, _) = run(&clean);
+        assert_eq!((got.len(), got[0].late_bits), (1, 0));
+        // first block damaged: the second; first two damaged: the third
+        let mut b = clean.clone();
+        hit(&mut b, 0, &ten);
+        let (got, failed) = run(&b);
+        assert_eq!((got.len(), got[0].late_bits, failed), (1, 64, 0));
+        assert_eq!(got[0].frame, Frame::Hot(f));
+        hit(&mut b, 1, &other);
+        assert_eq!(run(&b).0[0].late_bits, 128);
+        // all three damaged in different places: the majority
+        hit(&mut b, 2, &third);
+        let (got, _) = run(&b);
+        assert_eq!(
+            (got.len(), got[0].frame, got[0].corrected),
+            (1, Frame::Hot(f), 0)
+        );
+        // all three damaged in the same place: nothing, one failure
+        let mut b = clean.clone();
+        for block in 0..3 {
+            hit(&mut b, block, &ten);
+        }
+        assert_eq!(run(&b), (vec![], 1));
     }
 }

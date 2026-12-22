@@ -4,6 +4,7 @@
 //! counted once from its stored packets (a cursor in `itc_model` remembers how far).
 
 use crate::db::Db;
+use crate::itc::known_base;
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -56,15 +57,12 @@ fn dist_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     2.0 * 6_371_000.0 * a.sqrt().asin()
 }
 
-fn is_base(id: &str) -> bool {
-    id.len() == 6 && id.starts_with("48")
-}
-
 /// The base station a packet names: the beacon's or base timing's base, the base among the
 /// radio IDs of QSTAT, ACK, ACQ and CNTL (the first, as for the sightings), the base end of a
 /// unicast, a TIME packet's radio when it is a base. None for wayside and unknown packets.
-pub fn packet_base(f: &Value) -> Option<String> {
+pub fn packet_base(c: &Connection, f: &Value) -> Option<String> {
     let s = |v: &Value| v.as_str().map(str::to_owned);
+    let is_base = |id: &str| known_base(c, id).unwrap_or(false);
     match f["kind"].as_str()? {
         "beacon" | "base_timing" => s(&f["base_id"]["v"]).filter(|b| !b.is_empty()),
         "time" => s(&f["radio"]["v"]).filter(|b| is_base(b)),
@@ -127,12 +125,12 @@ pub fn count_new(c: &Connection, id: i64, ts: i64, msg: &Value) -> Result<()> {
     if n == 1 {
         let link_type = msg["link_type"].as_i64().unwrap_or(0);
         let base = if msg["fields"].is_object() {
-            packet_base(&msg["fields"])
+            packet_base(c, &msg["fields"])
         } else if names_base(link_type) {
             // a message without its parsed fields: read them from the payload
             let p =
                 crate::itc_store::unhex(msg["payload"].as_str().unwrap_or("")).unwrap_or_default();
-            packet_base(&crate::itc_store::parse_fields(link_type, &p))
+            packet_base(c, &crate::itc_store::parse_fields(link_type, &p))
         } else {
             None
         };
@@ -190,7 +188,7 @@ impl Db {
                 continue;
             }
             let base = if names_base(raw.link_type) {
-                packet_base(&raw.message()["fields"])
+                packet_base(&tx, &raw.message()["fields"])
             } else {
                 None
             };
@@ -452,7 +450,7 @@ impl Db {
                 let raw = st.query_row([id], crate::itc_store::raw_row)?;
                 let m = raw.message();
                 // a payload that does not parse (a misread header) is left out
-                if packet_base(&m["fields"]).as_deref() != Some(base.as_str()) {
+                if packet_base(c, &m["fields"]).as_deref() != Some(base.as_str()) {
                     continue;
                 }
                 let mut f = m["fields"].clone();

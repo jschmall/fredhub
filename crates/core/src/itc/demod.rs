@@ -5,9 +5,13 @@
 //! (z = s[n] * conj(s[n-12])), which gives a bit stream for each of the 12 sample phases. Phase
 //! advance -> dibit (first bit first): +pi/4 00, +3pi/4 01, -pi/4 10, -3pi/4 11, so the first
 //! bit is 1 when Im z < 0 and the second when Re z < 0. The 64-bit sync is searched in every
-//! phase (up to 6 bit errors); the best phase around a hit decodes the header and body.
+//! phase (up to [`SYNC_MAX_ERRORS`] bit errors); the best phase around a hit decodes the header and body.
+//!
+//! The body is detected coherently first: the sync and the decoded header are known symbols, which
+//! give the carrier phase, and each symbol is then compared with the decided symbol before it, not
+//! with the noisy sample (see [`Demod::coherent`]). The differential bits are the second try.
 
-use super::conv::viterbi_tailbiting;
+use super::conv::{encode_tailbiting, viterbi_tailbiting};
 use super::frame::{self, Header, SYNC};
 use super::{ItcPacket, Mode};
 use crate::iq::{lowpass, C32};
@@ -15,9 +19,15 @@ use crate::iq::{lowpass, C32};
 pub const SPS: usize = 12;
 const SYNC_SYMS: usize = 32;
 const HEADER_SYMS: usize = 24;
-pub const SYNC_MAX_ERRORS: u32 = 6;
+/// Bit errors accepted in the 64-bit sync. The header check, RS and the CRC follow, so false syncs
+/// cost little.
+pub const SYNC_MAX_ERRORS: u32 = 10;
 const TAPS_PER_PHASE: usize = 16;
 const PRE_TAPS_48K: usize = 49;
+/// Carrier loop of the coherent detector: share of the phase error taken over per symbol, and
+/// share that goes into the frequency.
+const LOOP_PHASE: f32 = 0.1;
+const LOOP_FREQ: f32 = 0.003;
 
 fn cmul_conj(a: C32, b: C32) -> C32 {
     C32 {
@@ -30,6 +40,14 @@ fn rot(z: C32, c: C32) -> C32 {
     C32 {
         re: z.re * c.re - z.im * c.im,
         im: z.re * c.im + z.im * c.re,
+    }
+}
+
+/// Unit phasor of an angle.
+fn phasor(a: f32) -> C32 {
+    C32 {
+        re: a.cos(),
+        im: a.sin(),
     }
 }
 
@@ -87,8 +105,8 @@ impl Demod {
         taps.iter_mut().for_each(|t| *t *= up as f32);
         // Channel filter: cutoffs chosen on the test recordings (the pulse shape is not documented).
         let cut = match mode {
-            Mode::HR => 6_000.0,
-            Mode::FR => 11_000.0,
+            Mode::HR => 5_000.0,
+            Mode::FR => 9_000.0,
         };
         let pre = lowpass(
             cut,
@@ -312,19 +330,24 @@ impl Demod {
         if end >= n {
             return Err(());
         }
-        let mut air = vec![0u8; e];
-        let mut rel = vec![0f32; e];
-        for (b, byte) in air.iter_mut().enumerate() {
-            let mut r = f32::MAX;
-            for s in 0..4 {
-                let z = sym(HEADER_SYMS + 4 * b + s);
-                *byte = *byte << 2 | dibit(z) as u8;
-                let m = (z.re * z.re + z.im * z.im).sqrt() + 1e-12;
-                r = r.min(z.re.abs().min(z.im.abs()) / m);
+        let coherent = self.coherent(kb, theta, word, 4 * e);
+        let mut body = decode_symbols(&coherent, len);
+        if !body.crc_ok {
+            let differential: Vec<C32> = (0..4 * e)
+                .map(|i| {
+                    let z = sym(HEADER_SYMS + i);
+                    let m = (z.re * z.re + z.im * z.im).sqrt() + 1e-12;
+                    C32 {
+                        re: z.re / m,
+                        im: z.im / m,
+                    }
+                })
+                .collect();
+            let second = decode_symbols(&differential, len);
+            if second.crc_ok {
+                body = second;
             }
-            rel[b] = r;
         }
-        let body = frame::decode_body_soft(&air, Some(&rel), len);
         let start = (self.base + (kb - SPS * SYNC_SYMS) as u64) as f64 / self.up as f64;
         let pkt = ItcPacket {
             sample: (start - self.delay).max(0.0).round() as u64,
@@ -340,5 +363,139 @@ impl Demod {
             body: body.data,
         };
         Ok(Some((pkt, end - SPS / 2)))
+    }
+
+    /// The `n` body symbols after the header as differential phasors, detected coherently.
+    ///
+    /// The sync and the header (`word`, encoded again) are a known run of phase steps. With the
+    /// steps taken off, what is left of those symbols is the carrier: a fixed phase that turns by
+    /// the frequency error. `theta` is the turn per symbol measured on the sync; the known run
+    /// refines it. A second-order loop then follows the carrier through the body, steered by the
+    /// symbol decisions. Each result is the received symbol against the *decided* one before it,
+    /// so it carries the noise of one sample, where the differential detector has that of two.
+    fn coherent(&self, kb: usize, theta: f32, word: u32, n: usize) -> Vec<C32> {
+        let header = encode_tailbiting(word, 24);
+        let steps = (0..SYNC_SYMS)
+            .map(|i| SYNC >> (2 * (SYNC_SYMS - 1 - i)) & 3)
+            .chain(
+                header
+                    .chunks_exact(2)
+                    .map(|b| (b[0] as u64) << 1 | b[1] as u64),
+            );
+        // the symbol before the sync is the reference of its first step
+        let first = kb - SPS * SYNC_SYMS;
+        let mut sent = phasor(0.0);
+        let mut carrier = vec![self.buf[first]];
+        for (i, d) in steps.enumerate() {
+            sent = rot(sent, ideal(d));
+            let x = cmul_conj(self.buf[first + SPS * (i + 1)], sent);
+            carrier.push(rot(x, phasor(-theta * (i + 1) as f32)));
+        }
+        // what `theta` leaves over: the phase between the two halves of the run
+        let half = carrier.len() / 2;
+        let sum = |c: &[C32]| {
+            c.iter().fold(C32::default(), |a, x| C32 {
+                re: a.re + x.re,
+                im: a.im + x.im,
+            })
+        };
+        let turn = cmul_conj(sum(&carrier[half..]), sum(&carrier[..half]));
+        let rest = turn.im.atan2(turn.re) / (carrier.len() as f32 / 2.0);
+        let last = carrier.len() - 1;
+        let fitted: Vec<C32> = carrier
+            .iter()
+            .enumerate()
+            .map(|(i, &x)| rot(x, phasor(rest * (last - i) as f32)))
+            .collect();
+        let mean = sum(&fitted);
+        let amp = (mean.re * mean.re + mean.im * mean.im).sqrt() / fitted.len() as f32 + 1e-12;
+
+        let mut freq = theta + rest;
+        let mut phase = mean.im.atan2(mean.re) + theta * last as f32;
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            phase += freq;
+            let x = rot(self.buf[first + SPS * (last + 1 + i)], phasor(-phase));
+            let z = cmul_conj(x, sent);
+            out.push(C32 {
+                re: z.re / amp,
+                im: z.im / amp,
+            });
+            let step = ideal(dibit(z));
+            let e = cmul_conj(z, step);
+            let err = e.im.atan2(e.re);
+            phase += LOOP_PHASE * err;
+            freq += LOOP_FREQ * err;
+            sent = rot(sent, step);
+        }
+        out
+    }
+}
+
+/// Decode a body of `len` bytes from its differential phasors (magnitude about 1). A byte is as
+/// reliable as its weakest bit.
+fn decode_symbols(z: &[C32], len: usize) -> frame::Body {
+    let (air, rel): (Vec<u8>, Vec<f32>) = z
+        .chunks_exact(4)
+        .map(|s| {
+            s.iter().fold((0u8, f32::MAX), |(b, r), &z| {
+                (b << 2 | dibit(z) as u8, r.min(z.re.abs().min(z.im.abs())))
+            })
+        })
+        .unzip();
+    frame::decode_body_soft(&air, Some(&rel), len)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::iq::C32;
+    use crate::itc::{modulate, packet_bits, ItcReceiver, Mode};
+
+    /// Packets decoded of `n` sent in noise of this level, each with its own carrier offset.
+    fn decoded(mode: Mode, noise: f32, n: u32) -> usize {
+        let mut x: u32 = 2_463_534_242;
+        let mut uniform = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            (x as f32 + 1.0) / (u32::MAX as f32 + 2.0)
+        };
+        let mut good = 0;
+        for i in 0..n {
+            let payload: Vec<u8> = (0..60u8).map(|k| k.wrapping_mul(29) ^ i as u8).collect();
+            let off = (i as f64 / n as f64 - 0.5) * 600.0;
+            let mut iq = modulate(&packet_bits(0x70, &payload), mode, off);
+            for s in &mut iq {
+                let r = noise * (-2.0 * uniform().ln()).sqrt();
+                let a = std::f32::consts::TAU * uniform();
+                *s = C32 {
+                    re: s.re + r * a.cos(),
+                    im: s.im + r * a.sin(),
+                };
+            }
+            let (mut rx, mut out) = (ItcReceiver::new(48_000.0), Vec::new());
+            rx.process(&iq, &mut out);
+            rx.finish(&mut out);
+            good += out.iter().any(|p| p.ok && p.payload() == payload) as usize;
+        }
+        good
+    }
+
+    /// Noise in which the differential detector alone decodes 19 of 60 (half rate) and 1 of 60.
+    #[test]
+    fn decodes_in_noise() {
+        let (hr, fr) = (decoded(Mode::HR, 0.25, 60), decoded(Mode::FR, 0.2, 60));
+        assert!(hr >= 54 && fr >= 45, "{hr} and {fr} of 60");
+    }
+
+    /// Prints how many packets decode at rising noise, to compare detectors.
+    #[test]
+    #[ignore]
+    fn noise_sweep() {
+        for mode in [Mode::HR, Mode::FR] {
+            for noise in [0.1, 0.15, 0.2, 0.25, 0.3, 0.35] {
+                eprintln!("{mode:?} {noise}: {} of 60", decoded(mode, noise, 60));
+            }
+        }
     }
 }

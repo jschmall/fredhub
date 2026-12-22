@@ -9,8 +9,9 @@
         "unit_addr": 39572,
         "pressure_psig": 89,
         "battery_cond": "ok",
-        "battery_charge_raw": 82,
-        "battery_charge_pct": 64,
+        "battery_charge_raw": 105,
+        "battery_used_pct": null,
+        "battery_charge_pct": null,
         "message_type": 0,
         "arm_status": "normal",
         "motion": false,
@@ -20,7 +21,7 @@
         "valve_circuit": true,
         "confirmation": false,
         "chaining": 3,
-        "spare": true
+        "spare": false
       }
     },
     {
@@ -30,8 +31,9 @@
         "unit_addr": 10690,
         "pressure_psig": 66,
         "battery_cond": "ok",
-        "battery_charge_raw": 104,
-        "battery_charge_pct": 81,
+        "battery_charge_raw": 116,
+        "battery_used_pct": null,
+        "battery_charge_pct": null,
         "message_type": 0,
         "arm_status": "normal",
         "motion": false,
@@ -41,7 +43,7 @@
         "valve_circuit": true,
         "confirmation": false,
         "chaining": 3,
-        "spare": true
+        "spare": false
       }
     },
     {
@@ -51,8 +53,9 @@
         "unit_addr": 19472,
         "pressure_psig": 89,
         "battery_cond": "ok",
-        "battery_charge_raw": 52,
-        "battery_charge_pct": 40,
+        "battery_charge_raw": 90,
+        "battery_used_pct": 90,
+        "battery_charge_pct": 10,
         "message_type": 0,
         "arm_status": "normal",
         "motion": true,
@@ -62,7 +65,7 @@
         "valve_circuit": true,
         "confirmation": false,
         "chaining": 3,
-        "spare": true
+        "spare": false
       }
     }
   ]

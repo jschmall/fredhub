@@ -4,7 +4,7 @@
 //! real captures): an alternating bit-sync preamble, a 24-bit frame sync
 //! `100011110001000100101001`, then 64 bits: 30 data bits (LSB first per field),
 //! 33 BCH(63,30) check bits (MSB first, no key), and an odd-parity bit over the
-//! 63 code bits.
+//! 63 code bits. The 64 bits are sent three times.
 //!
 //! Some head-end units send a few non-alternating bits (e.g. `0110011`) between
 //! the preamble and the frame sync, so fredd syncs on the frame sync alone.
@@ -18,6 +18,8 @@ pub const SYNC_WORD: u32 = FRAME_SYNC;
 pub const SYNC_BITS: u32 = 24;
 /// 30 data + 33 check + 1 parity.
 pub const PAYLOAD_BITS: usize = 64;
+/// The payload is sent three times in a row after one frame sync.
+pub const BLOCKS: usize = 3;
 
 pub const CMD_STATUS_REQUEST: u8 = 0x55;
 pub const CMD_EMERGENCY: u8 = 0xAA;
@@ -37,8 +39,11 @@ pub struct HotFrame {
     pub unit_addr: u32,
     pub command: HotCommand,
     pub command_code: u8,
-    /// Data bits 0-4 (meaning not yet known).
+    /// Data bits 0-4 as one number: `chaining` (low 2 bits) and `message_type` (high 3).
     pub header: u8,
+    /// First/last block flags of a chained message; 3 = a message of one block.
+    pub chaining: u8,
+    pub message_type: u8,
     /// The trailing odd-parity bit matched.
     pub parity_ok: bool,
 }
@@ -48,6 +53,8 @@ impl HotFrame {
         let command_code = ((data >> 22) & 0xff) as u8;
         HotFrame {
             header: (data & 0x1f) as u8,
+            chaining: (data & 3) as u8,
+            message_type: ((data >> 2) & 7) as u8,
             unit_addr: ((data >> 5) & 0x1_ffff) as u32,
             command_code,
             command: match command_code {
@@ -98,13 +105,17 @@ pub fn codeword_to_payload(cw: u64) -> [u8; PAYLOAD_BITS] {
     bits
 }
 
-/// Full on-air bit sequence: alternating preamble ending `...010101`, frame sync, payload.
+/// Full on-air bit sequence: alternating preamble ending `...010101`, frame sync, the payload
+/// [`BLOCKS`] times.
 pub fn air_bits(frame: &HotFrame, preamble_bits: usize) -> Vec<u8> {
     let n = preamble_bits.max(6);
     let mut out: Vec<u8> = (0..n).map(|i| ((n - i) % 2 == 1) as u8).collect();
     out.extend((0..24).rev().map(|i| ((FRAME_SYNC >> i) & 1) as u8));
     let data = frame.to_data();
-    out.extend_from_slice(&codeword_to_payload(CODE.codeword(data, CODE.check(data))));
+    let block = codeword_to_payload(CODE.codeword(data, CODE.check(data)));
+    for _ in 0..BLOCKS {
+        out.extend_from_slice(&block);
+    }
     out
 }
 
@@ -133,6 +144,7 @@ mod tests {
                 (f.unit_addr, f.command, f.header, f.parity_ok),
                 (unit, HotCommand::StatusRequest, 3, true)
             );
+            assert_eq!((f.chaining, f.message_type), (3, 0));
         }
     }
 

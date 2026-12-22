@@ -6,7 +6,7 @@ format breaks. The formats on the air are in [protocols.md](protocols.md). For e
 ```json
 {"schema":1,"type":"eot","time":"2026-12-05T22:07:13.842Z","station":"my-station","freq_hz":457937500,
  "level_dbfs":-12.3,"bch_corrected":0,"eot":{"unit_addr":10690,"pressure_psig":66,"battery_cond":"ok",
- "battery_charge_pct":81,"arm_status":"normal","motion":false,"marker_light":false, ...}}
+ "battery_used_pct":19,"battery_charge_pct":81,"arm_status":"normal","motion":false,"marker_light":false, ...}}
 ```
 
 ```json
@@ -25,8 +25,9 @@ Typical decodes and what they mean (fields abbreviated; values as fredd reports 
 | EOT | Emergency brake application | `pressure_psig` falls to `0` within a few frames while `motion: true`, then `motion: false` | 0 psi, then the train stops |
 | EOT | Parked train or unit not on a train | `pressure_psig: 0`, `motion: false` | 0 psi, no motion |
 | EOT | Unit being armed to a locomotive | `message_type: 7`, `arm_status: "arming"`, then `"armed"` once `confirmation: true` | "Pairs now", then "Paired" |
-| EOT | Weak battery | `battery_cond: "low"` or `"very_low"`, `battery_charge_pct: 31` | "Low" or "Very low" |
-| EOT | Unit that does not report a charge level | `battery_cond: "ok"`, `battery_charge_raw: 0` | "Good" |
+| EOT | Weak battery | `battery_cond: "low"` or `"very_low"`, `battery_used_pct: 80`, `battery_charge_pct: 20` | "Low" or "Very low" |
+| EOT | Full battery (usual on units with an air turbine) | `battery_cond: "ok"`, `battery_used_pct: 0`, `battery_charge_pct: 100` | "Good" |
+| EOT | Unit that sends no valid charge level | `battery_charge_raw` above 100, both percentages `null` | the battery condition only |
 | HOT | Status request to the rear unit (regular) | `command: "status_request"`, `command_code: 85` (`0x55`) | "Status request" |
 | HOT | Emergency brake command | `command: "emergency"`, `command_code: 170` (`0xAA`) | "Emergency brake command" (red) |
 | HOT | Any other command code | `command: "unknown"`, `command_code: N` | "Unknown command" with the code |

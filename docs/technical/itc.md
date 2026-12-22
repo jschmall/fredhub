@@ -18,9 +18,14 @@ tags every field with one of these.
   header, body) is at its own rate, and nothing in the packet says which: the receiver demodulates both rates.
 - Phase advance from one symbol to the next → dibit, first bit first: +π/4 `00`, +3π/4 `01`, −π/4 `10`,
   −3π/4 `11`. No scrambling. Bits pack MSB first into bytes.
-- Pulse shape: **unknown**. The receiver uses a plain low-pass channel filter (6 kHz HR, 11 kHz FR at
+- Pulse shape: **unknown**. The receiver uses a plain low-pass channel filter (5 kHz HR, 9 kHz FR at
   48 kS/s, chosen on the test recordings) and picks the best of 12 sample phases per symbol.
-- Sync: 64 bits `f337eeb637660672`, MSB first, up to 6 bit errors accepted. No preamble needed.
+- Sync: 64 bits `f337eeb637660672`, MSB first, up to 10 bit errors accepted. No preamble needed.
+- Detection: the 32 sync symbols and the 24 header symbols (encoded again after the header is decoded) are known, so they give
+  the carrier phase and a finer frequency error. The body is then detected coherently: a second-order loop follows the carrier, and
+  each symbol is compared with the decided symbol before it. If the CRC fails, the differential bits are tried. On the 657 test
+  recordings this, with the filters and sync limit below, gives 5,350 good packets where the differential detector gave 4,743; two
+  hours of noise give none.
 
 ## Header (confirmed)
 
@@ -55,16 +60,19 @@ apart as `tail` (the HMAC for the wayside types; unknown for the others), leavin
 
 | Type | Name | What is parsed | Confidence |
 |---|---|---|---|
-| 0x01 | QSTAT | radio IDs found by prefix (48 base, 49 UP loco, 83 Amtrak loco, 4c21 UP wayside radio), with offsets | IDs confirmed; field positions not documented |
+| 0x01 | QSTAT | remote ID at byte 0, base ID at byte 3 | confirmed |
 | 0x02 | beacon | `88` tag, base ID 3, lat and lon (int32 BE / 600000), local channel, rate, util, list byte, channel list, rest | position, channels confirmed; util, list byte probable; rest unknown. Type 0x02 without the `88` tag: raw |
-| 0x03 | ACK | radio IDs as for QSTAT, without byte 6 (the sender's field, see below) | probable |
-| 0x04 | ACQ | radio IDs as for QSTAT | probable |
-| 0x05 | CNTL | radio IDs as for QSTAT, without byte 3 (the sender's field, see below) | IDs confirmed |
+| 0x03 | ACK | remote ID at byte 0, base ID at byte 3; byte 6 is not an ID | probable |
+| 0x04 | ACQ | remote ID at byte 1, base ID at byte 4 | probable |
+| 0x05 | CNTL | base ID 3, sequence 1, unknown 1, total 1, unknown 2, `11` + number of entries (6 bits), unknown 3, then per entry: remote ID 3, amount 1 (slots, probably). The total is the sum of the amounts | layout confirmed (12,000 of 12,000 stored packets); meaning of the amount probable |
 | 0x06 | TIME | radio ID 3, then yy mm dd hh mm ss (UTC) | probable (matches receive time) |
 | 0x07 | base timing (name probable) | only length 10; payload L-2 = 8 bytes, no tail: base ID (3, confirmed), sequence (+1 per packet, wraps, confirmed), byte 4 (raw, unknown), offset to the base's slot cycle in ~4 ms units (`offset_dsu`, probable; `offset_ms` = x4), local channel (probable, matches the beacon), byte 7 (raw, unknown). Other lengths are misread headers: raw. Seen from one base, at the start of a 4 s superframe | partly |
 | 0x33, 0x34 | wayside status (0x33 always half rate, 0x34 always full rate, same body) | WIU address (40 bits = 12 decimal digits `7 RRR LLL GGG SS`), TTL 1, vital message type 6, version 5, time mod 16 (4), sequence 8, device status | layout confirmed; signal code names inferred |
-| 0x70 | unicast | radio header `src 3 dst 3 seq 1 frag 1 len 1`; on first packets (frag 0) the network header `src 3 dst 3 seq 2 ?? 2 len 2`, then `$HS,` handshake (`03 id 03 len address`) or `18 00 00 ?? ?? ?? ??`, destination address NUL, source address NUL, EMP header (`04 | type 2 | version 1 | flags 1 | length 3 | number 4 | Unix time 4`) | headers probable; addresses and EMP layout confirmed; frag meaning unknown |
+| 0x70 | unicast | radio header `src 3 dst 3`, message serial 1 (`seq`), position of the first segment 1 (`segment`), priority 4 bits + number of segments 4 bits (`priority`, `segments`), then the segments of 12 bytes; on first packets (segment 0) the network header `src 3 dst 3 seq 2 ?? 2 len 2`, then `$HS,` handshake (`03 id 03 len address`) or `18 00 00 ?? ?? ?? ??`, destination address NUL, source address NUL, EMP header (`04 | type 2 | version 1 | flags 1 | length 3 | number 4 | Unix time 4`) | headers probable (the length fits the segment count in 4,000 of 4,000 packets); addresses and EMP layout confirmed. `frag` and `len` are older names of the same two bytes |
 | others | | raw bytes only | unknown |
+
+If a QSTAT, ACK, ACQ or CNTL does not fit its layout, the parser looks for IDs with a known prefix (48 base, 49 UP locomotive, 83
+Amtrak locomotive, 4c21 UP wayside radio) instead. Until 0.25.0 it always did, and missed one in five of the radios that CNTL packets name.
 
 Only 0x33 and 0x34 carry wayside status. A survey of our own decoder's output (1.5 h of live traffic, 30,413
 wayside packets; and the 1,109 wayside packets of the test recordings) found no other wayside type: the types
@@ -93,8 +101,9 @@ only table so far, all inferred from train passages: 15 stop, 14 restricting, 30
 3 clear, 9/11/12 diverging.
 
 ITC addresses in 0x70 payloads are ASCII: `l.<rr>.<rr>+<number>[.<app>]` locomotive, `w.<rr>.<line+group>.<device>.<app>`
-wayside, `b.<rr>.<app>` back office, `c.<...>.log.gz` a file name. A locomotive address is credited to the end of
-the radio header that is not a base (48xxxx). The payload is never cut short: addresses start after about byte 28.
+wayside, `b.<rr>.<app>` back office, `c.<...>.log.gz` a file name. A locomotive address is credited to the radio that a
+handshake names for itself (it is the same radio as by prefix in 406 of 406 stored packets), else to the end whose own address it is,
+else to the end that is not a base (48xxxx). If that is not clear, to none. The payload is never cut short: addresses start after about byte 28.
 
 ## fredd
 
@@ -123,7 +132,8 @@ nine channels 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.76
 ## Hub: locomotives, visits and waysides
 
 The hub stores every packet (`itc_packets`) and builds a model from them (`crates/hub/src/itc.rs`). Each packet is
-applied once, in id order. A cursor in `itc_model` remembers the last one, so a database from 0.10.0 (or a new model
+applied once, in id order. Base stations are learned from the packets that only a base sends (beacon, base timing, CNTL with a
+valid layout), heard at least twice, into `itc_known_bases`; the prefix 48 counts as a base too. A cursor in `itc_model` remembers the last one, so a database from 0.10.0 (or a new model
 version) is built from the stored packets at start-up, and live packets are applied as they arrive after that.
 
 - **Locomotives** (`itc_locos`): radio ID → railroad and road number, learned from the `l.<rr>.<rr>+<n>` addresses

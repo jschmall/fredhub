@@ -12,12 +12,21 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ## [Unreleased]
 
 ### Added
+- ITC: bases and remotes are found by their position in a packet, not by ID prefix, so other railroads' radios work too. Control
+  packets (CNTL) give the sequence, the total and every radio served (`grants`). Before, one in five of those radios was missed.
+- ITC: unicast packets have `segment`, `priority` and `segments`. `frag` and `len` stay as they were.
+- HOT: `chaining` and `message_type` (together the old `header`, which stays).
+- EOT: `battery_used_pct`.
 - A logo, in `docs/images/`.
 - Forms on GitHub for reception reports, bugs and corrections. The README links to them.
 - Documentation: links to the ITC capture kit, for recordings from other areas.
 - New versions get a release on GitHub, with their text from this changelog.
 
 ### Changed
+- ITC: weak packets decode better (coherent detection): 5,350 good packets on the test recordings instead of 4,743.
+- HOT: a command whose first block is damaged is read from one of its two repeats: about 7% more commands on real recordings.
+- **Database:** the hub rebuilds its ITC tables once at the first start, from the stored packets. A rollback is possible: the
+  older version rebuilds them again.
 - Documentation: a short README with "Will it work where I live?", and separate guides for install, configuration, line data,
   the pages and troubleshooting. Positions and arrival times outside the first line are described as work in progress. New demo
   screenshots. Technical documents moved to `docs/technical/`, old plans and mockups to `docs/archive/`.
@@ -26,6 +35,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - This changelog covers all versions in one style, with marks for updates and links that compare the versions.
 
 ### Fixed
+- **Breaking:** EOT: the battery charge was read one bit off and as charge left, but units send the charge used. An almost empty battery showed a
+  high `battery_charge_pct`. `battery_charge_pct` is now the charge left, and `null` when the unit sends no valid value. Frames
+  stored by older versions keep their old values.
 - Documentation: the Doppler shift of EOT is about 1.4 Hz per mph across a pass, not 3 to 3.4. The speed calculation was correct.
 - **Update:** Documentation and `docker-compose.example.yml`: build the images with `docker compose build fredd-eot
   fredhub`, then start with `docker compose up -d`. The old instruction `docker compose up -d --build` can fail, because

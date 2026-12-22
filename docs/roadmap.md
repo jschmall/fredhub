@@ -10,20 +10,20 @@ more lines and railroads is a work in progress: until it is ready, expect delays
 
 ## Step 1: radio IDs (wrong data, first)
 
-fredhub knows only these radio ID prefixes: `48` = base (radio tower), `49` = Union Pacific locomotive, `83` = Amtrak locomotive,
+fredhub names the owner of a radio only for these ID prefixes: `48` = base (radio tower), `49` = Union Pacific locomotive, `83` = Amtrak locomotive,
 `4c21` = Union Pacific wayside. Other prefixes probably exist: one example, `38282d`, is in the README of OpenITC (not confirmed on
-the air). With an unknown base prefix, the hub finds no serving base and no change of base, and it can give a locomotive number to
-the radio of the base.
+the air). Bases and locomotives are now found without the prefix; the open points are below.
 
-Code: `radio_kind` in `crates/core/src/itc/link.rs`, `is_base` and `is_loco_prefix` in `crates/hub/src/itc.rs`, `is_base` in
-`crates/hub/src/itc_stats.rs`.
+Code: `radio_kind`, `packet_radios` and `loco_end` in `crates/core/src/itc/link.rs`, `known_base` and `is_loco_prefix` in
+`crates/hub/src/itc.rs`.
 
-- [ ] Learn bases from beacons, and locomotives from the `l.<rr>.<rr>+<number>` addresses, not from prefixes
-- [ ] When it is not clear which end is the locomotive, bind nothing
-- [ ] Find IDs in QSTAT, ACK, ACQ and CNTL from the learned IDs, without new false IDs
+- [x] Learn bases from beacons, and locomotives from the `l.<rr>.<rr>+<number>` addresses, not from prefixes
+- [x] When it is not clear which end is the locomotive, bind nothing
+- [x] Find IDs in QSTAT, ACK, ACQ and CNTL by their position in the packet
+- [ ] A locomotive with an unknown prefix that has not named itself yet gets no visit
 - [ ] Decide what replaces the `up_loco`, `amtrak_loco` and `up_wayside` kinds in the JSON
-- [ ] Tests with made-up IDs outside the known prefixes, in both unicast directions
-- [ ] Replay stored packets: locomotives, visits and handovers on the known line do not get worse
+- [x] Tests with made-up IDs outside the known prefixes, in both unicast directions
+- [x] Replay stored packets: locomotives, visits and handovers on the known line do not get worse
 
 ## Step 2: tell the user what to expect
 

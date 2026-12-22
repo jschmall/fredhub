@@ -12,6 +12,9 @@ fredhub is an independent implementation. No code from the projects below is inc
 - **trickv/traintap** (GPL-3.0), https://github.com/trickv/traintap: its notes on distributed power (DPU) at
   457.9250 MHz, train-pass correlation and Doppler speed estimation informed fredhub's DPU survey and
   speed estimate. Ideas only; no code is used.
+- **Airframes xng** (MIT or Apache-2.0), https://github.com/airframesio/xng: its protocol notes gave the meaning of the EOT battery
+  bits, the HOT chaining and message type bits, the three HOT blocks, the field positions of the ITC control, status and unicast
+  packets, and the idea to detect ITC bursts coherently. Each was checked on our own recordings. No code is used.
 
 ## Included and used
 

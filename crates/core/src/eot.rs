@@ -40,9 +40,12 @@ pub struct EotFrame {
     pub unit_addr: u32,
     pub pressure_psig: u8,
     pub battery_cond: BatteryCondition,
-    /// Raw 7-bit battery charge (0..=127).
+    /// Raw 7-bit battery field: percent of the charge used (0..=100; 101..=127 = no valid data).
     pub battery_charge_raw: u8,
-    pub battery_charge_pct: u8,
+    /// Percent of the battery charge used; `None` when the unit sends no valid value.
+    pub battery_used_pct: Option<u8>,
+    /// Percent of the battery charge left (100 - used).
+    pub battery_charge_pct: Option<u8>,
     pub message_type: u8,
     pub arm_status: ArmStatus,
     pub motion: bool,
@@ -76,7 +79,8 @@ impl EotFrame {
             (7, true) => ArmStatus::Armed,
             _ => ArmStatus::Normal,
         };
-        let raw = field(data, 31, 7) as u8;
+        let raw = field(data, 32, 7) as u8;
+        let used = (raw <= 100).then_some(raw);
         EotFrame {
             chaining: field(data, 0, 2) as u8,
             battery_cond,
@@ -84,8 +88,9 @@ impl EotFrame {
             unit_addr: field(data, 7, 17) as u32,
             pressure_psig: field(data, 24, 7) as u8,
             battery_charge_raw: raw,
-            battery_charge_pct: (raw as u32 * 100 / 127) as u8,
-            spare: bit(38),
+            battery_used_pct: used,
+            battery_charge_pct: used.map(|u| 100 - u),
+            spare: bit(31),
             valve_circuit: bit(39),
             confirmation,
             turbine: bit(41),
@@ -96,7 +101,7 @@ impl EotFrame {
         }
     }
 
-    /// Inverse of [`from_data`](Self::from_data) (arm status and percentage are derived, so ignored).
+    /// Inverse of [`from_data`](Self::from_data) (arm status and percentages are derived, so ignored).
     pub fn to_data(&self) -> u64 {
         let b = |v: bool, k: u32| (v as u64) << k;
         let cond = match self.battery_cond {
@@ -110,8 +115,8 @@ impl EotFrame {
             | ((self.message_type as u64 & 7) << 4)
             | ((self.unit_addr as u64 & 0x1_ffff) << 7)
             | ((self.pressure_psig as u64 & 0x7f) << 24)
-            | ((self.battery_charge_raw as u64 & 0x7f) << 31)
-            | b(self.spare, 38)
+            | ((self.battery_charge_raw as u64 & 0x7f) << 32)
+            | b(self.spare, 31)
             | b(self.valve_circuit, 39)
             | b(self.confirmation, 40)
             | b(self.turbine, 41)
@@ -172,8 +177,9 @@ mod tests {
                 unit_addr: 10690,
                 pressure_psig: 66,
                 battery_cond: BatteryCondition::Ok,
-                battery_charge_raw: 103,
-                battery_charge_pct: 0,
+                battery_charge_raw: 81,
+                battery_used_pct: None,
+                battery_charge_pct: None,
                 message_type: 0,
                 arm_status: ArmStatus::Normal,
                 motion: true,
@@ -193,7 +199,25 @@ mod tests {
     fn data_roundtrip() {
         let f = sample();
         assert_eq!(EotFrame::from_data(f.to_data()), f);
-        assert_eq!(f.battery_charge_pct, 81);
+        assert_eq!(
+            (f.battery_used_pct, f.battery_charge_pct),
+            (Some(81), Some(19))
+        );
+    }
+
+    #[test]
+    fn battery_field() {
+        let f = |v: u64| EotFrame::from_data(v << 32);
+        let pct = |v| (f(v).battery_used_pct, f(v).battery_charge_pct);
+        assert_eq!(pct(0), (Some(0), Some(100)));
+        assert_eq!(pct(100), (Some(100), Some(0)));
+        // 101-127: no valid data
+        assert_eq!(pct(101), (None, None));
+        assert_eq!((pct(127), f(127).battery_charge_raw), ((None, None), 127));
+        // the neighbouring bits are the spare and the valve circuit
+        assert!(!f(127).spare && !f(127).valve_circuit);
+        let s = EotFrame::from_data(1 << 31);
+        assert!(s.spare && s.battery_charge_raw == 0);
     }
 
     #[test]

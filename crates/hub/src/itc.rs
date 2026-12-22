@@ -10,13 +10,13 @@
 use crate::db::Db;
 use anyhow::Result;
 use fredhub_core::itc::link::{self, detect_layout, Layout};
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 use serde_json::{json, Value};
 
 /// Bump to rebuild the derived tables (sightings, visits, wayside state and history) from the
 /// stored packets. Locomotive bindings and wayside registry rows are kept.
-pub const MODEL_VERSION: i64 = 4;
+pub const MODEL_VERSION: i64 = 5;
 
 /// A wayside repeats its status every 4 s for 120 s after a change (then about every 15 min):
 /// the transmissions of the new state within this time of its first packet are counted
@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS itc_locos (
     packets INTEGER NOT NULL,
     source TEXT NOT NULL
 );
+-- Base stations, learned from beacons, base timing and CNTL packets (which only a base sends).
+-- `n` stops at 2, which makes it known: one damaged packet that passes the CRC teaches nothing.
+CREATE TABLE IF NOT EXISTS itc_known_bases (
+    radio_id TEXT PRIMARY KEY,
+    n INTEGER NOT NULL
+) WITHOUT ROWID;
 -- Every radio (not a base) named by a QSTAT, ACK, ACQ, CNTL or unicast packet. A run of
 -- sightings of one radio by one base, link type and channel, no more than SIGHTING_MERGE_MS
 -- apart, is one row with its count.
@@ -140,8 +146,26 @@ fn is_strong(link_type: i64) -> bool {
     matches!(link_type, 0x03 | 0x04 | 0x70)
 }
 
-fn is_base(id: &str) -> bool {
-    id.len() == 6 && id.starts_with("48")
+/// Whether a radio is a base station: one heard twice in packets only a base sends, or one
+/// with the known base prefix.
+pub fn known_base(c: &Connection, id: &str) -> Result<bool> {
+    if id.len() != 6 {
+        return Ok(false);
+    }
+    Ok(id.starts_with("48")
+        || c.prepare_cached("SELECT 1 FROM itc_known_bases WHERE radio_id = ?1 AND n >= 2")?
+            .exists([id])?)
+}
+
+/// The base that sent this packet, if it is of a kind that only a base sends.
+fn sending_base(f: &Value) -> Option<&str> {
+    let id = match f["kind"].as_str()? {
+        "beacon" | "base_timing" => &f["base_id"]["v"],
+        // only with the slot fields: the whole packet agreed with the layout
+        "cntl" if f["grants"].is_object() => &f["radios"]["v"][0]["id"],
+        _ => return None,
+    };
+    id.as_str().filter(|id| id.len() == 6 && *id != "000000")
 }
 
 /// Radio prefixes of locomotives (49 UP, 83 Amtrak, see docs/technical/itc.md).
@@ -256,9 +280,12 @@ pub fn bind_loco(
     })
 }
 
-/// The radios a packet names as sightings: (radio, base, byte offset).
-fn packet_sightings(f: &Value) -> Vec<(String, Option<String>, Option<i64>)> {
-    let mut out = Vec::new();
+/// A radio a packet names, and its base.
+type Sighting = (String, Option<String>);
+
+/// The radios a packet names as sightings.
+fn packet_sightings(c: &Connection, f: &Value) -> Result<Vec<Sighting>> {
+    let mut out: Vec<Sighting> = Vec::new();
     match f["kind"].as_str().unwrap_or("") {
         kind @ ("qstat" | "ack" | "acq" | "cntl") => {
             let ty = match kind {
@@ -273,32 +300,48 @@ fn packet_sightings(f: &Value) -> Vec<(String, Option<String>, Option<i64>)> {
                 !fredhub_core::itc::link::is_sender_field(ty, off)
             });
             // the base named first (lowest offset) is the sender: packets name one base
-            let base = radios
-                .iter()
-                .filter_map(|r| r["id"].as_str())
-                .find(|id| is_base(id))
-                .map(str::to_owned);
+            let mut base = None;
+            let mut remotes = Vec::new();
             for r in &radios {
                 let Some(id) = r["id"].as_str() else { continue };
-                if !is_base(id) && !out.iter().any(|(x, _, _): &(String, _, _)| x == id) {
-                    out.push((id.to_owned(), base.clone(), r["offset"].as_i64()));
+                if known_base(c, id)? {
+                    base.get_or_insert_with(|| id.to_owned());
+                } else if r["kind"] != "base" {
+                    remotes.push(id);
+                }
+                // else: in the base's position, but never heard as one (a misread packet)
+            }
+            for id in remotes {
+                if !out.iter().any(|(x, _)| x == id) {
+                    out.push((id.to_owned(), base.clone()));
                 }
             }
         }
         "unicast" => {
             let (src, dst) = (f["src"]["v"].as_str(), f["dst"]["v"].as_str());
-            for (me, other) in [(src, dst), (dst, src)] {
-                if let Some(me) = me.filter(|id| id.len() == 6 && !is_base(id)) {
-                    let base = other.filter(|id| is_base(id)).map(str::to_owned);
-                    if !out.iter().any(|(x, _, _)| x == me) {
-                        out.push((me.to_owned(), base, None));
-                    }
+            let is_base = |id: Option<&str>| id.map_or(Ok(false), |id| known_base(c, id));
+            let (src_base, dst_base) = (is_base(src)?, is_base(dst)?);
+            // neither end known as a base: only a locomotive that names itself is sure not to be one
+            let unclear = !src_base && !dst_base;
+            for (me, my_base, other, other_base) in [
+                (src, src_base, dst, dst_base),
+                (dst, dst_base, src, src_base),
+            ] {
+                let Some(me) = me.filter(|id| id.len() == 6 && !my_base) else {
+                    continue;
+                };
+                if unclear && f["loco"]["v"]["radio"] != me {
+                    continue;
+                }
+                let base = other.filter(|_| other_base).map(str::to_owned);
+                if !out.iter().any(|(x, _)| x == me) {
+                    out.push((me.to_owned(), base));
                 }
             }
         }
         _ => {}
     }
-    out
+    Ok(out)
 }
 
 /// A wayside device as stored: the code (signals) or bits (switches) always, the name the parser
@@ -364,7 +407,7 @@ impl Db {
             let tx = self.conn.transaction()?;
             tx.execute_batch(
                 "DELETE FROM itc_sightings; DELETE FROM itc_visits; DELETE FROM itc_visit_bases;
-                 DELETE FROM itc_wayside_changes;
+                 DELETE FROM itc_known_bases; DELETE FROM itc_wayside_changes;
                  UPDATE itc_waysides SET first_ms = NULL, last_ms = NULL, messages = 0, link_type = NULL,
                    status = NULL, devices = NULL, layout_c = NULL, since_ms = NULL, changes = 0, layout = NULL;",
             )?;
@@ -773,10 +816,21 @@ pub fn apply(
     let f = &msg["fields"];
     let link_type = msg["link_type"].as_i64().unwrap_or(0);
     let hz = msg["channel_hz"].as_i64().unwrap_or(0);
+    if let Some(b) = sending_base(f) {
+        tx.prepare_cached(
+            "INSERT INTO itc_known_bases (radio_id, n) VALUES (?1, 1)
+             ON CONFLICT DO UPDATE SET n = 2 WHERE n < 2",
+        )?
+        .execute([b])?;
+    }
     if f["kind"] == "unicast" {
         if let Some(l) = f["loco"]["v"].as_object() {
             let s = |k: &str| l.get(k).and_then(Value::as_str).unwrap_or("");
-            if s("radio").len() == 6 && !s("railroad").is_empty() && !s("number").is_empty() {
+            if s("radio").len() == 6
+                && !s("railroad").is_empty()
+                && !s("number").is_empty()
+                && !known_base(tx, s("radio"))?
+            {
                 let b = bind_loco(
                     tx,
                     s("radio"),
@@ -793,7 +847,7 @@ pub fn apply(
             }
         }
     }
-    for (radio, base, _offset) in packet_sightings(f) {
+    for (radio, base) in packet_sightings(tx, f)? {
         // extend the run this sighting continues, else start one
         let run: Option<i64> = tx
             .prepare_cached(
@@ -1497,6 +1551,73 @@ pub(crate) mod tests {
             d.itc_binding_at("49cccc", 0).unwrap().unwrap().number,
             "300"
         );
+    }
+
+    /// Radio IDs outside the known prefixes: bases are learned from what only a base sends.
+    #[test]
+    fn unknown_prefixes_are_learned() {
+        let parsed = |ty: i64, h: &str| crate::itc_store::parse_fields(ty, &unhex(h));
+        let sightings = |d: &Db| -> Vec<(String, Option<String>)> {
+            d.conn
+                .prepare("SELECT radio_id, base_id FROM itc_sightings ORDER BY rowid")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let qstat = "21bb0238aa01000000";
+        let mut d = db();
+        // the base is not known yet: the remote counts, with no base
+        feed(&mut d, 0, 1, parsed(1, qstat));
+        // neither end known: nothing
+        feed(&mut d, 1, 0x70, unicast("21bb02", "38aa01", None));
+        assert_eq!(sightings(&d), [("21bb02".into(), None)]);
+        // two CNTL teach it (one could be a damaged packet)
+        let cntl = "38aa0107000400 00c1000000 21bb0204".replace(' ', "");
+        let empty = "38aa0106000000 00c0000000".replace(' ', "");
+        feed(&mut d, 2, 5, parsed(5, &empty));
+        assert!(!known_base(&d.conn, "38aa01").unwrap());
+        feed(&mut d, 2, 5, parsed(5, &cntl));
+        feed(&mut d, 3, 1, parsed(1, qstat));
+        for (i, (s, t)) in [("38aa01", "21bb03"), ("21bb03", "38aa01")]
+            .into_iter()
+            .enumerate()
+        {
+            feed(
+                &mut d,
+                4 + i as i64,
+                0x70,
+                unicast(s, t, Some(("21bb03", "7"))),
+            );
+        }
+        let b = || Some("38aa01".to_string());
+        assert_eq!(
+            sightings(&d)[1..],
+            [
+                ("21bb02".into(), b()),
+                ("21bb02".into(), b()),
+                ("21bb03".into(), b())
+            ]
+        );
+        assert_eq!(d.itc_visits(None, None, None, 1, 10).unwrap().len(), 1);
+        // a number is never bound to a base
+        feed(
+            &mut d,
+            9,
+            0x70,
+            unicast("38aa01", "21bb04", Some(("38aa01", "8"))),
+        );
+        assert_eq!(d.itc_locos().unwrap().len(), 1);
+        // a CNTL that does not agree with the layout teaches nothing
+        feed(
+            &mut d,
+            10,
+            5,
+            parsed(5, &cntl.replace("38aa01", "39aa01")[..30]),
+        );
+        assert!(!known_base(&d.conn, "39aa01").unwrap());
+        assert!(known_base(&d.conn, "38aa01").unwrap());
     }
 
     #[test]
