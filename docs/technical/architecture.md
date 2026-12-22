@@ -196,6 +196,7 @@ instead of a straight line, and place trains on the map.
 
 ### Containers
 
-Both images build on the sdr-enthusiasts `docker-baseimage` (s6-overlay, env-var config, multi-arch),
-with fredhub's own names and labels. Images are built for amd64 and arm64. A GitHub Actions workflow is
-included but runs only by hand until the project is published.
+The fredhub image is a small Debian with `tini` as its first program; `start-fredhub.sh` makes the folder of the database and starts
+the hub. When the hub stops with an error, the container stops, and the restart rule of Docker starts it again. The fredd image builds on
+the sdr-enthusiasts `docker-baseimage` (s6-overlay, env-var config, multi-arch). Images are built for amd64 and arm64. A GitHub
+Actions workflow is ready, but it publishes nothing yet: see [development.md](../development.md#published-images).

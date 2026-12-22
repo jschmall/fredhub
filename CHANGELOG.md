@@ -19,10 +19,20 @@ changed setting) and **Update** (something to do). Entries use the file names an
   not set.
 - **Database:** a new table, `settings`. A rollback is possible: the older version ignores the table and the saved settings.
 - Hub API: `GET` and `POST /api/setup`.
+- fredhub image: the licence texts of its parts are in `/usr/share/doc/fredhub/`.
+- `scripts/test-fredhub-image.sh` tests a fredhub image without a radio.
 
 ### Changed
 - The compose example no longer sets `FREDHUB_SPEED_UNITS`, so the page Setup can change it. The default is the same.
 - Hub: `docker stop` ends the hub in some seconds, also while a page is open or while it gets the rail lines.
+- fredhub image: it now builds on a plain Debian 13 system and is much smaller. The compose file, the settings, the data folder and
+  the ports stay the same. A rollback is possible. Tested on amd64, and on arm64 only in emulation.
+- fredhub image: the log lines no longer start with a time and `[fredhub]`, and the start messages of `s6` are gone. For the time of
+  each line, use `docker compose logs -t fredhub`.
+- fredhub image: when the hub stops with an error, the container stops too, and Docker starts it again if the compose file has a
+  `restart` line, as the example has. Before, the hub started again inside the container.
+- **Breaking:** fredhub image: programs that the hub does not use, such as `curl`, `python3` and `s6`, are gone. `sh` and `bash` are
+  still there.
 
 ### Fixed
 - Without a name for the place, the pages said "Trains near station now". They now say "the receiver", as the documents tell.

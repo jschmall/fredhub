@@ -83,7 +83,31 @@ The Rust stage runs on the build computer and cross-compiles, so arm64 does not 
 need QEMU for the other platform. To build for one small computer without a registry, use one platform and `--load`, then
 `docker save ... | ssh HOST docker load`.
 
-`.github/workflows/images.yml` tests and builds both images. It runs only by hand, and no images are published yet.
+The fredhub image is a small Debian (`debian:trixie-slim`) with `tini` and the program. Its packages come from
+snapshot.debian.org, all from one day. For newer packages, change `DEBIAN` and `SNAPSHOT` in `docker/Dockerfile` together: do this at
+each release. To test an image without a radio: `scripts/test-fredhub-image.sh fredhub:latest`.
+
+The images have software of other people. Three things go with them:
+
+- `docker/LICENSES.md`: which parts there are, and where their licences are. A new part that is not a Debian package needs a line.
+- `rust-libraries.txt` in the image: the licence texts of the Rust libraries. `scripts/rust-notices.py` makes it during the build.
+- The source image (target `fredhub-source`): the source of the Debian packages, in the same versions. Never publish an image
+  without it. Never delete it while the image can be downloaded.
+
+### Published images
+
+No images are published yet. `.github/workflows/images.yml` is ready for the hub and waits for the fredd image. It starts with each
+version tag, or by hand (Actions > images > Run workflow). It tests the code, then builds and tests each image on amd64 and on
+arm64. It publishes nothing while `IMAGES` in that file does not have both `fredd` and `fredhub`, because a hub needs a decoder of the
+same version.
+
+To add fredd, make the target `fredd-source` in `docker/Dockerfile`. It must hold the source of the Debian packages and of the
+`rtl-sdr` that is compiled for the image. Add fredd to `docker/LICENSES.md`, then set `IMAGES: "fredd fredhub"`. After that:
+
+- Each version tag publishes `X.Y.Z-source`, `X.Y.Z` and `latest`, in this order. By hand, it publishes only `test-source` and `test`.
+- A published version is never replaced. If a run stops halfway, make a new version.
+- Before a release that changes an image, start the workflow by hand and try the images `test` with a real dongle.
+- After the first run, make both packages public in their settings on GitHub: a new package is private.
 
 ## Changelog
 
@@ -146,6 +170,7 @@ If you are not sure, ask: must a person who updates know this, or can that perso
 5. Run the [tests](#build-and-test), with `scripts/check-changelog.py`.
 6. Commit "Release X.Y.Z", and make the annotated tag `vX.Y.Z`.
 7. Run `scripts/check-changelog.py` again, then push the branch and the tag. Never move or delete a tag that is pushed.
+   The tag also starts [the images](#published-images) on GitHub.
 
 GitHub then makes the release of the tag, with its text from the changelog: `.github/workflows/releases.yml` runs
 `scripts/github-releases.py`. To see the text before, use `scripts/github-releases.py --show X.Y.Z`. If a release is missing (GitHub

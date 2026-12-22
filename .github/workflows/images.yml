@@ -1,57 +1,181 @@
-# Multi-arch container images to ghcr.io.
-# Manual trigger only until the project is published on GitHub; then add push/tag triggers.
+# The container images fredhub and fredd, for amd64 and arm64, on ghcr.io.
+# - A new tag vX.Y.Z publishes X.Y.Z, X.Y.Z-source and latest. A published version is never replaced.
+# - By hand (Actions > images > Run workflow): publishes only "test" and "test-source".
+# A hub without a decoder is of no use: nothing is published until IMAGES has both. Until then this only builds and tests.
+# The rules are in docs/development.md, "Images".
 name: images
 
 on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
+
+# one run at a time, so that two runs never publish at the same time
+concurrency:
+  group: images
+
+env:
+  REGISTRY: ghcr.io/jschmall
+  # In the order of publishing. Each NAME needs in docker/Dockerfile the targets NAME and NAME-source, and the test
+  # scripts/test-NAME-image.sh. To add the decoder: "fredd fredhub".
+  IMAGES: "fredhub"
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  check:
+    # the repository has a mirror on another server: publish only from GitHub
+    if: github.server_url == 'https://github.com' && github.repository == 'jschmall/fredhub'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.publish.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt
-      - run: fixtures/fetch.sh
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace --release
+          fetch-depth: 0 # all tags
+          persist-credentials: false
+      - run: python3 scripts/check-changelog.py
+      - run: python3 scripts/test_check_changelog.py
+      - id: version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ]; then echo "version=test" >> "$GITHUB_OUTPUT"; exit 0; fi
+          v=${GITHUB_REF_NAME#v}
+          python3 - "$v" <<'PY'
+          import sys, tomllib
+          have = tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"]
+          if have != sys.argv[1]:
+              sys.exit(f"the tag is v{sys.argv[1]}, but Cargo.toml has {have}")
+          PY
+          grep -q "^## \[$v\] - " CHANGELOG.md || { echo "the changelog has no section for $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - id: publish
+        run: |
+          for image in $IMAGES; do
+            for target in "$image" "$image-source"; do
+              grep -qE "^FROM .* AS $target\$" docker/Dockerfile || { echo "docker/Dockerfile has no target $target"; exit 1; }
+            done
+            test -x "scripts/test-$image-image.sh" || { echo "no scripts/test-$image-image.sh"; exit 1; }
+          done
+          publish=true
+          for image in fredd fredhub; do
+            case " $IMAGES " in *" $image "*) ;; *)
+              publish=false
+              echo "::notice::Nothing is published: the image $image is not ready (IMAGES in images.yml)." ;;
+            esac
+          done
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
-  image:
-    needs: test
-    runs-on: ubuntu-latest
+  code:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: fixtures/fetch.sh
+      - run: cargo test --workspace --release --locked
+      - run: scripts/js-test.sh
+
+  build:
+    needs: [check, code]
     strategy:
       matrix:
-        target: [fredd, fredhub]
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: fixtures/fetch.sh
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and test
+        run: |
+          for image in $IMAGES; do
+            docker buildx build -f docker/Dockerfile --target "$image-source" .
+            docker buildx build -f docker/Dockerfile --target "$image" --load \
+              --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              -t "$image:check" .
+            "scripts/test-$image-image.sh" "$image:check"
+          done
+      - uses: docker/login-action@v3
+        if: needs.check.outputs.publish == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # without a name: nobody gets these before all images pass on both computers
+      - name: Upload
+        if: needs.check.outputs.publish == 'true'
+        run: |
+          mkdir digests
+          for image in $IMAGES; do
+            for target in "$image-source" "$image"; do
+              docker buildx build -f docker/Dockerfile --target "$target" --provenance=false \
+                --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+                --output "type=image,name=$REGISTRY/$image,push-by-digest=true,name-canonical=true,push=true" \
+                --metadata-file meta.json .
+              jq -er '."containerimage.digest"' meta.json > "digests/$target-${{ matrix.arch }}"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: needs.check.outputs.publish == 'true'
+        with:
+          name: digests-${{ matrix.arch }}
+          path: digests
+          retention-days: 1
+
+  publish:
+    needs: [check, build]
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          path: digests
+          merge-multiple: true
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.target }}
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,format=short
-            type=semver,pattern={{version}}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+      - name: Refuse to replace a published version
+        if: needs.check.outputs.version != 'test'
+        run: |
+          for image in $IMAGES; do
+            for name in "$REGISTRY/$image:$VERSION" "$REGISTRY/$image:$VERSION-source"; do
+              if docker buildx imagetools inspect "$name" > answer 2>&1; then echo "$name exists already"; exit 1; fi
+              # another error (no network, no login) does not mean that the version is free
+              grep -qi 'not found' answer || { cat answer; exit 1; }
+            done
+          done
+      - name: Publish, the sources first and latest last
+        run: |
+          name() { # TARGET TAG: give the uploads of both computers one name
+            docker buildx imagetools create -t "$REGISTRY/${1%-source}:$2" \
+              "$REGISTRY/${1%-source}@$(cat "digests/$1-amd64")" "$REGISTRY/${1%-source}@$(cat "digests/$1-arm64")"
+          }
+          for image in $IMAGES; do name "$image-source" "$VERSION-source"; done
+          for image in $IMAGES; do name "$image" "$VERSION"; done
+          if [ "$VERSION" != test ]; then
+            for image in $IMAGES; do name "$image" latest; done
+          fi
+          for image in $IMAGES; do docker buildx imagetools inspect "$REGISTRY/$image:$VERSION"; done
