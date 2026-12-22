@@ -359,6 +359,9 @@ export const PAGE_WORDS = {
   raw: { name: "Message log", old: "Raw data", href: "#/raw/eot",
     intro: "All radio messages that fredhub received. The newest message is first. This page is for radio experts.",
     text: "For radio experts: each radio message that fredhub received." },
+  coverage: { name: "What can I hear?", href: "#/coverage",
+    intro: "Find the railroads near a position, and what each radio receiver can probably hear there.",
+    text: "The railroads near a position, and what each radio receiver can probably hear there. Use it before you buy a receiver." },
   words: { name: "What do these words mean?", href: "#/words", intro: "The words that these pages use, with their technical names.",
     text: "This page." },
 };

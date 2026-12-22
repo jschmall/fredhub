@@ -13,6 +13,7 @@ more technical terms.
 | **Signals** | Each signal and switch now, its history, and the trains that passed it | ITC |
 | **Train-control radio** | Radio towers, channels and message rates of the 220 MHz network | ITC |
 | **Receivers** | Each fredd: on or off, processing speed, lost data, processor use, radio settings; and which data the other pages show now | |
+| **What can I hear?** | For a position: the railroads near it, and what each receiver can probably hear, also when the answer is "nothing" | Internet access in your browser |
 | **Message log** | Each stored message, newest first, with filters. It can add new messages as they arrive (at most 10 rows a second) | Any receiver |
 
 On a phone, the menu is a bar with Live, Trains, Equipment, Signals and More.
@@ -24,6 +25,17 @@ The trains, lines and places in these pictures are made up. Map © OpenStreetMap
 ![Trains page (demo data)](screenshots/trains.png)
 
 ![Train details page (demo data)](screenshots/train.png)
+
+## What can I hear?
+
+Write a position and select the button. You do not need a receiver, so you can use the page before you buy one. It does not store the position.
+
+- The rail lines are the main lines of the North American Rail Network (U.S. Department of Transportation), up to 25 miles away.
+- "Likely" and "possible" come from the distance only: 3 and 10 miles for the radios on a train, 15 and 25 miles for the
+  train-control radio. These are rules of thumb, not measurements. Your antenna, hills and the number of trains are not in them.
+- "Train-control radio" tells if the railroad uses ITC. The sources are a rule of the Federal Railroad Administration
+  ([86 FR 40154](https://www.govinfo.gov/content/pkg/FR-2021-07-27/html/2021-15544.htm)) and a report of the GAO
+  ([GAO-24-106329](https://www.gao.gov/products/gao-24-106329), table 2). A railroad that is not in them shows as "Unknown".
 
 ## When a page leaves something out
 

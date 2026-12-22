@@ -42,14 +42,15 @@ word for one thing, American spelling.
 | 6 | **Train-control radio** | `#/itc` | Radio towers, channels, message rates by type | ITC network |
 | 7 | **Receivers** | `#/decoders` | Receiver health, and which data the pages show because of it | Decoders |
 | 8 | **Message log** | `#/raw/{eot,hot,dpu,itc,probe}` | Every message, newest first, with new messages as they arrive | Raw data |
-| 9 | **What do these words mean?** | `#/words`, `#/words/{term}` | The terms, the receivers and the signal colors | (new) |
+| 9 | **What can I hear?** | `#/coverage` | The railroads near a position, and what each receiver can probably hear there | (new) |
+| 10 | **What do these words mean?** | `#/words`, `#/words/{term}` | The terms, the receivers and the signal colors | (new) |
 
 Navigation, in four groups:
 
 - **Trains**: Live, Trains, Equipment
 - **Railroad**: Signals
 - **Technical**: Train-control radio, Receivers, Message log
-- **Help**: What do these words mean?
+- **Help**: What can I hear?, What do these words mean?
 
 Desktop (≥ 760 px): a left sidebar (212 px) with the groups, and at the bottom the **receiver status** (one text: "All
 receivers are on", or how many do not report; its box names them), "Map off" while the map is off, the connection state

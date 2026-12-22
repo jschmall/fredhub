@@ -146,6 +146,8 @@ On a command line, write a negative position with an equal sign: `--lon=-100.0`.
   Overpass server. It does this once a month, and again when your line data changes. The answer stays in
   `railways.json`, next to the database.
 - Each browser loads map images of your area from OpenStreetMap, OpenRailwayMap, Esri or CARTO.
-- `FREDHUB_MAP=off` stops both. Then set `FREDHUB_TRACK_DISTANCE_M`, or there is no Doppler speed.
+- The page **What can I hear?** sends a position to the rail map of the U.S. Department of Transportation (on a server of Esri).
+  The browser sends it, and only when you select the button.
+- `FREDHUB_MAP=off` stops all of this. Then set `FREDHUB_TRACK_DISTANCE_M`, or there is no Doppler speed.
 - The pages and `/api/config` show your position to each visitor, also with the map off. fredhub has no login: use a proxy with a
   password if other people can reach it.

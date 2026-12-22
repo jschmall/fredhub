@@ -15,6 +15,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Empty pages now say why they are empty: a receiver sends no report, a receiver is on but fredhub has no messages from it, the
   meaning of the signal codes is not known, the rail information is missing, or the filters hide everything.
 - Signals page: a note when fredhub does not know the meaning of any signal code that it heard on this line.
+- New page **What can I hear?**: for a position, it lists the railroads near it and what each receiver can probably hear, also when the
+  answer is "nothing". Your browser asks the public rail map of the U.S. Department of Transportation, only when you select the button.
+- API: `map_off` in `/api/config`, true with `FREDHUB_MAP=off`.
 
 ### Fixed
 - Train details: the chart "Movement of the train" drew the rear of the train one signal site too far back, so the train looked much

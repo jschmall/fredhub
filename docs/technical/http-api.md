@@ -251,7 +251,7 @@ younger than `source_live_ms`, 5 min), `mode` (`full` while ITC, EOT and HOT are
 `dpu_bands` (`457`, `452`: the DPU receivers, each `live`, `last_ms`, `since_ms`), `line` (the line the station
 projects onto: `railroad`, `line`, `rising` / `falling` direction names, `station_milepost`, `station_off_m`,
 `status`; null without line data), `lines` (every imported line), `station_label` (`FREDHUB_STATION_LABEL`),
-`timezone` (`FREDHUB_TIMEZONE`, empty = the browser's zone), `version`, `now_ms` (the hub's clock).
+`timezone` (`FREDHUB_TIMEZONE`, empty = the browser's zone), `map` (map on, and a position is set), `map_off` (`FREDHUB_MAP=off`), `version`, `now_ms` (the hub's clock).
 
 ## Message log
 

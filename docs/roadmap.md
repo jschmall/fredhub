@@ -27,7 +27,7 @@ Code: `radio_kind`, `packet_radios` and `loco_end` in `crates/core/src/itc/link.
 
 ## Step 2: tell the user what to expect
 
-- [ ] Coverage check: for a position, list the railroads near it and what each SDR can hear, also when the answer is "nothing"
+- [x] Coverage check: for a position, list the railroads near it and what each SDR can hear, also when the answer is "nothing"
 - [x] Empty pages give the reason, for example "signals heard, but the meaning of this railroad's codes is not known"
 - [ ] Show which rail information is missing
 - [x] Documentation: [how to import signal sites and lines](line-data.md)

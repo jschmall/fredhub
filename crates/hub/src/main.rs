@@ -256,7 +256,10 @@ fn publish(st: &AppState, kind: &str, text: String) {
 struct Config {
     lat: Option<f64>,
     lon: Option<f64>,
+    /// Map on, and a position is set.
     map: bool,
+    /// `FREDHUB_MAP=off`: the pages ask no other server, also without a position.
+    map_off: bool,
     map_tiles: String,
     /// Sent to the browser for CARTO tile URLs (not a secret: it is visible in every tile request).
     carto_key: Option<String>,
@@ -347,6 +350,7 @@ impl Config {
             lat,
             lon,
             map: map && lat.is_some(),
+            map_off: !map,
             map_tiles,
             carto_key,
             track_distance_m: opt_f64("FREDHUB_TRACK_DISTANCE_M", &a.track_distance_m)?,
@@ -2224,6 +2228,9 @@ mod tests {
         ]);
         let c = Config::from_args(&a).unwrap();
         assert_eq!((c.lat, c.track_distance_m, c.map), (None, None, false));
+        assert!(!c.map_off); // no position, but the map is not turned off
+        let off = Config::from_args(&Args::parse_from(["fredhub", "--map", "off"])).unwrap();
+        assert!(off.map_off && !off.map);
         assert_eq!(c.speed_units, ["mph", "kmh"]);
         let a = Args::parse_from([
             "fredhub",
