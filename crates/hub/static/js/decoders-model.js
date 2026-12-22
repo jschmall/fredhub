@@ -35,6 +35,18 @@ const pct = (x, d = 0) => (x == null ? "—" : `${num(x * 100, d)}%`);
 /** Realtime as a class: 1.00 ± 2% ok, above 0.9 warn, else bad. */
 export const rtClass = (rt) => (rt == null ? "" : rt > 0.98 && rt < 1.02 ? "ok" : rt > 0.9 ? "warn" : "bad");
 
+const TEXT_FIELDS = new Set(["type", "time", "station", "name", "channel", "input"]);
+const isObject = (v) => v != null && typeof v === "object" && !Array.isArray(v);
+const cleanFields = (o, texts) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([k, v]) =>
+  v === null || k === "enabled" || (k === "itc_channels" && Array.isArray(v)) || (texts.has(k) ? typeof v === "string" : Number.isFinite(v))));
+
+/** A stats message without the fields that have the wrong type: one bad report must not stop the page. */
+export function cleanStats(stats) {
+  const s = cleanFields(stats, TEXT_FIELDS);
+  if (s.itc_channels) s.itc_channels = s.itc_channels.filter(isObject).map((c) => cleanFields(c, new Set()));
+  return s;
+}
+
 /** The source of a stats message ("eot+hot" of an audio input: both). */
 export function sourcesOf(stats = {}) {
   const ch = String(stats.channel || "");
@@ -49,8 +61,8 @@ export function sourcesOf(stats = {}) {
  */
 export function instances(decoders = [], { now = Date.now(), liveMs = 300_000 } = {}) {
   const by = new Map();
-  for (const d of decoders) {
-    const s = d.stats || {};
+  for (const raw of decoders) {
+    const d = { ...raw, stats: cleanStats(raw.stats) }, s = d.stats;
     const name = s.name || s.input || d.key;
     if (!by.has(name)) by.set(name, { name, named: !!s.name, channels: [] });
     by.get(name).channels.push(d);

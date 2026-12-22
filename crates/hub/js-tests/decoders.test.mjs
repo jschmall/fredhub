@@ -192,3 +192,22 @@ test("a source that is down but has stored data keeps its tile and its counts", 
   assert.match(html, /data-stored="dpu"/);
   assert.match(html, /No report after fredhub started/);
 });
+
+test("a report with fields of the wrong type does not stop the page", () => {
+  const good = decoders();
+  const html = (list) => D.pageHtml({ ...DATA, decoders: list }, src(S.ALL, S.ALL, BANDS), { now: NOW });
+  const names = html(good).match(/data-inst="[^"]*"/g);
+  const fields = [...new Set(good.flatMap((d) => Object.keys(d.stats)))];
+  assert.ok(fields.includes("realtime") && fields.includes("itc_channels") && fields.includes("name"));
+  for (const bad of ["oops", '<img src=x onerror="x()">', {}, [], [null, "x", { packets: "x", freq_hz: {} }], true, null]) {
+    for (const f of fields) {
+      const h = html(good.map((d) => ({ ...d, stats: { ...d.stats, [f]: bad } })));
+      assert.match(h, /data-sec="fields"/, f);
+      assert.doesNotMatch(h, /<img|NaN|\[object/, `${f}: ${JSON.stringify(bad)}`);
+    }
+    // the other receivers stay as they are
+    const h = html([...good, { key: "x", received_ms: NOW, stats: { name: "bad", channel: "eot", realtime: bad, frames: bad } }]);
+    for (const n of names) assert.ok(h.includes(n), n);
+    assert.match(h, /data-inst="bad"/);
+  }
+});

@@ -8,6 +8,7 @@ mod itc;
 mod itc_stats;
 mod itc_store;
 mod raw;
+mod receivers;
 mod setup;
 mod tracks;
 mod train_list;
@@ -165,7 +166,7 @@ struct AppState {
     received: AtomicU64,
     rejected: AtomicU64,
     /// Latest stats message per decoder (keyed by station, else input), with receive time.
-    decoders: Mutex<BTreeMap<String, (i64, Value)>>,
+    decoders: Mutex<receivers::Receivers>,
     cfg: Config,
     /// The saved settings and the setup code (`/api/setup`).
     setup: setup::Setup,
@@ -452,7 +453,7 @@ async fn main() -> Result<()> {
         live,
         received: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
-        decoders: Mutex::new(BTreeMap::new()),
+        decoders: Mutex::default(),
         cfg: cfg.clone(),
         setup,
         restart: Default::default(),
@@ -718,12 +719,20 @@ async fn ingest(sock: UdpSocket, st: St) {
                 Some(Incoming::Stats(msg)) => {
                     let key = decoder_key(&msg);
                     let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
+                    let kept =
+                        st.decoders
+                            .lock()
+                            .unwrap()
+                            .accept(&key, now, msg.clone(), SOURCE_LIVE_MS);
+                    if !kept {
+                        st.rejected.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
                     if msg["itc_channels"].is_array() {
                         if let Err(e) = st.db.lock().unwrap().itc_rx_stats(&key, now, &msg) {
                             eprintln!("fredhub: db insert failed: {e}");
                         }
                     }
-                    st.decoders.lock().unwrap().insert(key, (now, msg));
                     source_state(&st, now);
                     publish(&st, "decoder", out.to_string());
                 }
@@ -967,7 +976,11 @@ fn parse(line: &str) -> Option<Incoming> {
             Some(Incoming::ItcBeacon(v))
         }
         "itc_packet" if valid_itc_packet(&v) => Some(Incoming::ItcPacket(v)),
-        "stats" if v["uptime_s"].is_u64() => Some(Incoming::Stats(v)),
+        "stats" if v["uptime_s"].is_u64() && line.len() <= receivers::MAX_BYTES => {
+            let mut v = v;
+            receivers::clean(&mut v);
+            Some(Incoming::Stats(v))
+        }
         _ => None,
     }
 }
@@ -1210,7 +1223,11 @@ fn sources(decoders: &BTreeMap<String, (i64, Value)>, now: i64) -> Value {
         };
         let enabled = v["enabled"].as_bool() != Some(false);
         // DPU runs on two receivers: dpu-457925000 is the 457 MHz band, dpu-452925000 the 452
-        if let Some(band) = ch.strip_prefix("dpu-").and_then(|hz| hz.get(..3)) {
+        if let Some(band) = ch
+            .strip_prefix("dpu-")
+            .and_then(|hz| hz.get(..3))
+            .filter(|b| b.bytes().all(|c| c.is_ascii_digit()))
+        {
             let e = bands
                 .entry(band.to_owned())
                 .or_insert_with(|| serde_json::json!({"live": false, "last_ms": null}));
@@ -2370,6 +2387,19 @@ pub(crate) mod tests {
         assert!(parse("garbage").is_none());
     }
 
+    #[test]
+    fn stats_with_a_wrong_type_are_kept_without_that_field() {
+        let line = r#"{"schema":1,"type":"stats","uptime_s":5,"station":"my-station","channel":"eot","realtime":"oops","frames":3}"#;
+        let Some(super::Incoming::Stats(v)) = parse(line) else {
+            panic!("not taken as stats");
+        };
+        assert!(v.get("realtime").is_none());
+        assert_eq!(v["frames"], 3);
+        assert_eq!(super::decoder_key(&v), "my-station eot");
+        let long = line.replace("oops", &"x".repeat(super::receivers::MAX_BYTES));
+        assert!(parse(&long).is_none());
+    }
+
     /// serde_json before 1.0.157 lost its depth limit at each `RawValue` key inside another one
     /// (RUSTSEC-2026-0650): one datagram overflowed the stack and ended the hub.
     #[test]
@@ -3000,12 +3030,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn config_has_mode_line_and_station_label() {
         let st = state("");
-        st.decoders.lock().unwrap().insert(
-            "x".into(),
-            (
-                chrono::Utc::now().timestamp_millis(),
-                serde_json::json!({"channel": "dpu-452925000"}),
-            ),
+        st.decoders.lock().unwrap().accept(
+            "x",
+            chrono::Utc::now().timestamp_millis(),
+            serde_json::json!({"channel": "dpu-452925000"}),
+            super::SOURCE_LIVE_MS,
         );
         let c = super::api_config(super::State(st)).await.0;
         assert_eq!(c["mode"], "table");

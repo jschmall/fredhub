@@ -43,12 +43,16 @@ changed setting) and **Update** (something to do). Entries use the file names an
   as they are. A rollback is possible, but an older version can still remove these details when it makes the records again.
 - The length of a train was sometimes much too long or too short (such as 14 miles), when a signal site was missing next to the
   receiver or when something else kept a signal red. fredhub now does not use these signal times. Without a good time, there is no length.
+- Receivers page: one report with text in a number field stopped the page for all users for about 5 minutes. The hub and the page now leave
+  out such a field.
 
 ### Security
 - Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this
   (RUSTSEC-2026-0650).
 - Live page: the brake air pressure from a message went on the page as it was. A sender on the UDP port could put a script on the page.
   The page now shows only a number.
+- Hub: receiver reports with made-up names could fill the memory. The hub now keeps the last report of at most 256 receiver channels. A
+  channel that reports always keeps its place. The hub counts the reports that it does not keep as rejected.
 
 ## [0.30.0] - 2026-12-22
 
