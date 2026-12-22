@@ -176,7 +176,7 @@ function statusHtml(inst, now) {
 }
 
 /** What a channel is called, with its technical name. */
-function chName(s = {}) {
+export function chName(s = {}) {
   const c = String(s.channel || "");
   if (c === "itc") return `${RECEIVERS.itc.name}, ${count((s.itc_channels || []).length, "channel")}`;
   if (c.startsWith("dpu-")) return rxName("dpu");
@@ -193,12 +193,10 @@ function chMhz(s = {}) {
   return MHZ(s.freq_hz);
 }
 
-/** Frames of a channel since fredd started: the channel's own count. */
-function chCount(s = {}) {
-  if (s.channel === "itc") return `${int((s.itc_channels || []).reduce((n, c) => n + (c.packets || 0), 0))}`;
-  if (s.channel === "hot") return `${int(s.hot_frames ?? s.frames)}`;
-  if (String(s.channel || "").startsWith("dpu-")) return `${int(s.frames)}`;
-  return `${int(s.frames)}`;
+/** Frames of a channel since fredd started: the channel's own count (null: not in the report). */
+export function chTotal(s = {}) {
+  if (s.channel === "itc") return (s.itc_channels || []).reduce((n, c) => n + (c.packets || 0), 0);
+  return (s.channel === "hot" ? s.hot_frames ?? s.frames : s.frames) ?? null;
 }
 
 /** The power column: mean / peak dBFS, or the gate duty for ITC. */
@@ -234,7 +232,7 @@ function channelRow(c, inst, now) {
   const rt = s.realtime;
   return `<tr class="row"><td class="c1"><b>${esc(chName(s))}</b></td><td class="num" data-l="MHz">${esc(chMhz(s))}</td>`
     + `<td class="num ${inst.live ? rtClass(rt) : ""}" data-l="Processing speed">${rt == null ? "—" : esc(rt.toFixed(3))}</td>`
-    + `<td class="num" data-l="Signal level, dBFS">${chPower(s)}</td><td class="num" data-l="Messages">${chCount(s)}</td>`
+    + `<td class="num" data-l="Signal level, dBFS">${chPower(s)}</td><td class="num" data-l="Messages">${int(chTotal(s))}</td>`
     + `<td class="num" data-l="Damaged">${int((s.channel === "itc" ? s.itc_crc_fail : s.bch_failed) ?? 0)}</td>`
     + `<td data-l="Last report" class="${inst.live ? "" : "bad"}">${esc(ago(c.received_ms, now))}</td></tr>`;
 }
@@ -329,7 +327,7 @@ export function pageHtml(d, src, { now = Date.now(), liveMs = 300_000 } = {}) {
   const stored = storedOf(d.stats);
   const { shown, hidden } = shownSources(src, insts, stored);
   const empty = !insts.length
-    ? `<section class="card"><div class="body muted"><span class="term"${tip("fredd sends a report to its UDP or TCP outputs. The setting FREDD_STATS_INTERVAL gives the time between two reports.")}>No receiver has sent a report.</span></div></section>`
+    ? `<section class="card"><div class="body muted"><span class="term"${tip("fredd sends a report to its UDP or TCP outputs. The setting FREDD_STATS_INTERVAL gives the time between two reports.")}>No receiver has sent a report.</span> <a href="#/setup">Go to Setup →</a></div></section>`
     : "";
   return `<div class="stack decoders">
 <div class="tiles src-tiles" data-sec="sources">${sourceTilesHtml(src, insts, shown, now)}</div>
@@ -340,6 +338,6 @@ ${storedHtml(d.stats, shown, now)}
 ${probesHtml(d.probes || [], insts)}
 ${fieldsHtml(src)}
 ${hidden.length ? `<p class="muted dec-hidden" data-hidden="${hidden.join(",")}">Not configured: ${hidden.map((k) => RECEIVERS[k].name.toLowerCase() + ` (${RECEIVERS[k].tech})`).join(", ")}.</p>` : ""}
-${d.noPlace ? `<p class="muted dec-place">Not configured: the position of the receiver (FREDHUB_LAT, FREDHUB_LON).</p>` : ""}
+${d.noPlace ? `<p class="muted dec-place">Not configured: the position of the receiver (FREDHUB_LAT, FREDHUB_LON). <a href="#/setup">Go to Setup →</a></p>` : ""}
 </div>`;
 }

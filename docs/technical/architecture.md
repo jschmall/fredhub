@@ -180,7 +180,7 @@ DPU messages are stored one by one; a DPU train is the messages on one channel w
 
 #### Tracks
 
-With a station position the hub asks Overpass for `railway=rail` ways within 25 km, and in the
+With a station position (from the environment, or saved on the page `#/setup`) the hub asks Overpass for `railway=rail` ways within 25 km, and in the
 same query (a union) for those within 2 km (`CORRIDOR_M`) of the station's line: `around` with the line's
 wayside positions in milepost order as a linestring (rounded to 1e-4 deg, at most 200 points). Caches them in
 `railways.json` next to the database with the corridor they were fetched for, refreshes monthly and when the

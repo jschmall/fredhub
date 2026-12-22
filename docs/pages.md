@@ -13,6 +13,7 @@ more technical terms.
 | **Signals** | Each signal and switch now, its history, and the trains that passed it | ITC |
 | **Train-control radio** | Radio towers, channels and message rates of the 220 MHz network | ITC |
 | **Receivers** | Each fredd: on or off, processing speed, lost data, processor use, radio settings; and which data the other pages show now | |
+| **Setup** | Saves the position, name, time zone, map choice and speed units, with a [code from the log](configuration.md#the-page-setup). Shows which receivers send reports, and if they have decoded a message. Has the lines for the compose file to copy | |
 | **What can I hear?** | For a position: the railroads near it, and what each receiver can probably hear, also when the answer is "nothing" | Internet access in your browser |
 | **Message log** | Each stored message, newest first, with filters. It can add new messages as they arrive (at most 10 rows a second) | Any receiver |
 

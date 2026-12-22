@@ -53,7 +53,7 @@ Code: `radio_kind`, `packet_radios` and `loco_end` in `crates/core/src/itc/link.
 ## Step 5: other people can run it
 
 - [ ] Published images for amd64 and arm64
-- [ ] First-run setup page
+- [x] First-run setup page
 - [ ] One tester each in BNSF, CSX and NS territory
 
 One receiver site cannot prove steps 1 and 3 for other railroads. Recordings from another region are necessary:

@@ -55,15 +55,15 @@ export const RAILROADS = {
 };
 const nameOf = (mark) => RAILROADS[mark]?.name || mark;
 
-/** A position from text: "41.86, -87.95", "41.86 N 87.95 W". { lat, lon } or { error }. */
-export function parsePosition(text) {
+/** A position from text: "41.86, -87.95", "41.86 N 87.95 W". { lat, lon } or { error }. `world`: also outside the rail map. */
+export function parsePosition(text, { world = false } = {}) {
   const m = String(text ?? "").trim().toUpperCase()
     .match(/^([+-]?\d+(?:\.\d+)?)\s*°?\s*([NS])?[\s,;]+([+-]?\d+(?:\.\d+)?)\s*°?\s*([EW])?$/);
   if (!m) return { error: "Write the latitude and the longitude as two numbers. For example: 40.00, -100.00." };
   const side = (v, s, minus) => (s ? Math.abs(+v) * (s === minus ? -1 : 1) : +v);
   const lat = side(m[1], m[2], "S"), lon = side(m[3], m[4], "W");
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return { error: "This is not a position on the earth. Write the latitude first." };
-  if (lat < 14 || lon > -50) return { error: "The rail map has North America only. There, the longitude has a minus sign." };
+  if (!world && (lat < 14 || lon > -50)) return { error: "The rail map has North America only. There, the longitude has a minus sign." };
   return { lat, lon };
 }
 

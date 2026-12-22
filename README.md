@@ -115,7 +115,8 @@ docker compose up -d
 
 1. `docker compose ps`: after two minutes, all containers are "healthy".
 2. Open `http://<computer>:8080` and select **Receivers**. The EOT receiver is "On", and its processing speed is about 1.0.
-3. Wait for a train. Its first message appears on **Message log**, and the train on **Live**.
+3. Open **Setup** to save your position, time zone and speed units. The page asks for a code from the log of fredhub.
+4. Wait for a train. Its first message appears on **Message log**, and the train on **Live**.
 
 No message after some trains passed? See [troubleshooting](docs/troubleshooting.md). To add dongles, read
 [install.md](docs/install.md). The web page has no password: do not put it on the open internet.

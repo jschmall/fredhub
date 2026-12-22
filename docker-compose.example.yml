@@ -120,14 +120,18 @@ services:
     environment:
       FREDHUB_PASS_GAP: "120"
       FREDHUB_RETENTION_DAYS: "365"
+      # The page Setup (http://<host>:8080/#/setup) can save these: position, name, time zone, map on or off, speed units.
+      # A value here wins, and the page cannot change it.
       # FREDHUB_LAT: "45.0000"          # your antenna position: map + nearest track (sent to OpenStreetMap)
       # FREDHUB_LON: "-100.0000"
       # FREDHUB_MAP: "off"              # keep the position local
+      # FREDHUB_STATION_LABEL: "Hilltop"
+      # FREDHUB_TIMEZONE: "America/Chicago"
+      # FREDHUB_SPEED_UNITS: "mph,kmh"
       # FREDHUB_TRACK_DISTANCE_M: "600" # override the distance used for the speed estimate
       # FREDHUB_MAP_TILES: "esri"       # default map background: carto (needs a key), osm or esri
       # FREDHUB_CARTO_KEY: ""           # free key from carto.com/basemaps/apikey
       # FREDHUB_INGEST_TOKEN: ""        # turns on POST /api/ingest (ITC beacons over HTTP)
-      FREDHUB_SPEED_UNITS: "mph,kmh"
 
 volumes:
   fredhub-data:

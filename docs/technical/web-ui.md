@@ -22,7 +22,7 @@ word for one thing, American spelling.
   or tap). The box has a link to the term on the page `#/words`.
 - **No more than the data supports.** A value is measured, estimated ("about", "±", "Estimated") or unknown ("No data"
   with the reason). "Likely" and "Possible" are for matches.
-- **The receiver's place** has the name `FREDHUB_STATION_LABEL`; without it, texts say "the receiver" (`withStation()`).
+- **The receiver's place** has the name `FREDHUB_STATION_LABEL`; without it, or with its default `station`, texts say "the receiver" (`withStation()`).
   Line, place and direction names come from the data, never from the code.
 - **Checks.** `js-tests/words.test.mjs` reads all text in the static files and fails on a retired term, a contraction or
   a long sentence. `docs/glossary.html` comes from the same words: `node scripts/js/build-glossary.mjs` writes it, and
@@ -43,14 +43,15 @@ word for one thing, American spelling.
 | 7 | **Receivers** | `#/decoders` | Receiver health, and which data the pages show because of it | Decoders |
 | 8 | **Message log** | `#/raw/{eot,hot,dpu,itc,probe}` | Every message, newest first, with new messages as they arrive | Raw data |
 | 9 | **What can I hear?** | `#/coverage` | The railroads near a position, and what each receiver can probably hear there | (new) |
-| 10 | **What do these words mean?** | `#/words`, `#/words/{term}` | The terms, the receivers and the signal colors | (new) |
+| 10 | **Setup** | `#/setup` | Settings to save, and a check of the receivers after the installation | (new) |
+| 11 | **What do these words mean?** | `#/words`, `#/words/{term}` | The terms, the receivers and the signal colors | (new) |
 
 Navigation, in four groups:
 
 - **Trains**: Live, Trains, Equipment
 - **Railroad**: Signals
 - **Technical**: Train-control radio, Receivers, Message log
-- **Help**: What can I hear?, What do these words mean?
+- **Help**: Setup, What can I hear?, What do these words mean?
 
 Desktop (≥ 760 px): a left sidebar (212 px) with the groups, and at the bottom the **receiver status** (one text: "All
 receivers are on", or how many do not report; its box names them), "Map off" while the map is off, the connection state
@@ -274,6 +275,18 @@ the fields in the [matrix](#field--source-matrix). Links to a mockup show the la
 - ITC: filter by type and channel, search by radio ID, site ID or address. A row opens to the parsed fields and the
   payload in hex, with the address bytes marked. A HOT row opens to its codes and parity.
 - Paged by ID (`before`), newest first. "Show new messages" adds messages as they arrive, at most 10 rows a second.
+
+### Setup
+
+`#/setup`. Settings that the hub can save, and a check after the installation. Files: `js/setup-model.js`, `js/pages/setup.js`.
+
+- **Settings**: a value of the compose file is shown and disabled. The map has no selection until the user decides, and a position is
+  not saved before that. The request has only the changed settings, so an old open page cannot turn the map on again.
+- After a save, the page waits until `/api/setup` answers with a new `started_ms`. Then it loads again.
+- **Receivers**: "Sends reports" and "Decoded messages" are two columns, from the last report only. No guess about a cause.
+- **USB radios and channels**: lines to copy. The hub cannot change fredd.
+- "Use the location of this browser" shows only on a secure page (HTTPS or localhost). Browsers have no location without it.
+- Links to this page: the menu, the reasons of an empty Live or Trains page while nothing is stored, and Receivers.
 
 ## Visual system
 

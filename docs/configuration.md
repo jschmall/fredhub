@@ -82,6 +82,9 @@ ITC needs an IQ input: `rtlsdr`, `rtltcp`, `soapy` or `iqfile`.
 
 ### Station and pages
 
+You can also save these settings on the page **Setup** (`#/setup`), without a change to the compose file. See
+[The page Setup](#the-page-setup).
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `FREDHUB_LAT`, `FREDHUB_LON` | | Position of your antenna, decimal degrees. Set both. Necessary for the map, the nearest track, and arrival times. See [privacy](#map-and-privacy) |
@@ -140,6 +143,21 @@ These options do one task and exit. The first three are explained in [line-data.
 
 On a command line, write a negative position with an equal sign: `--lon=-100.0`.
 
+## The page Setup
+
+The page `#/setup` saves the position, `FREDHUB_STATION_LABEL`, `FREDHUB_TIMEZONE`, `FREDHUB_MAP` and `FREDHUB_SPEED_UNITS` in the
+database. It cannot change other settings.
+
+- **Which value applies:** first the value of the compose file (or the command line), then the saved value, then the default. The page
+  shows a value of the compose file, but cannot change it. An empty value in the compose file (`FREDHUB_LAT: ""`) counts as not set.
+- **The setup code:** the page asks for it before it saves. fredhub makes the code at its first start and writes it to the log at each
+  start: `docker compose logs fredhub | grep "setup code"`. Each person who can read this log can save settings.
+- **After a save**, fredhub restarts itself. The container continues to run. Messages that arrive in these seconds are lost.
+- **A new position** applies to new trains and to the trains of the last 24 hours. Older trains keep the values that they have.
+  fredhub does not calculate them again: a part of their signal data can be deleted already, and the old position can be correct for them.
+- fredhub ignores a saved value that is not valid, uses the default, and writes this to the log.
+- The code and the settings go over the network without encryption, unless a proxy adds HTTPS.
+
 ## Map and privacy
 
 - With a position and `FREDHUB_MAP=on`, the hub sends your position (and the positions of the signal sites of your line) to the
@@ -149,5 +167,6 @@ On a command line, write a negative position with an equal sign: `--lon=-100.0`.
 - The page **What can I hear?** sends a position to the rail map of the U.S. Department of Transportation (on a server of Esri).
   The browser sends it, and only when you select the button.
 - `FREDHUB_MAP=off` stops all of this. Then set `FREDHUB_TRACK_DISTANCE_M`, or there is no Doppler speed.
+- The page **Setup** asks for your choice about the map before it saves a position. A saved position never turns the map on.
 - The pages and `/api/config` show your position to each visitor, also with the map off. fredhub has no login: use a proxy with a
   password if other people can reach it.
