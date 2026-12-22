@@ -210,3 +210,28 @@ test("liveTitle: parts without data are left out", () => {
     assert.equal(L.liveTitle(t), "Live");
   }
 });
+
+const EVIL = '<img src=x onerror="x()">';
+
+test("brake air pressure from a message: only a number goes on the page", () => {
+  const s = L.fromActive({ now_ms: NOW, trains: [passing()], locos: [] });
+  const eot = (pressure_psig) => L.applyLive(s, { kind: "frame", ts_ms: NOW, msg: { type: "eot", eot: { unit_addr: 13579, pressure_psig, motion: 1 } } });
+  assert.equal(eot(86), true);
+  assert.match(L.cardHtml(L.trainList(s)[0], src(ALL4)), /86 psi/);
+  for (const bad of [EVIL, "85", {}, [EVIL], true, null, NaN]) {
+    eot(bad);
+    const h = L.cardHtml(L.trainList(s)[0], src(ALL4));
+    assert.match(h, /86 psi/, String(bad)); // the last good value stays
+    assert.doesNotMatch(h, /<img/);
+    // the same value in the hub's own record
+    const r = L.cardHtml({ ...passing(), last_pressure: bad }, src(ALL4));
+    assert.doesNotMatch(r, /<img|psi/, String(bad));
+  }
+});
+
+test("locomotive numbers are escaped on the page", () => {
+  const t = passing();
+  t.locos = [EVIL, EVIL, null].map((number, i) => ({ radio_id: `${EVIL}${i}`, railroad: EVIL, number, handover: { ms: NOW + i }, source: "itc" }));
+  assert.doesNotMatch(L.cardHtml(t, src(ALL4), { tech: true }), /<img/i);
+  assert.doesNotMatch(L.emptyText(t, src(ALL4)), /<img/i);
+});

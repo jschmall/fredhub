@@ -153,11 +153,12 @@ export function tabsHtml(v, active, counts = {}) {
 // ---------------------------------------------------------------- binding history
 
 const day = (ms) => (ms == null ? "?" : fmtDate(ms));
+/** As plain text: the caller escapes it. */
 const rrNum = (b) => `${String(b.railroad || "").toUpperCase()} ${b.number}`;
 
 /**
  * The radio's bindings over time, newest first, and the same numbers on other radios (numbers
- * are reused, radios swapped): [{ text, ms }].
+ * are reused, radios swapped): [{ text, ms }]. `text` is plain text: the caller escapes it.
  */
 export function bindingHistory(d) {
   const out = [];

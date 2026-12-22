@@ -47,6 +47,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Security
 - Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this
   (RUSTSEC-2026-0650).
+- Live page: the brake air pressure from a message went on the page as it was. A sender on the UDP port could put a script on the page.
+  The page now shows only a number.
 
 ## [0.30.0] - 2026-12-22
 
