@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-22
+
+A train that stops near the receiver now stays on the Live page.
+
 ### Added
 - API: `nearby` in `/api/trains/active`, for a train that passed and then stopped near the receiver.
 
@@ -989,7 +993,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/jschmall/fredhub/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/jschmall/fredhub/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/jschmall/fredhub/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/jschmall/fredhub/compare/v0.24.0...v0.25.0
