@@ -77,7 +77,7 @@ have them too. `format=csv` returns every record that passes the filters as `tex
 
 *Rear device*: `transmitters[]` has one entry for each sender, `via` = `direct` (the train), `repeater` or `unknown` (frames from
 fredd 0.26.0 or older), with `frames`, `bursts`, `offset_hz`, `rf_dbfs` and pressures; `main` marks the first. Each of the
-`bursts` of one train has the same `via`. `doppler_trial` is a measured Doppler speed that is not shown yet (`speed_mph`,
+`bursts` of one train has the same `via`, and `disturbed`: reflections disturbed all its frames, so `offset_hz` is not reliable. `doppler_trial` is a measured Doppler speed that is not shown yet (`speed_mph`,
 `closest_ms`, `rms_hz`, `ratio`): compare it with `speeds.wayside`.
 
 ### One train

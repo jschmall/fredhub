@@ -44,6 +44,10 @@ EOT frames carry `repeater`: `false` when the train itself sent the frame, `true
 field is absent when the input ended before that bit, and in messages from fredd 0.26.0 or older. For a copy, `rf_dbfs` and
 `freq_offset_hz` are those of the repeater, not of the train.
 
+EOT frames from an SDR also carry `freq_quality` (0 to 1): how steady the carrier was. Reflections disturb the signal of a moving
+train, and then `freq_offset_hz` can be tens of Hz wrong. The hub does not use frames under 0.85 for the speed. The field is absent in
+messages from fredd 0.28.0 or older.
+
 ## Distributed power (DPU)
 
 Trains with remote-controlled locomotives in the middle or at the rear use 452.925, 452.950, 457.925 or 457.950 MHz;

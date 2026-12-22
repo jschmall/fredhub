@@ -26,10 +26,15 @@ Other documents: [protocols](protocols.md), [messages](messages.md), [HTTP API](
   (`crates/fredd/src/center.rs` picks the center for every combination of channels). The 5 MHz span
   needs a wideband SDR (an Airspy Mini at 6 MS/s puts each channel 2.5 MHz off centre); otherwise run one
   fredd per dongle. Audio inputs run both framers on the same audio.
-- **Carrier offset:** the discriminator output is scaled so 1.0 = 5 kHz deviation, and the FFSK tones average
-  out over a frame, so the mean of the audio over the frame's sync word and payload is the carrier offset.
-  fredd reports it as `freq_offset_hz` (IQ inputs): SDR and transmitter frequency error, plus Doppler
-  shift (±1.53 Hz per m/s at 458 MHz), which the hub can use to estimate train speed.
+- **Carrier offset:** the discriminator output is scaled so 1.0 = 5 kHz deviation. The mean of the audio over a frame is the carrier
+  offset only to within several Hz: a space bit holds 1.5 cycles of its tone, so the mean changes with the message. For an EOT frame
+  the bits are known, so `crates/core/src/carrier.rs` takes their tones out of the phase and looks for the strongest line of the
+  carrier that is left. fredd reports it as `freq_offset_hz` (IQ inputs): SDR and transmitter frequency error, plus Doppler
+  shift (±1.53 Hz per m/s at 458 MHz), which the hub can use to estimate train speed. HOT and DPU still use the mean.
+  In 1,247 pairs of equal direct frames of stopped trains, 0.13 s apart, the median difference is 0.7 Hz (3.3 Hz with the mean:
+  0.7 for messages with an even number of ones, 8.3 with an odd number).
+- **Reflections:** `freq_quality` is the share of the carrier in that one line. In the same recordings it is under 0.85 for 14% of the
+  direct frames of moving trains and 0.3% of those of stopped trains.
 - **DPU channels** (`--dpu`): decoded as described in [protocols.md](protocols.md#dpu-message).
 - **Probe channels** (`--probe`): extra channels for surveying unknown traffic. A probe within reach of an existing `Front` shares
   it, so it costs only a `Back`. Each probe runs EOT and HOT framers twice, on the bits as demodulated and
@@ -62,6 +67,9 @@ Built at query time from passes, so the rules can change without a migration:
   uses direct bursts, and unknown ones: near the antenna the train is stronger than the repeater. In 3,847 recordings of one site 75% of the frames were repeater copies.
   Versions 0.11.0 to 0.26.0 took the 200-300 Hz between the two carriers for a carrier that settles after key-up, and fitted
   the speed to "settled" frames, 98.5% of them copies.
+- Disturbed bursts (`disturbed`): the offset of a burst is the median of its frames with `freq_quality` 0.85 or more. A burst without
+  such a frame is not used for the speed, but its level counts for the closest approach. Frames without `freq_quality` (fredd 0.28.0
+  or older) all count.
 
 #### Speed
 
@@ -76,7 +84,9 @@ the variance (residual < 35% of a drift-only line), the RMS residual is under 8 
 5 Hz. **The result is not shown yet**: few direct frames were compared with wayside speeds (45 against 40, 31 against 42 and
 27 against 44 mph). The API gives `speed.none` = `not_proven`, and the record keeps the result in `doppler_trial`.
 `SPEED_PROVEN` in `trains.rs` shows it again; the condition is 10 trains or more that agree with the wayside speed within
-10 mph. Until then the closest approach comes from the strongest direct burst only. Per-burst offsets scatter by 3-6 Hz, so slow trains (under ~5 mph) are not measurable. d comes
+10 mph. Until then the closest approach comes from the strongest direct burst only. On 38 trains in the recordings (27 with direct frames) the fit gives a speed
+for 5; it gave 1 with the mean of the audio and with the disturbed frames. Those days have no wayside speeds to compare. Trains that
+stop or start near the receiver do not fit the curve. Slow trains (under ~5 mph) are not measurable. d comes
 from `FREDHUB_TRACK_DISTANCE_M` or the nearest main line in OpenStreetMap.
 
 #### Train model

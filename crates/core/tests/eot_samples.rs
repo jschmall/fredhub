@@ -2,7 +2,7 @@
 //! FREDHUB_EOT_SAMPLES to a directory with `*.sigmf-data` files (ci16, 48 kS/s, centred on the
 //! EOT channel; searched in subdirectories too). FREDHUB_EOT_OUT writes the frames as JSON lines.
 
-use fredhub_core::iq::{Back, C32, HZ_PER_UNIT};
+use fredhub_core::iq::{Back, C32};
 use fredhub_core::{Config, Decoder};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -62,7 +62,7 @@ fn repeater_bit_on_recordings() {
                         "at_s": d.end_sample as f64 / back.audio_rate,
                         "msg": {"type": "eot", "level_dbfs": d.level_dbfs,
                             "rf_dbfs": back.power_frame_dbfs(),
-                            "freq_offset_hz": d.audio_mean as f64 * HZ_PER_UNIT,
+                            "freq_offset_hz": d.offset_hz, "freq_quality": d.carrier_quality,
                             "bch_corrected": d.bch_corrected, "raw": format!("{:016x}", d.codeword),
                             "repeater": d.repeater, "eot": d.eot()}});
                     writeln!(w, "{line}").unwrap();

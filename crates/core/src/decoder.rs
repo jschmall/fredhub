@@ -1,9 +1,11 @@
 //! Audio -> EOT/HOT frames: FFSK demodulation, sync search, BCH check, parsing.
 
 use crate::bch;
+use crate::carrier;
 use crate::eot::{self, EotFrame};
 use crate::ffsk::{Demodulator, BAUD};
 use crate::hot::{self, HotFrame};
+use crate::iq::HZ_PER_UNIT;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -161,10 +163,12 @@ pub struct Decoded {
     pub end_sample: u64,
     /// RMS input level around the frame, dBFS.
     pub level_dbfs: f32,
-    /// Mean of the input audio over the frame (sync word + payload). For FM-discriminator
-    /// audio this is the carrier offset in units of the discriminator scale
-    /// (see `iq::HZ_PER_UNIT`): the FFSK tones average out, the offset remains.
-    pub audio_mean: f32,
+    /// Carrier offset, Hz, for audio of an FM discriminator with the scale `iq::HZ_PER_UNIT`.
+    /// EOT: from [`carrier::measure`]. HOT: the mean of the audio over the first block, in which
+    /// the FFSK tones average out only to within several Hz.
+    pub offset_hz: f32,
+    /// EOT: how even the carrier was, 0 to 1 (see [`carrier::Carrier::quality`]).
+    pub carrier_quality: Option<f32>,
     /// EOT: the bit after the frame says whether a repeater sent it (`true`) or the train itself.
     /// `None` for HOT, and when the input ended before that bit.
     pub repeater: Option<bool>,
@@ -400,10 +404,25 @@ impl Decoder {
                     let n = n.clamp(1, self.recent.len());
                     let late = (late_bits as f64 / BAUD * self.sample_rate) as u64;
                     let len = self.recent.len();
-                    let sum: f64 = (1..=n)
-                        .map(|k| self.recent[(self.recent_pos + len - k) % len] as f64)
-                        .sum();
-                    let audio_mean = (sum / n as f64) as f32;
+                    let carrier = match frame {
+                        Frame::Eot(_) => {
+                            let mut audio = self.recent.clone();
+                            audio.rotate_left(self.recent_pos);
+                            let bits =
+                                eot::frame_bits(codeword).map(|b| b ^ self.invert_bits as u8);
+                            carrier::measure(&audio, self.sample_rate, &bits)
+                        }
+                        Frame::Hot(_) => None,
+                    };
+                    let offset_hz = carrier.map_or_else(
+                        || {
+                            let sum: f64 = (1..=n)
+                                .map(|k| self.recent[(self.recent_pos + len - k) % len] as f64)
+                                .sum();
+                            sum / n as f64 * HZ_PER_UNIT
+                        },
+                        |c| c.offset_hz,
+                    ) as f32;
                     let d = Decoded {
                         frame,
                         codeword,
@@ -412,7 +431,8 @@ impl Decoder {
                         // of the first block, also when a repeat was decoded
                         end_sample: (self.stats.samples - 1).saturating_sub(late),
                         level_dbfs: (10.0 * (self.power.max(1e-12)).log10() + 3.0103) as f32,
-                        audio_mean,
+                        offset_hz,
+                        carrier_quality: carrier.map(|c| c.quality as f32),
                         repeater: None,
                     };
                     match frame {

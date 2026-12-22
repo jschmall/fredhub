@@ -275,6 +275,10 @@ struct Message<'a> {
     /// transmitter frequency error plus Doppler shift.
     #[serde(skip_serializing_if = "Option::is_none")]
     freq_offset_hz: Option<f32>,
+    /// EOT (IQ inputs only): how even the carrier was, 0 to 1. Low when reflections disturbed the
+    /// frame; `freq_offset_hz` is then not reliable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    freq_quality: Option<f32>,
     bch_corrected: u8,
     sync_errors: u8,
     /// Probe channels: the framing that matched ("eot" or "hot").
@@ -411,10 +415,11 @@ impl Chan {
                 freq_hz: self.freq_hz,
                 level_dbfs: round1(d.level_dbfs),
                 rf_dbfs: rf_dbfs.map(round1),
-                freq_offset_hz: self
-                    .back
-                    .is_some()
-                    .then(|| ((d.audio_mean as f64 * HZ_PER_UNIT) * 10.0).round() as f32 / 10.0),
+                freq_offset_hz: self.back.is_some().then(|| round1(d.offset_hz)),
+                freq_quality: d
+                    .carrier_quality
+                    .filter(|_| self.back.is_some())
+                    .map(|q| (q * 100.0).round() / 100.0),
                 bch_corrected: d.bch_corrected,
                 sync_errors: d.sync_errors,
                 probe_as: self.probe.then_some(proto),

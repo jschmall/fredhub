@@ -157,6 +157,15 @@ pub fn codeword_to_payload(cw: u64) -> [u8; PAYLOAD_BITS] {
     bits
 }
 
+/// The 80 bits of a frame that the decoder looks for: sync word, data and check bits.
+pub fn frame_bits(cw: u64) -> [u8; SYNC_BITS as usize + PAYLOAD_BITS] {
+    let payload = codeword_to_payload(cw);
+    std::array::from_fn(|i| match i.checked_sub(SYNC_BITS as usize) {
+        None => ((SYNC_WORD >> (SYNC_BITS as usize - 1 - i)) & 1) as u8,
+        Some(k) => payload[k],
+    })
+}
+
 /// Full on-air bit sequence for a frame: `preamble_bits` of alternating bit sync
 /// (ending in `...1010`), then the 11-bit frame sync, data and check bits, and the bit that says
 /// that the train itself sent it.

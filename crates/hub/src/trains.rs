@@ -10,6 +10,8 @@
 //!   an even level: only frames from the train itself show its speed and closest approach.
 //!   (0.11.0 to 0.26.0 took the step between the two for a carrier that settles after key-up,
 //!   and measured the speed almost only on the copies.)
+//! - Reflections disturb the carrier of a moving train: such frames are up to 40 Hz off. fredd
+//!   marks them with a low `freq_quality`, and the speed does not use them.
 //! - Carrier offsets drift slowly (tens of Hz per hour), even for stopped units, so the speed
 //!   fit includes a linear drift term and looks only at the minutes around closest approach.
 
@@ -20,6 +22,10 @@ use serde::Serialize;
 const HZ_PER_MS: f64 = 457_937_500.0 / 299_792_458.0;
 /// Frames closer together than this form one burst.
 const BURST_GAP_MS: i64 = 5_000;
+/// Frames with a less even carrier than this (`freq_quality`) were disturbed by reflections, and
+/// their offset can be tens of Hz wrong. In 3,847 recordings this holds for about 1 in 7 direct
+/// frames of moving trains and almost none of stopped trains.
+const MIN_FREQ_QUALITY: f64 = 0.85;
 /// Whether the Doppler speed is shown. It stays hidden (reported as [`NoSpeed::NotProven`], and
 /// kept as `doppler_trial`) until at least 10 trains agree with the wayside speed within 10 mph.
 const SPEED_PROVEN: bool = false;
@@ -141,8 +147,10 @@ pub struct Burst {
     pub ts_ms: i64,
     pub via: Via,
     pub frames: usize,
-    /// Median carrier offset, Hz.
+    /// Median carrier offset, Hz, of the frames that reflections did not disturb.
     pub offset_hz: f64,
+    /// Reflections disturbed every frame: the offset is not reliable, and the speed does not use it.
+    pub disturbed: bool,
     /// Strongest RF level, dBFS (frames from fredd 0.5.0 on).
     pub rf_dbfs: Option<f64>,
     pub pressure: Option<i64>,
@@ -163,14 +171,20 @@ pub fn bursts(points: &[Point]) -> Vec<Burst> {
                 _ => groups.push(vec![p]),
             }
         }
-        out.extend(groups.iter().map(|b| Burst {
-            ts_ms: b[0].ts_ms,
-            via,
-            frames: b.len(),
-            offset_hz: median(b.iter().filter_map(|p| p.freq_offset_hz).collect()),
-            rf_dbfs: b.iter().filter_map(|p| p.rf_dbfs).reduce(f64::max),
-            pressure: b.last().and_then(|p| p.pressure),
-            motion: b.iter().any(|p| p.motion),
+        out.extend(groups.iter().map(|b| {
+            let even = |p: &&&Point| p.freq_quality.unwrap_or(1.0) >= MIN_FREQ_QUALITY;
+            let disturbed = !b.iter().any(|p| even(&p));
+            let good = b.iter().filter(|p| disturbed || even(p));
+            Burst {
+                ts_ms: b[0].ts_ms,
+                via,
+                frames: b.len(),
+                offset_hz: median(good.filter_map(|p| p.freq_offset_hz).collect()),
+                disturbed,
+                rf_dbfs: b.iter().filter_map(|p| p.rf_dbfs).reduce(f64::max),
+                pressure: b.last().and_then(|p| p.pressure),
+                motion: b.iter().any(|p| p.motion),
+            }
         }));
     }
     out.sort_by_key(|b| b.ts_ms);
@@ -245,8 +259,13 @@ pub struct Analysis {
 /// Speed and closest approach from the frames of one train (oldest first).
 pub fn analyse(points: &[Point], kind: Kind, track_m: Option<f64>) -> Analysis {
     let bursts = bursts(points);
-    let direct: Vec<Burst> = of(&bursts, &[Via::Direct]);
-    let fit = (kind == Kind::Train).then(|| speed(&direct, track_m));
+    let mut direct: Vec<Burst> = of(&bursts, &[Via::Direct]);
+    let any_direct = !direct.is_empty();
+    direct.retain(|b| !b.disturbed);
+    let fit = (kind == Kind::Train).then(|| match speed(&direct, track_m) {
+        Err(NoSpeed::NoDirectFrames) if any_direct => Err(NoSpeed::TooFewBursts),
+        r => r,
+    });
     let closest = match &fit {
         Some(Ok(s)) if SPEED_PROVEN => Some((s.closest_ms, "doppler", 30.0)),
         // frames of an older fredd do not say who sent them: the strongest are from the train
@@ -358,7 +377,7 @@ pub enum NoSpeed {
     NoTrackDistance,
     /// No frame is known to come directly from the train.
     NoDirectFrames,
-    /// Too few direct bursts.
+    /// Too few direct bursts, without those that reflections disturbed.
     TooFewBursts,
     /// No clear step from approaching to receding (slow, stopped, or closest approach not heard).
     NoClearPass,
@@ -566,6 +585,7 @@ mod tests {
             ts_ms: (t * 1000.0) as i64,
             hot: false,
             freq_offset_hz: Some(off),
+            freq_quality: Some(0.97),
             rf_dbfs: Some(rf),
             bch_corrected: 0,
             pressure: Some(86),
@@ -633,6 +653,7 @@ mod tests {
             via: Via::Direct,
             frames: 2,
             offset_hz: 0.0,
+            disturbed: false,
             rf_dbfs: Some(rf),
             pressure: Some(88),
             motion,
@@ -687,6 +708,37 @@ mod tests {
         assert!(a.closest.is_none() && a.trial().is_none());
     }
 
+    /// Reflections make every fourth transmission jump by 35 Hz, and one frame of another fourth:
+    /// the speed holds, and without the mark there is none.
+    #[test]
+    fn leaves_out_disturbed_frames() {
+        let mut pts = passing(15.0, 600.0, 3.0, 1);
+        let direct = pts.iter_mut().filter(|p| p.repeater == Some(false));
+        for (n, p) in direct.enumerate() {
+            let (k, second) = (n / 2, n % 2 == 1);
+            if k % 4 == 0 || (k % 4 == 2 && second) {
+                p.freq_offset_hz = p
+                    .freq_offset_hz
+                    .map(|f| f + if k % 8 < 4 { 35.0 } else { -35.0 });
+                p.freq_quality = Some(0.7);
+            }
+        }
+        let a = analyse(&pts, Kind::Train, Some(600.0));
+        let direct = of(&a.bursts, &[Via::Direct]);
+        assert_eq!(direct.iter().filter(|b| b.disturbed).count(), 30);
+        let s = a.trial().unwrap();
+        assert!((s.speed_ms - 15.0).abs() <= 1.5, "{s:?}");
+        // the level of a disturbed transmission still counts for the closest approach
+        assert!((a.closest.unwrap().0 / 1000 - 3600).abs() <= 60);
+
+        pts.iter_mut().for_each(|p| p.freq_quality = None);
+        assert!(analyse(&pts, Kind::Train, Some(600.0)).trial().is_none());
+
+        pts.iter_mut().for_each(|p| p.freq_quality = Some(0.5));
+        let a = analyse(&pts, Kind::Train, Some(600.0));
+        assert_eq!(a.fit.unwrap().unwrap_err(), NoSpeed::TooFewBursts);
+    }
+
     /// Frames of an older fredd: no speed, the closest approach from all of them.
     #[test]
     fn frames_without_the_bit() {
@@ -729,6 +781,7 @@ mod tests {
                 frames: 8,
                 offset_hz: if t < 1_200.0 { -624.0 } else { -745.0 } + 3.0 * rng.gauss(),
                 via: Via::Direct,
+                disturbed: false,
                 rf_dbfs: Some(-40.0 + 12.0 * (-((t - 1_180.0) / 300.0).powi(2)).exp()),
                 pressure: Some(88),
                 motion: true,

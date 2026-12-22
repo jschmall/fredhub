@@ -101,7 +101,7 @@ pub struct PowerStats {
 }
 
 /// Audio full scale (1.0) of the FM discriminator output corresponds to this deviation, Hz.
-/// The mean of the audio over a transmission is therefore its carrier offset / `HZ_PER_UNIT`.
+/// The mean of the audio over a transmission is therefore about its carrier offset / `HZ_PER_UNIT`.
 pub const HZ_PER_UNIT: f64 = 5_000.0;
 
 /// Rate the CIC stage aims for (at least this, so the FIR stage sees ±7 kHz well inside).
@@ -571,9 +571,9 @@ mod tests {
             }
             let frames = decode_all(&out, ch.audio_rate);
             assert_eq!(frames.len(), 1);
-            let hz = frames[0].audio_mean as f64 * HZ_PER_UNIT;
+            let hz = frames[0].offset_hz as f64;
             assert!(
-                (hz - err).abs() < 8.0,
+                (hz - err).abs() < 1.0,
                 "carrier {err:+} Hz measured {hz:+.1} Hz"
             );
         }

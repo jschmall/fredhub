@@ -7,10 +7,12 @@
 //! - [`dpu`]: distributed power (DPU) messages
 //! - [`dpu_decoder`]: audio in, DPU messages out
 //! - [`decoder`]: audio in, frames out
+//! - [`carrier`]: frequency and evenness of the carrier of a frame
 //! - [`iq`]: IQ -> FM-demodulated channel audio
 //! - [`itc`]: ITC (220 MHz PTC radio) receiver: pi/4-DQPSK, FEC, link-layer messages
 
 pub mod bch;
+pub mod carrier;
 pub mod decoder;
 pub mod dpu;
 pub mod dpu_decoder;

@@ -11,6 +11,18 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- EOT: `freq_quality` in each message from an SDR tells how steady the carrier was. It is low when reflections disturbed the signal.
+- API: `disturbed` in `bursts`.
+
+### Changed
+- **Database:** `frames` has a new column, `freq_quality`. A rollback is possible: the older version ignores the column.
+
+### Fixed
+- EOT: `freq_offset_hz` changed by about 8 Hz with the contents of the message. It is now correct to about 1 Hz for a steady signal.
+- The measured speed from the rear device (`doppler_trial`, still hidden) does not use messages that reflections disturbed. Without
+  them, and with the correct frequency, fredhub can measure the speed of more trains.
+
 ## [0.28.0] - 2026-12-22
 
 A train that stops near the receiver now stays on the Live page.

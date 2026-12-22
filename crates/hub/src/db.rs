@@ -207,6 +207,9 @@ pub struct Point {
     pub ts_ms: i64,
     pub hot: bool,
     pub freq_offset_hz: Option<f64>,
+    /// How even the carrier was, 0 to 1; `None`: not known (HOT, or fredd 0.28.0 and older).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freq_quality: Option<f64>,
     pub rf_dbfs: Option<f64>,
     pub bch_corrected: i64,
     pub pressure: Option<i64>,
@@ -307,6 +310,7 @@ impl Db {
             ("frames", "rf_dbfs", "REAL"),
             ("frames", "bch_corrected", "INTEGER NOT NULL DEFAULT 0"),
             ("frames", "repeater", "INTEGER"),
+            ("frames", "freq_quality", "REAL"),
             ("passes", "clean_frames", "INTEGER NOT NULL DEFAULT 0"),
             ("itc_waysides", "position_source", "TEXT"),
             ("itc_waysides", "position_confidence", "TEXT"),
@@ -417,10 +421,11 @@ impl Db {
             }
         };
         tx.execute(
-            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg, kind, freq_offset_hz, rf_dbfs, bch_corrected, repeater)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg, kind, freq_offset_hz, rf_dbfs, bch_corrected, repeater, freq_quality)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![ts_ms, unit, pass_id, station, pressure, motion as i64, level, msg.to_string(), kind,
-                    msg["freq_offset_hz"].as_f64(), msg["rf_dbfs"].as_f64(), corrected, msg["repeater"].as_bool()],
+                    msg["freq_offset_hz"].as_f64(), msg["rf_dbfs"].as_f64(), corrected, msg["repeater"].as_bool(),
+                    msg["freq_quality"].as_f64()],
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
@@ -666,7 +671,7 @@ impl Db {
     pub fn unit_points(&self, unit: i64, from_ms: i64, to_ms: i64) -> Result<Vec<Point>> {
         let mut st = self.conn.prepare_cached(
             "SELECT ts_ms, kind, freq_offset_hz, rf_dbfs, bch_corrected, pressure, motion,
-                    json_extract(msg, '$.raw'), repeater FROM frames
+                    json_extract(msg, '$.raw'), repeater, freq_quality FROM frames
              WHERE unit_addr = ?1 AND ts_ms BETWEEN ?2 AND ?3 ORDER BY ts_ms, id",
         )?;
         let rows = st.query_map(params![unit, from_ms, to_ms], |r| {
@@ -680,6 +685,7 @@ impl Db {
                 motion: r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0,
                 raw: r.get(7)?,
                 repeater: r.get(8)?,
+                freq_quality: r.get(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -799,6 +805,7 @@ mod tests {
         c["freq_offset_hz"] = json!(280.5);
         c["rf_dbfs"] = json!(-41.2);
         c["repeater"] = json!(true);
+        c["freq_quality"] = json!(0.71);
         db.insert(3_000, c).unwrap();
         let p = db.recent_passes(10).unwrap();
         assert_eq!((p.len(), p[0].clean_frames), (2, 1));
@@ -809,6 +816,7 @@ mod tests {
         );
         // the sender: as stored, unknown for a message without it
         assert_eq!(pts[0].repeater, Some(true));
+        assert_eq!(pts[0].freq_quality, Some(0.71));
         assert_eq!(db.unit_points(51293, 0, 10_000).unwrap()[0].repeater, None);
         assert_eq!(db.passes_between(2_500, 3_500).unwrap().len(), 1);
     }
