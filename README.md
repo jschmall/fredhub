@@ -122,8 +122,9 @@ No message after some trains passed? See [troubleshooting](docs/troubleshooting.
 
 ## How to help
 
-- [Send a report](https://github.com/jschmall/fredhub/issues/new/choose) of what you hear in your area, also when it is nothing. The same page has a form for bugs
-  and corrections.
+- Tell us what you hear in your area, also when it is nothing: write a comment in
+  [issue #1](https://github.com/jschmall/fredhub/issues/1), or
+  [send a report](https://github.com/jschmall/fredhub/issues/new/choose). The second link also has a form for bugs and corrections.
 - Help to find the meaning of the signal codes of your railroad: [what to send](docs/technical/itc-railroads.md#how-to-help).
 - Reports are public. Do not post live train positions, or your exact location.
 
