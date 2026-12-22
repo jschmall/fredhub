@@ -46,6 +46,16 @@ pub struct Tuning {
     pub gain_elements: Vec<(String, f64)>,
 }
 
+/// A float sample as read from outside, 0 when it is not a number. One NaN or infinity would stay in
+/// the filters of a decoder and stop it until the next start.
+pub fn finite(v: f32) -> f32 {
+    if v.is_finite() {
+        v
+    } else {
+        0.0
+    }
+}
+
 /// Parse an `--input` spec.
 pub fn open(
     spec: &str,
@@ -93,7 +103,10 @@ impl WavSource {
         let spec = r.spec();
         let ch = spec.channels.max(1) as usize;
         let all: Vec<f32> = match spec.sample_format {
-            hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>()?,
+            hound::SampleFormat::Float => r
+                .samples::<f32>()
+                .map(|s| s.map(finite))
+                .collect::<Result<_, _>>()?,
             hound::SampleFormat::Int => {
                 let scale = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
                 r.samples::<i32>()
@@ -152,7 +165,7 @@ impl SampleFormat {
             Self::F32 => out.extend(
                 bytes
                     .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+                    .map(|b| finite(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))),
             ),
         }
     }
@@ -529,6 +542,20 @@ impl Source for Threaded {
     }
     fn block_time(&self) -> Option<std::time::SystemTime> {
         self.last_time
+    }
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_floats_read_as_zero() {
+        let v = [0.5f32, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0];
+        let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let mut out = Vec::new();
+        SampleFormat::F32.decode(&bytes, &mut out);
+        assert_eq!(out, [0.5, 0.0, 0.0, 0.0, -1.0]);
     }
 }
 

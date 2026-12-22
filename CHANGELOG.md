@@ -45,6 +45,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   receiver or when something else kept a signal red. fredhub now does not use these signal times. Without a good time, there is no length.
 - Receivers page: one report with text in a number field stopped the page for all users for about 5 minutes. The hub and the page now leave
   out such a field.
+- fredd: one audio or IQ sample that is not a number (NaN or infinity) stopped the EOT and HOT decoding until the next start. fredd now
+  reads such a sample as 0. This applies to float audio over UDP and stdin, to float WAV files, and to SoapySDR.
 
 ### Security
 - Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this

@@ -588,3 +588,65 @@ fn probe_only_fredd_with_name() {
     assert_eq!(got[0]["name"], "hot-dpu");
     assert_eq!(got[0]["eot"]["unit_addr"], 22222);
 }
+
+/// `n` EOT frames, one a second, as 16 kHz audio. The unit addresses are 1, 2, 3 ...
+fn eot_seconds(n: u32) -> Vec<f32> {
+    use fredhub_core::{eot, ffsk, EotFrame};
+    let mut a = Vec::new();
+    for i in 1..=n {
+        let f = EotFrame::from_data((40 << 24) | ((i as u64) << 7) | 0b100);
+        let mut s = vec![0f32; 1600];
+        s.extend(ffsk::modulate(&eot::air_bits(&f, 48), 16_000.0, 0.5));
+        s.resize(16_000, 0.0);
+        a.extend(s);
+    }
+    a
+}
+
+fn f32_bytes(a: &[f32]) -> Vec<u8> {
+    a.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+/// Run fredd on `input` with stdin; returns what it wrote to stdout.
+fn run_stdin(args: &[&str], stdin: &[u8]) -> Vec<serde_json::Value> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args(["--stats-interval", "0"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    parse_lines(&child.wait_with_output().unwrap().stdout)
+}
+
+fn eot_units(msgs: &[serde_json::Value]) -> Vec<u64> {
+    let unit = |m: &serde_json::Value| m["eot"]["unit_addr"].as_u64().unwrap();
+    msgs.iter().map(unit).collect()
+}
+
+/// One bad float sample must not stop the decoder: only silence takes its place.
+#[test]
+fn invalid_float_samples_do_not_stop_decoding() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut a = eot_seconds(4);
+        a[17_000 - 1_200] = bad; // between the first and the second frame
+        let got = run_stdin(&["-i", "stdin:16000:f32"], &f32_bytes(&a));
+        assert_eq!(eot_units(&got), [1, 2, 3, 4], "stdin, {bad}");
+
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("bad-{bad}.wav"));
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16_000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        a.iter().for_each(|&s| w.write_sample(s).unwrap());
+        w.finalize().unwrap();
+        let got = run_stdin(&["-i", &format!("wav:{}", path.display())], &[]);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(eot_units(&got), [1, 2, 3, 4], "wav, {bad}");
+    }
+}
