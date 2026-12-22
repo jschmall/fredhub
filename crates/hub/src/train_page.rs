@@ -15,7 +15,7 @@ use fredhub_core::itc::codes;
 use serde_json::{json, Value};
 
 /// The fields of an active train (`/api/trains/active`) that the page uses.
-const ACTIVE_FIELDS: [&str; 9] = [
+const ACTIVE_FIELDS: [&str; 10] = [
     "state",
     "position",
     "rear_position",
@@ -25,6 +25,7 @@ const ACTIVE_FIELDS: [&str; 9] = [
     "distance_mi",
     "hidden",
     "last_ms",
+    "nearby",
 ];
 
 /// Every value the Train page shows (a JSON pointer into the record) and the key of `none`

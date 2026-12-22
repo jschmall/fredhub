@@ -131,6 +131,10 @@ than 15 mi out (`too_far`), or more than 3 mi out and less than 1 mi closer than
 `hidden` and `none.position` set to the reason: the Live page leaves it off the map, the line diagram and
 "Passing now", and says why.
 
+A train without a wayside track leaves the list 5 minutes after its closest approach, unless it stopped near the station. Then it
+stays with `state` `heard` and `nearby` (`stopped_ms`: the first burst without motion, `last_ms`: the newest strong burst) until
+`last_ms` is 10 minutes old. Strong is at most 20 dB under its strongest burst. Repeater copies and HOT commands do not count.
+
 ### Fields and the receiver each needs
 
 Fields and the decoder each needs (the UI hides a field whose decoders are not live, per `/api/config`

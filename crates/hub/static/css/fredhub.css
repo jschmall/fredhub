@@ -162,7 +162,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .state.approaching { color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
 .state.passing { color: var(--accent); background: var(--accent-bg); }
 .state.passing::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s infinite; }
-.state.leaving { color: var(--muted); background: var(--panel-2); }
+.state.leaving, .state.nearby { color: var(--muted); background: var(--panel-2); }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* the live train card */

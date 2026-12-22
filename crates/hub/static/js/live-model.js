@@ -141,16 +141,17 @@ export function movesAway(t) {
   return !!first && (first.milepost - place.mp) * (t.position.rising_mileposts ? 1 : -1) > 0;
 }
 
-/** The state that the page shows: approaching, passing, leaving, away or heard. */
+/** The state that the page shows: approaching, passing, leaving, nearby, away or heard. */
 export function stateOf(t) {
   if (movesAway(t)) return "away";
+  if (t.nearby) return "nearby"; // stopped near the station after it passed
   if (t.state === "passing" && t.head_ms == null) return "heard"; // on a line without the station
   return STATES[t.state] ? t.state : "heard";
 }
 
 /** Counts for the header chips. */
 export function counts(s) {
-  const c = { approaching: 0, passing: 0, leaving: 0, away: 0, heard: 0 };
+  const c = { approaching: 0, passing: 0, leaving: 0, nearby: 0, away: 0, heard: 0 };
   for (const t of s.trains.values()) {
     const k = t.hidden ? "held" : stateOf(t); // held: not shown (too far out, not getting closer)
     c[k] = (c[k] || 0) + 1;
@@ -233,6 +234,8 @@ export function stateParts(t, src) {
     out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}.`);
   } else if ((k === "passing" || k === "leaving") && t.head_ms != null && itc) {
     out.push(`The front passed ${at} at ${fmtHm(t.head_ms)}.`);
+  } else if (k === "nearby" && src.visible("eot")) {
+    out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}, then the train stopped at ${fmtHm(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtHm(t.nearby.last_ms)}.`);
   } else if (k === "heard") {
     if (itc && t.position?.milepost != null) out.push(`Near mile marker ${num(t.position.milepost, 0)}.`);
     const eot = t.eot && src.visible("eot"), dpu = !eot && t.dpu && src.visible("dpu");

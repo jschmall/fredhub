@@ -70,6 +70,10 @@ export const WORDS = {
     text: "The rear of the train passed the receiver in the last 5 minutes.",
     more: "When fredhub has no data for the rear, it uses 3 minutes after the front.",
     pages: "Live, Trains, Train details" },
+  "still-nearby": { topic: "time", name: "Still nearby",
+    text: "The train passed the receiver and then stopped near it. fredhub still hears it.",
+    more: "The train stays on the Live page until fredhub has not heard its rear device this near for 10 minutes. Copies from a repeater do not count.",
+    pages: "Live, Trains, Train details" },
   "moves-away": { topic: "time", name: "Moves away",
     text: "The train goes away from the receiver. fredhub did not hear it pass.",
     more: "fredhub first heard this train when it was already on the far side of the receiver.",
@@ -303,6 +307,7 @@ export const STATES = {
   approaching: { label: "On the way", word: "on-the-way" },
   passing: { label: "Here now", word: "here-now" },
   leaving: { label: "Just passed", word: "just-passed" },
+  nearby: { label: "Still nearby", word: "still-nearby" },
   away: { label: "Moves away", word: "moves-away" },
   heard: { label: "Position unknown", word: "position-unknown" },
 };

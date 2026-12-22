@@ -306,6 +306,35 @@ fn rf_peak(b: &[Burst]) -> Option<(i64, &'static str, f64)> {
     (pk - med >= 10.0 && pb.motion).then_some((pb.ts_ms, "rf_peak", 35.0))
 }
 
+/// A train that stopped near the receiver is heard at most this much under its strongest burst.
+/// Of 100 trains in stored data that only the rear device placed, 23 stood still so near.
+pub const NEAR_DB: f64 = 20.0;
+
+/// A train that stopped near the receiver after its closest approach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Nearby {
+    /// First burst without motion.
+    pub stopped_ms: i64,
+    /// Newest strong burst, standing or moving.
+    pub last_ms: i64,
+}
+
+/// Whether the train stopped near the receiver after `closest_ms`, and when it was last heard
+/// there. Copies from a repeater do not count: they are as strong when the train is far away.
+pub fn nearby(bursts: &[Burst], closest_ms: i64) -> Option<Nearby> {
+    let own = of(bursts, &[Via::Direct, Via::Unknown]);
+    let peak = own.iter().filter_map(|b| b.rf_dbfs).reduce(f64::max)?;
+    let near: Vec<&Burst> = own
+        .iter()
+        .filter(|b| b.ts_ms > closest_ms && b.rf_dbfs.is_some_and(|r| r >= peak - NEAR_DB))
+        .collect();
+    let first = near.iter().find(|b| !b.motion)?;
+    Some(Nearby {
+        stopped_ms: first.ts_ms,
+        last_ms: near.last()?.ts_ms,
+    })
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Speed {
     pub speed_ms: f64,
@@ -595,6 +624,52 @@ mod tests {
         let (ms, how, _) = a.closest.unwrap();
         assert_eq!(how, "rf_peak");
         assert!((ms / 1000 - 3600).abs() <= 60, "{ms}");
+    }
+
+    /// Direct bursts a minute apart: (level, motion).
+    fn row(v: &[(f64, bool)]) -> Vec<Burst> {
+        let at = |(i, &(rf, motion)): (usize, &(f64, bool))| Burst {
+            ts_ms: i as i64 * 60_000,
+            via: Via::Direct,
+            frames: 2,
+            offset_hz: 0.0,
+            rf_dbfs: Some(rf),
+            pressure: Some(88),
+            motion,
+        };
+        v.iter().enumerate().map(at).collect()
+    }
+
+    #[test]
+    fn a_train_that_stops_near_the_receiver() {
+        let min = 60_000;
+        let peak = (-10.0, true);
+        // stops, stands, moves again and fades
+        let mut b = row(&[
+            (-30.0, true),
+            peak,
+            (-20.0, true),
+            (-25.0, false),
+            (-25.0, false),
+            (-26.0, true),
+            (-43.0, true),
+        ]);
+        let n = nearby(&b, min).unwrap();
+        assert_eq!((n.stopped_ms, n.last_ms), (3 * min, 5 * min));
+        // the same levels from the repeater say nothing about the train
+        b.iter_mut().skip(3).for_each(|b| b.via = Via::Repeater);
+        assert_eq!(nearby(&b, min), None);
+        // runs past; stops far away
+        assert_eq!(nearby(&row(&[peak, (-20.0, true), (-29.0, true)]), 0), None);
+        assert_eq!(
+            nearby(&row(&[peak, (-31.0, false), (-31.0, false)]), 0),
+            None
+        );
+        // stood still before it passed
+        assert_eq!(
+            nearby(&row(&[(-20.0, false), (-20.0, false), peak]), 2 * min),
+            None
+        );
     }
 
     /// A train heard only through the repeater has no speed and no closest approach, also when

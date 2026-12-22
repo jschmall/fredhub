@@ -11,6 +11,13 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- API: `nearby` in `/api/trains/active`, for a train that passed and then stopped near the receiver.
+
+### Fixed
+- Live page: a train without signal data that stopped near the receiver after it passed went away after 5 minutes. It now stays, as
+  "Still nearby", until its rear device has not been heard that near for 10 minutes.
+
 ## [0.27.0] - 2026-12-21
 
 Each end-of-train message now tells if it came from the train itself or from a repeater, which makes the time when the rear passed better.

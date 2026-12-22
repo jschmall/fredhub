@@ -128,6 +128,54 @@ fn eot_alone_is_heard_then_leaves_at_its_closest_approach() {
     assert!(at(&full, T + 6 * MIN, T + 6 * MIN).is_none());
 }
 
+/// It passed at T, stopped near the receiver and was last heard there at T + 25 min.
+#[test]
+fn a_train_that_stopped_here_stays_until_it_is_not_heard() {
+    let mut full = tm::inputs(vec![]);
+    let mut e = tm::eot(12345, T);
+    e.train.end_ms = T + 40 * MIN; // a repeater, or commands to it, are heard longer
+    full.eot.push(e);
+    let mut r = records(&full).remove(0);
+    let state = |r: &Value, now| activate(r, &geo(&full), now);
+    assert!(state(&r, T + 31 * MIN).is_none());
+    r["nearby"] = json!({"stopped_ms": T + 6 * MIN, "last_ms": T + 25 * MIN});
+    let a = state(&r, T + 31 * MIN).unwrap();
+    assert_eq!(a["state"], "heard");
+    assert_eq!(a["clear_ms"].as_i64(), Some(T));
+    assert!(a["leave_ms"].is_null());
+    assert!(state(&r, T + 34 * MIN).is_some());
+    assert!(state(&r, T + 35 * MIN).is_none());
+}
+
+/// From stored messages: the live list works out `nearby` itself.
+#[test]
+fn live_list_keeps_a_stopped_train() {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    // passes at minute 10, stands from minute 14 on; a repeater copies each message
+    for i in 0..31i64 {
+        let rf = match i {
+            10 => -10.0,
+            14.. => -25.0,
+            _ => -40.0,
+        };
+        for (repeater, rf) in [(false, rf), (true, -40.0)] {
+            let msg = json!({"type": "eot", "freq_offset_hz": 100.0, "rf_dbfs": rf, "repeater": repeater,
+                "eot": {"unit_addr": 12345, "pressure_psig": 80, "motion": i < 14}});
+            db.insert(T + i * MIN, msg).unwrap();
+        }
+    }
+    let db = std::sync::Mutex::new(db);
+    let now = T + 31 * MIN;
+    let full = crate::train_model::Update::Full;
+    crate::train_model::update(&db, full, now, 15 * MIN, None, None).unwrap();
+    let live = |now| db.lock().unwrap().live_now(now, None).unwrap().0;
+    let a = live(now);
+    assert_eq!(a.len(), 1, "{a:#?}");
+    assert_eq!(a[0]["nearby"]["stopped_ms"].as_i64(), Some(T + 14 * MIN));
+    assert_eq!(a[0]["nearby"]["last_ms"].as_i64(), Some(T + 30 * MIN));
+    assert!(live(T + 40 * MIN).is_empty());
+}
+
 #[test]
 fn reasons_for_missing_values() {
     // southbound at 30 mph, three waysides passed, 9 mi out: no station time yet

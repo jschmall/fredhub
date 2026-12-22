@@ -11,6 +11,9 @@
 //!   else [`CLEAR_DEFAULT_MS`] after the head).
 //! - `heard`: no position (EOT or DPU alone, before a closest approach is known).
 //!
+//! A train without a wayside track that stopped near the receiver (`trains::nearby`) stays, as
+//! `heard` with `nearby`, until its rear device is not heard that near for [`ACTIVE_MS`].
+//!
 //! The head position is the last wayside the head passed, moved on at the speed of the last
 //! [`FIT_WAYSIDES`] waysides for at most [`EXTRAPOLATE_MI`] and never past the next wayside of
 //! the line (whose drop would have been heard). The state and the line diagram use the same
@@ -23,6 +26,7 @@
 //! passes the stored records, the line data and the time.
 
 use crate::train_model::{station_on_line, Inputs, Line, StationOnLine, Wayside};
+use crate::trains;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
@@ -368,8 +372,21 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
             state = "leaving";
         }
     }
-    if clear_ms.is_some_and(|c| now >= c + LEAVE_MS) {
-        return None;
+    // it passed, but stopped here: not gone while its own rear device is heard as near
+    let stays = mps.is_empty()
+        && clear_ms.is_some()
+        && r["nearby"]["last_ms"]
+            .as_i64()
+            .is_some_and(|t| now - t < ACTIVE_MS);
+    if stays {
+        state = "heard";
+    } else {
+        if clear_ms.is_some_and(|c| now >= c + LEAVE_MS) {
+            return None;
+        }
+        if let Value::Object(m) = &mut out {
+            m.remove("nearby");
+        }
     }
     // what is not measured yet, while the train is still on its way
     if state == "approaching" || state == "passing" {
@@ -383,7 +400,7 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
     out["state"] = json!(state);
     out["head_ms"] = json!(head_ms);
     out["clear_ms"] = json!(clear_ms);
-    out["leave_ms"] = json!(clear_ms.map(|c| c + LEAVE_MS));
+    out["leave_ms"] = json!(clear_ms.filter(|_| !stays).map(|c| c + LEAVE_MS));
     out["last_ms"] = json!(last);
     Some(out)
 }
@@ -524,11 +541,36 @@ impl crate::db::Db {
         now: i64,
         station: Option<(f64, f64)>,
     ) -> anyhow::Result<(Vec<Value>, Vec<Value>)> {
-        let recs = self.train_records(now - 12 * 3_600_000, 2_000)?;
+        let mut recs = self.train_records(now - 12 * 3_600_000, 2_000)?;
+        for r in &mut recs {
+            self.add_nearby(r, now)?;
+        }
         let geo = Geo::new(self.itc_lines()?, self.model_waysides()?, station);
         let trains = active(&recs, &geo, now);
         let visits = self.open_visits(now - LOCO_RECENT_MS)?;
         Ok((trains, loose_locos(&visits, &recs, now)))
+    }
+
+    /// `nearby` of a record that only its rear device places and that may still be active.
+    /// Read from the frames each time, not stored with the record.
+    fn add_nearby(&self, r: &mut Value, now: i64) -> anyhow::Result<()> {
+        let has_track = r["waysides"].as_array().is_some_and(|w| !w.is_empty());
+        if has_track || !is_train(r) || now - last_ms(r) >= ACTIVE_MS {
+            return Ok(());
+        }
+        let e = &r["eot"];
+        if let (Some(unit), Some(from), Some(to), Some(closest)) = (
+            e["unit_addr"].as_i64(),
+            e["start_ms"].as_i64(),
+            e["end_ms"].as_i64(),
+            e["closest"]["ms"].as_i64(),
+        ) {
+            let b = trains::bursts(&self.unit_points(unit, from, to)?);
+            if let Some(n) = trains::nearby(&b, closest) {
+                r["nearby"] = json!(n);
+            }
+        }
+        Ok(())
     }
 }
 

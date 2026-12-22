@@ -93,6 +93,14 @@ test("a train that goes away and did not pass: Moves away, not On the way", () =
   assert.equal(L.stateOf(t), "passing");
 });
 
+test("a train that stopped after it passed: Still nearby, with the times", () => {
+  const t = { ...passing(), state: "heard", position: null, waysides: [], leave_ms: null, nearby: { stopped_ms: NOW - 9 * MIN, last_ms: NOW - MIN } };
+  assert.equal(L.stateOf(t), "nearby");
+  const p = L.stateParts(t, src(["eot"]));
+  assert.match(p.badge, /Still nearby/);
+  assert.match(p.line, /The rear passed .* at .*, then the train stopped at .*\. Last heard nearby: /);
+});
+
 test("a length that is too long for a train is not reliable", () => {
   const t = (miles, error_miles) => L.lengthHtml({ ...passing(), length: { block: { miles, error_miles, source: "itc", confidence: "estimated" } } });
   assert.match(t(7.2, 0.5), /Not reliable/);
@@ -131,7 +139,7 @@ test("reducer: new, update, leave, loco numbers and EOT frames", () => {
   assert.equal(L.applyLive(st, { kind: "train", event: "new", id: 41, record: passing() }), true);
   assert.ok(st.fresh.has(41));
   assert.deepEqual(L.trainList(st).map((t) => t.id), [41, 42]); // newest evidence first
-  assert.deepEqual(L.counts(st), Object.assign({ approaching: 1, passing: 1, leaving: 0, away: 0, heard: 0 }));
+  assert.deepEqual(L.counts(st), Object.assign({ approaching: 1, passing: 1, leaving: 0, nearby: 0, away: 0, heard: 0 }));
   const upd = { ...approaching(), state: "passing", last_ms: NOW };
   L.applyLive(st, { kind: "train", event: "update", id: 42, record: upd });
   assert.equal(st.trains.get(42).state, "passing");

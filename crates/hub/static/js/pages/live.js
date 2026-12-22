@@ -88,7 +88,7 @@ function refetchSoon(ms = 10_000) {
 function header(s) {
   const c = counts(s);
   const chips = [];
-  for (const [k, text] of [["passing", "here now"], ["approaching", "on the way"], ["leaving", "just passed"], ["away", "moves away"], ["heard", "position unknown"]]) {
+  for (const [k, text] of [["passing", "here now"], ["approaching", "on the way"], ["leaving", "just passed"], ["nearby", "still nearby"], ["away", "moves away"], ["heard", "position unknown"]]) {
     if (c[k]) chips.push(stateBadge(k, `${c[k]} ${k === "away" && c[k] > 1 ? "move away" : text}`));
   }
   if (c.held && sources.visible("itc")) chips.push(`<span class="state heard"${tip("These trains are too far away, or they do not come nearer. See the text below the list.")}>${count(c.held, "more train")} not shown</span>`);
