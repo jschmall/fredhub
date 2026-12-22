@@ -11,6 +11,13 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Fixed
+- Train details: the chart "Movement of the train" drew the rear of the train one signal site too far back, so the train looked much
+  longer than its length. The rear is now at the correct site. The chart draws no rear point where the rear is not known: after the
+  last signal site, next to a signal site that is missing, and for a signal change that did not come from the rear of the train.
+- Train details and Signals: the time when the signal behind the train changed back is now called "Signal changed back", not "Rear
+  passed". At that time the rear is at the next signal site.
+
 ## [0.29.0] - 2026-12-22
 
 The carrier frequency of end-of-train messages is more accurate, as a preparation for the speed from the rear device.

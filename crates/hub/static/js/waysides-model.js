@@ -223,7 +223,7 @@ export function lanesSvg(m, { names = {}, nowLine = true, selected = null, stati
     body += `<a href="${esc(href)}" class="ln-train"><title>${esc(`${t}. ${p.train.direction ? `${bound(p.train.direction)}. ` : ""}Select the line to see the train.`)}</title>`
       + line(p.heads, "ln-head") + line(p.clears, "ln-rear")
       + [...p.heads, ...p.loose].map((q) => `<circle class="ln-hd" cx="${q.x}" cy="${q.y}" r="2.6"><title>${esc(`${t}. The front passed at ${fmtTime(q.ms)}.`)}</title></circle>`).join("")
-      + p.clears.map((q) => `<circle class="ln-clr" cx="${q.x}" cy="${q.y}" r="2.6"><title>${esc(`${t}. The rear passed at ${fmtTime(q.ms)}, ${dur(q.p.clear_after_s * 1000)} after the front.`)}</title></circle>`).join("")
+      + p.clears.map((q) => `<circle class="ln-clr" cx="${q.x}" cy="${q.y}" r="2.6"><title>${esc(`${t}. The signal changed back at ${fmtTime(q.ms)}, ${dur(q.p.clear_after_s * 1000)} after the front passed. The rear was then at the next signal site.`)}</title></circle>`).join("")
       + p.late.map((q) => `<circle class="ln-late" cx="${q.x}" cy="${q.y}" r="4"><title>${esc(`${t}. ${lateText(q.p)}`)}</title></circle>`).join("")
       + `</a>`;
   }
@@ -247,7 +247,7 @@ export const lateText = (p) =>
 export function lanesLegend(m, names = {}) {
   const items = Object.entries(SIGNALS).map(([k, x]) => `<span class="term"${tip(x.text, { word: "signal" })}><i class="asp ${k}"></i> ${x.label}</span>`);
   if (m.lanes.some((x) => x.split)) items.push(`<span>Upper half: signals for ${esc(trainsFor(names, "rising"))}. Lower half: signals for ${esc(trainsFor(names, "falling"))}.</span>`);
-  if (m.paths.length) items.push(`<span><b class="k-head">●─</b> The front of a train. Select the line to see the train.</span><span><b class="k-rear">○</b> The rear of the train</span>`);
+  if (m.paths.length) items.push(`<span><b class="k-head">●─</b> The front of a train. Select the line to see the train.</span><span><b class="k-rear">○</b> The signal changed back behind the train</span>`);
   if (m.paths.some((p) => p.late.length)) items.push(`<span class="term"${tip(wordText("late-change"), { word: "late-change" })}><b class="k-late">◌</b> Late signal change, not used</span>`);
   return `<div class="legend">${items.join("")}</div>`;
 }
@@ -348,7 +348,7 @@ export function passedHtml(list, v, { now = Date.now() } = {}) {
   const more = (p) => [link(p), ...(v.eot ? [p.train.unit_addr != null ? `<span class="mono">${esc(p.train.unit_addr)}</span>` : none] : []),
     `Signal ${esc(p.signal ?? "unknown")}: ${sig(p.from_aspect, p.from)}, then ${sig(p.to_aspect, p.to)}`, clear(p)];
   return table(["Front passed", ...(v.road ? ["Locomotives"] : []), "Direction"], list.map(row))
-    + `<details data-fold="passed"><summary>More data about these trains</summary>${table(["Front passed", ...(v.eot ? ["Rear device"] : []), "Signal change", "Rear passed"], list.map(more))}</details>`;
+    + `<details data-fold="passed"><summary>More data about these trains</summary>${table(["Front passed", ...(v.eot ? ["Rear device"] : []), "Signal change", "Signal changed back"], list.map(more))}</details>`;
 }
 
 /**

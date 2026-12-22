@@ -128,7 +128,8 @@ const mpOf = (w) => w.mp_cont ?? w.milepost;
 
 /**
  * Geometry of the chart: x = time, y = continuous milepost (rising upwards). Head points are
- * the waysides' head times, rear points their block-clear times (observed only). Extrapolated
+ * the waysides' head times. A signal clears when the rear leaves the block ahead of it, so the
+ * clear of a site is a rear point at the next site (observed only, see rearPoints). Extrapolated
  * parts: an active train's head and rear position now (error ± mi), and a head at the station
  * extrapolated past the end waysides (error ± s). The EOT closest approach is a point on the
  * station's line with its error ± s. Returns null without a wayside track.
@@ -138,11 +139,12 @@ export function chartModel(r, { now = Date.now(), withEot = true, size = CHART }
   if (ws.length < 1) return null;
   const head = ws.map((w) => ({ ms: w.head_ms, mp: mpOf(w), milepost: w.milepost, name: w.name, wiu: w.wiu }));
   // block clears long after the head (held by something else: a following train, a signal
-  // left at stop) are not the rear: drawn apart, left out of the rear line and the band
-  const clears = ws.filter((w) => w.clear_ms != null).map((w) => ({ ms: w.clear_ms, mp: mpOf(w), milepost: w.milepost, wiu: w.wiu, after_s: (w.clear_ms - w.head_ms) / 1000 }));
+  // left at stop) are not the rear: drawn apart at their own signal, left out of the rear line and the band
+  const clears = ws.filter((w) => w.clear_ms != null).map((w) => ({ ms: w.clear_ms, mp: mpOf(w), milepost: w.milepost, wiu: w.wiu, after_s: (w.clear_ms - w.head_ms) / 1000, w }));
   const lateS = lateClearS(clears.map((c) => c.after_s));
-  const rear = clears.filter((c) => c.after_s >= 0 && c.after_s <= lateS);
-  const late = clears.filter((c) => !rear.includes(c));
+  const isLate = (c) => c.after_s < 0 || c.after_s > lateS;
+  const rear = rearPoints(ws, clears.filter((c) => c.w.clear_rear ?? !isLate(c)).map((c) => c.w));
+  const late = clears.filter((c) => isLate(c) && !c.w.clear_rear).map(({ w, ...c }) => c);
   const stMp = r.at_station?.station_mp_cont ?? r.at_station?.station_milepost ?? null;
   const ext = { head: null, rear: null, station: null };
   const a = r.active;
@@ -193,6 +195,23 @@ export function chartModel(r, { now = Date.now(), withEot = true, size = CHART }
   return m;
 }
 
+/**
+ * The rear points from the sites whose clear is the rear (`sites`, a part of `ws`; `ws` in the
+ * order the front passed them): the clear of a site is the rear at the next site. No point when
+ * the next site is not known: the last site, or one missing from the record (the group numbers
+ * are not neighbours). No point when the rear would be at the next site before the front,
+ * or after it was at a site further on (another train or route held that signal).
+ */
+export function rearPoints(ws, sites) {
+  const pts = sites.flatMap((w) => {
+    const next = ws[ws.indexOf(w) + 1];
+    if (!next || Math.abs(next.group - w.group) !== 1 || w.clear_ms < next.head_ms) return [];
+    return [{ ms: w.clear_ms, mp: mpOf(next), milepost: next.milepost, wiu: next.wiu, signal: { wiu: w.wiu, milepost: w.milepost } }];
+  });
+  let min = Infinity;
+  return pts.reverse().filter((p) => p.ms <= min && ((min = p.ms), true)).reverse();
+}
+
 /** A block clear later than this after the head (s) is not the rear passing: 3 times the median
  *  delay, at least 10 minutes. */
 export function lateClearS(delays) {
@@ -221,6 +240,18 @@ export function mpTicks(y0, y1) {
 
 const poly = (pts) => pts.map((p) => `${p.x},${p.y}`).join(" ");
 
+/** The part of the front line while the rear is known: from the first to the last rear point (or to the last front point). */
+function bandHead(head, rear) {
+  const [t0, t1] = [rear[0].ms, rear.at(-1).ms];
+  const at = (t) => head.flatMap((b, i) => {
+    const a = head[i - 1];
+    if (!a || t < a.ms || t > b.ms || a.ms === b.ms) return [];
+    const f = (t - a.ms) / (b.ms - a.ms);
+    return [{ x: +(a.x + f * (b.x - a.x)).toFixed(1), y: +(a.y + f * (b.y - a.y)).toFixed(1) }];
+  }).slice(0, 1);
+  return [...at(t0), ...head.filter((p) => p.ms > t0 && p.ms < t1), ...at(t1)];
+}
+
 /** The chart as SVG; each point carries data-ms / data-mp (tests, tooltips). `stationLabel` from /api/config. */
 export function chartSvg(m, { stationLabel = "the receiver", label = "Movement of the train" } = {}) {
   const { w, h, l, r: R, t: T, b: B } = m.size;
@@ -233,8 +264,8 @@ export function chartSvg(m, { stationLabel = "the receiver", label = "Movement o
       + `<text class="tp-station-lbl" x="${w - R - 4}" y="${m.station.y - 5}" text-anchor="end">${esc(cap(stationLabel))}</text>`;
   }
   if (m.now) body += `<line class="tp-now" x1="${m.now.x}" x2="${m.now.x}" y1="${T}" y2="${h - B}"/><text class="tp-now-lbl" x="${m.now.x + 4}" y="${T + 9}">Now, ${esc(fmtHm(m.now.ms))}</text>`;
-  if (m.head.length > 1 && m.rear.length > 0) {
-    body += `<polygon class="tp-band" points="${poly(m.head)} ${poly([...m.rear].reverse())}"/>`;
+  if (m.head.length > 1 && m.rear.length > 1) {
+    body += `<polygon class="tp-band" points="${poly(bandHead(m.head, m.rear))} ${poly([...m.rear].reverse())}"/>`;
   }
   if (m.head.length > 1) body += `<polyline class="tp-head" points="${poly(m.head)}"/>`;
   if (m.rear.length > 1) body += `<polyline class="tp-rear" points="${poly(m.rear)}"/>`;
@@ -246,7 +277,7 @@ export function chartSvg(m, { stationLabel = "the receiver", label = "Movement o
   }
   body += m.head.map((p) => `<circle class="tp-hd" cx="${p.x}" cy="${p.y}" r="4" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(siteName(p))}: the front passed at ${esc(fmtTime(p.ms))}</title></circle>`).join("");
   body += m.late.map((p) => `<circle class="tp-late" cx="${p.x}" cy="${p.y}" r="3" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(mile(p))}: the signal changed ${esc(dur(p.after_s * 1000))} after the front passed. This is too late for the rear of this train.</title></circle>`).join("");
-  body += m.rear.map((p) => `<circle class="tp-rr" cx="${p.x}" cy="${p.y}" r="3.5" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(mile(p))}: the rear passed at ${esc(fmtTime(p.ms))}</title></circle>`).join("");
+  body += m.rear.map((p) => `<circle class="tp-rr" cx="${p.x}" cy="${p.y}" r="3.5" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(mile(p))}: the rear passed at ${esc(fmtTime(p.ms))}. The signal behind the train, at mile ${esc(num(p.signal.milepost, 1))}, changed back at this time.</title></circle>`).join("");
   if (m.eot) {
     body += `<line class="tp-eot-err" x1="${m.eot.xa}" x2="${m.eot.xb}" y1="${m.eot.y}" y2="${m.eot.y}"/>`
       + `<rect class="tp-eot" x="${m.eot.x - 5}" y="${m.eot.y - 5}" width="10" height="10" transform="rotate(45 ${m.eot.x} ${m.eot.y})" data-ms="${m.eot.ms}" data-mp="${m.eot.mp}"><title>Rear device ${esc(m.eot.unit ?? "")} was nearest at ${esc(fmtTime(m.eot.ms))} (±${num(m.eot.err_s, 0)} seconds)</title></rect>`;
@@ -321,9 +352,9 @@ export function waysidesHtml(r) {
     const clear = w.clear_ms != null ? esc(fmtTime(w.clear_ms)) : noneMark(w.none?.clear || "no_block_clear_heard");
     const leg = w.leg?.mph != null ? fmtErr(num(w.leg.mph, 0), w.leg.error_mph, "mph") : noneMark(w.none?.leg);
     return `<tr class="row" data-wiu="${esc(w.wiu)}"><td class="c1"><a href="#/wayside/${esc(w.wiu)}">${esc(siteName(w))}</a></td><td data-l="Mile marker">${esc(num(w.milepost, 2))}</td>`
-      + `<td data-l="Front passed">${esc(fmtTime(w.head_ms))}</td><td data-l="Rear passed">${clear}</td><td data-l="Signal change">${aspectChange(w)}</td><td data-l="Speed from the last site">${leg}</td></tr>`;
+      + `<td data-l="Front passed">${esc(fmtTime(w.head_ms))}</td><td data-l="Signal changed back">${clear}</td><td data-l="Signal change">${aspectChange(w)}</td><td data-l="Speed from the last site">${leg}</td></tr>`;
   }).join("");
-  return `<div class="scroll"><table class="cards"><thead><tr><th>Signal site</th><th>Mile marker</th><th>Front passed</th><th>Rear passed</th><th>Signal change</th><th>Speed from the last site</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll"><table class="cards"><thead><tr><th>Signal site</th><th>Mile marker</th><th>Front passed</th><th><span class="term"${tip("The signal behind the train changed back at this time. The rear of the train was then at the next signal site.")}>Signal changed back</span></th><th>Signal change</th><th>Speed from the last site</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** Brake air pressure over the time (psi), or null. A repeater copy has the same data as the message of the train. */

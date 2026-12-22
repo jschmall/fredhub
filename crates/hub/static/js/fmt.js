@@ -203,7 +203,7 @@ export const REASONS = {
   no_wayside_track: "No signal changes match this train.",
   no_closest_approach: "The radio signal does not show when the rear was nearest.",
   eot_closest_before_head: "The times of the front and the rear do not agree.",
-  no_block_clear_heard: "fredhub did not hear when the rear passed.",
+  no_block_clear_heard: "fredhub did not hear when the signal changed back.",
   not_yet: "Not yet.",
   first_wayside: "This is the first signal site for this train.",
   no_milepost: "The mile marker of this signal site is unknown.",

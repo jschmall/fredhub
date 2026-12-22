@@ -191,8 +191,12 @@ the fields in the [matrix](#field--source-matrix). Links to a mockup show the la
   rear passed, heard for; each with its error and one sentence about the method.
 - **Movement of the train** (ITC): x = time, y = mile marker. Front line through the front points, rear line through the
   rear points, the shaded area between them is the train, the receiver is a dashed line, the time when the rear device
-  was nearest is a diamond. A rear point more than 3 × the median delay (at least 10 min) after the front is drawn apart
-  as a "late signal change" and is not used. Extrapolated parts are dashed, with their error.
+  was nearest is a diamond. A signal clears when the rear leaves the block ahead of it, so its clear is a rear point at the
+  **next** site the front passed. There is no rear point when that site is not known (the last site, or a site missing from
+  the record: group numbers that are not neighbours), when the rear was at a site further on before that time, or when the
+  hub says that the clear is not the rear (`clear_rear`). The shaded area covers only the time when the rear is known.
+  A clear more than 3 × the median delay (at least 10 min) after the front is drawn apart at its own signal, as a "late
+  signal change", and is not used. Extrapolated parts are dashed, with their error.
 - **Locomotives**, **Direction** (the evidence), **Rear of the train** (brake air pressure chart, rear device, speed from
   the rear device), front device and remote locomotives, **Signal sites passed**, how fredhub matched the parts, and
   why values are missing. Values for experts are in sections that open; they stay open when the page updates.

@@ -18,11 +18,12 @@ const src = (live, bands = {}) => S.createStore(S.fromConfig({
   dpu_bands: bands,
 }, NOW));
 
-/** Waysides every 2 mi, falling mileposts, 2.5 min apart; block clear 2 min after the head. */
+/** Waysides every 2 mi, falling mileposts, 2.5 min apart (48 mph). The train is 1.6 mi long: the
+ *  signal clears 2 min after the front is at the next one, so 4.5 min after the front passed it. */
 function waysides() {
   return [120, 118, 116, 114, 112, 110].map((mp, i) => ({
-    wiu: `w${i}`, name: `Signal ${mp * 10}`, milepost: mp, mp_cont: mp, head_ms: NOW - 40 * MIN + i * 150_000,
-    clear_ms: i < 5 ? NOW - 38 * MIN + i * 150_000 : null, from: 3, to: 15, from_aspect: "clear", to_aspect: "stop",
+    wiu: `w${i}`, group: 90 - i, name: `Signal ${mp * 10}`, milepost: mp, mp_cont: mp, head_ms: NOW - 40 * MIN + i * 150_000,
+    clear_ms: i < 5 ? NOW - 35.5 * MIN + i * 150_000 : null, from: 3, to: 15, from_aspect: "clear", to_aspect: "stop",
     aspect_status: "inferred", signal: 1,
     ...(i ? { leg: { mph: 48, error_mph: 7 } } : { none: { leg: "first_wayside" } }),
     ...(i === 5 ? { none: { clear: "no_block_clear_heard" } } : {}),
@@ -187,13 +188,83 @@ test("a block clear long after the head is not the rear", () => {
   assert.equal(m.rear.length, 4);
   assert.equal(m.late.length, 1);
   assert.equal(m.late[0].wiu, "w1");
-  assert.equal(m.late_s, 600, "3 × the 2 min median is below the 10 min floor");
+  assert.equal(m.late[0].mp, 118, "at its own signal");
+  assert.equal(m.late_s, 810, "3 × the 4.5 min median");
+  assert.equal(P.lateClearS([120, 120]), 600, "at least 10 min");
   assert.ok(m.late[0].x <= m.size.w - m.size.r, "drawn at the right edge");
   assert.ok(m.x1 < r.waysides[1].clear_ms, "the late clear does not stretch the time axis");
   const svg = P.chartSvg(m);
   assert.equal((svg.match(/class="tp-late"/g) || []).length, 1);
   assert.ok(!svg.match(/<polyline class="tp-rear" points="([^"]+)"/)[1].includes(`${m.late[0].x},`));
   assert.match(P.chartLegend(m), /1 late signal change<?[^>]*, not used/);
+});
+
+/** Miles between the front line and the rear line at the time `ms`. */
+function drawnLength(m, ms) {
+  const at = (pts) => {
+    const i = pts.findIndex((p, k) => k > 0 && pts[k - 1].ms <= ms && ms <= p.ms);
+    return i < 1 ? null : pts[i - 1].mp + (pts[i].mp - pts[i - 1].mp) * (ms - pts[i - 1].ms) / (pts[i].ms - pts[i - 1].ms);
+  };
+  const h = at(m.head), r = at(m.rear);
+  return h == null || r == null ? null : Math.abs(h - r);
+}
+
+test("the rear line is one train length behind the front line, in both directions", () => {
+  for (const dir of ["south", "north"]) {
+    const r = full();
+    if (dir === "north") r.waysides.forEach((w, i) => Object.assign(w, { milepost: 110 + 2 * i, mp_cont: 110 + 2 * i, group: 85 + i }));
+    const m = P.chartModel(r, { now: NOW });
+    const both = [m.rear[0].ms, (m.rear[0].ms + m.head.at(-1).ms) / 2, m.head.at(-1).ms];
+    for (const t of both) assert.ok(Math.abs(drawnLength(m, t) - 1.6) < 1e-6, `${dir}: ${drawnLength(m, t)} miles`);
+    // each clear is the rear at the next site, not at its own signal
+    assert.deepEqual(m.rear.map((p) => [p.ms, p.mp]), r.waysides.slice(0, 5).map((w, i) => [w.clear_ms, r.waysides[i + 1].mp_cont]));
+  }
+  // 1.6 miles at 48 mph: the rear is at the station 2 min after the front
+  const r = full();
+  r.at_station.head_ms = NOW - 40 * MIN + (120 - 112.6) / 0.8 * MIN;
+  const m = P.chartModel(r, { now: NOW });
+  const [a, b] = [m.rear.find((p) => p.mp === 114), m.rear.find((p) => p.mp === 112)];
+  assert.ok(Math.abs(a.ms + (114 - 112.6) / 2 * (b.ms - a.ms) - r.at_station.head_ms - 2 * MIN) < 1);
+  assert.match(P.chartSvg(m), /Mile 114: the rear passed at [^<]*\. The signal behind the train, at mile 116, changed back/);
+});
+
+test("the shaded area covers only the time when the rear is known", () => {
+  const r = full();
+  for (const i of [0, 1]) r.waysides[i].clear_ms = null; // the first rear point is at the site 3
+  const m = P.chartModel(r, { now: NOW });
+  const band = P.chartSvg(m).match(/class="tp-band" points="([^"]+)"/)[1].split(" ").map((p) => p.split(",").map(Number));
+  assert.equal(Math.min(...band.map((p) => p[0])), m.rear[0].x);
+  assert.equal(band.filter((p) => p[0] === m.rear[0].x).length, 2, "front and rear at the same time");
+  for (const w of r.waysides.slice(0, 4)) w.clear_ms = null;
+  assert.doesNotMatch(P.chartSvg(P.chartModel(r, { now: NOW })), /tp-band/, "one rear point: no area");
+});
+
+test("no rear point where the rear is not known", () => {
+  // the last site: no next site in the record
+  const last = full();
+  last.waysides[5].clear_ms = last.waysides[5].head_ms + 4.5 * MIN;
+  assert.equal(P.chartModel(last, { now: NOW }).rear.length, 5);
+  // a site between two others is missing: the clear before it is the rear at a site not in the record
+  const gap = full();
+  gap.waysides.splice(2, 1);
+  assert.deepEqual(P.chartModel(gap, { now: NOW }).rear.map((p) => p.mp), [118, 112, 110]);
+  // the same for a site without a mile marker
+  const noMp = full();
+  Object.assign(noMp.waysides[2], { milepost: null, mp_cont: null });
+  assert.deepEqual(P.chartModel(noMp, { now: NOW }).rear.map((p) => p.mp), [118, 112, 110]);
+  // the hub says that a clear is not the rear (a control point's next route): not on the line, and not late
+  const cp = full();
+  cp.waysides.forEach((w, i) => { if (w.clear_ms != null) w.clear_rear = i !== 1; });
+  const m = P.chartModel(cp, { now: NOW });
+  assert.deepEqual([m.rear.map((p) => p.mp), m.late.length], [[118, 114, 112, 110], 0]);
+  // held by something else, but not late: the rear was at the site after it before that
+  const held = full();
+  held.waysides[1].clear_ms = held.waysides[2].clear_ms + 30_000;
+  assert.deepEqual(P.chartModel(held, { now: NOW }).rear.map((p) => p.mp), [118, 114, 112, 110]);
+  // the rear cannot be at a site before the front
+  const early = full();
+  early.waysides[1].clear_ms = early.waysides[2].head_ms - 1000;
+  assert.equal(P.chartModel(early, { now: NOW }).rear.length, 4);
 });
 
 test("extrapolated parts are drawn apart, with their error", () => {
@@ -272,14 +343,16 @@ test("the replay_train record renders: chart points match waysides[]", { skip: !
   assert.equal(head.length, ws.length);
   assert.ok(head.length >= 8, `${head.length} waysides`);
   head.forEach((p, i) => { assert.equal(p.ms, ws[i].head_ms); assert.equal(p.mp, ws[i].mp_cont ?? ws[i].milepost); });
-  // every stored block clear is drawn: on the rear line, or apart when it came too late to be the rear
+  // a clear that is the rear is drawn at the next site; one that came too late, apart at its own
   const late = pts("tp-late");
   const cl = ws.filter((w) => w.clear_ms != null);
-  assert.equal(rear.length + late.length, cl.length);
-  const lateS = P.lateClearS(cl.map((w) => (w.clear_ms - w.head_ms) / 1000));
-  const onLine = cl.filter((w) => w.clear_ms - w.head_ms >= 0 && w.clear_ms - w.head_ms <= lateS * 1000);
+  const next = (w) => ws[ws.indexOf(w) + 1];
+  const onLine = cl.filter((w) => w.clear_rear && next(w) && Math.abs(next(w).group - w.group) === 1 && w.clear_ms >= next(w).head_ms)
+    .filter((w, i, all) => all.slice(i + 1).every((x) => x.clear_ms >= w.clear_ms));
+  assert.ok(onLine.length > 0, "a rear line");
   assert.equal(rear.length, onLine.length);
-  rear.forEach((p, i) => { assert.equal(p.ms, onLine[i].clear_ms); assert.equal(p.mp, onLine[i].mp_cont ?? onLine[i].milepost); });
+  rear.forEach((p, i) => { assert.equal(p.ms, onLine[i].clear_ms); assert.equal(p.mp, next(onLine[i]).mp_cont ?? next(onLine[i]).milepost); });
+  late.forEach((p) => assert.ok(cl.some((w) => !w.clear_rear && w.clear_ms === p.ms && (w.mp_cont ?? w.milepost) === p.mp)));
   console.log(`replay record: ${head.length} head points, ${rear.length} rear points, ${late.length} late clears`);
   // the head and rear lines go through exactly those points
   const line = (cls) => svg.match(new RegExp(`<polyline class="${cls}" points="([^"]+)"`))?.[1].split(" ").map((s) => s.split(",").map(Number));
