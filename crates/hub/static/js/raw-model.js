@@ -222,10 +222,9 @@ function eotCells(f) {
     + `<td data-l="Paired" class="hide-n">${esc(PAIRED[e.arm_status] || "—")}</td>`;
 }
 
-/** Who sent a message: the bit after it (absent up to fredd 0.26.0). */
-const SENDER = { true: "from a repeater", false: "from the train" };
-const senders = (frames) => [false, true].map((k) => [frames.filter((x) => x.msg?.repeater === k).length, SENDER[k]])
-  .filter(([n]) => n).map(([n, s]) => `, ${n} ${s}`).join("");
+/** Who sent the messages: the bit after each (absent up to fredd 0.26.0). */
+const SENDER = [[false, "Train"], [true, "Repeater"]];
+const senderCell = (frames) => `<td data-l="Sender">${SENDER.filter(([k]) => frames.some((x) => x.msg?.repeater === k)).map(([, s]) => s).join(", ") || "—"}</td>`;
 
 /** EOT rows: one per burst, its frames folded under it (open with `open` holding the burst key). */
 export function eotRowsHtml(frames, { open = new Set(), fresh = new Set() } = {}) {
@@ -233,16 +232,16 @@ export function eotRowsHtml(frames, { open = new Set(), fresh = new Set() } = {}
     const f = b.frames[0], o = open.has(b.key), n = b.frames.length;
     const fixed = b.frames.filter((x) => x.msg?.bch_corrected).length;
     const head = `<tr class="row burst${fresh.has(f.id) ? " new" : ""}" data-burst="${esc(b.key)}"><td class="c1 mono">${toggle(o)} ${tms(f.ts_ms)}</td>`
-      + `<td data-l="Rear device"><a href="#/eot/${esc(b.unit)}">${esc(b.unit)}</a></td>${eotCells(f)}`
-      + `<td class="num" data-l="Signal strength">${esc(sig(f.msg || {}))}</td><td>${count(n, "message")}${senders(b.frames)}${fixed ? `, ${fixed} repaired` : ""}</td>`
+      + `<td data-l="Rear device"><a href="#/eot/${esc(b.unit)}">${esc(b.unit)}</a></td>${senderCell(b.frames)}${eotCells(f)}`
+      + `<td class="num" data-l="Signal strength">${esc(sig(f.msg || {}))}</td><td>${count(n, "message")}${fixed ? `, ${fixed} repaired` : ""}</td>`
       + `<td data-l="Visit" class="hide-n">${visitLink(f.pass_id)}</td></tr>`;
     if (!o) return head;
-    return head + b.frames.map((x) => `<tr class="row sub"><td class="c1 mono">${tms(x.ts_ms)}</td><td></td>${eotCells(x)}`
-      + `<td class="num" data-l="Signal strength">${esc(sig(x.msg || {}))}</td><td class="muted mono" data-l="All data (hex)">${esc(x.msg?.raw ?? "")}${repaired(x.msg?.bch_corrected)}${SENDER[x.msg?.repeater] ? `, ${SENDER[x.msg.repeater]}` : ""}</td><td class="hide-n"></td></tr>`).join("");
+    return head + b.frames.map((x) => `<tr class="row sub"><td class="c1 mono">${tms(x.ts_ms)}</td><td></td>${senderCell([x])}${eotCells(x)}`
+      + `<td class="num" data-l="Signal strength">${esc(sig(x.msg || {}))}</td><td class="muted mono" data-l="All data (hex)">${esc(x.msg?.raw ?? "")}${repaired(x.msg?.bch_corrected)}</td><td class="hide-n"></td></tr>`).join("");
   }).join("");
 }
 
-export const EOT_HEAD = `<tr><th>Time</th><th>${term("rear-device")}</th><th class="num">${term("brake-air")}</th><th>Motion</th><th>${term("rear-light")}</th><th>Battery</th><th class="hide-n">${term("paired")}</th><th class="num">${term("signal-level", "Signal strength")}</th><th>Messages</th><th class="hide-n">${term("visit")}</th></tr>`;
+export const EOT_HEAD = `<tr><th>Time</th><th>${term("rear-device")}</th><th>${term("repeater", "Sender")}</th><th class="num">${term("brake-air")}</th><th>Motion</th><th>${term("rear-light")}</th><th>Battery</th><th class="hide-n">${term("paired")}</th><th class="num">${term("signal-level", "Signal strength")}</th><th>Messages</th><th class="hide-n">${term("visit")}</th></tr>`;
 
 /** A front device message; its codes and parity open with the row. */
 export function hotRowHtml(f, { open = false, fresh = false } = {}) {

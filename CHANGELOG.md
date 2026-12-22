@@ -30,6 +30,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - The time when the rear passed is better for stored trains too, because the strongest messages of the train are no longer left
   out. On a copy of real data the length from the rear device now differs from the length from the signals by 0.12 miles
   (median) instead of 0.94. Some stored trains get a different time, length or rear device.
+- Train details: the graph of the radio frequency data is readable in the dark theme and on a phone.
 
 ## [0.26.0] - 2026-12-21
 
