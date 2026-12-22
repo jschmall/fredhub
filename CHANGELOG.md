@@ -19,8 +19,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   not set.
 - **Database:** a new table, `settings`. A rollback is possible: the older version ignores the table and the saved settings.
 - Hub API: `GET` and `POST /api/setup`.
-- fredhub image: the licence texts of its parts are in `/usr/share/doc/fredhub/`.
-- `scripts/test-fredhub-image.sh` tests a fredhub image without a radio.
+- fredhub and fredd images: the licence texts of their parts are in `/usr/share/doc/fredhub/` and `/usr/share/doc/fredd/`.
+- `scripts/test-fredhub-image.sh` and `scripts/test-fredd-image.sh` test an image without a radio.
 
 ### Changed
 - The compose example no longer sets `FREDHUB_SPEED_UNITS`, so the page Setup can change it. The default is the same.
@@ -33,6 +33,17 @@ changed setting) and **Update** (something to do). Entries use the file names an
   `restart` line, as the example has. Before, the hub started again inside the container.
 - **Breaking:** fredhub image: programs that the hub does not use, such as `curl`, `python3` and `s6`, are gone. `sh` and `bash` are
   still there.
+- fredd image: it now builds on a plain Debian 13 system and is less than half the size. It needs no change in the compose file or the
+  settings. The rtl-sdr version (2.0.2) and the way it reads USB stay the same. Tested without a
+  dongle on amd64, and on arm64 only in emulation. Not yet tested with a dongle, with an Airspy or on a real Raspberry Pi.
+- fredd image: a stop takes less than a second (it took about three), also while fredd waits for its next start.
+- fredd image: a command after the image name (`docker compose run fredd-eot rtl_test`) runs alone. Before, fredd ran next to it and
+  could hold the dongle.
+
+### Removed
+- **Breaking:** fredd image: the input `soapy:driver=rtlsdr` does not work any more. Use `rtlsdr:` with the serial number.
+- **Breaking:** fredd image: programs that fredd does not use, such as `curl`, `python3` and `s6`, are gone. The `rtl_` programs,
+  `SoapySDRUtil` and `bash` are still there.
 
 ### Fixed
 - Without a name for the place, the pages said "Trains near station now". They now say "the receiver", as the documents tell.

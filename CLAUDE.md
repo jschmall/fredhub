@@ -22,7 +22,9 @@ architecture and frame formats are in `docs/technical/`, old plans in `docs/arch
   - Marks at the start of an entry: `**Breaking:**`, `**Database:**` (say if a rollback is possible), `**Setting:**`, `**Update:**`.
   - Plain words, short sentences. No private issue numbers (`#8`), no site details, no guesses.
 - Release: heading `## [X.Y.Z] - YYYY-MM-DD` with one summary sentence, compare link at the end of the file, bump `Cargo.toml`
-  (and `Cargo.lock`), run the tests and `scripts/check-changelog.py`, commit "Release X.Y.Z", annotated tag `vX.Y.Z`,
+  (and `Cargo.lock`), renew `DEBIAN` and `SNAPSHOT` in `docker/Dockerfile` together (`docs/development.md`, "Images"), run
+  `scripts/test-fredd-image.sh` and `scripts/test-fredhub-image.sh` on the new images, run the tests and
+  `scripts/check-changelog.py`, commit "Release X.Y.Z", annotated tag `vX.Y.Z`,
   push branch and tag to `origin` (Forgejo). Never move or delete a pushed tag.
 - The JSON `schema` number changes only when the message format breaks.
 
