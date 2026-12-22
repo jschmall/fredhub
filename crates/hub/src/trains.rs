@@ -249,7 +249,7 @@ pub fn analyse(points: &[Point], kind: Kind, track_m: Option<f64>) -> Analysis {
     let fit = (kind == Kind::Train).then(|| speed(&direct, track_m));
     let closest = match &fit {
         Some(Ok(s)) if SPEED_PROVEN => Some((s.closest_ms, "doppler", 30.0)),
-        // frames of an older fredd do not say who sent them: they count as before
+        // frames of an older fredd do not say who sent them: the strongest are from the train
         _ => rf_peak(&of(&bursts, &[Via::Direct, Via::Unknown])),
     };
     Analysis {
@@ -612,7 +612,7 @@ mod tests {
         assert!(a.closest.is_none() && a.trial().is_none());
     }
 
-    /// Frames of an older fredd: no speed, the closest approach as before.
+    /// Frames of an older fredd: no speed, the closest approach from all of them.
     #[test]
     fn frames_without_the_bit() {
         let mut pts = passing(15.0, 600.0, 3.0, 1);

@@ -59,7 +59,7 @@ Built at query time from passes, so the rules can change without a migration:
   (`repeater`); frames from fredd 0.26.0 or older are `unknown`. The frames of one sender with gaps under 5 s are a burst, with the
   median of their carrier offsets. A repeater does not move: its copies have no Doppler shift, and their level is even (0-3 dB in
   one pass, against 10-42 dB for direct frames in most passes). So the speed fit uses direct bursts only. The closest approach
-  uses direct bursts, and unknown ones as before. In 3,847 recordings of one site 75% of the frames were repeater copies.
+  uses direct bursts, and unknown ones: near the antenna the train is stronger than the repeater. In 3,847 recordings of one site 75% of the frames were repeater copies.
   Versions 0.11.0 to 0.26.0 took the 200-300 Hz between the two carriers for a carrier that settles after key-up, and fitted
   the speed to "settled" frames, 98.5% of them copies.
 

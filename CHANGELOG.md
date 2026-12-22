@@ -27,6 +27,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Fixed
 - The speed from the rear device was measured mostly on repeater copies. A repeater does not move, so these speeds were wrong. Now
   only messages that come directly from the train count, for the speed and for the time when the rear passed.
+- The time when the rear passed is better for stored trains too, because the strongest messages of the train are no longer left
+  out. On a copy of real data the length from the rear device now differs from the length from the signals by 0.12 miles
+  (median) instead of 0.94. Some stored trains get a different time, length or rear device.
 
 ## [0.26.0] - 2026-12-21
 
