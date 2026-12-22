@@ -44,8 +44,13 @@ the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 
 | 40 | confirmation indicator |
 | 41 | turbine status |
 | 42 | motion detected |
-| 43 | marker light battery weak |
+| 43 | marker light battery weak (see the note below) |
 | 44 | marker light on |
+
+**Marker light battery (bit 43).** The 2005 AAR standard S-5701 defines it as 1 = marker light battery weak, 0 = OK or not
+monitored. It is reported to be a spare now; this is not confirmed. In stored frames of one site it is 0 in all 104,564
+frames without a bit error, from 110 units, and 5 of these units reported a `very_low` main battery. So do not use it as a
+warning.
 
 **Repeaters.** A repeater on the ground receives a frame and sends it again, so that it goes farther. fredd reports the bit after the
 frame as `repeater`. The meaning of the bit comes from the notes of [xng](https://github.com/airframesio/xng), and 3,847
