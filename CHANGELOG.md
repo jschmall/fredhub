@@ -23,6 +23,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - `scripts/test-fredhub-image.sh` and `scripts/test-fredd-image.sh` test an image without a radio.
 
 ### Changed
+- **Database:** Train model version 4: the train records are made again once at the first start. A rollback is possible: the older
+  version makes them again too.
 - The compose example no longer sets `FREDHUB_SPEED_UNITS`, so the page Setup can change it. The default is the same.
 - Hub: `docker stop` ends the hub in some seconds, also while a page is open or while it gets the rail lines.
 - fredhub image: it now builds on a plain Debian 13 system and is much smaller. The compose file, the settings, the data folder and
@@ -33,9 +35,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
   `restart` line, as the example has. Before, the hub started again inside the container.
 - **Breaking:** fredhub image: programs that the hub does not use, such as `curl`, `python3` and `s6`, are gone. `sh` and `bash` are
   still there.
-- fredd image: it now builds on a plain Debian 13 system and is less than half the size. It needs no change in the compose file or the
-  settings. The rtl-sdr version (2.0.2) and the way it reads USB stay the same. Tested without a
-  dongle on amd64, and on arm64 only in emulation. Not yet tested with a dongle, with an Airspy or on a real Raspberry Pi.
+- fredd image: it now builds on a plain Debian 13 system and is less than half the size. It needs no change in the compose file or
+  the settings. The rtl-sdr version (2.0.2) and the way it reads USB stay the same. Tested with a real RTL-SDR dongle on amd64: 72
+  minutes of ITC with no samples lost, and it comes back after a crash and after the dongle is disconnected (done in software).
+  Tested on arm64 only in emulation. Not tested on a real Raspberry Pi, with an Airspy or with SoapyRemote.
 - fredd image: a stop takes less than a second (it took about three), also while fredd waits for its next start.
 - fredd image: a command after the image name (`docker compose run fredd-eot rtl_test`) runs alone. Before, fredd ran next to it and
   could hold the dongle.
@@ -46,10 +49,14 @@ changed setting) and **Update** (something to do). Entries use the file names an
   `SoapySDRUtil` and `bash` are still there.
 
 ### Fixed
+- fredd: a DPU command that is sent a second time, with a mark in its header, was dropped as damaged. It is now decoded. The new
+  field `repeated` in the DPU message is true for such a copy. The meaning of the mark is inferred from one recording.
 - Without a name for the place, the pages said "Trains near station now". They now say "the receiver", as the documents tell.
 - An update that makes the train records again, or an import of line data, removed the signal sites, speed, length and locomotives of
   trains older than `FREDHUB_ITC_RETENTION_DAYS` (90 days), because the data for them is no longer stored. These older records now stay
   as they are. A rollback is possible, but an older version can still remove these details when it makes the records again.
+- The length of a train was sometimes much too long or too short (such as 14 miles), when a signal site was missing next to the
+  receiver or when something else kept a signal red. fredhub now does not use these signal times. Without a good time, there is no length.
 
 ## [0.30.0] - 2026-12-22
 

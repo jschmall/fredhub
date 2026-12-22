@@ -5,6 +5,13 @@
 use serde::Serialize;
 
 pub const SYNC: [u8; 2] = [0x3b, 0x16];
+/// Byte 3 of a message from the lead and from a remote.
+const LEAD: u8 = 0x43;
+const REMOTE: u8 = 0xc4;
+/// Byte 3 of a lead message that is sent a second time, about 0.3 s after the first. Observed: it
+/// is [`LEAD`] with bit 3 set, the LRC fits it, and the CRC is still that of the first message.
+/// That the bit means "repeated copy" is inferred from this; who sends the copy is unknown.
+const LEAD_REPEATED: u8 = LEAD | 0x08;
 /// Message lengths (bytes) heard so far.
 pub const LENGTHS: [usize; 5] = [12, 20, 23, 24, 28];
 /// Accepted range of the length byte.
@@ -21,13 +28,21 @@ pub fn crc16(bytes: &[u8]) -> u16 {
 }
 
 /// A complete message: sync, matching length byte, CRC-16 and LRC (XOR of all bytes = 0).
+/// The CRC of a repeated copy ([`LEAD_REPEATED`]) is that of the first message.
 pub fn valid(m: &[u8]) -> bool {
     let n = m.len();
-    (MIN_LEN..=MAX_LEN).contains(&n)
-        && m[..2] == SYNC
-        && m[2] as usize == n
-        && m.iter().fold(0, |a, b| a ^ b) == 0
-        && crc16(&m[..n - 3]).to_be_bytes() == m[n - 3..n - 1]
+    if !(MIN_LEN..=MAX_LEN).contains(&n)
+        || m[..2] != SYNC
+        || m[2] as usize != n
+        || m.iter().fold(0, |a, b| a ^ b) != 0
+    {
+        return false;
+    }
+    let mut body = m[..n - 3].to_vec();
+    if body[3] == LEAD_REPEATED {
+        body[3] = LEAD;
+    }
+    crc16(&body).to_be_bytes() == m[n - 3..n - 1]
 }
 
 /// The 11 bits of one async word: start 0, 8 data bits LSB first, odd parity, stop 1.
@@ -82,6 +97,8 @@ pub struct DpuFrame {
     /// Same value on the lead and the remote of one train, hex (meaning unknown).
     pub train_key: String,
     pub seq: u8,
+    /// A second copy of a lead message (inferred, see [`LEAD_REPEATED`]).
+    pub repeated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<Command>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,8 +163,8 @@ impl DpuFrame {
             return None;
         }
         let role = match m[3] {
-            0x43 => Role::Lead,
-            0xc4 => Role::Remote,
+            LEAD | LEAD_REPEATED => Role::Lead,
+            REMOTE => Role::Remote,
             _ => Role::Other,
         };
         let psi = |b: u8| b as f32 / 2.0;
@@ -191,6 +208,7 @@ impl DpuFrame {
             addr: format!("{:02x}{:02x}", m[4], m[5]),
             train_key: format!("{:02x}", m[6]),
             seq: m[7] & 0x1f,
+            repeated: m[3] == LEAD_REPEATED,
             command,
             status,
         })
@@ -259,6 +277,41 @@ mod tests {
         // valid, but not a known role or length
         assert_eq!(p(&[0x55, 1, 2, 3, 4, 5]).role, Role::Other);
         assert_eq!(p(&[0x43, 1, 2, 3, 4, 5, 6]).kind, Kind::Unknown);
+    }
+
+    #[test]
+    fn repeated_copy_of_a_lead_message() {
+        let first = encode(&[0x43, 1, 2, 3, 0x25, 0xa0, 0x8e, 0, 0, 0x1d, 80, 0, 24, 0x3f]);
+        // bit 3 of byte 3 set, LRC to match, CRC unchanged
+        let mut copy = first.clone();
+        copy[3] ^= 8;
+        assert!(!valid(&copy), "LRC of the first message");
+        *copy.last_mut().unwrap() ^= 8;
+        let (a, b) = (
+            DpuFrame::parse(&first).unwrap(),
+            DpuFrame::parse(&copy).unwrap(),
+        );
+        assert!(!a.repeated && b.repeated);
+        assert_eq!(
+            b,
+            DpuFrame {
+                repeated: true,
+                ..a
+            }
+        );
+        // a CRC made over the changed byte is not what the copies have
+        assert!(!valid(&encode(&copy[3..copy.len() - 3])));
+        // only this bit of a lead message
+        for (i, bit) in [(3, 4), (3, 0x10), (4, 8)] {
+            let mut x = first.clone();
+            x[i] ^= bit;
+            *x.last_mut().unwrap() ^= bit;
+            assert!(!valid(&x), "byte {i} bit {bit:#x}");
+        }
+        let mut remote = encode(&[0xc4, 1, 2, 3, 4, 5]);
+        remote[3] ^= 8;
+        *remote.last_mut().unwrap() ^= 8;
+        assert!(!valid(&remote));
     }
 
     #[test]

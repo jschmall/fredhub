@@ -56,7 +56,7 @@ the lead and remote locomotives of one train share one channel. `FREDD_DPU` list
 ```json
 {"schema":1,"type":"dpu","time":"2026-12-10T18:00:00.000Z","station":"my-station","freq_hz":457925000,
  "rf_dbfs":-31.2,"freq_offset_hz":140.0,"corrected":0,"raw":"3b1618c4...","dpu":{"role":"remote","kind":"status",
- "addr":"0304","train_key":"55","seq":5,"status":{"throttle":"N4","mode":"power","equalizing_psi":90.0,
+ "addr":"0304","train_key":"55","seq":5,"repeated":false,"status":{"throttle":"N4","mode":"power","equalizing_psi":90.0,
  "brake_pipe_psi":89.5,"brake_cylinder_psi":0.0,"main_reservoir_psi":125, ...}}}
 ```
 
@@ -67,7 +67,8 @@ the lead and remote locomotives of one train share one channel. `FREDD_DPU` list
 | `status` | remote | throttle in effect, mode, brake pipe, equalizing reservoir, brake cylinder and main reservoir pressures |
 
 `addr` is a radio address, **not a road number**; `train_key` is the same for the lead and remote of one train. Values
-named `*_raw` have an unverified meaning or unit. `corrected` counts words repaired to make both checksums
+named `*_raw` have an unverified meaning or unit. `repeated` is true for a second copy of a lead message, which comes about 0.3 s
+after the first; this meaning is inferred (see [protocols.md](protocols.md#dpu-message)). Messages from older versions of fredd do not have it. `corrected` counts words repaired to make both checksums
 pass; a message that fails them is never sent. Only trains with one remote have been heard so far.
 
 ## ITC base station beacons

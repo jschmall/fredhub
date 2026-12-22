@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
 /// Bump to rebuild the records from the stored data at start-up (those whose data is still stored).
-pub const MODEL_VERSION: i64 = 3;
+pub const MODEL_VERSION: i64 = 4;
 
 pub const SCHEMA: &str = "
 -- Per railroad line: what rising group numbers mean, which way signal 1 faces, milepost
@@ -645,6 +645,8 @@ pub fn retime_heads(t: &mut Track) {
 /// A control point's signals rest at stop and clear for the next route, so its clear counts
 /// only within the delay the intermediates show (1.5 times their median, at least 2 min more);
 /// without an intermediate clear to compare with, it does not count.
+/// The rear passes the waysides in order and never before the head: a clear before the head was at
+/// the next wayside, or after the clear of a wayside further on, is not the rear either.
 pub fn rear_clears(t: &mut Track) {
     let delay = |p: &Passage| p.clear_ms.map(|c| (c - p.drop_ms) as f64 / 1000.0);
     let ints: Vec<f64> = t
@@ -674,6 +676,26 @@ pub fn rear_clears(t: &mut Track) {
             None => false,
         };
     }
+    let mut first_after = i64::MAX;
+    for i in (0..t.passages.len()).rev() {
+        let head_next = t
+            .passages
+            .get(i + 1)
+            .filter(|n| neighbours(&t.passages[i], n))
+            .map_or(i64::MIN, |n| n.drop_ms);
+        let p = &mut t.passages[i];
+        if let Some(c) = p.clear_ms.filter(|_| p.clear_rear) {
+            p.clear_rear = c >= head_next && c <= first_after;
+            if p.clear_rear {
+                first_after = c;
+            }
+        }
+    }
+}
+
+/// No wayside is missing between two passages: their group numbers follow each other.
+fn neighbours(a: &Passage, b: &Passage) -> bool {
+    (a.group - b.group).abs() == 1
 }
 
 /// Speed from two passages, mph, with its 1-sigma error.
@@ -823,7 +845,8 @@ fn legs(t: &Track) -> Vec<Value> {
 /// Train length from block clearing: the signal at wayside k returns to proceed when the tail
 /// clears the block to k+1, so (clear at k - head at k+1) x speed is the length. Median over
 /// the pairs at the station (the pair around it and one on either side), where the speed is
-/// known; further away the train may have stopped.
+/// known; further away the train may have stopped. A pair with a wayside missing between them
+/// does not count: the tail cleared a block that ends at the missing one.
 pub fn block_length(
     t: &Track,
     around: (usize, usize),
@@ -834,6 +857,9 @@ pub fn block_length(
     let lo = around.0.saturating_sub(1);
     let hi = (around.0 + 2).min(t.passages.len());
     for p in t.passages[lo..hi].windows(2) {
+        if !neighbours(&p[0], &p[1]) {
+            continue;
+        }
         let Some(c) = p[0].clear_ms.filter(|_| p[0].clear_rear) else {
             continue;
         };
