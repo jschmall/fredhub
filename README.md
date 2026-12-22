@@ -122,6 +122,11 @@ No message after some trains passed? See [troubleshooting](docs/troubleshooting.
 - Help to find the meaning of the signal codes of your railroad: [what to send](docs/technical/itc-railroads.md#how-to-help).
 - Do not publish live train positions, or the exact location of a person.
 
+## How this project is built
+
+Most of the code and documentation is written with an AI coding tool, Claude Code. The maintainer directs the work and runs
+fredhub daily on real receivers. Bug reports and corrections are welcome, especially from people who know railroad radio.
+
 ## Legal
 
 Receiving these transmissions is legal in many places, but laws differ: check yours. fredhub never transmits. It is not a

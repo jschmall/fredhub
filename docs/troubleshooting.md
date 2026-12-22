@@ -12,7 +12,8 @@ Then open the **Receivers** page. It shows which receivers are on, their process
 
 ## No dongle
 
-fredd writes the reason to its log, stops, and starts again after a few seconds.
+fredd writes the reason to its log, stops, and starts again after a few seconds. `docker compose ps` shows the container as
+"starting" for some minutes, then as "unhealthy".
 
 | Log | What to do |
 |---|---|
@@ -93,7 +94,9 @@ Signs: `realtime` below about 0.98, and `overflows` that go up.
 - Full disk: reduce `FREDHUB_ITC_RAW_DAYS` and `FREDHUB_ITC_RETENTION_DAYS`.
 - The first start after an update can take a minute or more, because the hub builds its tables again.
 
-## A container restarts again and again
+## A program starts again and again
+
+The program starts again inside its container, so `docker compose ps` does not show a restart. The log repeats the reason.
 
 | Container | Usual reason |
 |---|---|
