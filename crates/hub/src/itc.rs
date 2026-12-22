@@ -390,6 +390,47 @@ fn device_changes(old: &[Value], new: &[Value]) -> Value {
     Value::Array(out)
 }
 
+/// Set a value of `itc_model`, never to a lower one.
+fn raise(tx: &rusqlite::Connection, key: &str, value: i64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO itc_model (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = MAX(value, excluded.value)",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+/// Before the visits are made again from the stored packets: note from when on that is possible
+/// (the packets that tell most of them are kept for a shorter time), and the highest id, so that
+/// a new visit does not get the id that an older train record knows another one by.
+fn note_lost_visits(tx: &rusqlite::Connection) -> Result<()> {
+    let (first, last, id): (Option<i64>, Option<i64>, Option<i64>) = tx.query_row(
+        "SELECT MIN(start_ms), MAX(end_ms), MAX(id) FROM itc_visits",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let (Some(first), Some(last), Some(id)) = (first, last, id) else {
+        return Ok(());
+    };
+    raise(tx, "visit_id", id)?;
+    let packets: Option<i64> = tx
+        .query_row(
+            &format!(
+                "SELECT ts_ms FROM itc_packets WHERE link_type IN ({}) ORDER BY id LIMIT 1",
+                crate::itc_store::SHORT_TYPES
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let from = packets.unwrap_or(last + 1);
+    // (a kept packet, such as an ACQ, can start a visit a little before the first of the others)
+    if first < from - 3_600_000 {
+        raise(tx, "visits_from", from)?;
+    }
+    Ok(())
+}
+
 impl Db {
     /// The last packet id the model has applied, and whether the model's tables were made by
     /// this version (if not, they are cleared and rebuilt from the stored packets).
@@ -405,6 +446,7 @@ impl Db {
         let ver = get(&self.conn, "version")?;
         if ver != Some(MODEL_VERSION) {
             let tx = self.conn.transaction()?;
+            note_lost_visits(&tx)?;
             tx.execute_batch(
                 "DELETE FROM itc_sightings; DELETE FROM itc_visits; DELETE FROM itc_visit_bases;
                  DELETE FROM itc_known_bases; DELETE FROM itc_wayside_changes;
@@ -557,8 +599,24 @@ impl Db {
             "DELETE FROM itc_wayside_changes WHERE ts_ms < ?1",
             [cutoff_ms],
         )?;
+        if n > 0 {
+            raise(&tx, "history_from", cutoff_ms)?;
+        }
         tx.commit()?;
         Ok(n)
+    }
+
+    /// The visits and the wayside history from before this time were deleted, all or in part
+    /// (i64::MIN: nothing was deleted).
+    pub fn itc_history_from(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT MAX(value) FROM itc_model WHERE key IN ('history_from', 'visits_from')",
+                [],
+                |r| r.get::<_, Option<i64>>(0),
+            )?
+            .unwrap_or(i64::MIN))
     }
 
     // ---- reads for the API ----
@@ -971,7 +1029,10 @@ fn visit(
     let open = v.filter(|v| ts <= v.2 + gap_ms && ts >= v.1 - gap_ms);
     let Some((id, _, _, serving, cand, cand_n, cand_ms)) = open else {
         tx.prepare_cached(
-            "INSERT INTO itc_visits (radio_id, start_ms, end_ms, sightings, base_id) VALUES (?1, ?2, ?2, 1, ?3)",
+            "INSERT INTO itc_visits (id, radio_id, start_ms, end_ms, sightings, base_id) VALUES (
+               1 + MAX(COALESCE((SELECT MAX(id) FROM itc_visits), 0),
+                       COALESCE((SELECT value FROM itc_model WHERE key = 'visit_id'), 0)),
+               ?1, ?2, ?2, 1, ?3)",
         )?
         .execute(params![radio, ts, base])?;
         let id = tx.last_insert_rowid();
@@ -1618,6 +1679,38 @@ pub(crate) mod tests {
         );
         assert!(!known_base(&d.conn, "39aa01").unwrap());
         assert!(known_base(&d.conn, "38aa01").unwrap());
+    }
+
+    /// A new model version makes the visits again from the packets still stored: the time from
+    /// which that is possible is noted, and the new visits get new ids.
+    #[test]
+    fn a_new_version_notes_the_visits_it_cannot_make_again() {
+        let day = 86_400_000;
+        // the packets of the tests have no payload to read again: a new one makes the visit
+        let again = |d: &mut Db, t: i64| {
+            d.conn
+                .execute("UPDATE itc_model SET value = 0 WHERE key = 'version'", [])
+                .unwrap();
+            d.itc_model_prepare().unwrap();
+            assert!(d.itc_visits(None, None, None, 1, 10).unwrap().is_empty());
+            feed(d, t, 5, radios("cntl", "48aa01", "49aaaa"));
+            let v = d.itc_visits(None, None, None, 1, 10).unwrap();
+            (v.len(), v[0]["id"].as_i64().unwrap())
+        };
+        let mut d = db();
+        for t in [day, 5 * day, 9 * day] {
+            feed(&mut d, t, 5, radios("cntl", "48aa01", "49aaaa"));
+        }
+        // every packet is still there: nothing is lost, and the ids 1 to 3 are not used again
+        assert_eq!(again(&mut d, 2 * day), (1, 4));
+        assert_eq!(d.itc_history_from().unwrap(), i64::MIN);
+        // the packets of the first days are gone
+        d.prune_itc(0, 4 * day).unwrap();
+        assert_eq!(again(&mut d, 3 * day), (1, 5));
+        assert_eq!(d.itc_history_from().unwrap(), 5 * day);
+        // the time does not go back
+        assert_eq!(again(&mut d, 9 * day), (1, 6));
+        assert_eq!(d.itc_history_from().unwrap(), 5 * day);
     }
 
     #[test]

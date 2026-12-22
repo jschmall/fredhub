@@ -29,7 +29,7 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
-/// Bump to rebuild every record from the stored data at start-up.
+/// Bump to rebuild the records from the stored data at start-up (those whose data is still stored).
 pub const MODEL_VERSION: i64 = 3;
 
 pub const SCHEMA: &str = "
@@ -2141,15 +2141,39 @@ impl Db {
         Ok(())
     }
 
-    pub fn clear_train_records(&mut self) -> Result<()> {
+    /// Delete the records anchored at `from` or later, before they are built again.
+    pub fn clear_train_records(&mut self, from: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
         // kept as retired, so links to them still find their train after the rebuild
-        self.conn.execute(
+        tx.execute(
             "INSERT OR REPLACE INTO train_records_retired (id, anchor_ms, start_ms, end_ms, keys)
-             SELECT id, anchor_ms, start_ms, end_ms, keys FROM train_records",
-            [],
+             SELECT id, anchor_ms, start_ms, end_ms, keys FROM train_records WHERE anchor_ms >= ?1",
+            [from],
         )?;
-        self.conn.execute("DELETE FROM train_records", [])?;
+        tx.execute("DELETE FROM train_records WHERE anchor_ms >= ?1", [from])?;
+        tx.commit()?;
         Ok(())
+    }
+
+    /// The time from which the records can be built again, when older ones cannot: the ITC history
+    /// (signal changes, locomotive visits) is kept for a shorter time than the records, so a
+    /// record with ITC parts from before that would lose them. `itc_from` = the retention's
+    /// cutoff now; what was deleted before (a shorter retention, a new ITC model) counts too.
+    /// None: every record can be built again.
+    pub fn train_rebuild_from(&self, itc_from: i64) -> Result<Option<i64>> {
+        let gone = itc_from.max(self.itc_history_from()?);
+        if gone == i64::MIN {
+            return Ok(None);
+        }
+        // the first day has only a part of its data: a train may have started before it
+        let from = gone.saturating_add(DAY_MS);
+        let lost: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM train_records WHERE anchor_ms < ?1
+               AND (' ' || keys LIKE '% track:%' OR ' ' || keys LIKE '% visit:%'))",
+            [from],
+            |r| r.get(0),
+        )?;
+        Ok(lost.then_some(from))
     }
 
     /// Records that end after `since`, newest first.
@@ -2307,6 +2331,37 @@ pub fn rebuild(
     rebuild_window(db, from, to, FULL_MARGIN_MS, gap_ms, track_m, station)
 }
 
+/// Build every record again from the stored data, a day at a time (a new model version, new line
+/// data). Records whose ITC data is no longer stored stay as they are, see
+/// [`Db::train_rebuild_from`]. Returns how many were built and how many were kept.
+pub fn rebuild_all(
+    db: &std::sync::Mutex<Db>,
+    now: i64,
+    itc_from: i64,
+    gap_ms: i64,
+    track_m: Option<f64>,
+    station: Option<(f64, f64)>,
+) -> Result<(usize, usize)> {
+    let (mut from, kept) = {
+        let mut db = db.lock().unwrap();
+        let start = db.train_data_start()?.unwrap_or(now) / DAY_MS * DAY_MS;
+        let keep = db.train_rebuild_from(itc_from)?;
+        db.clear_train_records(keep.unwrap_or(i64::MIN))?;
+        let kept: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM train_records", [], |r| r.get(0))?;
+        (keep.map_or(start, |k| k.max(start)), kept as usize)
+    };
+    let mut n = 0;
+    while from < now + AHEAD_MS {
+        let to = (from + DAY_MS).min(now + AHEAD_MS);
+        n += rebuild(db, from, to, gap_ms, track_m, station)?;
+        from = to;
+    }
+    db.lock().unwrap().set_train_model_current()?;
+    Ok((n, kept))
+}
+
 /// The two ways the hub keeps the records current (`train_model_loop` in main.rs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Update {
@@ -2324,6 +2379,7 @@ pub const FULL_WINDOW_MS: i64 = 24 * 3_600_000;
 pub const FULL_MARGIN_MS: i64 = 12 * 3_600_000;
 /// Both windows end this far after `now`.
 pub const AHEAD_MS: i64 = 3_600_000;
+const DAY_MS: i64 = 86_400_000;
 
 impl Update {
     /// (from, to, margin) of the update at `now`.

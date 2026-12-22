@@ -26,6 +26,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ### Fixed
 - Without a name for the place, the pages said "Trains near station now". They now say "the receiver", as the documents tell.
+- An update that makes the train records again, or an import of line data, removed the signal sites, speed, length and locomotives of
+  trains older than `FREDHUB_ITC_RETENTION_DAYS` (90 days), because the data for them is no longer stored. These older records now stay
+  as they are. A rollback is possible, but an older version can still remove these details when it makes the records again.
 
 ## [0.30.0] - 2026-12-22
 

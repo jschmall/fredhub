@@ -271,6 +271,8 @@ struct Config {
     track_distance_m: Option<f64>,
     speed_units: Vec<String>,
     train_gap_ms: i64,
+    /// Days that the ITC history is kept (0 = always).
+    itc_retention_days: i64,
     station_label: String,
     /// Empty: the browser's own zone.
     timezone: String,
@@ -361,6 +363,7 @@ impl Config {
             track_distance_m: opt_f64("FREDHUB_TRACK_DISTANCE_M", &a.track_distance_m)?,
             speed_units,
             train_gap_ms: a.train_gap.max(1) * 60_000,
+            itc_retention_days: a.itc_retention_days,
             station_label,
             timezone,
         })
@@ -1586,7 +1589,6 @@ const FAST_EVERY_MS: i64 = 5_000;
 /// evidence (A4), the last day every [`FULL_EVERY_MS`]. Each update sends the `train` live
 /// messages for the active trains that changed.
 fn train_model_loop(st: St) {
-    const DAY: i64 = 86_400_000;
     while !st.itc_ready.load(Ordering::Acquire) {
         std::thread::sleep(std::time::Duration::from_secs(2));
     }
@@ -1599,29 +1601,18 @@ fn train_model_loop(st: St) {
         let (track_m, _) = track_distance(&st);
         if !st.trains_ready.load(Ordering::Acquire) {
             let t0 = std::time::Instant::now();
-            let (current, start) = {
-                let db = st.db.lock().unwrap();
-                (
-                    db.train_model_current().unwrap_or(false),
-                    db.train_data_start().ok().flatten(),
-                )
-            };
+            let current = st.db.lock().unwrap().train_model_current().unwrap_or(false);
             if !current {
-                let mut n = 0;
-                let r = (|| -> Result<()> {
-                    st.db.lock().unwrap().clear_train_records()?;
-                    let mut from = start.unwrap_or(now) / DAY * DAY;
-                    while from < now + 3_600_000 {
-                        let to = (from + DAY).min(now + 3_600_000);
-                        n += train_model::rebuild(&st.db, from, to, gap, track_m, station)?;
-                        from = to;
-                    }
-                    st.db.lock().unwrap().set_train_model_current()
-                })();
-                match r {
-                    Ok(()) => eprintln!(
-                        "fredhub: train model built from the stored data: {n} records in {:.1} s",
-                        t0.elapsed().as_secs_f64()
+                let itc_from = cutoff_ms(now, st.cfg.itc_retention_days);
+                match train_model::rebuild_all(&st.db, now, itc_from, gap, track_m, station) {
+                    Ok((n, kept)) => eprintln!(
+                        "fredhub: train model built from the stored data: {n} records in {:.1} s{}",
+                        t0.elapsed().as_secs_f64(),
+                        if kept > 0 {
+                            format!(" ({kept} older records kept as they were: their ITC data is no longer stored)")
+                        } else {
+                            String::new()
+                        }
                     ),
                     Err(e) => {
                         eprintln!("fredhub: train model build failed: {e}");

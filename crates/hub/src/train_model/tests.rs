@@ -914,7 +914,7 @@ fn lookup_follows_a_track_whose_first_passage_changed() {
         );
     }
     // a model rebuild keeps them findable too
-    db.clear_train_records().unwrap();
+    db.clear_train_records(i64::MIN).unwrap();
     db.store_train_records(from, to, &build(&full)).unwrap();
     let rebuilt = db.train_records(0, 10).unwrap()[0]["id"].as_i64().unwrap();
     assert!(![old_id, new_id, cur].contains(&rebuilt));
@@ -924,6 +924,79 @@ fn lookup_follows_a_track_whose_first_passage_changed() {
             .map(|x| x.0),
         Some(rebuilt)
     );
+}
+
+/// The ITC history is kept for a shorter time than the records: a rebuild must not take the
+/// signal sites, speed, length and locomotives from the older ones.
+#[test]
+fn a_rebuild_keeps_records_whose_itc_data_is_gone() {
+    const DAY: i64 = 86_400_000;
+    let rec = |t: i64, parts: &[&str]| {
+        json!({"anchor_ms": t, "parts": parts, "span": {"start_ms": t, "end_ms": t + MIN},
+               "waysides": [{"wiu": "old"}]})
+    };
+    let day = |n: i64| T0 - n * DAY;
+    // 100 days old with a track and its EOT, 95 days old with only an EOT, 10 days old
+    let fill = |itc: bool| {
+        let mut d = Db::open(":memory:", 120_000).unwrap();
+        d.itc_model_prepare().unwrap();
+        let track: &[&str] = if itc {
+            &["eot:7:1", "track:802-999:r:x:1"]
+        } else {
+            &["eot:7:1"]
+        };
+        let recs = [
+            rec(day(100), track),
+            rec(day(95), &["eot:8:1"]),
+            rec(day(10), &["track:802-999:r:x:2", "visit:3"]),
+        ];
+        d.store_train_records(0, T0 + DAY, &recs).unwrap();
+        // the EOT data of the old train is still stored, and that of a train of today
+        for t in [day(100), T0] {
+            let m = json!({"schema": 1, "type": "eot", "station": "test",
+                           "eot": {"unit_addr": 7, "pressure_psig": 80, "motion": true}});
+            d.insert(t, m).unwrap();
+        }
+        std::sync::Mutex::new(d)
+    };
+    let rebuild = |d: &std::sync::Mutex<Db>, itc_from: i64| {
+        let (_, kept) = rebuild_all(d, T0 + 60 * MIN, itc_from, 900_000, None, None).unwrap();
+        let mut a: Vec<i64> = d
+            .lock()
+            .unwrap()
+            .train_records(0, 100)
+            .unwrap()
+            .iter()
+            .map(|r| (T0 - r["anchor_ms"].as_i64().unwrap()) / DAY)
+            .collect();
+        a.sort();
+        (kept, a)
+    };
+
+    let d = fill(true);
+    let before = d.lock().unwrap().train_records(0, 100).unwrap();
+    assert_eq!(rebuild(&d, day(90)), (2, vec![0, 95, 100]));
+    let after = d.lock().unwrap().train_records(0, 100).unwrap();
+    // the same records with the same ids; the one of 10 days ago is built from its (no) data
+    assert_eq!(after[1..], before[1..]);
+    assert!(d.lock().unwrap().train_model_current().unwrap());
+    // and once more
+    assert_eq!(rebuild(&d, day(90)), (2, vec![0, 95, 100]));
+
+    // ITC kept always, nothing deleted: all built again
+    assert_eq!(rebuild(&fill(true), i64::MIN), (0, vec![0, 100]));
+    // no ITC in the old records: they lose nothing, so they are built again too
+    assert_eq!(rebuild(&fill(false), day(90)), (0, vec![0, 100]));
+    // the retention was shorter before: what it deleted counts
+    let d = fill(true);
+    {
+        let mut d = d.lock().unwrap();
+        d.conn.execute("INSERT INTO itc_visits (radio_id, start_ms, end_ms, sightings) VALUES ('49f001', ?1, ?1, 1)", [day(60)]).unwrap();
+        d.prune_itc_model(day(50)).unwrap();
+        d.prune_itc_model(day(55)).unwrap();
+        assert_eq!(d.itc_history_from().unwrap(), day(50));
+    }
+    assert_eq!(rebuild(&d, day(365)), (2, vec![0, 95, 100]));
 }
 
 #[test]
@@ -1764,7 +1837,7 @@ fn prod_copy_metrics() {
            AND NOT EXISTS (SELECT 1 FROM itc_locos l WHERE l.radio_id = v.radio_id)"),
         q("SELECT COUNT(*) FROM itc_sightings")
     );
-    d.clear_train_records().unwrap();
+    d.clear_train_records(i64::MIN).unwrap();
     let db = std::sync::Mutex::new(d);
     let t0 = std::time::Instant::now();
     let n = rebuild(

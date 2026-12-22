@@ -93,9 +93,13 @@ from `FREDHUB_TRACK_DISTANCE_M` or the nearest main line in OpenStreetMap.
 
 One record per train passage at the station, joining what each decoder adds
 (`crates/hub/src/train_model.rs`). Stored in `train_records`, built from the stored data at start-up a day at a
-time (again in full when the model version changes or line data is imported), then the last day again every
+time (again when the model version changes or line data is imported), then the last day again every
 minute. A record keeps its id while one of its parts (EOT presence, wayside track, locomotive visit, DPU train)
 is the same.
+
+The records are kept longer (`FREDHUB_RETENTION_DAYS`) than the ITC history they come from (`FREDHUB_ITC_RETENTION_DAYS`).
+So when all records are built again and one with ITC parts is older than that history, every record from before the history
+starts (plus one day) stays as it is, made by the older model version. The rest is built again.
 
 - *Wayside track* (ITC): a signal that changes from a proceed code to an occupied code (`class` column of the
   railroad's code table: UP 14 restricting and 15 stop, inferred) is a head passing it, in the direction the

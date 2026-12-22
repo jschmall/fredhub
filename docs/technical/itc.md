@@ -201,7 +201,8 @@ version) is built from the stored packets at start-up, and live packets are appl
   visits and wayside history. Every other packet (beacons, TIME, ACQ, unicast, unknown types, the wayside packets that
   the history points to), the sightings, visits and wayside history follow `FREDHUB_ITC_RETENTION_DAYS` (default 90).
   The locomotive and wayside tables are kept. A new model version rebuilds the derived tables only from the raw
-  packets still stored.
+  packets still stored: visits from before `FREDHUB_ITC_RAW_DAYS` are lost then. New visits get new ids, and
+  `itc_model.visits_from` holds the time from which there are visits, so that the train records from before it stay.
 - **Storage**, measured with 2 hours of decoded traffic (73,516 packets): 74 bytes a packet in all, so about 90 MB a
   day at 1.2 million packets a day, kept for the raw days; 3.6% of the packets are kept longer, which with the derived
   tables is about 7 MB a day. With the defaults that is about 0.6 GB for the raw days and 0.6 GB for 90 days.
