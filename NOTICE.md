@@ -12,9 +12,18 @@ fredhub is an independent implementation. No code from the projects below is inc
 - **trickv/traintap** (GPL-3.0), https://github.com/trickv/traintap: its notes on distributed power (DPU) at
   457.9250 MHz, train-pass correlation and Doppler speed estimation informed fredhub's DPU survey and
   speed estimate. Ideas only; no code is used.
-- **Airframes xng** (MIT or Apache-2.0), https://github.com/airframesio/xng: its protocol notes gave the meaning of the EOT battery
-  bits, the HOT chaining and message type bits, the three HOT blocks, the field positions of the ITC control, status and unicast
-  packets, and the idea to detect ITC bursts coherently. Each was checked on our own recordings. No code is used.
+- **Kevin Elliott, taclane and contributors, xng** (MIT or Apache-2.0), https://github.com/airframesio/xng, the decoder of the
+  [Airframes](https://airframes.io) project. Its published protocol notes and decoders led to most of the decoding improvements in
+  fredhub 0.26.0:
+  - ITC: coherent detection of the bursts, which is the reason that weak packets decode better, and the field positions of the
+    control, status and unicast packets.
+  - HOT: the three copies of each command, and the chaining and message type bits.
+  - EOT: the correct place and meaning of the battery charge bits.
+
+  Each point was checked on fredhub's own recordings and then written new for fredhub; no code is used. Thank you to Kevin Elliott
+  (https://github.com/kevinelliott), who wrote the ITC decoder and owns the project, and to taclane
+  (https://github.com/taclane), whose EOT work there includes the battery field
+  layout that corrected ours, and who told us about the rail decoders in xng.
 
 ## Included and used
 

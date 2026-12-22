@@ -148,3 +148,5 @@ safety system. Never use it to decide if a track is clear, and stay off railroad
 ## License and credits
 
 [MIT](LICENSE). The protocol work of others, the map data and the included software are in [NOTICE.md](NOTICE.md).
+Special thanks to Kevin Elliott, taclane and the other contributors of [xng](https://github.com/airframesio/xng), the Airframes
+decoder: their work on ITC, HOT and EOT made fredhub's decoding much better.

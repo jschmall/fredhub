@@ -11,6 +11,14 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-21
+
+More train-control (ITC) and head-of-train (HOT) messages decode, and the battery charge of end-of-train units is correct.
+
+The decoding improvements come from the work of Kevin Elliott, taclane and the other contributors of
+[xng](https://github.com/airframesio/xng), the decoder of the Airframes project. Thank you! Details are in
+[NOTICE.md](NOTICE.md).
+
 ### Added
 - ITC: bases and remotes are found by their position in a packet, not by ID prefix, so other railroads' radios work too. Control
   packets (CNTL) give the sequence, the total and every radio served (`grants`). Before, one in five of those radios was missed.
@@ -23,7 +31,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - New versions get a release on GitHub, with their text from this changelog.
 
 ### Changed
-- ITC: weak packets decode better (coherent detection): 5,350 good packets on the test recordings instead of 4,743.
+- ITC: weak packets decode better (coherent detection, an idea from xng): 5,350 good packets on the test recordings instead of 4,743.
 - HOT: a command whose first block is damaged is read from one of its two repeats: about 7% more commands on real recordings.
 - **Database:** the hub rebuilds its ITC tables once at the first start, from the stored packets. A rollback is possible: the
   older version rebuilds them again.
@@ -35,8 +43,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - This changelog covers all versions in one style, with marks for updates and links that compare the versions.
 
 ### Fixed
-- **Breaking:** EOT: the battery charge was read one bit off and as charge left, but units send the charge used. An almost empty battery showed a
-  high `battery_charge_pct`. `battery_charge_pct` is now the charge left, and `null` when the unit sends no valid value. Frames
+- **Breaking:** EOT: the battery charge was read one bit off and as charge left, but units send the charge used. An
+  almost empty battery showed a high `battery_charge_pct`. `battery_charge_pct` is now the charge left, and `null` when the unit sends no valid value. Frames
   stored by older versions keep their old values.
 - Documentation: the Doppler shift of EOT is about 1.4 Hz per mph across a pass, not 3 to 3.4. The speed calculation was correct.
 - **Update:** Documentation and `docker-compose.example.yml`: build the images with `docker compose build fredd-eot
@@ -949,7 +957,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/jschmall/fredhub/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/jschmall/fredhub/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/jschmall/fredhub/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/jschmall/fredhub/compare/v0.22.1...v0.23.0
