@@ -403,8 +403,24 @@ fn open_readers(path: &str, pass_gap_ms: i64) -> Result<Vec<Mutex<Db>>> {
     Ok(v)
 }
 
+/// The exit code after a panic (the usual one of a Rust program).
+const PANIC_EXIT: i32 = 101;
+
+/// A panic in any thread ends the hub, after its message went to the log. Without this, only that
+/// task ends: when it held the database lock, nothing is stored from then on, while /healthz still
+/// says ok. Docker starts the hub again.
+fn exit_on_panic() {
+    let log = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log(info);
+        eprintln!("fredhub: stops because of this error");
+        std::process::exit(PANIC_EXIT);
+    }));
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    exit_on_panic();
     let matches = Args::command().get_matches();
     let args = Args::from_arg_matches(&matches)?;
     if args.healthcheck {
@@ -2832,6 +2848,31 @@ pub(crate) mod tests {
             .unwrap()
             .iter()
             .all(|r| r.get("class").is_none()));
+    }
+
+    /// The other half of the next test, in a process of its own.
+    #[test]
+    #[ignore]
+    fn panic_child() {
+        super::exit_on_panic();
+        let st = state("");
+        let _ = std::thread::spawn(move || {
+            let _db = st.db.lock().unwrap();
+            panic!("made-up error");
+        })
+        .join();
+        std::process::exit(0); // the hub goes on without its database
+    }
+
+    #[test]
+    fn a_panic_ends_the_hub_with_an_error_code() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::panic_child", "--ignored", "--nocapture"])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(super::PANIC_EXIT), "{log}");
+        assert!(log.contains("made-up error"), "{log}");
     }
 
     /// Two receivers hear one locomotive, and the clock of one runs 30 min ahead: still one visit.

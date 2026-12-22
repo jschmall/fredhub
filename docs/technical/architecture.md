@@ -200,6 +200,7 @@ instead of a straight line, and place trains on the map.
 ### Containers
 
 The fredhub image is a small Debian with `tini` as its first program; `start-fredhub.sh` makes the folder of the database and starts
-the hub. When the hub stops with an error, the container stops, and the restart rule of Docker starts it again. The fredd image builds on
+the hub. When the hub stops with an error, the container stops, and the restart rule of Docker starts it again. A panic in any
+thread of the hub is such an error (exit code 101): the hub does not go on without its database. The fredd image builds on
 the sdr-enthusiasts `docker-baseimage` (s6-overlay, env-var config, multi-arch). Images are built for amd64 and arm64. A GitHub
 Actions workflow is ready, but it publishes nothing yet: see [development.md](../development.md#published-images).

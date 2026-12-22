@@ -54,6 +54,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   new ones and writes that to the log.
 - Hub: when the clock of an ITC receiver was ahead, one visit of a locomotive could become many. The hub now takes the time of arrival
   for a packet that comes from the future.
+- Hub: after an internal error (a panic) the hub could continue to run without storing anything, while its health check said that all was
+  well. The hub now stops with exit code 101, and Docker starts it again if the compose file has a `restart` line, as the example has. The
+  reason is in the log.
 
 ### Security
 - Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this
