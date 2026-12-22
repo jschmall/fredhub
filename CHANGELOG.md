@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-22
+
+A new page tells which railroads and radios you can hear at a position, and empty pages say why they are empty.
+
 ### Added
 - Empty pages now say why they are empty: a receiver sends no report, a receiver is on but fredhub has no messages from it, the
   meaning of the signal codes is not known, the rail information is missing, or the filters hide everything.
@@ -1026,7 +1030,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/jschmall/fredhub/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/jschmall/fredhub/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/jschmall/fredhub/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/jschmall/fredhub/compare/v0.26.0...v0.27.0
