@@ -781,7 +781,8 @@ fn itc_beacon(st: &AppState, now: i64, msg: &Value) -> Result<()> {
 /// `wayside` and `loco` messages; the packet itself only to sockets with the `itc_packet`
 /// topic.
 fn itc_packet(st: &AppState, now: i64, msg: &mut Value) -> Result<()> {
-    let sent = msg_time_ms(msg).unwrap_or(now);
+    // as for a beacon: a clock that runs ahead must not split a visit
+    let sent = msg_time_ms(msg).unwrap_or(now).min(now);
     if msg["fields"].is_null() {
         let hex = msg["payload"].as_str().unwrap_or("");
         let bytes: Vec<u8> = (0..hex.len() / 2)
@@ -2831,6 +2832,40 @@ pub(crate) mod tests {
             .unwrap()
             .iter()
             .all(|r| r.get("class").is_none()));
+    }
+
+    /// Two receivers hear one locomotive, and the clock of one runs 30 min ahead: still one visit.
+    #[test]
+    fn a_packet_time_in_the_future_does_not_split_a_visit() {
+        let st = state("");
+        let t0 = 1_800_000_000_000i64;
+        for i in 0..8 {
+            let now = t0 + i * 60_000;
+            let sent = now + (i % 2) * 1_800_000;
+            let time = chrono::DateTime::from_timestamp_millis(sent)
+                .unwrap()
+                .to_rfc3339();
+            let line = serde_json::json!({
+                "schema": 1, "type": "itc_packet", "time": time, "channel_hz": 220_712_500, "mode": "FR",
+                "link_type": 112, "len": 20, "payload": "00",
+                "fields": {"kind": "unicast", "src": {"v": "48aa01"}, "dst": {"v": "49aaaa"},
+                    "loco": {"v": {"radio": "49aaaa", "railroad": "xx", "number": "100",
+                        "address": "l.xx.xx+100"}}}
+            });
+            let Some(super::Incoming::ItcPacket(mut msg)) = parse(&line.to_string()) else {
+                panic!("not taken as a packet");
+            };
+            super::itc_packet(&st, now, &mut msg).unwrap();
+        }
+        let v = st
+            .db
+            .lock()
+            .unwrap()
+            .itc_visits(Some("49aaaa"), None, None, 1, 100)
+            .unwrap();
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert_eq!(v[0]["start_ms"], t0);
+        assert_eq!(v[0]["end_ms"], t0 + 7 * 60_000);
     }
 
     #[test]

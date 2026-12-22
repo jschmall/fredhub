@@ -52,6 +52,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd: when the name server did not answer, each message over UDP stopped the decoder for about 10 seconds, and signal was lost. fredd
   now sends UDP separately from the decoding and uses the last known address of the hub. When more than 1024 messages wait, it drops
   new ones and writes that to the log.
+- Hub: when the clock of an ITC receiver was ahead, one visit of a locomotive could become many. The hub now takes the time of arrival
+  for a packet that comes from the future.
 
 ### Security
 - Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this
