@@ -55,7 +55,8 @@ Code: `radio_kind` in `crates/core/src/itc/link.rs`, `is_base` and `is_loco_pref
 - [ ] First-run setup page
 - [ ] One tester each in BNSF, CSX and NS territory
 
-One receiver site cannot prove steps 1 and 3 for other railroads. Recordings or packets from another region are necessary.
+One receiver site cannot prove steps 1 and 3 for other railroads. Recordings from another region are necessary:
+the [ITC capture kit](https://github.com/jschmall/itc-capture) makes them.
 
 ## Later, not decided
 
