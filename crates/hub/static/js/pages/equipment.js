@@ -4,7 +4,8 @@
 // unit's own page. Filters live in the route's query, changed in place (history.replaceState).
 // A `loco` message on the live socket reloads the locomotives, at most every 10 s.
 
-import { api, onLive } from "../api.js";
+import { api, onLive, onReconnect } from "../api.js";
+import { reloader, whenShown } from "../hidden.js";
 import { esc, LEGEND, errorHtml } from "../fmt.js";
 import { sources } from "../store.js";
 import { emptyList, locoReason, receiverReason } from "../empty.js";
@@ -21,19 +22,20 @@ let units = null; // /api/units
 let failed = {}; // { locos, units }: the error of a list that did not load
 let detail = null; // the selected unit's detail
 let unsub = [];
-let reloadTimer = null;
 let typing = null;
 let seq = 0;
 
 const narrow = () => window.matchMedia("(max-width: 1000px)").matches;
 const onScreen = () => el && el.isConnected && el.dataset.page === "equipment";
 
+const reload = reloader(() => { if (onScreen()) loadList().then(loadDetail).then(draw, () => {}); });
+
 function stop() {
   unsub.forEach((f) => f());
   unsub = [];
-  clearTimeout(reloadTimer);
+  reload.stop();
   clearTimeout(typing);
-  reloadTimer = typing = null;
+  typing = null;
 }
 
 function queryOf(s) {
@@ -95,7 +97,7 @@ function noneHtml(why, { failed: e, heard, ...o }) {
 }
 
 function draw() {
-  if (!onScreen() || !locos || !units) return;
+  if (!onScreen() || !locos || !units || whenShown(draw)) return;
   const v = view(sources, { units });
   const now = Date.now();
   const all = locoRows(locos);
@@ -182,12 +184,9 @@ export async function renderEquipment(page, tab, q = {}) {
   unsub.push(sources.subscribe(() => draw()));
   unsub.push(onLive((m) => {
     if (!onScreen()) return stop();
-    if ((m.kind !== "loco" && m.kind !== "train") || reloadTimer) return;
-    reloadTimer = setTimeout(() => {
-      reloadTimer = null;
-      if (onScreen()) loadList().then(loadDetail).then(draw, () => {});
-    }, 10_000);
+    if (m.kind === "loco" || m.kind === "train") reload.soon(10_000);
   }));
+  unsub.push(onReconnect(reload.now));
 }
 
 /** A unit's own page (#/loco/{radio}, #/eot/{addr}): the detail alone, for a phone or a link. */
@@ -205,14 +204,14 @@ export async function renderUnitPage(page, kind, id) {
       page.innerHTML = `<section class="card"><div class="body"><p>fredhub does not know a locomotive with radio ID <span class="mono">${esc(id)}</span>. fredhub deletes old data after some time.</p><p><a href="#/equipment/locos">← Locomotives</a></p></div></section>`;
       return;
     }
-    const draw1 = () => { if (!page.isConnected || page.dataset.page !== "loco") return stop(); page.innerHTML = locoDetailHtml(d, v0(), { page: true }); };
+    const draw1 = () => { if (!page.isConnected || page.dataset.page !== "loco") return stop(); if (whenShown(draw1)) return; page.innerHTML = locoDetailHtml(d, v0(), { page: true }); };
     draw1();
     unsub.push(sources.subscribe(draw1));
     return;
   }
   const [d, us] = await Promise.all([api(`api/units/${encodeURIComponent(id)}`), api("api/units?limit=1000").catch(() => [])]);
   const u = us.find((x) => String(x.unit_addr) === String(id));
-  const draw1 = () => { if (!page.isConnected || page.dataset.page !== "eot-unit") return stop(); page.innerHTML = unitDetailHtml(u, d, view(sources, { units: u ? [u] : [] }), { page: true }); };
+  const draw1 = () => { if (!page.isConnected || page.dataset.page !== "eot-unit") return stop(); if (whenShown(draw1)) return; page.innerHTML = unitDetailHtml(u, d, view(sources, { units: u ? [u] : [] }), { page: true }); };
   draw1();
   unsub.push(sources.subscribe(draw1));
 }

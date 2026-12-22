@@ -2,14 +2,15 @@
 // the filters in the route's query (the ITC page links to #/raw/itc?type=0x05), and an opt-in
 // live tail throttled to 10 rows a second (raw-model.js).
 
-import { api, onLive } from "../api.js";
+import { api, onLive, onReconnect } from "../api.js";
+import { LONG_MS, onVisibility } from "../hidden.js";
 import { esc, errorHtml } from "../fmt.js";
 import { sources } from "../store.js";
 import { emptyHtml, receiverReason } from "../empty.js";
 import { emptyFacts } from "../empty-data.js";
 import {
   tabsShown, stateFromQuery, hashOf, apiPath, tailQuery, tailOffered, liveRow, matches, createThrottle,
-  rowsHtml, HEADS, EMPTY, tabsHtml, filterText, ITC_TYPES, PAGE, TAIL_KEEP, dpuTrainsHtml,
+  rowsHtml, notIn, HEADS, EMPTY, tabsHtml, filterText, ITC_TYPES, PAGE, TAIL_KEEP, dpuTrainsHtml,
 } from "../raw-model.js";
 import { storedOf } from "../decoders-model.js";
 
@@ -19,10 +20,12 @@ let rows = [];
 let next = null;
 let open = new Set();
 let fresh = new Set();
-let tail = null; // { throttle, timer, unsub, ws, skippedShown }
+let tail = null; // { throttle, timer, unsub, ws, hold }
+let resume = false; // the tail goes on when the hidden tab comes back
 let paused = false;
 let seq = 0;
 let unsubSrc = null;
+let unsubVis = null;
 let trainKey = null;
 
 const onScreen = () => el && el.isConnected && el.dataset.page === "raw";
@@ -39,9 +42,13 @@ function stopAll() {
   stopTail();
   unsubSrc?.();
   unsubSrc = null;
+  unsubVis?.();
+  unsubVis = null;
+  resume = false;
 }
 
-function startTail() {
+/** `load`: also load the list, once the messages arrive, so that none is missing between the two. */
+function startTail({ load = false } = {}) {
   stopTail();
   const throttle = createThrottle({ rate: 10, burst: 10, queueMax: 50 });
   const push = (m) => {
@@ -49,19 +56,23 @@ function startTail() {
     const r = liveRow(st.kind, m);
     if (r && matches(st, r, { trainKey })) throttle.push(r);
   };
-  tail = { throttle, timer: null, unsub: null, ws: null };
+  tail = { throttle, timer: null, unsub: null, ws: null, hold: false };
   if (st.kind === "itc") {
     const base = location.pathname.replace(/[^/]*$/, "");
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}api/live?${tailQuery(st)}`);
     ws.onmessage = (ev) => { try { const m = JSON.parse(ev.data); if (m.kind === "itc_packet") push(m); } catch (_) {} };
     ws.onclose = () => { if (tail?.ws === ws) { tail.ws = null; status("The connection stopped. Select “Show new messages” again."); } };
+    if (load) ws.onopen = loadAgain;
     tail.ws = ws;
   } else {
-    tail.unsub = onLive(push);
+    const off = [onLive(push), onReconnect(loadAgain)];
+    tail.unsub = () => off.forEach((f) => f());
+    if (load) loadAgain();
   }
   tail.timer = setInterval(() => {
     if (!onScreen()) return stopAll();
-    const add = throttle.take(Date.now());
+    if (tail.hold) return; // the list loads: what arrives now waits, and is added to it
+    const add = notIn(rows, throttle.take(Date.now()));
     if (add.length) {
       add.reverse();
       fresh = new Set(add.map((r) => r.id ?? `t${r.ts_ms}`));
@@ -84,6 +95,20 @@ function status(note) {
   const sk = tail.throttle.skipped();
   s.innerHTML = `<span class="chip on">${paused ? "Paused" : "● New messages"}</span>${sk ? ` <span class="muted">${sk.toLocaleString("en-US")} not shown</span>` : ""}`;
 }
+
+const loadAgain = () => { if (tail && !paused && onScreen()) loadFirst({ keepOpen: true }).catch(showError); };
+
+/** In a hidden tab the new messages stop, also their socket. Back again, the list loads what came in between. */
+const inBackground = {
+  hide() { if (tail) { resume = true; stopTail(); } },
+  show(ms) {
+    if (!resume || !onScreen()) return;
+    resume = false;
+    if (!tailOffered(st, sources)) { draw(); status("This receiver does not report now."); return; }
+    // after a long time the live socket opens again, and that loads the list
+    startTail({ load: st.kind === "itc" || ms <= LONG_MS });
+  },
+};
 
 /** The reason of the receiver of this tab; the test channels have none. */
 const why = (again) => (st.kind === "probe" ? null : receiverReason(sources, st.kind, emptyFacts(() => { if (onScreen()) again(); })));
@@ -140,9 +165,17 @@ function filtersHtml() {
   return parts.join("");
 }
 
-async function loadFirst() {
+/** The newest messages. Live ones that arrive during the request are added after it. */
+async function loadFirst({ keepOpen = false } = {}) {
+  const t = tail;
+  if (t) t.hold = true;
+  try { await loadNewest(keepOpen); } finally { if (t) t.hold = false; }
+}
+
+async function loadNewest(keepOpen) {
   const n = ++seq;
-  rows = []; next = null; open = new Set(); fresh = new Set(); trainKey = null;
+  if (!keepOpen) open = new Set();
+  rows = []; next = null; fresh = new Set(); trainKey = null;
   if (st.by) {
     const d = await api("api/dpu?hours=168");
     if (n !== seq || !onScreen()) return;
@@ -234,5 +267,6 @@ export async function renderRaw(page, kind, q = {}) {
     go({ ...st, f });
   });
   unsubSrc = sources.subscribe(() => { if (!onScreen()) return stopAll(); if (tail && !tailOffered(st, sources)) { stopTail(); draw(); status("This receiver does not report now."); } });
+  unsubVis = onVisibility(inBackground);
   draw();
 }

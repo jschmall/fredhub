@@ -39,6 +39,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd: EOT, HOT and DPU decoding uses about half the CPU time or less. The decoded messages are the same.
 - Hub: page files and API answers from 1 KB are sent with gzip to browsers and programs that accept it. The first page loads about one
   third of the bytes. A program that does not ask for gzip gets the same answers as before.
+- Web UI: a page in a hidden tab no longer loads data, moves its clocks or draws. It keeps its live connection and shows the current
+  data at once when you come back. After more than 30 seconds it also connects and loads again, so nothing is missing after a phone
+  or a computer was asleep. "Show new messages" in the message log pauses in a hidden tab and then loads the newest messages.
+- Web UI: Trains, Train details, Equipment, Signals and Receivers load again when the connection to the hub comes back, as Live did.
 - **Breaking:** fredhub image: programs that the hub does not use, such as `curl`, `python3` and `s6`, are gone. `sh` and `bash` are
   still there.
 - fredd image: it now builds on a plain Debian 13 system and is less than half the size. It needs no change in the compose file or

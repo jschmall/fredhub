@@ -4,7 +4,8 @@
 // record's parts changed) is looked up with /api/trains/lookup?id=&t= and the page moves to the
 // record holding the train now. A `train` message for this record reloads it, at most every 5 s.
 
-import { api, onLive } from "../api.js";
+import { api, onLive, onReconnect } from "../api.js";
+import { reloader, whenShown } from "../hidden.js";
 import { sources, config } from "../store.js";
 import { burstChart } from "../charts.js";
 import { fmtDateTime } from "../fmt.js";
@@ -14,21 +15,28 @@ import { pageHtml } from "../train-model.js";
 let el = null;
 let rec = null;
 let unsub = [];
-let reloadTimer = null;
 const open = new Set(); // the open folds, kept while the page draws again
 
 const onScreen = () => el && el.isConnected && el.dataset.page === "train" && rec && el.dataset.id === String(rec.id);
 const is404 = (e) => e?.status === 404 || /: 404$/.test(e?.message || "");
 
+const reload = reloader(async () => {
+  if (!onScreen()) return;
+  const id = rec.id;
+  try {
+    const r = await load(id);
+    if (rec?.id === id) { rec = r; draw(); }
+  } catch (_) { /* gone: keep the last form */ }
+});
+
 function stop() {
   unsub.forEach((f) => f());
   unsub = [];
-  clearTimeout(reloadTimer);
-  reloadTimer = null;
+  reload.stop();
 }
 
 function draw() {
-  if (!onScreen()) return;
+  if (!onScreen() || whenShown(draw)) return;
   document.getElementById("page-sub").textContent = fmtDateTime(rec.anchor_ms, { seconds: false });
   document.getElementById("page-right").innerHTML = `<a class="btn" href="#/trains">← Trains</a>`;
   el.querySelectorAll("[data-fold]").forEach((d) => (d.open ? open.add(d.dataset.fold) : open.delete(d.dataset.fold)));
@@ -69,10 +77,7 @@ export async function renderTrain(page, id, q = {}) {
   unsub.push(sources.subscribe(() => draw()));
   unsub.push(onLive((m) => {
     if (!el || !el.isConnected || el.dataset.page !== "train") return stop();
-    if (m.kind !== "train" || String(m.id) !== String(rec?.id) || reloadTimer) return;
-    reloadTimer = setTimeout(async () => {
-      reloadTimer = null;
-      try { rec = await load(rec.id); draw(); } catch (_) { /* gone: keep the last form */ }
-    }, 5_000);
+    if (m.kind === "train" && String(m.id) === String(rec?.id)) reload.soon(5_000);
   }));
+  unsub.push(onReconnect(reload.now));
 }
