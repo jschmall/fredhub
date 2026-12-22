@@ -1,4 +1,4 @@
-// Hash router (docs/ui-design.md, "Pages and navigation"). Pure: `resolve` turns a location hash
+// Hash router (docs/technical/web-ui.md, "Pages and navigation"). Pure: `resolve` turns a location hash
 // into a page and its parameters, `redirectFor` maps every route of the pages before 0.12.0 to
 // its new place, so old bookmarks keep working. The shell (main.js) does the navigation.
 

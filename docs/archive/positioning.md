@@ -1,7 +1,11 @@
 # Train positions: plan and signal survey
 
+> **Old plan, December 2026.** Built since then: ITC decoding, positions from signals, locomotive numbers. Not built: Doppler stages
+> A-C (Part 1), defect detectors and ATCS. For the current state see [architecture.md](../technical/architecture.md) and
+> [itc.md](../technical/itc.md); for the plan, [roadmap.md](../roadmap.md).
+
 Status: research and plan (2026-12). Nothing here is implemented yet beyond the Doppler speed fit in the hub
-(see [design.md](design.md#fredhub-web-hub), Speed and Tracks). This document is also the brief for a separate
+(see [architecture.md](../technical/architecture.md#speed), Speed and Tracks). This document is also the brief for a separate
 survey/decoding effort on other receivers, so it is written to stand on its own.
 
 ## Goal
@@ -119,12 +123,11 @@ public repos), and the times of trains seen, for correlation against the hub's `
 4. Detector anchors, if the survey hears detectors in range.
 5. Hub fusion per train: GPS > detector > block occupancy > Doppler > RF level, each with its own uncertainty.
 
-Done so far: the hub shows ITC base stations on the map from beacons another receiver sends it (README, "ITC base
-station beacons"; JSON type `itc`).
+Done so far: the hub shows ITC base stations on the map from beacons another receiver sends it ([messages.md](../technical/messages.md#itc-base-station-beacons); JSON type `itc`).
 
 ### ITC beacons: from an outside receiver to fredd
 
-**fredd decodes ITC itself since 0.10.0** (`FREDD_PROTOCOLS=itc`, see [itc.md](itc.md#fredd)). It sends each beacon as
+**fredd decodes ITC itself since 0.10.0** (`FREDD_PROTOCOLS=itc`, see [itc.md](../technical/itc.md#fredd)). It sends each beacon as
 the same `itc` message as before, and every packet as an `itc_packet` that the hub stores. Before that, another
 receiver decoded (OpenITC's `monitor`), and `scripts/itc-feed.py` followed its log and posted one `itc` message per
 beacon to the hub's `POST /api/ingest`; that path still works. The hub checks each message,

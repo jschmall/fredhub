@@ -1,5 +1,5 @@
 // Equipment (#/equipment/{locos|eot|dpu}, #/loco/{radio}, #/eot/{addr}): every unit the site has
-// heard and its history (docs/ui-design.md, "Equipment"). The list and the selected unit's detail
+// heard and its history (docs/technical/web-ui.md, "Equipment"). The list and the selected unit's detail
 // side by side on a desktop (`?radio=` / `?unit=` in the route); on a phone a row opens the
 // unit's own page. Filters live in the route's query, changed in place (history.replaceState).
 // A `loco` message on the live socket reloads the locomotives, at most every 10 s.

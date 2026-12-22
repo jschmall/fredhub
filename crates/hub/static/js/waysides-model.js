@@ -1,5 +1,5 @@
 // Signals (#/waysides, #/wayside/{wiu}): signals and switches now and over time
-// (docs/ui-design.md, "Signals"). Pure: no DOM, no fetch; tested with node
+// (docs/technical/web-ui.md, "Signals"). Pure: no DOM, no fetch; tested with node
 // (js-tests/waysides.test.mjs).
 //
 // Data: /api/itc/waysides/history (A11: per wayside its lanes `segments` and change list, the

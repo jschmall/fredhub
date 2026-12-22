@@ -1,4 +1,4 @@
-//! The Train page's record (`GET /api/trains/{id}`; docs/ui-design.md "Train", A5).
+//! The Train page's record (`GET /api/trains/{id}`; docs/technical/web-ui.md "Train", A5).
 //!
 //! The stored record as a list row (`class` and the list's reasons, [`train_list::row`]), and
 //! for the page: a reason in `none` for every value the page shows that the record has not,

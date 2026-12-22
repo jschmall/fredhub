@@ -1,5 +1,5 @@
 // Equipment (#/equipment): locomotives, EOT units, their binding history and their day as one
-// timeline (docs/ui-design.md, "Equipment"). Pure: no DOM, no fetch; tested with node
+// timeline (docs/technical/web-ui.md, "Equipment"). Pure: no DOM, no fetch; tested with node
 // (js-tests/equipment.test.mjs).
 //
 // Data: /api/itc/locos (A9: one row per radio -> road number binding, with `now`,
@@ -37,7 +37,7 @@ export const UNIT_FILTERS = [
   { key: "all", label: "All" },
 ];
 
-/** Why there is no list of remote locomotives (the decision of Session 12, ui-design.md A10). */
+/** Why there is no list of remote locomotives (the decision of Session 12, docs/archive/ui-design.md A10). */
 export const DPU_NOTE = [
   "fredhub cannot make a list of remote locomotives. Their radio address does not stay with one locomotive.",
   "See the details of each train.",

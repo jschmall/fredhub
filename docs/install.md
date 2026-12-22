@@ -1,0 +1,153 @@
+# Install
+
+The [quick start](../README.md#quick-start) installs the hub and one EOT receiver. This page covers the other setups.
+Settings are in [configuration.md](configuration.md).
+
+## What you need
+
+- Linux on amd64 or arm64, with Docker and the Compose plugin. USB dongles need Linux.
+- Internet access for the first build. The build compiles Rust code: on a small computer it is slow, and it needs some
+  gigabytes of disk space. You can [build on a different computer](development.md#images).
+- One dongle for each receiver, or one wideband SDR.
+
+## How the parts connect
+
+Each `fredd` container is one decoder with one SDR of its own. All of them send JSON messages to the `fredhub` container on
+UDP port 5550. fredhub keeps the history in one SQLite file, in the Docker volume `fredhub-data`, and serves the web page
+on port 8080.
+
+## Choose a setup
+
+| | One RTL-SDR for each receiver | One wideband SDR |
+|---|---|---|
+| Hardware | One dongle for each role, about 1 MS/s (ITC: 2.4 MS/s) | Airspy Mini (6 MS/s) or Airspy R2 (10 MS/s), through SoapySDR |
+| fredd services | `fredd-eot`, `fredd-hot`, `fredd-itc` | One, with `FREDD_PROTOCOLS=eot,hot` |
+| Processor use | Lower | Higher |
+| DPU | 457 MHz channels on the EOT dongle, 452 MHz on the HOT dongle | All four channels |
+| Stop one role | `FREDD_ENABLED: "false"` on its service | Change `FREDD_PROTOCOLS` |
+
+You can mix them. ITC always needs a dongle and a fredd of its own.
+
+## RTL-SDR dongles
+
+`docker-compose.example.yml` has one service for each role:
+
+| Service | Receives (MHz) | Automatic center (Hz) | Automatic sample rate |
+|---|---|---|---|
+| `fredd-eot` | EOT 457.9375; DPU 457.925, 457.950 | `457737500` | `960000` |
+| `fredd-hot` | HOT 452.9375; DPU 452.925, 452.950 | `452737500` | `960000` |
+| `fredd-itc` | ITC 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.7625, 221.1125, 221.7625 | `221056250` | `2400000` |
+
+1. Set `FREDD_INPUT` to the serial number of the dongle, for each service that you use.
+2. Set `FREDD_ENABLED: "false"` for each service that has no dongle, or delete the service. A disabled container keeps
+   running and shows as "Disabled" on the Receivers page.
+
+fredd selects the center frequency and the sample rate. With other channels the center can be different; the log shows
+it at the start. If the channels do not fit in one SDR, fredd stops, and the log tells you what to change.
+
+### Dongle serial numbers
+
+With two or more dongles, select each one by its serial number. Positions (`rtlsdr:index=N`) can change when you add or
+move a dongle. Many dongles have the same serial number `00000001` when they are new. fredd does not start if two
+dongles have the serial number that you selected.
+
+Give each dongle a unique serial number:
+
+```sh
+docker compose down                       # no other program may use the dongle
+# connect only one dongle, then:
+docker compose run --rm --entrypoint rtl_eeprom fredd-eot -d 0 -s EOT1
+```
+
+Answer `y`, disconnect the dongle and connect it again. Do the same with the next dongle and another name. Put the names in
+the compose file: `FREDD_INPUT: "rtlsdr:EOT1"`.
+
+- fredd compares the full serial number. `rtlsdr:01` means serial number `01`, never position 1.
+- At the start, the log lists all dongles with position and serial number: `docker compose logs fredd-eot | grep rtlsdr`.
+
+### Frequency error (ITC)
+
+EOT, HOT and DPU accept the error of a dongle with a TCXO. ITC does not: it needs an error below a few hundred Hz, and 1 ppm
+is 221 Hz there.
+
+1. Start `fredd-itc` with `FREDD_PPM: "0"`.
+2. Find `itc_offset_hz` in `docker compose logs fredd-itc`. It is the error that is left, from the last 64 tower beacons.
+3. Change `FREDD_PPM` by about one for each 221 Hz (whole numbers only). If the error gets larger, use the other sign.
+
+If the dongle is far off, fredd hears no beacon and gives no value. Then try values between -10 and 10.
+
+## One wideband SDR
+
+HOT and EOT are 5 MHz apart, so the SDR must receive about 6 MHz at once. An RTL-SDR cannot do this. Use the commented
+`fredd` service of the example file in place of `fredd-eot` and `fredd-hot`:
+
+```yaml
+FREDD_INPUT: "soapy:driver=airspy"         # add ,serial=<hex serial> with several Airspys
+FREDD_PROTOCOLS: "eot,hot"
+FREDD_SAMPLE_RATE: "6000000"               # Airspy Mini; an Airspy R2 needs 10000000 (2.5 MS/s is too narrow)
+FREDD_GAIN_ELEMENTS: "LNA=10,MIX=8,VGA=10" # or FREDD_GAIN for one value
+FREDD_DPU: "457925000,452925000,457950000,452950000"
+```
+
+- The image has the SoapySDR modules for Airspy and for SoapyRemote only.
+- If the Airspy shares a USB controller with other busy SDRs, add `bitpack=true` to the input
+  (`soapy:driver=airspy,bitpack=true`). It sends 12-bit packed samples: a quarter less USB traffic.
+- An SDR on a different computer works through SoapyRemote:
+  `soapy:driver=remote,remote=tcp://192.0.2.20:55132,remote:driver=airspy,remote:prot=tcp`. It needs about 190 Mbit/s at
+  6 MS/s and 320 Mbit/s at 10 MS/s with 16-bit samples, and half of that with `remote:format=CS8`. A local SDR is simpler.
+
+## rtl_airband as the source
+
+If rtl_airband (RTLSDR-Airband) already receives 457.9375 MHz, it can send the audio to fredd, and you need no more hardware.
+Add this output to the channel:
+
+```
+outputs: ({ type = "udp_stream"; dest_address = "<fredd host>"; dest_port = 5555; continuous = false; });
+```
+
+Then use the commented `fredd-airband` service of the example file. Audio has no radio level and no carrier frequency, so
+there is no Doppler speed with this source.
+
+## Receivers on other computers
+
+A fredd on a different computer can send to the same hub. Remove the comment sign at the port `5550:5550/udp` of `fredhub`,
+and set `FREDD_OUTPUT: "json:udp:<hub address>:5550"` there. UDP port 5550 has no password: open it only in your own network.
+
+## Your position
+
+Set `FREDHUB_LAT` and `FREDHUB_LON` (decimal degrees; west is negative) for the map, the distance to the track and the Doppler
+speed. This sends your position to other servers: see [privacy](configuration.md#map-and-privacy).
+
+## Update
+
+```sh
+docker compose stop fredhub && docker compose cp fredhub:/data ./fredhub-backup   # see below
+git pull
+docker compose up -d --build
+```
+
+Read [CHANGELOG.md](../CHANGELOG.md) first. The hub converts its database at the start when that is necessary. An older version
+cannot always open a converted database, so keep the backup until the new version works. The example compose file can
+have new settings: compare it with yours (`diff docker-compose.example.yml docker-compose.yml`).
+
+## Back up and restore
+
+The history, the imported line data and the cached rail lines are in the volume `fredhub-data`. Stop the hub, so that the copy is
+complete:
+
+```sh
+docker compose stop fredhub
+docker compose cp fredhub:/data ./fredhub-backup
+docker compose start fredhub
+```
+
+Restore:
+
+```sh
+docker compose stop fredhub
+docker compose run --rm --entrypoint sh fredhub -c 'rm -f /data/fredhub.sqlite*'
+docker compose cp ./fredhub-backup/. fredhub:/data
+docker compose start fredhub
+```
+
+Back up `docker-compose.yml` too. `docker compose down` keeps the volume; `docker compose down -v` **deletes the history**.

@@ -1,4 +1,4 @@
-//! Equipment (docs/ui-design.md, A9 and A10): every locomotive radio and every EOT unit the site
+//! Equipment (docs/archive/ui-design.md, A9 and A10): every locomotive radio and every EOT unit the site
 //! has heard, with the train records they were on. Reads what is stored; it changes no join rule
 //! and no record.
 //!

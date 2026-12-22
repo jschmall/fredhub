@@ -1,5 +1,5 @@
 // Receivers page (#/decoders): receiver health and why the other pages show or hide a field
-// (docs/ui-design.md, "Receivers"). Pure: no DOM, no fetch; tested with node
+// (docs/technical/web-ui.md, "Receivers"). Pure: no DOM, no fetch; tested with node
 // (js-tests/decoders.test.mjs).
 //
 // Inputs: /api/decoders (each fredd channel's last stats), the source store, /api/itc/stats

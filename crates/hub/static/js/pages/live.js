@@ -1,5 +1,5 @@
 // Live (#/): trains approaching, passing and just passed, locomotives on no train, and the
-// trains of earlier today (docs/ui-design.md, "Live"). Full view (ITC, EOT and HOT live, and the
+// trains of earlier today (docs/technical/web-ui.md, "Live"). Full view (ITC, EOT and HOT live, and the
 // station's line imported): the map with train bands beside the train cards. Table view
 // otherwise: "Trains now" as a table. The track diagram shows whenever ITC is live (open
 // question 2). The layout follows the live sources in place: a decoder that goes down switches

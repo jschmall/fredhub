@@ -1,0 +1,60 @@
+# The pages
+
+The pages use plain words. The technical names (EOT, HOT, DPU, ITC) are in text boxes, in "Technical details" and on the
+technical pages. The page **What do these words mean?** explains each word; the [glossary](glossary.html) has the same words and
+more technical terms.
+
+| Page | What it shows | Needs |
+|---|---|---|
+| **Live** | The trains near you now, and the trains that passed today | Any receiver; the map and the track diagram need more, see below |
+| **Trains** | One row for each train: time, direction, locomotives, speed, length. Filters, search and a CSV file. "Show technical columns" adds the rear device, brake air pressure, front device and remote locomotives | Any receiver |
+| **Train details** | One train: a chart of its movement, and the evidence for each value | Any receiver; the chart needs ITC and line data |
+| **Equipment** | Locomotives and rear devices, each with its trains | ITC for locomotives, EOT for rear devices |
+| **Signals** | Each signal and switch now, its history, and the trains that passed it | ITC |
+| **Train-control radio** | Radio towers, channels and message rates of the 220 MHz network | ITC |
+| **Receivers** | Each fredd: on or off, processing speed, lost data, processor use, radio settings; and which data the other pages show now | |
+| **Message log** | Each stored message, newest first, with filters. It can add new messages as they arrive (at most 10 rows a second) | Any receiver |
+
+On a phone, the menu is a bar with Live, Trains, Equipment, Signals and More.
+
+![Trains page (demo data)](screenshots/trains.png)
+
+![Train details page (demo data)](screenshots/train.png)
+
+## When a page leaves something out
+
+- A receiver counts as on while its last report is less than 5 minutes old. Values that need a receiver that is off are
+  hidden. Old trains keep what was recorded.
+- **The map on Live** shows only while the EOT, HOT *and* ITC receivers are all on, and it needs your position. Otherwise Live shows
+  a table. The track diagram needs only ITC, your position and line data.
+- "No data" has a reason: select it. "Likely" and "possible" mean that fredhub is not sure of a match. "±" is the usual size
+  of the error.
+
+## Where the values come from
+
+| Value | Source | Confidence |
+|---|---|---|
+| EOT device number, brake air pressure, motion, battery | Decoded from the message | Confirmed |
+| Direction, front passed, speed, length | Times of signal changes along the line (ITC) | Estimated, with the error. The names of the signal codes are inferred |
+| Locomotive numbers | ITC message with the number of the locomotive; then a match to a train by time | Number: confirmed. Match: likely or possible |
+| Speed from the rear device | Doppler shift (EOT) | Estimated |
+
+## Speed from the Doppler shift
+
+The frequency of the EOT signal is a little high while the train comes nearer, and a little low when it moves away. The change is
+about 1.4 Hz for each mph. fredhub calculates the speed from this step and the distance to the track. It needs an SDR input,
+and your position or `FREDHUB_TRACK_DISTANCE_M`.
+
+fredhub shows a speed only when the result is clear. There is no speed for a slow train (below about 5 mph), a train that
+stops, or a train that fredhub did not hear at the nearest point.
+
+fredhub also holds back a device when it heard only one message from it and that message needed error correction. Most
+such messages are noise. A second message confirms the device.
+
+## The map
+
+With a position, fredhub gets the rail lines around you from OpenStreetMap. The heading of Live then shows the distance to the
+nearest main line and its name. The backgrounds are OpenStreetMap, Esri (gray) and CARTO (Positron and Dark Matter, with a key), each light and dark. The
+OpenStreetMap dark style is the light one with inverted colors. Settings and privacy: [configuration.md](configuration.md#map-and-privacy).
+
+The theme of the pages follows your system, or you select light or dark. The map follows the theme.

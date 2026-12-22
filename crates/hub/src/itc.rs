@@ -144,7 +144,7 @@ fn is_base(id: &str) -> bool {
     id.len() == 6 && id.starts_with("48")
 }
 
-/// Radio prefixes of locomotives (49 UP, 83 Amtrak, see docs/itc.md).
+/// Radio prefixes of locomotives (49 UP, 83 Amtrak, see docs/technical/itc.md).
 fn is_loco_prefix(id: &str) -> bool {
     id.len() == 6 && (id.starts_with("49") || id.starts_with("83"))
 }
@@ -734,7 +734,7 @@ fn wayside_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     }))
 }
 
-/// Link type names as in docs/itc.md.
+/// Link type names as in docs/technical/itc.md.
 pub fn type_name(t: i64) -> &'static str {
     match t {
         0x01 => "qstat",
@@ -1227,7 +1227,7 @@ fn cell<'a>(f: &[&'a str], col: Option<usize>) -> Option<Option<&'a str>> {
 }
 
 impl Db {
-    /// Read a wayside TSV (see docs/itc.md): `wiu` (or `wiu_address`), and any of `name`,
+    /// Read a wayside TSV (see docs/technical/itc.md): `wiu` (or `wiu_address`), and any of `name`,
     /// `subdivision`, `milepost`, `lat`, `lon`, `position_source`, `position_confidence`,
     /// `position_error_m`, `switches`, `signals`, `layout_status`. An empty cell clears the
     /// field, an absent column leaves it. A wayside not heard yet gets a row. A changed layout

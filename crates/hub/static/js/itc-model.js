@@ -1,5 +1,5 @@
 // Train-control radio page (#/itc): pure functions from /api/itc/stats (A8) to HTML, so that the
-// node tests can check them (docs/ui-design.md, "Train-control radio").
+// node tests can check them (docs/technical/web-ui.md, "Train-control radio").
 //
 // Source rule: everything here comes from ITC. While no ITC decoder is live, the page shows the
 // last known values in gray, with their time, and leaves out what only
@@ -28,7 +28,7 @@ export const GROUPS = [
 ];
 const groupOf = (t) => GROUPS.find((g) => g.types?.includes(t)) || GROUPS[GROUPS.length - 1];
 
-/** What each link type carries, with the confidence of the parsing (docs/itc.md, "Link types"). */
+/** What each link type carries, with the confidence of the parsing (docs/technical/itc.md, "Link types"). */
 export const PARSED = {
   0x01: [["Radio IDs", "confirmed"]],
   0x02: [["Position, channels", "confirmed"], ["traffic level", "probable"]],

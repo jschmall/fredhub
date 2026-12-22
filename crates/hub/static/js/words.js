@@ -1,4 +1,4 @@
-// The words of the web pages, each in one place (docs/ui-design.md, "Words"). The pages take their
+// The words of the web pages, each in one place (docs/technical/web-ui.md, "Words"). The pages take their
 // labels from here, the text boxes (tips.js) their explanations, and the page "What do these words
 // mean?" (#/words) and docs/glossary.html (scripts/js/build-glossary.mjs) their terms.
 // The language is ASD-STE100: sentences of 25 words or fewer, active voice, no contractions, and one

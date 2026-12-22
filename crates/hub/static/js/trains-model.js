@@ -1,4 +1,4 @@
-// Trains list (#/trains): the table's columns, rows and filters (docs/ui-design.md, "Trains").
+// Trains list (#/trains): the table's columns, rows and filters (docs/technical/web-ui.md, "Trains").
 // Pure: no DOM, no fetch; tested with node (js-tests/trains.test.mjs).
 //
 // The table shows time, direction, locomotives, speed and length. "Show technical columns" adds

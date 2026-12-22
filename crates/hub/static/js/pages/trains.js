@@ -1,5 +1,5 @@
 // Trains (#/trains): every train passage and every other record of the train model, newest
-// first by the time at the station (docs/ui-design.md, "Trains"). Data: /api/trains with the
+// first by the time at the station (docs/technical/web-ui.md, "Trains"). Data: /api/trains with the
 // 0.15.0 parameters (since, sort, class, q, dir, paging; CSV export) and /api/trains/active for
 // the state badges (its `hidden` is not used here: the list shows every record).
 // Filters live in the route's query, changed in place (history.replaceState) so typing in the

@@ -1,4 +1,4 @@
-/* fredhub UI redesign: shared styles for the static mockups (docs/ui-design.md, "Visual system").
+/* fredhub UI redesign: shared styles for the static mockups (docs/technical/web-ui.md, "Visual system").
    Made-up data only. The build sessions turn this into crates/hub/static/css/fredhub.css. */
 :root {
   --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f0f2f5; --text: #15191e; --muted: #5b6674; --faint: #8a94a1; --line: #dfe3e8;
@@ -121,7 +121,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .s.eot { --c: var(--src-eot); } .s.hot { --c: var(--src-hot); } .s.dpu { --c: var(--src-dpu); } .s.itc { --c: var(--src-itc); }
 .s.off { --c: var(--faint); background: none; border: 1px dashed var(--line); }
 
-/* confidence: shape + text style, never colour alone (docs/ui-design.md, Confidence) */
+/* confidence: shape + text style, never colour alone (docs/technical/web-ui.md, Confidence) */
 .cf { white-space: nowrap; }
 .cf::before { display: inline-block; width: 1.05em; font-size: .78em; color: var(--muted); vertical-align: .08em; }
 .cf.probable::before { content: "◐"; }

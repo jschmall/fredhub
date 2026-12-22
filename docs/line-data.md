@@ -1,0 +1,137 @@
+# Line data: signal sites and lines
+
+ITC messages say what a signal shows, but not where the signal is. You must supply that for your line. Without it, fredhub
+shows signal states and locomotives, but no train positions, arrival times, direction, length or speed from signals.
+
+**Confirmed on one Union Pacific line only.** On other railroads the codes of the signals have no known meaning, so
+fredhub cannot find trains from them yet, also with line data: see [itc-railroads.md](technical/itc-railroads.md).
+
+There is no finished data to download. You make two text files:
+
+| File | One row for each | Tells fredhub |
+|---|---|---|
+| Signal sites | wayside | Name, mile marker, position |
+| Lines | line | The direction of the numbers, and which way the signals face |
+
+A **wayside** is the equipment at the track that sends the state of one group of signals and switches. A **milepost** (mile
+marker) is the distance along the line, as the railroad counts it. A **subdivision** is a named part of the network.
+
+Both files are tab-separated text (TSV) with a header row. Lines that start with `#` are skipped. Do not put these files
+in a public place: they show where you live.
+
+## 1. Find your waysides
+
+Run the ITC receiver for some days. The **Signals** page lists each wayside that fredhub hears, with its number:
+`7RRRLLLGGGSS`.
+
+| Part | Meaning |
+|---|---|
+| `RRR` | Railroad (802 = Union Pacific) |
+| `LLL` | Line |
+| `GGG` | Group: the place on the line. On the confirmed line the groups are in order along the track |
+| `SS` | Device |
+
+`http://<hub>:8080/api/itc/waysides` gives the same list as JSON.
+
+## 2. Find the mileposts
+
+You need the milepost of each wayside. Sources: a public track chart or timetable, or the sign on the signal, if you can read it
+from a public place. Stay off railroad property. An approximate milepost is better than none: write `~` before it.
+
+Make `waysides-in.tsv` (tabs between the columns; this example is made up):
+
+```
+wiu	name	milepost
+780299910003	Signal 100	100.2
+780299910203	Signal 102	~102
+```
+
+When two waysides around an unknown one have mileposts, `scripts/wayside-mileposts.py` can estimate it from the times that
+trains pass. It needs at least 5 trains at a steady speed.
+
+## 3. Calculate the positions
+
+If you know the latitude and longitude of each wayside, write them in the file yourself and go to step 4. Else two scripts
+calculate them from public data in the United States: road crossings and mileposts from the FRA (Federal Railroad
+Administration), the rail network from the BTS, and the shape of the track from OpenStreetMap. They need Python 3 and no
+other package.
+
+```sh
+scripts/fetch-rail-data.py fetch --railroad UP --state 99 --subdivision example --out rail-data
+scripts/wayside-positions.py --railroad UP --state 99 --subdivision example --osm-name 'Example Subdivision' \
+    --fetched rail-data waysides-in.tsv -o waysides.tsv --report report.tsv
+```
+
+- `--state` is the two-digit FIPS code of the state. `--subdivision` is text in the name of the subdivision.
+- `--equation BACK=AHEAD` (more than once if necessary): a milepost equation, a place where the numbers jump. For example
+  `120.50=118.25`.
+- `--mileposts-subdiv REGEX` keeps only the FRA mileposts of your subdivision; `--mileposts-for approx` uses them only for
+  waysides with a `~`.
+- The result has an estimated error for each wayside. Check some of them on a map.
+- `scripts/fetch-rail-data.py sidings rail-data --waysides waysides.tsv` compares the ends of sidings with your control points. It
+  finds missing or wrong ones.
+
+`--help` and the first lines of each script have all options.
+
+### Columns of the signal site file
+
+| Column | Meaning |
+|---|---|
+| `wiu` (or `wiu_address`) | Wayside number, 12 digits. The only necessary column |
+| `name`, `subdivision` | Text for the pages |
+| `milepost` | Number, `~` before it is allowed |
+| `lat`, `lon` | Decimal degrees |
+| `position_source`, `position_confidence`, `position_error_m` | Where the position comes from, and its error in meters |
+| `switches`, `signals` | Number of each, when the automatic detection is wrong. Give both, or leave both empty |
+| `layout_status` | `confirmed` or `inferred` (default) for these two numbers |
+
+An empty cell deletes the value in the hub. A column that is not in the file does not change it.
+
+## 4. Describe the line
+
+Make `lines.tsv` (made-up example):
+
+```
+railroad	line	rising	falling	first_signal	equations	status
+802	999	north	south	falling	120.50=118.25	inferred
+```
+
+| Column | Meaning |
+|---|---|
+| `railroad`, `line` | The `RRR` and `LLL` parts of the wayside number |
+| `rising`, `falling` | Direction names. `rising`: where a train goes when the group numbers get higher |
+| `first_signal` | `rising` or `falling`: the direction of the trains that signal 1 is for. The other signals are for the other direction |
+| `equations` | Optional: `back=ahead`, with `;` between them |
+| `status` | Optional: `confirmed` or `inferred` (default) |
+| `evidence` | Optional: a note |
+
+To find `first_signal`, look at one train whose direction you know. The signal that changes to 14 or 15 (restricting or stop) when the
+front of the train passes is a signal for that direction.
+
+## Import
+
+```sh
+docker compose cp waysides.tsv fredhub:/tmp/
+docker compose cp lines.tsv fredhub:/tmp/
+docker compose exec fredhub fredhub --import-waysides /tmp/waysides.tsv
+docker compose exec fredhub fredhub --import-lines /tmp/lines.tsv
+docker compose restart fredhub
+```
+
+After the restart, fredhub builds all trains again from the stored data. You can import a corrected file at any time.
+
+Without a restart, over HTTP, when `FREDHUB_INGEST_TOKEN` is set:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" --data-binary @waysides.tsv http://<hub>:8080/api/itc/waysides/import
+curl -H "Authorization: Bearer $TOKEN" --data-binary @lines.tsv http://<hub>:8080/api/itc/lines/import
+```
+
+**Check:** Live shows the track diagram, with your station as a dashed line. This needs `FREDHUB_LAT` and `FREDHUB_LON`, and
+the ITC receiver must be on. The map also needs the EOT and HOT receivers. `http://<hub>:8080/api/itc/line` shows the line, or the `reason` that there is none.
+
+## Locomotive numbers
+
+fredhub learns the number of a locomotive when it hears a message that has it. No import is necessary. If you already have a list,
+import it with `--import-locos FILE`, or `POST /api/itc/locos/import`. The TSV has the columns `radio` (radio ID, six hex digits) and
+`address` (`l.<railroad>.<railroad>+<number>`), and optionally `packets`, `first_utc` and `last_utc`.

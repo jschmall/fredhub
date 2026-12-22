@@ -1,6 +1,6 @@
 //! ITC link-layer messages: typed views of a packet's payload.
 //!
-//! Every field carries the confidence the protocol notes give it (`docs/itc.md`):
+//! Every field carries the confidence the protocol notes give it (`docs/technical/itc.md`):
 //! confirmed (every message agrees or a document states it), probable (strong evidence),
 //! inferred (our reading) or unknown. Bytes without a documented meaning stay raw, and the
 //! whole payload is always kept, so nothing is lost by parsing.

@@ -1,5 +1,5 @@
 // Which decoders are live, and what that means for the pages: the owner's hide rule in one place
-// (docs/ui-design.md, "The source rule"). Pages ask `isLive("itc")`, `fullView()` or
+// (docs/technical/web-ui.md, "The source rule"). Pages ask `isLive("itc")`, `fullView()` or
 // `visible(["itc", "eot"])` instead of reading /api/config themselves.
 //
 // State comes from /api/config (`sources`, `dpu_bands`, `source_live_ms`, `now_ms`) at start and

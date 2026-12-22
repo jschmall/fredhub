@@ -5,6 +5,15 @@ All notable changes to fredhub are listed here. The format follows
 [Semantic Versioning](https://semver.org/) (0.x: minor versions may change behaviour).
 The JSON message format has its own `schema` number, raised only when it changes incompatibly.
 
+## Unreleased
+
+### Changed
+- Documentation: a short README with "Will it work where I live?", and separate guides for install, configuration, line data,
+  the pages and troubleshooting. Technical documents moved to `docs/technical/`, old plans and mockups to `docs/archive/`.
+
+### Fixed
+- Documentation: the Doppler shift of EOT is about 1.4 Hz per mph across a pass, not 3 to 3.4. The speed calculation was correct.
+
 ## 0.25.0 - 2026-12-21
 
 ### Changed

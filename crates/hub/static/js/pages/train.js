@@ -1,4 +1,4 @@
-// Train (#/train/{id}): everything known about one passage, with the evidence (docs/ui-design.md,
+// Train (#/train/{id}): everything known about one passage, with the evidence (docs/technical/web-ui.md,
 // "Train"). Data: /api/trains/{id} (the record with its class, reasons, aspects, continuous
 // mileposts, join notes, and `active` while the train is in range). An id that went away (the
 // record's parts changed) is looked up with /api/trains/lookup?id=&t= and the page moves to the

@@ -1,4 +1,4 @@
-// The Live page's map (0.14.0 restyle, docs/ui-design.md "Map styling"): muted base tiles or
+// The Live page's map (0.14.0 restyle, docs/technical/web-ui.md "Map styling"): muted base tiles or
 // satellite imagery, OSM rail thin, the station's line thick, waysides as two halves (signals
 // facing each way, by aspect), ITC bases with their ping, the station, and each active train as
 // a band from rear to head with an arrow and a label. One long-lived Leaflet map, moved into the

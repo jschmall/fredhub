@@ -1,4 +1,4 @@
-// Page table: what each route shows (docs/ui-design.md, "Pages and navigation"). Old routes
+// Page table: what each route shows (docs/technical/web-ui.md, "Pages and navigation"). Old routes
 // are redirected by the router; links to a part of a record are looked up here.
 
 import { api } from "./api.js";

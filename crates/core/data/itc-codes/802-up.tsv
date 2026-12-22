@@ -1,6 +1,6 @@
 # ITC wayside signal codes: Union Pacific (railroad number 802 in the WIU address 7RRRLLLGGGSS).
 # Source: our own receive-only observations of one UP line (2026-12), signal codes read against train passages.
-# No public document names UP's codes, and no ITCMon file was used. See docs/itc-railroads.md.
+# No public document names UP's codes, and no ITCMon file was used. See docs/technical/itc-railroads.md.
 # status: confirmed = an aspect seen with the code (two people or two days) or a public document;
 #         inferred = from the order of codes as trains pass; unknown = seen, meaning not known (shown as its number).
 # A code that is not in this file is unknown too. Never add a guess as inferred.

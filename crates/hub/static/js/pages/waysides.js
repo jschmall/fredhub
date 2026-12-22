@@ -1,5 +1,5 @@
 // Signals (#/waysides, #/wayside/{wiu}): the table of signal sites, the selected site, and one
-// lane per site over time (docs/ui-design.md, "Signals"). The lanes and the trains come from
+// lane per site over time (docs/technical/web-ui.md, "Signals"). The lanes and the trains come from
 // one call (A11, /api/itc/waysides/history, without the change lists); the selected wayside's
 // change list from the same call with `wiu=` over the last 24 h. Line, range, filter, search
 // and selection live in the route's query, changed in place (history.replaceState). Wayside and

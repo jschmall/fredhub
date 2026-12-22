@@ -1,4 +1,4 @@
-/* fredhub: design tokens, shell and building blocks (docs/ui-design.md, "Visual system"; from docs/ui-mockups/shell.css).
+/* fredhub: design tokens, shell and building blocks (docs/technical/web-ui.md, "Visual system"; from docs/archive/ui-mockups/shell.css).
    Dark tokens apply with data-dark="1", set from the auto / light / dark switch (js/theme.js). */
 :root {
   --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f0f2f5; --text: #15191e; --muted: #5b6674; --faint: #8a94a1; --line: #dfe3e8;
@@ -127,7 +127,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .s.eot { --c: var(--src-eot); } .s.hot { --c: var(--src-hot); } .s.dpu { --c: var(--src-dpu); } .s.itc { --c: var(--src-itc); }
 .s.off { --c: var(--faint); background: none; border: 1px dashed var(--line); }
 
-/* confidence: shape + text style, never colour alone (docs/ui-design.md, Confidence) */
+/* confidence: shape + text style, never colour alone (docs/technical/web-ui.md, Confidence) */
 .cf { white-space: nowrap; }
 .cf .cw { color: var(--muted); font-weight: 400; font-size: .85rem; letter-spacing: 0; }
 .cf.possible { color: var(--muted); } .cf.unknown { color: var(--faint); }

@@ -5,7 +5,7 @@ import { REASONS } from "../static/js/fmt.js";
 import { wordsHtml, termHtml } from "../static/js/words-model.js";
 import { literals, readable, uiText } from "./ui-text.mjs";
 
-// The language rules of the web pages (docs/ui-design.md, "Words"). The first list has the terms
+// The language rules of the web pages (docs/technical/web-ui.md, "Words"). The first list has the terms
 // of the versions before 0.25.0 that must not come back. The technical names stay in words.js
 // (`tech`, `old`), on the technical pages, and after the plain name.
 const RETIRED = [

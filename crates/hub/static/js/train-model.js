@@ -1,5 +1,5 @@
 // Train page (#/train/{id}): sections, tiles and the time-and-position chart of one record
-// (docs/ui-design.md, "Train"). Pure: no DOM, no fetch; tested with node (js-tests/train.test.mjs).
+// (docs/technical/web-ui.md, "Train"). Pure: no DOM, no fetch; tested with node (js-tests/train.test.mjs).
 //
 // The hide rule on this page (the Trains list's rule, for one record): a record from the past
 // keeps what was recorded (open question 1), an active one follows the live decoders strictly.

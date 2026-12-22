@@ -1,5 +1,5 @@
 // Message log page (#/raw/{kind}): tabs, filters, rows and the live tail's throttle
-// (docs/ui-design.md, "Message log"). Pure: no DOM, no fetch; tested with node
+// (docs/technical/web-ui.md, "Message log"). Pure: no DOM, no fetch; tested with node
 // (js-tests/raw.test.mjs).
 //
 // Stored rows come from GET /api/raw/{kind} (newest first, paged by id with `before`). The live

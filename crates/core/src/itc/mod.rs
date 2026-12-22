@@ -1,5 +1,5 @@
 //! ITC (220 MHz PTC radio) receiver: complex baseband for one 25 kHz channel in, link-layer
-//! packets out. Clean-room implementation from the protocol facts in `docs/itc.md`.
+//! packets out. Clean-room implementation from the protocol facts in `docs/technical/itc.md`.
 //!
 //! Chain: pi/4-DQPSK (8 ksym/s half rate and 16 ksym/s full rate, both searched) -> 64-bit
 //! sync -> tail-biting K=7 header -> byte de-interleave -> RS(16,12) -> CRC-16/ARC -> [`link`].

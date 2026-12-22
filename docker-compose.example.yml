@@ -64,7 +64,7 @@ services:
       # FREDD_RECORD_DIR: "/rec"
       # FREDD_RECORD_CHANNELS: "dpu"
 
-  # ITC, the 220 MHz PTC radio (docs/itc.md), nine channels with one dongle: 220.1125, 220.1375, 220.4125,
+  # ITC, the 220 MHz PTC radio (docs/technical/itc.md), nine channels with one dongle: 220.1125, 220.1375, 220.4125,
   # 220.4375, 220.7125, 220.7375, 220.7625, 221.1125 and 221.7625 MHz
   fredd-itc:
     <<: *fredd

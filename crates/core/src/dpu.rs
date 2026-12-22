@@ -1,5 +1,5 @@
 //! Distributed power (DPU) messages on 452.925/452.950/457.925/457.950 MHz: checksums and fields.
-//! Layout and confidence of each field: `docs/design.md`. Values whose meaning or unit is not
+//! Layout and confidence of each field: `docs/technical/protocols.md`. Values whose meaning or unit is not
 //! verified are named `*_raw`; bytes of unknown meaning are only in the message hex.
 
 use serde::Serialize;

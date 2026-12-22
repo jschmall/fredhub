@@ -1,4 +1,4 @@
-// Shared formatting (docs/ui-design.md, "Confidence display"): times in the station's zone,
+// Shared formatting (docs/technical/web-ui.md, "Confidence display"): times in the station's zone,
 // speed units, ± errors, confidence words, text boxes, source chips and "No data" with a reason.
 // Pure functions that return HTML strings; no DOM access, so `node --test` can load this module.
 // The words themselves are in words.js.

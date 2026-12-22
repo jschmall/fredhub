@@ -1,0 +1,73 @@
+# Roadmap
+
+The goal: a person anywhere in the United States can install fredhub, find out what they can hear, and get correct pages
+without a change to the code. Where a signal or a railroad is not supported, the page says so. (This is issue #11,
+"Nationwide support", copied here because the issue list is not public.)
+
+Today EOT, HOT and DPU should work in most places. The ITC part (positions, arrival times, direction, length) depends on the
+IDs and codes of one railroad, and on [line data](line-data.md) that is made by hand. Nothing below is done, unless it has a mark.
+
+## Step 1: radio IDs (wrong data, first)
+
+fredhub knows only these radio ID prefixes: `48` = base (radio tower), `49` = Union Pacific locomotive, `83` = Amtrak locomotive,
+`4c21` = Union Pacific wayside. Other prefixes probably exist: one example, `38282d`, is in the README of OpenITC (not confirmed on
+the air). With an unknown base prefix, the hub finds no serving base and no change of base, and it can give a locomotive number to
+the radio of the base.
+
+Code: `radio_kind` in `crates/core/src/itc/link.rs`, `is_base` and `is_loco_prefix` in `crates/hub/src/itc.rs`, `is_base` in
+`crates/hub/src/itc_stats.rs`.
+
+- [ ] Learn bases from beacons, and locomotives from the `l.<rr>.<rr>+<number>` addresses, not from prefixes
+- [ ] When it is not clear which end is the locomotive, bind nothing
+- [ ] Find IDs in QSTAT, ACK, ACQ and CNTL from the learned IDs, without new false IDs
+- [ ] Decide what replaces the `up_loco`, `amtrak_loco` and `up_wayside` kinds in the JSON
+- [ ] Tests with made-up IDs outside the known prefixes, in both unicast directions
+- [ ] Replay stored packets: locomotives, visits and handovers on the known line do not get worse
+
+## Step 2: tell the user what to expect
+
+- [ ] Coverage check: for a position, list the railroads near it and what each SDR can hear, also when the answer is "nothing"
+- [ ] Empty pages give the reason, for example "signals heard, but the meaning of this railroad's codes is not known"
+- [ ] Show which line data is missing, and how to add it
+- [x] Documentation: [how to import signal sites and lines](line-data.md)
+- [ ] ITC channels: use the channels that beacons announce, not only the nine defaults
+
+## Step 3: line and railroad data
+
+- [ ] Learn wayside order, direction and signal facing from train movements (also in [itc-railroads.md](technical/itc-railroads.md))
+- [ ] Data pack, separate from the program: code tables, lines, wayside positions; each value with evidence and confidence
+- [ ] Load a pack by location; local corrections always win
+- [ ] Export a line, so that users can contribute
+- [ ] Code tables for BNSF, CSX, NS, CN and CPKC, from evidence only ([itc-railroads.md](technical/itc-railroads.md))
+
+## Step 4: busy and fast places
+
+- [ ] More than one line near the receiver (`station_on_line` picks only the nearest)
+- [ ] Doppler speed: the nearest main line can be the wrong one where lines run close together
+- [ ] Speed limits in the model: 90 mph between waysides (`LEG_MAX_MPH`), about 100 mph for Doppler (`V_MAX`)
+- [ ] Test the OpenStreetMap query in a large city. A wider test query (rail, subway and light rail, 25 km) returned 13.6 MB for
+  New York, and failed once with HTTP 502 for Chicago
+
+## Step 5: other people can run it
+
+- [ ] Published images for amd64 and arm64
+- [ ] First-run setup page
+- [ ] One tester each in BNSF, CSX and NS territory
+
+One receiver site cannot prove steps 1 and 3 for other railroads. Recordings or packets from another region are necessary.
+
+## Later, not decided
+
+- Sharing between hubs. This needs a policy first: opt-in, delay, and hidden receiver positions
+- Work with ITCMon / ITC Watch servers (check the license first)
+- Transit feeds (BART, MTA) as an internet layer, marked as not received by radio
+- Does Norfolk Southern still use 161.115 MHz for EOT?
+- A "train passing" sensor for MQTT and Home Assistant
+- Doppler fit along the real shape of the track ([old plan](archive/positioning.md))
+- Airspy and HydraSDR without SoapySDR ([old plan](archive/native-sdr.md))
+- HOT fields other than address and command: the meaning is not confirmed
+
+## Out of scope
+
+- Decoding ACSES, E-ATC or subway train control
+- Any code meaning that is a guess: an unknown code stays a number

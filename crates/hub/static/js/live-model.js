@@ -1,4 +1,4 @@
-// Live page model and rendering (docs/ui-design.md, "Live"): the active-train reducer that
+// Live page model and rendering (docs/technical/web-ui.md, "Live"): the active-train reducer that
 // applies `train` / `loco` / frame events to the /api/trains/active state, and the HTML of the
 // train cards (full view), the "Trains now" table (map off), "Other locomotives" and
 // "Earlier today". Pure: no DOM, no fetch; `src` is the source store (or any object

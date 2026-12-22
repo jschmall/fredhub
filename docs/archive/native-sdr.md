@@ -1,5 +1,7 @@
 # Native Airspy and HydraSDR input (planned)
 
+> **Plan, not built.** Airspy works today through SoapySDR: see [install.md](../install.md#one-wideband-sdr).
+
 Status: plan (2026-12). Today Airspy devices work through SoapySDR (`soapy:driver=airspy`); HydraSDR devices
 are not supported. This plan adds `airspy:` and `hydrasdr:` inputs that talk to the vendor libraries
 directly.
@@ -58,7 +60,7 @@ with fredhub's MIT licence. NOTICE gets their attribution when the image ships t
    overflows over 24 h, CPU compared with the Soapy path, clean stop/start loops (20 cycles).
 3. `hydrasdr:` input (same code with a second symbol table; ports and library decimation as extras).
    Needs an RFOne for testing.
-4. Docs: README input examples, compose example, CHANGELOG; NOTICE entries.
+4. Docs: input examples in `docs/configuration.md`, compose example, CHANGELOG; NOTICE entries.
 
 Open questions: whether the Airspy real-sample mode plus fredd's own channelizer is cheaper than the library's
 IQ conversion at 6 MS/s, and which libhydrasdr decimation settings keep EOT and HOT (5 MHz apart) in one

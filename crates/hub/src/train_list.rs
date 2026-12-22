@@ -1,4 +1,4 @@
-//! The Trains list (`/api/trains` with the 0.15.0 parameters; docs/ui-design.md A1, A5, A12):
+//! The Trains list (`/api/trains` with the 0.15.0 parameters; docs/archive/ui-design.md A1, A5, A12):
 //! records whose span overlaps a time range, sorted by when the train was at the station, with
 //! a record class, a search, counts per class and a CSV export.
 //!

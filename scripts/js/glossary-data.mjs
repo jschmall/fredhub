@@ -99,7 +99,7 @@ export const DOC_TERMS = {
     ["Ingest, bearer token", "A method for a different program to send data to the hub. A secret token protects it."],
     ["UDP, TCP", "Network protocols. fredd sends its messages to the hub by UDP."],
     ["Retention", "The time that the hub keeps data. The settings give the number of days for ITC data."],
-    ["Environment variable", "A setting of a program, for example FREDHUB_TIMEZONE. The README has the full list."],
+    ["Environment variable", "A setting of a program, for example FREDHUB_TIMEZONE. The document configuration.md has the full list."],
     ["SQLite", "The database of the hub. It is one file."],
     ["Docker, container, compose", "The tools that install and start the programs."],
     ["OpenStreetMap, Overpass", "The source of the rail lines on the map, and its query service."],

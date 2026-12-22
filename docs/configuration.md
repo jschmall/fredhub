@@ -1,0 +1,151 @@
+# Configuration
+
+Set these as environment variables in `docker-compose.yml`, then run `docker compose up -d`. Each one is also a
+command-line option: `FREDD_GAIN` is `--gain`, `FREDHUB_DB` is `--db`. `fredd --help` and `fredhub --help` list them.
+An empty default means "not set". For on/off settings of fredd, `true`, `1`, `on` and `yes` are the same, and so are
+`false`, `0`, `off` and `no`.
+
+## fredd (the decoder)
+
+### Input and output
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDD_INPUT` | `rtlsdr:index=0` | Where the signal comes from: see [inputs](#inputs) |
+| `FREDD_OUTPUT` | `json:stdout` | Where the messages go: `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `json:stdout`. More than one: separate them with commas. The example file uses `json:udp:fredhub:5550`. In Docker, `json:stdout` writes each message to the container log, which is a lot with ITC |
+| `FREDD_STATION` | | Your station name, in each message |
+| `FREDD_NAME` | | Name of this fredd (the role of its dongle, for example `eot` or `hot-dpu`), in each message |
+| `FREDD_ENABLED` | `true` | `false`: do not open the SDR. The container keeps running and shows as "Disabled" |
+
+### Channels
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDD_PROTOCOLS` | `eot` | `eot`, `hot` or `eot,hot`; `itc` alone for the 220 MHz radio; empty for a dongle with only `FREDD_DPU` or `FREDD_PROBE` channels |
+| `FREDD_DPU` | | DPU channels to decode, Hz: any of `452925000,452950000,457925000,457950000` that the SDR can reach. For an audio input, give the one channel that it carries |
+| `FREDD_FREQ` | `457937500` | EOT channel, Hz |
+| `FREDD_HOT_FREQ` | `452937500` | HOT channel, Hz |
+| `FREDD_ITC_CHANNELS` | `220112500,220137500,220412500,220437500,220712500,220737500,220762500,221112500,221762500` | ITC channels to decode, Hz. All must fit in the sample rate |
+| `FREDD_ITC_GATE` | `true` | Decode an ITC channel only while it carries a signal. This saves processor time. `false` decodes all samples |
+| `FREDD_PROBE` | | Test channels, Hz: look for EOT or HOT frames on other frequencies. See [messages](technical/messages.md#probe-channels). SDR inputs only |
+
+### Radio
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDD_GAIN` | `auto` | Tuner gain in dB, for example `40.2`, or `auto` |
+| `FREDD_GAIN_ELEMENTS` | | Gain of each stage for SoapySDR devices, for example `LNA=10,MIX=8,VGA=10`. Applied after `FREDD_GAIN` |
+| `FREDD_PPM` | `0` | Frequency correction, whole ppm. See [frequency error](install.md#frequency-error-itc) |
+| `FREDD_SAMPLE_RATE` | `960000`; `2400000` for `itc` | SDR sample rate. The default is for an RTL-SDR. Airspy Mini: `6000000`, Airspy R2: `10000000`. For `itc`: a multiple of 48000 |
+| `FREDD_CENTER` | automatic | SDR center frequency, Hz. fredd selects one that receives all enabled channels: see the [values](install.md#rtl-sdr-dongles). Usually leave it out |
+| `FREDD_UDP_RATE` | `16000` | Sample rate of the audio of a `udp:` input. rtl_airband sends 16000 |
+
+### Recordings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDD_RECORD_DIR` | | Save the audio of each transmission as a WAV file in this folder. SDR inputs only; not for ITC. Mount a volume for it |
+| `FREDD_RECORD_CHANNELS` | all | Record only these channels: names or the start of names, for example `dpu`, `eot,probe` or `probe-457925000` |
+| `FREDD_RECORD_THRESHOLD` | `10` | Level above the background noise that starts a recording, dB |
+| `FREDD_RECORD_MAX` | `200` | Recordings to keep for each channel. fredd deletes the oldest |
+
+### Error correction and supervision
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDD_MAX_SYNC_ERRORS` | `1` | Bit errors to accept in the 17-bit start word of a frame |
+| `FREDD_MAX_BCH_ERRORS` | `1` | Bit errors to correct in an EOT frame (0-2). A higher value finds weaker frames, but also more false ones |
+| `FREDD_HOT_MAX_BCH_ERRORS` | `3` | Bit errors to correct in a HOT frame (0-3) |
+| `FREDD_STATS_INTERVAL` | `60` | Seconds between two status reports to the log, the status file and the hub. Keep it below 300: the pages count a receiver without a report for 5 minutes as off. `0` stops the reports, and then the hub shows no receiver and the container is "unhealthy" |
+| `FREDD_STATUS_FILE` | none; `/run/fredd/status.json` in the image | File with the last report, for the health check of the container |
+| `FREDD_WATCHDOG_S` | `30` | Exit when the decoder makes no progress for this number of seconds; the container then starts fredd again. `0` = off. Not for `wav:` and `stdin:` |
+
+If a SoapySDR stream stops, fredd first opens it again without an exit: after 5, 10, 20, 40 and then 60 seconds, at most 10 times.
+
+### Inputs
+
+```sh
+FREDD_INPUT=rtlsdr:EOT1                    # RTL-SDR dongle by serial number (full match); rtlsdr:serial=EOT1 is the same
+FREDD_INPUT=rtlsdr:index=0                 # RTL-SDR dongle by position in the USB list
+FREDD_INPUT=rtltcp:192.0.2.10:1234         # rtl_tcp server
+FREDD_INPUT=soapy:driver=airspy            # Airspy through SoapySDR
+FREDD_INPUT="soapy:driver=remote,remote=tcp://192.0.2.20:55132,remote:driver=airspy,remote:prot=tcp"   # SoapyRemote
+FREDD_INPUT=udp:0.0.0.0:5555               # audio from an rtl_airband udp_stream output (32-bit float, mono)
+FREDD_INPUT=wav:recording.wav              # audio recording
+FREDD_INPUT=stdin:48000:s16                # raw audio from a pipe: rate, then s16 (default) or f32
+FREDD_INPUT=iqfile:capture.iq:cs16         # raw IQ recording at FREDD_SAMPLE_RATE: cu8 (default) or cs16
+```
+
+ITC needs an IQ input: `rtlsdr`, `rtltcp`, `soapy` or `iqfile`.
+
+## fredhub (the hub)
+
+### Station and pages
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDHUB_LAT`, `FREDHUB_LON` | | Position of your antenna, decimal degrees. Set both. Necessary for the map, the nearest track, and arrival times. See [privacy](#map-and-privacy) |
+| `FREDHUB_STATION_LABEL` | `station` | Name of the receiver's place on the pages, for example `Hilltop` ("12 miles from Hilltop"). With the default, the pages say "the receiver" |
+| `FREDHUB_TIMEZONE` | | Time zone of the pages, for example `America/Los_Angeles`. Empty: the zone of each browser |
+| `FREDHUB_SPEED_UNITS` | `mph,kmh` | Units of speed: any of `mph`, `kmh`, `ms` |
+
+### Trains
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDHUB_PASS_GAP` | `120` | Seconds without a message that end a pass (a group of messages from one EOT device) |
+| `FREDHUB_TRAIN_GAP` | `15` | Minutes: passes of one device that are closer together are the same train |
+| `FREDHUB_TRACK_DISTANCE_M` | | Distance from the antenna to the track, meters, for the Doppler speed. Empty: the nearest main line of OpenStreetMap |
+| `FREDHUB_ITC_VISIT_GAP` | `10` | Minutes: ITC messages of one locomotive that are closer together are one visit |
+
+### Map
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDHUB_MAP` | `on` | `off`: no map, and no request to other servers |
+| `FREDHUB_MAP_TILES` | `carto` with a key, else `osm` | First map background: `carto`, `osm` or `esri`. Each user can change it on the map |
+| `FREDHUB_CARTO_KEY` | | Key for CARTO maps (free at carto.com/basemaps/apikey). Without it, CARTO is not available. Browsers can see this key: restrict it to the address of your hub in the CARTO dashboard |
+| `FREDHUB_TRACKS_RADIUS_M` | `25000` | Search radius for rail lines around the station, meters (1000-100000). With line data, fredhub also gets the rail within 2 km of your line, for its full length |
+| `FREDHUB_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Server for the rail lines (Overpass API) |
+
+### Storage
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDHUB_RETENTION_DAYS` | `365` | Days to keep trains and EOT, HOT, DPU and test channel messages. `0` = always |
+| `FREDHUB_ITC_RETENTION_DAYS` | `90` | Days to keep ITC packets, locomotive visits and signal history. Locomotives and signal sites stay. `0` = always |
+| `FREDHUB_ITC_RAW_DAYS` | `7` | Days to keep the ITC packets that are most of the traffic (CNTL, QSTAT, ACK, and signal messages without a change). `0` = the same as `FREDHUB_ITC_RETENTION_DAYS` |
+| `FREDHUB_DB` | `fredhub.sqlite`; `/data/fredhub.sqlite` in the image | Database file |
+
+With ITC at a busy site (1.2 million packets a day), the defaults need about 1.2 GB. EOT, HOT and DPU need much less.
+
+### Network
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDHUB_HTTP` | `0.0.0.0:8080` | Address of the web page, `/api/*`, `/metrics` and `/healthz`. To change the port on your computer, change `ports:` in the compose file instead |
+| `FREDHUB_UDP` | `0.0.0.0:5550` | Address that receives the messages of fredd |
+| `FREDHUB_INGEST_TOKEN` | | Secret word that turns on `POST /api/ingest` ([ITC beacons](technical/messages.md#itc-base-station-beacons) over HTTP) and the [imports](line-data.md#import) over HTTP. Empty: they are off |
+
+### Commands
+
+These options do one task and exit. The first three are explained in [line-data.md](line-data.md#import).
+
+| Option | Meaning |
+|---|---|
+| `--import-waysides FILE` | Import signal sites |
+| `--import-lines FILE` | Import lines |
+| `--import-locos FILE` | Import locomotive numbers |
+| `--healthcheck` | Exit with 0 if the running hub answers |
+
+On a command line, write a negative position with an equal sign: `--lon=-100.0`.
+
+## Map and privacy
+
+- With a position and `FREDHUB_MAP=on`, the hub sends your position (and the positions of the signal sites of your line) to the
+  Overpass server. It does this once a month, and again when your line data changes. The answer stays in
+  `railways.json`, next to the database.
+- Each browser loads map images of your area from OpenStreetMap, OpenRailwayMap, Esri or CARTO.
+- `FREDHUB_MAP=off` stops both. Then set `FREDHUB_TRACK_DISTANCE_M`, or there is no Doppler speed.
+- The pages and `/api/config` show your position to each visitor, also with the map off. fredhub has no login: use a proxy with a
+  password if other people can reach it.

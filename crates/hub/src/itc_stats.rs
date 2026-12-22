@@ -278,7 +278,7 @@ impl Db {
                 .execute("DELETE FROM itc_rx_buckets WHERE bucket_ms < ?1", [cut])?)
     }
 
-    /// `GET /api/itc/stats` (A8): the last `hours` before `now`. See docs/design.md, "ITC network
+    /// `GET /api/itc/stats` (A8): the last `hours` before `now`. See docs/technical/http-api.md, "ITC network
     /// stats".
     pub fn itc_stats(
         &self,

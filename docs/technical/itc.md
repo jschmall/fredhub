@@ -4,8 +4,8 @@ Clean-room description of what `crates/core/src/itc/` implements. Sources: the p
 Communications: Cybersecurity Technology Review and Concept of Operations* (DOT/FRA/ORD-23/39), the FRA-hosted
 ITC radio specifications, patent US10160466B1 (wayside message body), our own analysis of receive-only test
 recordings, and protocol facts others reverse-engineered. OpenITC (GPL-2.0) was used as an analysis tool only. No code from
-it, or from any analysis script derived from it, is in this repository. Receive only (see `positioning.md`,
-Ground rules).
+it, or from any analysis script derived from it, is in this repository. Receive only (see
+[development.md](../development.md#ground-rules)).
 
 Confidence labels follow the analysis: **confirmed** (every message agrees, or a document states it),
 **probable** (strong evidence, not proved), **inferred** (our reading), **unknown**. The parser in `link.rs`
@@ -118,7 +118,7 @@ nine channels 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.76
 - **Frequency error**: each packet carries the carrier offset measured over its sync word. Base stations are
   GPS-locked, so the mean over the last 64 beacons (`itc_offset_hz` in the stats) is the SDR's error left after
   `FREDD_PPM` (1 ppm = 221 Hz). fredd does not correct it.
-- **Output**: every packet with a good CRC as `itc_packet` (see the README), beacons also as `itc`.
+- **Output**: every packet with a good CRC as `itc_packet` (see [messages.md](messages.md#itc-packets)), beacons also as `itc`.
 
 ## Hub: locomotives, visits and waysides
 
@@ -142,7 +142,7 @@ version) is built from the stored packets at start-up, and live packets are appl
   move it only after 3 in a row from the new base, because a base still names a locomotive for a while after it left.
   Radio IDs are found by prefix, so a few are false (seen once or twice): the API hides visits with fewer than 3
   sightings by default. The busiest false ones were pairs `49…` / `83…` with the same last two bytes: one
-  varying byte of CNTL and ACK packets, after the sender's ID, read with the two bytes that follow it (ui-design.md, notes from Session 14).
+  varying byte of CNTL and ACK packets, after the sender's ID, read with the two bytes that follow it.
   Since 0.21.0 the parser (and the hub, for an older fredd's fields) reads no ID at payload byte 3 of a CNTL or byte 6 of
   an ACK: no bound radio is ever there.
 - **Waysides** (`itc_waysides`, `itc_wayside_changes`): one row per WIU address (railroad, line, group, SS from the
@@ -151,7 +151,7 @@ version) is built from the stored packets at start-up, and live packets are appl
   whatever the link type (0x33 and 0x34 carry the same status for one wayside). A wayside repeats a new status every 4 s
   for 120 s after a change, then about every 15 min; each change stores the wayside's packet before it (`prev_ms`) and the
   transmissions heard with the new status within 130 s (`burst_n`, `burst_ms`; 0x33 and 0x34 of one count once), so the
-  train model can tell a change heard as it happened from one first heard in a keepalive (design.md, Train model). A message older than the current state
+  train model can tell a change heard as it happened from one first heard in a keepalive ([architecture.md](architecture.md#train-model)). A message older than the current state
   (a late relay) does not change it. Devices keep the code (signals) or bits (switches). A signal also gets the
   name from the railroad's code table with its status, but never for an unknown code. The history is read again
   from its stored statuses when an import changes the layout, when a new status rules out the detected layout, and
@@ -164,6 +164,7 @@ version) is built from the stored packets at start-up, and live packets are appl
   Other columns (`notes`) and `#` lines are skipped. `scripts/wayside-positions.py` makes such a file from
   mileposts: it fits milepost → position along one subdivision from the FRA Highway-Rail Crossing Inventory and the
   OSM rail lines, and writes an error estimate per wayside. The file is site data: keep it out of the repository.
+  User guide: [line-data.md](../line-data.md).
   `scripts/fetch-rail-data.py fetch` gets a line's public inputs on demand, on the development machine (the hub never
   fetches them): the FRA crossings (Socrata m2f8-22s6), the FRA milepost points (Socrata ugux-y9xm, the table behind the
   map view q97d-bh4x, whose CSV export and ArcGIS source are not reliable), and the NTAD rail network lines and nodes
@@ -174,7 +175,7 @@ version) is built from the stored packets at start-up, and live packets are appl
 - **Lines** (`itc_lines`): per railroad and line, what rising group numbers mean (north, ...), which way signal 1
   faces, milepost equations, from `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token), a
   TSV with `railroad line rising falling first_signal [equations status evidence]`. Site data: keep it out of the
-  repository. The train model reads it ([design.md](design.md), Train model).
+  repository. The train model reads it ([architecture.md](architecture.md#train-model)).
 - **Map**: each wayside with a position is a point on the map, coloured by its signals (proceed, restricting, stop,
   dark, unknown, not heard), with a popup (name, milepost, devices, last change). Points are hidden while no ITC
   decoder is live. The parser reads no holds, direction or
@@ -199,30 +200,7 @@ version) is built from the stored packets at start-up, and live packets are appl
   Measured: 1.47 million packets (1.57 GB) converted in 30 s and compacted in 2.4 s (the hub does not answer in that
   time), the model rebuilt in 30 s more in the background; the file then has 104 MB.
 
-API (read-only, JSON): `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/visits?since=&until=&radio=&min_sightings=`,
-`/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=`, `/api/itc/waysides/history?line=&since=&until=&wiu=&changes=`
-(every wayside of a line with its changes, aspect lanes and the trains that passed, see design.md), `/api/itc/line` (the
-station's line: waysides in milepost order with each signal's facing, see design.md), `/api/itc/stats?hours=` (A8, 0.19.0: packets per link type per 10 min, per channel and per base, fredd-itc's channel
-counters, the newest beacon and base timing of each base; see design.md, "ITC network stats"), `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
-`type` is a number or a name such as `cntl`; `wayside` = 0x33 and 0x34; next page: `before` = `next_before`; a search by `id` without `since`
-looks at the last day).
-
-Locomotives and their trains (A9, 0.17.0). `/api/itc/locos` gives one row per binding (radio -> road number) with
-`now` (the open visit: heard within the visit gap, with its base and the train it is on), `serving_base` (the last base
-of the latest visit), `trains` (train records the radio is joined to) and `fits_notes` (records noting the radio "fits
-N trains: not joined"); radios heard with no number are in `without_number`. `/api/itc/locos/{radio}` adds to each
-visit its `link` to a train: `joined` (the model joined this visit), `fragment` (the radio is joined to a train whose
-span is no more than 60 min from this visit: one presence split into several visits, of which only the visit with the
-base handover joins), `fits` (with `n` and the noted records: a unit near all day) or `null` (on no train), and
-`record_id` (its own locos_only record); `trains` (each record with `id`, `anchor_ms`, `direction`, `visits_joined`,
-`fragments`), `fits`, `number_history` (the same road number on other radios), `now`, `serving_base`, `first_ms`,
-`packets`. These are read from the stored records: the join rules and the records are not changed by them.
-`/api/units` (A10) adds per EOT unit `trains` (records of class `train`), `records`, `last_train`, `hot_frames`,
-`last_polling_ms` and `min_pressure` / `max_pressure`; `/api/units/{addr}` adds `trains` (its records),
-`last_polling_ms` and `hot_frames`. There is no DPU units list (see ui-design.md, A10).
-
-`/api/config` has `sources`: for
-`eot`, `hot`, `itc` and `dpu`, whether a decoder of that kind sent stats in the last 5 minutes.
+The endpoints that serve this data are in [http-api.md](http-api.md#train-control-radio-itc).
 
 ## Tests
 

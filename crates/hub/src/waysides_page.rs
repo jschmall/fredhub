@@ -1,4 +1,4 @@
-//! The Waysides page's history (A11, 0.18.0; docs/ui-design.md "Waysides").
+//! The Waysides page's history (A11, 0.18.0; docs/technical/web-ui.md "Signals").
 //!
 //! `GET /api/itc/waysides/history?line=&since=&until=` gives the changes of every wayside of one
 //! line in one call (instead of one `/api/itc/waysides/{wiu}` call per wayside), with what the

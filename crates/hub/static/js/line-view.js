@@ -1,4 +1,4 @@
-// The station's line on the Live page (docs/ui-design.md, "Live", A7): train bands along the
+// The station's line on the Live page (docs/technical/web-ui.md, "Live", A7): train bands along the
 // line on the map, the line diagram (mileposts left to right, signals facing each way above and
 // below the track, trains as bars from rear to head), and which of them the live decoders allow.
 // Pure: no DOM, no Leaflet, no fetch. `line` is a /api/itc/line response; trains are

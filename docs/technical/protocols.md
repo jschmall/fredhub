@@ -1,0 +1,109 @@
+# EOT, HOT and DPU protocols
+
+How the frames look on the air. The 220 MHz train-control radio (ITC) has its own page: [itc.md](itc.md).
+The JSON that fredd makes from the frames is in [messages.md](messages.md).
+
+## Signals
+
+| System | Direction | Frequency | Status |
+|---|---|---|---|
+| EOT (end-of-train, "FRED") | rear -> head | 457.9375 MHz | decoded |
+| HOT (head-of-train) | head -> rear | 452.9375 MHz | decoded (layout to be confirmed on more captures) |
+| DPU (distributed power, Locotrol) | lead <-> remote | 452.925, 452.950, 457.925, 457.950 MHz | decoded (one remote per train heard so far) |
+| ITC (220 MHz train-control radio) | base <-> locomotive, wayside | nine channels, 220.1125-221.7625 MHz | decoded, see [itc.md](itc.md) |
+| ATCS | | 896/935 MHz | not decoded |
+
+EOT, HOT and DPU are narrowband FM at 1200 baud. EOT and HOT: FFSK, mark 1200 Hz = 1, space 1800 Hz = 0. DPU: 1300 Hz = 1, 2100 Hz = 0.
+
+## EOT frame
+
+After an alternating bit-sync preamble, `...101010`, a frame is 74 bits:
+
+| Bits | Content |
+|---|---|
+| 11 | frame sync `11100010010` |
+| 45 | data, sent LSB first per field (table below) |
+| 18 | BCH(63,45) check bits, MSB first, XORed with `101011011101110000` |
+
+The decoder searches for the 17-bit word `10101011100010010` (last 6 preamble bits + frame sync).
+Generator polynomial: `1111001101000001111` (degree 18). The BCH data polynomial has data bit k as
+the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 1 bit by default
+(`--max-bch-errors 2` allowed), since correcting more admits too many false frames from noise.
+
+| Data bit(s) | Field |
+|---|---|
+| 0-1 | chaining bits |
+| 2-3 | battery condition (3 ok, 2 low, 1 very low, 0 not monitored) |
+| 4-6 | message type (7 = arming; then bit 40 = 0 arming, 1 armed) |
+| 7-23 | unit address (17 bits) |
+| 24-30 | brake-pipe pressure, psig |
+| 31-37 | battery charge (0-127) |
+| 38 | spare |
+| 39 | valve circuit status |
+| 40 | confirmation indicator |
+| 41 | turbine status |
+| 42 | motion detected |
+| 43 | marker light battery weak |
+| 44 | marker light on |
+
+## HOT frame
+
+The head end sends HOT frames to its rear unit (a status request, or an emergency brake application).
+After an alternating preamble (some units add a few other bits, e.g. `0110011`, just before the
+frame sync), a frame is 88 bits:
+
+| Bits | Content |
+|---|---|
+| 24 | frame sync `100011110001000100101001` |
+| 30 | data, LSB first per field |
+| 33 | BCH(63,30) check bits, MSB first, no key |
+| 1 | odd parity over the 63 code bits |
+
+fredd searches for the 24-bit frame sync alone (up to 2 bit errors), since the bits before it vary. Generator polynomial: `1110011011010111000010110011111011` (degree 33). The code's
+minimum distance is at least 13, so fredd corrects up to 3 bit errors by default (`--hot-max-bch-errors`).
+The parity bit is reported (`parity_ok`) but not required. All real frames seen so far (first live
+test, 2026-12-05) were status requests (`0x55`) with header `3`.
+
+| Data bit(s) | Field |
+|---|---|
+| 0-4 | header (meaning unknown, reported as `header`) |
+| 5-21 | unit address of the EOT being commanded (17 bits) |
+| 22-29 | command: `0x55` status request, `0xAA` emergency |
+
+The hub files a HOT command under the pass of the unit it addresses (or opens one), so a status
+request and the EOT reply show up in the same burst. Pass pressure figures come from EOT frames only.
+
+## DPU message
+
+Worked out from receive-only captures (six trains, about 1,600 messages with correct checksums). Sync, word format and tones match US
+patents 4582280 and 6401015. Lead and remotes of a train take turns on one channel.
+
+- Async words of 11 bits: start 0, 8 data bits LSB first, odd parity, stop 1; no gaps.
+- Message: `3B 16 LEN ... CRC CRC LRC`. LEN counts all bytes (12, 20, 23, 24 or 28 so far). CRC-16: polynomial
+  0x8005, initial value 0, MSB first, over all bytes before it, high byte first. LRC: XOR of all bytes = 0.
+- The carrier is up only ~12 ms before the first bit, with a steady 1300 Hz tone: there is no preamble.
+
+| Byte | Content |
+|---|---|
+| 3 | `43` lead, `C4` remote |
+| 4-5 | address of the transmitting unit (not a road number) |
+| 6 | same on the lead and remote of a train (`train_key`), meaning unknown |
+| 7 | bits 0-4: sequence number, echoed by the remote |
+| 8 | flags, unknown |
+
+| Message | Fields by byte |
+|---|---|
+| lead, 12 | poll, nothing else |
+| lead, 20 | 9 throttle for the remotes, 12 lead mode, 13 lead dynamic brake, 15 automatic brake, 16 independent brake |
+| lead, 23 | the same with three more bytes after byte 9 (perhaps throttles of further remote groups) |
+| remote, 24 / 28 | 9 throttle, 11 mode, 12 equalizing reservoir (psi x 2), 13 brake pipe (psi x 2), 14 brake cylinder (psi x 2), 15 main reservoir (psi), 16 flow, 17 tractive effort |
+
+Throttle: `8A` idle, `8B`-`92` notch 1-8, below `8A` dynamic brake, `0A` off; bit 5 is set for a moment on a change. Mode: `11`
+idle, `13` power, `15` dynamic set-up, `1D` dynamic. Automatic brake: `80` released, else psi reduction x 2. Unverified: flow
+and tractive effort units, lead dynamic brake, dynamic brake steps. Unknown: bytes 8 and 18 on.
+
+fredd (`dpu_decoder.rs`) makes a soft bit stream (band-pass, discriminator around 1700 Hz), finds the two sync words in it
+by correlation, which also gives the bit timing, and samples the rest from there. When the checksums fail it tries
+the two weakest bits of at most three words with bad parity, and accepts the result only if both checksums then pass. A strong
+signal is also decodable on the neighbouring channel, so identical messages on two channels within 0.5 s are
+sent once, the strongest.
