@@ -1,8 +1,8 @@
 # Roadmap
 
 The goal: a person anywhere in the United States can install fredhub, find out what they can hear, and get correct pages
-without a change to the code. Where a signal or a railroad is not supported, the page says so. (This is issue #11,
-"Nationwide support", copied here because the issue list is not public.)
+without a change to the code. Where a signal or a railroad is not supported, the page says so.
+This page is the plan for that work. To help, [send a report](https://github.com/jschmall/fredhub/issues/new/choose) of what you hear in your area.
 
 Today EOT, HOT and DPU should work in most places. The ITC part (positions, arrival times, direction, length) depends on the
 IDs and codes of one railroad, and on rail information that is made by hand ([line-data.md](line-data.md)). Gathering it for

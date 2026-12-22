@@ -1,0 +1,52 @@
+name: Reception report
+description: Tell us what you hear in your area, also when it is nothing.
+title: "Reception: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Everything here is public: give the region only, not your address or coordinates.
+        Do not post live train positions.
+  - type: input
+    id: region
+    attributes:
+      label: Region
+      description: State or part of a state, and country.
+    validations:
+      required: true
+  - type: input
+    id: railroad
+    attributes:
+      label: Railroad
+      description: The railroad that owns the line, if you know it. For example BNSF, CSX, NS, CN, CPKC, UP.
+    validations:
+      required: true
+  - type: checkboxes
+    id: heard
+    attributes:
+      label: What fredhub hears
+      options:
+        - label: EOT (457.9375 MHz)
+        - label: HOT (452.9375 MHz)
+        - label: DPU (452 or 457 MHz)
+        - label: ITC (220 MHz)
+        - label: Nothing
+  - type: input
+    id: receivers
+    attributes:
+      label: Receivers and antennas
+      placeholder: One RTL-SDR Blog V4, dipole at a window
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: fredhub version
+      description: It is next to the name in the menu.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: How far away the tracks are (about), how long you listened, how many trains passed, and what looks wrong.

@@ -1,0 +1,31 @@
+name: Bug report or correction
+description: Something does not work, or a page or document is wrong.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [troubleshooting](https://github.com/jschmall/fredhub/blob/main/docs/troubleshooting.md) first.
+        Everything here is public: remove your position, tokens and dongle serial numbers from logs and settings.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong
+      description: What you see, and what you expected. For a correction, say how you know it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: fredhub version
+      description: It is next to the name in the menu.
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: Computer, dongles, and the settings that you changed in docker-compose.yml.
+  - type: textarea
+    id: log
+    attributes:
+      label: Last lines of the log
+      description: "docker compose logs --tail 50 fredd-eot (or the service that has the problem)"
+      render: text

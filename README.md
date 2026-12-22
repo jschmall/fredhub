@@ -64,7 +64,7 @@ All development and tests used **one receiver site**, near one Union Pacific lin
 **Positions and arrival times need rail information:** where each signal is, and what its codes mean. We are gathering it for
 other lines and railroads. Until it is ready, expect delays, gaps and mistakes. Without it, you still get the trains that
 fredhub hears, their EOT data and the signal messages, but not where a train is or when it arrives. The plan is in the
-[roadmap](docs/roadmap.md) (issue #11). Reports from other areas help most.
+[roadmap](docs/roadmap.md). Reports from other areas help most.
 
 A passenger train without an EOT device sends nothing on the EOT channel.
 
@@ -122,9 +122,10 @@ No message after some trains passed? See [troubleshooting](docs/troubleshooting.
 
 ## How to help
 
-- Tell us what you hear in your area, also when it is nothing: railroad, region, receivers and version.
+- [Send a report](https://github.com/jschmall/fredhub/issues/new/choose) of what you hear in your area, also when it is nothing. The same page has a form for bugs
+  and corrections.
 - Help to find the meaning of the signal codes of your railroad: [what to send](docs/technical/itc-railroads.md#how-to-help).
-- Do not publish live train positions, or the exact location of a person.
+- Reports are public. Do not post live train positions, or your exact location.
 
 ## How this project is built
 

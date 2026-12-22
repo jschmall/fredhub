@@ -7,6 +7,9 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ## Unreleased
 
+### Added
+- Forms on GitHub for reception reports, bugs and corrections. The README links to them.
+
 ### Changed
 - Documentation: a short README with "Will it work where I live?", and separate guides for install, configuration, line data,
   the pages and troubleshooting. Positions and arrival times outside the first line are described as work in progress. New demo

@@ -58,7 +58,7 @@ A railroad is **done** when every common code has a name backed by the evidence 
 
 ## How to help
 
-Send, for one wayside:
+[Open an issue](https://github.com/jschmall/fredhub/issues/new/choose) with, for one wayside:
 
 1. Railroad, and the line or nearest town.
 2. The wayside ID (12 digits, starts with 7) and the status bytes, for example `BDEF00`.
