@@ -12,6 +12,7 @@ import { renderDecoders } from "./pages/decoders.js";
 import { renderRaw } from "./pages/raw.js";
 import { renderWords } from "./pages/words.js";
 import { renderCoverage } from "./pages/coverage.js";
+import { renderSetup } from "./pages/setup.js";
 import { PAGE_WORDS as W, Name } from "./words.js";
 
 const is404 = (e) => e?.status === 404 || /: 404$/.test(e?.message || "");
@@ -45,5 +46,6 @@ export const PAGES = {
   decoders: { title: W.decoders.name, intro: W.decoders.intro, render: (p, q, el) => renderDecoders(el) },
   raw: { title: W.raw.name, intro: W.raw.intro, render: (p, q, el) => renderRaw(el, p.kind, q) },
   coverage: { title: W.coverage.name, intro: W.coverage.intro, render: (p, q, el) => renderCoverage(el) },
+  setup: { title: W.setup.name, intro: W.setup.intro, render: (p, q, el) => renderSetup(el) },
   words: { title: W.words.name, intro: W.words.intro, render: (p, q, el) => renderWords(el, p.key) },
 };

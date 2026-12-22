@@ -8,6 +8,7 @@ mod itc;
 mod itc_stats;
 mod itc_store;
 mod raw;
+mod setup;
 mod tracks;
 mod train_list;
 mod train_model;
@@ -22,7 +23,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use db::Db;
 use serde::Deserialize;
 use serde_json::Value;
@@ -32,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use tokio::net::UdpSocket;
 use tokio::sync::broadcast;
 
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[command(name = "fredhub", version, about = "Web hub for fredd EOT frames")]
 struct Args {
     /// UDP address to receive fredd JSON on.
@@ -166,6 +167,10 @@ struct AppState {
     /// Latest stats message per decoder (keyed by station, else input), with receive time.
     decoders: Mutex<BTreeMap<String, (i64, Value)>>,
     cfg: Config,
+    /// The saved settings and the setup code (`/api/setup`).
+    setup: setup::Setup,
+    /// Settings were saved: restart.
+    restart: tokio::sync::Notify,
     /// Not in `Config`, which /api/config sends to browsers.
     ingest_token: String,
     /// Time of the newest ITC beacon per base and receive channel, to spot repeats.
@@ -396,11 +401,14 @@ fn open_readers(path: &str, pass_gap_ms: i64) -> Result<Vec<Mutex<Db>>> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args = Args::parse();
+    let matches = Args::command().get_matches();
+    let args = Args::from_arg_matches(&matches)?;
     if args.healthcheck {
         return healthcheck(&args.http);
     }
-    let cfg = Config::from_args(&args)?;
+    // now: after an update of the file, the system no longer knows its path
+    let program = std::env::current_exe().context("path of this program")?;
+    Config::from_args(&args)?;
     let mut db = Db::open(&args.db, args.pass_gap * 1000)
         .with_context(|| format!("open database {}", args.db))?;
     if let Some(path) = &args.import_locos {
@@ -425,6 +433,10 @@ async fn main() -> Result<()> {
         println!("fredhub: imported {path}: {n} lines");
         return Ok(());
     }
+    let fixed = setup::given_keys(&matches, &args);
+    let setup = setup::Setup::load(&mut db, args, &fixed)?;
+    let args = setup.args.clone();
+    let cfg = Config::from_args(&args)?;
     let itc_cursor = db.itc_model_prepare()?;
     let stats_cursor = db.itc_stats_prepare()?;
     let (live, _) = broadcast::channel(256);
@@ -439,6 +451,8 @@ async fn main() -> Result<()> {
         rejected: AtomicU64::new(0),
         decoders: Mutex::new(BTreeMap::new()),
         cfg: cfg.clone(),
+        setup,
+        restart: Default::default(),
         ingest_token: args.ingest_token.trim().to_owned(),
         itc_last: Mutex::default(),
         tracks: Arc::new(Mutex::new(None)),
@@ -500,7 +514,6 @@ async fn main() -> Result<()> {
         ));
     }
 
-    let app = app(state);
     let listener = tokio::net::TcpListener::bind(&args.http)
         .await
         .with_context(|| format!("bind http {}", args.http))?;
@@ -511,10 +524,40 @@ async fn main() -> Result<()> {
         args.http,
         args.db
     );
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
-        .await?;
-    Ok(())
+    eprintln!(
+        "fredhub: setup code {} - type it on the page Setup (http://ADDRESS-OF-THIS-HUB/#/setup) to save settings",
+        state.setup.shown_code()
+    );
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let server = axum::serve(listener, app(state.clone())).with_graceful_shutdown(async move {
+        let _ = stopped.wait_for(|s| *s).await;
+    });
+    let mut server = tokio::spawn(async move { server.await });
+    let term = shutdown();
+    tokio::pin!(term);
+    let restart = tokio::select! {
+        r = &mut server => return Ok(r??),
+        _ = &mut term => false,
+        _ = state.restart.notified() => true,
+    };
+    let _ = stop.send(true);
+    // the answers that are on their way go out; a live socket or a slow download does not hold up the end
+    let _ = tokio::time::timeout(setup::DRAIN, &mut server).await;
+    let st = state.clone();
+    tokio::task::spawn_blocking(move || setup::close_db(&st)).await?;
+    // a stop signal that came during the restart still counts
+    if restart
+        && tokio::time::timeout(std::time::Duration::ZERO, &mut term)
+            .await
+            .is_err()
+    {
+        eprintln!("fredhub: restarts with the new settings");
+        let e = setup::exec_again(&program);
+        eprintln!("fredhub: cannot start {} again: {e}", program.display());
+        std::process::exit(1);
+    }
+    // not a return: the runtime would wait for its blocking tasks (a rail line request, a rebuild)
+    std::process::exit(0);
 }
 
 /// The HTTP routes: the API, the old paths that moved, and the embedded web UI.
@@ -530,6 +573,12 @@ fn app(state: St) -> Router {
             get(|| async { axum::response::Redirect::permanent("./") }),
         )
         .route("/api/config", get(api_config))
+        .route(
+            "/api/setup",
+            get(setup::api_get)
+                .post(setup::api_post)
+                .layer(DefaultBodyLimit::max(setup::MAX_BODY)),
+        )
         .route("/api/tracks", get(api_tracks))
         .route("/api/trains", get(api_trains))
         .route("/api/trains/lookup", get(api_train_lookup))
@@ -2212,7 +2261,7 @@ fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::parse;
     use crate::{Args, Config};
     use clap::Parser;
@@ -2330,7 +2379,7 @@ mod tests {
         assert!(parse("garbage").is_none());
     }
 
-    fn state(token: &str) -> super::St {
+    pub(crate) fn state(token: &str) -> super::St {
         let args = Args::parse_from(["fredhub"]);
         std::sync::Arc::new(super::AppState {
             db: super::Mutex::new({
@@ -2345,6 +2394,8 @@ mod tests {
             rejected: Default::default(),
             decoders: Default::default(),
             cfg: Config::from_args(&args).unwrap(),
+            setup: super::setup::tests::setup(&args),
+            restart: Default::default(),
             ingest_token: token.into(),
             itc_last: Default::default(),
             tracks: Default::default(),

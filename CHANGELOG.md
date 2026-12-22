@@ -11,6 +11,22 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- New page **Setup**: saves the position, the name of the place, the time zone, the map choice and the speed units, without a change to
+  the compose file. It asks for a code that fredhub writes to its log at each start, then fredhub restarts itself. The page also shows
+  which receivers send reports and which have decoded a message, and has the lines for the compose file to copy.
+- **Setting:** a value in the compose file still applies before a saved one, and the page cannot change it. An empty value counts as
+  not set.
+- **Database:** a new table, `settings`. A rollback is possible: the older version ignores the table and the saved settings.
+- Hub API: `GET` and `POST /api/setup`.
+
+### Changed
+- The compose example no longer sets `FREDHUB_SPEED_UNITS`, so the page Setup can change it. The default is the same.
+- Hub: `docker stop` ends the hub in some seconds, also while a page is open or while it gets the rail lines.
+
+### Fixed
+- Without a name for the place, the pages said "Trains near station now". They now say "the receiver", as the documents tell.
+
 ## [0.30.0] - 2026-12-22
 
 A new page tells which railroads and radios you can hear at a position, and empty pages say why they are empty.

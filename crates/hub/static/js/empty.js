@@ -10,6 +10,7 @@ import { noLineWhy } from "./line-view.js";
 import { storedOf } from "./decoders-model.js";
 
 const RECEIVERS_LINK = ` <a href="#/decoders">See Receivers →</a>`;
+const SETUP_LINK = ` <a href="#/setup">Go to Setup →</a>`;
 const reason = (text, link = "") => ({ text, link });
 const rx = (k) => cap(`the ${RECEIVERS[k].rx}`);
 
@@ -55,12 +56,14 @@ export const locoReason = (src, facts, now) => receiverReason(src, "itc", facts,
 
 /** Why there are no trains: each main receiver with a problem, then the signals, then the rail information. */
 export function trainReasons(src, facts, now) {
-  if (ALL.every((k) => src.get().src[k].last_ms == null)) return [reason("No receiver sent a report after fredhub started.", RECEIVERS_LINK)];
+  // nothing stored at all: a new installation
+  const none = facts?.stats && Object.values(storedOf(facts.stats)).every((n) => !n) ? [reason("fredhub has no messages yet. The page Setup helps you with a new installation.", SETUP_LINK)] : [];
+  if (ALL.every((k) => src.get().src[k].last_ms == null)) return [reason("No receiver sent a report after fredhub started.", RECEIVERS_LINK), ...none];
   const out = MAIN.filter((k) => k !== "itc").map((k) => receiverReason(src, k, facts, now));
   const itc = signalReason(src, facts, now);
   out.push(itc);
   if (!itc && facts?.line && !facts.line.line) out.push(reason(`${noLineWhy(facts.line)} Thus, fredhub cannot find trains from the signals.`));
-  return out.filter(Boolean);
+  return [...out.filter(Boolean), ...none];
 }
 
 /** The body of an empty list: what is empty (`lead`, HTML), then the reasons. */

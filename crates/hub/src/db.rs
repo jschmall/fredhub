@@ -301,6 +301,7 @@ impl Db {
             [],
         )?;
         conn.execute_batch(crate::train_model::SCHEMA)?;
+        conn.execute_batch(crate::setup::SCHEMA)?;
         // Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as they were).
         let mut added = Vec::new();
         for (table, col, def) in [

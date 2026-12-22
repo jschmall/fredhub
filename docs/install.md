@@ -115,8 +115,9 @@ and set `FREDD_OUTPUT: "json:udp:<hub address>:5550"` there. UDP port 5550 has n
 
 ## Your position
 
-Set `FREDHUB_LAT` and `FREDHUB_LON` (decimal degrees; west is negative) for the map, the distance to the track and the Doppler
-speed. This sends your position to other servers: see [privacy](configuration.md#map-and-privacy).
+Open the page **Setup** and save your position (decimal degrees; west is negative), or set `FREDHUB_LAT` and `FREDHUB_LON` in the compose
+file. It is for the map, the distance to the track and the Doppler speed. The page asks for a
+[setup code](configuration.md#the-page-setup) from the log. It can also save the name of the place, the time zone and the speed units. This sends your position to other servers: see [privacy](configuration.md#map-and-privacy).
 
 ## Update
 

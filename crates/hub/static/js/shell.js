@@ -15,6 +15,7 @@ const I = {
   decoders: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M10 9v6M13 11v2M17 10h1"/>',
   raw: '<path d="M8 6 3 12l5 6M16 6l5 6-5 6M14 4l-4 16"/>',
   words: '<circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.5c-.9.5-1.3 1-1.3 2M12 17h.01"/>',
+  setup: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   coverage: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
 };
@@ -26,10 +27,10 @@ export const NAV = [
   ["Trains", ["live", "trains", "equipment"].map(link)],
   ["Railroad", ["waysides"].map(link)],
   ["Technical", ["itc", "decoders", "raw"].map(link)],
-  ["Help", ["coverage", "words"].map(link)],
+  ["Help", ["setup", "coverage", "words"].map(link)],
 ];
 const TABS = ["live", "trains", "equipment", "waysides"];
-const MORE = ["itc", "decoders", "raw", "coverage", "words"];
+const MORE = ["itc", "decoders", "raw", "setup", "coverage", "words"];
 const item = (k) => NAV.flatMap((g) => g[1]).find((x) => x[0] === k);
 
 const navLink = ([k, label, href]) =>

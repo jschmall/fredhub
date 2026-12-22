@@ -7,7 +7,7 @@ import { addCreditsToggle } from "./map-credits.js";
 import { sources, config } from "./store.js";
 import { api } from "./api.js";
 import { loadTracks } from "./tracks.js";
-import { esc, num, ago, fmtHm as clock, stationName } from "./fmt.js";
+import { esc, num, ago, fmtHm as clock, hasStationLabel, stationName } from "./fmt.js";
 import { SIGNALS, count, signalLabel } from "./words.js";
 
 /** The hub settings (/api/config), as the shell last read them. */
@@ -81,7 +81,7 @@ export async function initMap() {
   addCreditsToggle(map, L);
   const station = L.divIcon({ className: "station-mk", html: "<i></i>", iconSize: [16, 16] });
   L.marker([cfg.lat, cfg.lon], { icon: station, keyboard: false, zIndexOffset: 500 }).addTo(map)
-    .bindTooltip(esc(cfg.station_label ? stationName() : "Receiver"), { permanent: true, direction: "right", offset: [8, 0], className: "station-lbl" });
+    .bindTooltip(esc(hasStationLabel() ? stationName() : "Receiver"), { permanent: true, direction: "right", offset: [8, 0], className: "station-lbl" });
   if (M.line) setLine(M.line);
   if (M.pendingTrains) setTrains(M.pendingTrains, M.trainLabel);
   loadBeacons();

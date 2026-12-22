@@ -1,11 +1,12 @@
 # HTTP API
 
 All answers are JSON and all requests are GET, unless the table says otherwise. Times that end in `_ms` are Unix time in
-milliseconds. There is no login. The API can change in a minor version: see [CHANGELOG.md](../../CHANGELOG.md).
+milliseconds. There is no login; only the requests that change something need a token or a code. The API can change in a minor version: see [CHANGELOG.md](../../CHANGELOG.md).
 
 | Path | Content |
 |---|---|
 | `/api/config` | Settings for the pages, and which receivers are on: [below](#config-for-the-browser) |
+| `/api/setup` | GET and POST: the [settings that can be saved](#saved-settings) |
 | `/api/stats` | Totals of the database, message counters, version, cost of the train model |
 | `/api/decoders` | Last [stats message](messages.md#stats) of each decoder channel |
 | `/api/trains` | [Trains](#trains), as a list or CSV |
@@ -252,6 +253,28 @@ younger than `source_live_ms`, 5 min), `mode` (`full` while ITC, EOT and HOT are
 projects onto: `railroad`, `line`, `rising` / `falling` direction names, `station_milepost`, `station_off_m`,
 `status`; null without line data), `lines` (every imported line), `station_label` (`FREDHUB_STATION_LABEL`),
 `timezone` (`FREDHUB_TIMEZONE`, empty = the browser's zone), `map` (map on, and a position is set), `map_off` (`FREDHUB_MAP=off`), `version`, `now_ms` (the hub's clock).
+
+## Saved settings
+
+`GET /api/setup`: `started_ms` (start of the hub) and `settings`, with `position` (`lat`, `lon`, or null), `station_label`, `timezone`,
+`map` (`on`, `off`) and `speed_units` (a list). Each has `value`, `source` (`env`: environment or command line, `saved`, `default`) and
+`fixed` (true for `env`: it cannot be saved).
+
+`POST /api/setup` takes a JSON object (4 KiB or less) with the settings to change, in the form of `value`. `null` gives the default again.
+It needs the [setup code](../configuration.md#the-page-setup) in the header `X-Fredhub-Setup-Code`. All changes are saved, or none.
+
+```json
+{"position": {"lat": 40.0, "lon": -100.0}, "map": "off"}
+```
+
+| Answer | Meaning |
+|---|---|
+| 200 | `restart`: true when a value changed. The hub then restarts: `started_ms` of `GET /api/setup` changes when it is ready |
+| 400 | A value is not valid, or a position without a choice for `map` |
+| 401 | No setup code, or a wrong one (after one second) |
+| 409 | The environment or the command line sets one of the settings |
+
+There are no CORS headers, so a page of a different site cannot use this path.
 
 ## Message log
 

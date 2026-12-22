@@ -213,8 +213,9 @@ export const reasonText = (code) => withStation(REASONS[code] || `${cap(words(co
 
 const NO_LABEL = "the receiver";
 let stationLabel = NO_LABEL;
-/** The name of the place from FREDHUB_STATION_LABEL (/api/config `station_label`), default "the receiver". */
-export function setStationLabel(l) { stationLabel = l && String(l).trim() ? String(l).trim() : NO_LABEL; }
+/** The name of the place from FREDHUB_STATION_LABEL (/api/config `station_label`). Without one, the hub sends "station": then "the receiver". */
+export function setStationLabel(l) { const t = String(l ?? "").trim(); stationLabel = t && t !== "station" ? t : NO_LABEL; }
+export const hasStationLabel = () => stationLabel !== NO_LABEL;
 export const stationName = () => stationLabel;
 /** A text with the label in place of "the station": "near the station" -> "near Hilltop". */
 export const withStation = (s) => String(s).replace(/\b([Tt]he )?station\b/g, (m) => (m[0] === "T" ? cap(stationLabel) : stationLabel));

@@ -66,7 +66,9 @@ To hear what is there, record the transmissions: set `FREDD_RECORD_DIR: "/rec"` 
 | No trains | No train is near. **Trains** shows the older ones |
 | "Position unknown" | fredhub hears the train, but has no signal data for it. Positions need ITC and rail information for your line. That works on one line today, and is a work in progress for others: see the [roadmap](roadmap.md) |
 | "Map off", and a table | The map needs the EOT, HOT and ITC receivers, all on. Receivers shows which one is not |
-| No map, with all receivers on | `FREDHUB_LAT` and `FREDHUB_LON` are not set, or `FREDHUB_MAP` is `off` |
+| No map, with all receivers on | There is no position, or the map is off. See the page **Setup** |
+| **Setup** does not take the code | The code is in the newest lines of `docker compose logs fredhub \| grep "setup code"` |
+| **Setup** shows a setting that you cannot change | The compose file sets it. Delete the line there, then `docker compose up -d` |
 | "The rail lines are not on the map yet" | The OpenStreetMap server did not answer. fredhub tries again after some minutes, then each hour |
 | No track diagram | fredhub has no rail information for your line yet (work in progress), or your station is not on the line that it knows. `/api/itc/line` gives the `reason` |
 | Signals show code numbers | The meaning of the codes of this railroad is not known: [itc-railroads.md](technical/itc-railroads.md) |
