@@ -27,7 +27,7 @@ use anyhow::{bail, Result};
 use fredhub_core::itc::codes::{self, Class};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Bump to rebuild the records from the stored data at start-up (those whose data is still stored).
 pub const MODEL_VERSION: i64 = 4;
@@ -2091,7 +2091,8 @@ impl Db {
             "DELETE FROM train_records WHERE anchor_ms >= ?1 AND anchor_ms < ?2",
             params![from, to],
         )?;
-        let mut used: std::collections::HashSet<i64> = Default::default();
+        let mut stored = parts_near(&tx, recs)?;
+        let mut used: HashSet<i64> = HashSet::new();
         let mut n = 0;
         for r in recs {
             let anchor = r["anchor_ms"].as_i64().unwrap_or(0);
@@ -2108,17 +2109,14 @@ impl Db {
                 .find(|id| !used.contains(*id))
                 .copied();
             // the key of a part already stored outside this window: same record, keep it there
-            let elsewhere: Option<i64> = keys.iter().find_map(|k| {
-                tx.query_row(
-                    "SELECT id FROM train_records WHERE (' ' || keys || ' ') LIKE ?1 LIMIT 1",
-                    [format!("% {k} %")],
-                    |r| r.get(0),
-                )
-                .optional()
-                .ok()
-                .flatten()
-            });
-            if id.is_none() && elsewhere.is_some() {
+            let elsewhere = keys.iter().any(|k| stored.contains(*k));
+            #[cfg(test)]
+            assert_eq!(
+                elsewhere,
+                tests::stored_by_scan(&tx, &keys),
+                "the records near the window against all of them: {keys:?}"
+            );
+            if id.is_none() && elsewhere {
                 continue;
             }
             let mut rec = r.clone();
@@ -2135,6 +2133,7 @@ impl Db {
                 params![id, anchor, span.0, span.1, keys.join(" ")],
             )?;
             used.insert(id);
+            stored.extend(keys.iter().map(|k| k.to_string()));
             rec["id"] = id.into();
             tx.execute(
                 "UPDATE train_records SET record = ?1 WHERE id = ?2",
@@ -2342,6 +2341,40 @@ impl Db {
             .conn
             .execute("DELETE FROM train_records WHERE end_ms < ?1", [cutoff_ms])?)
     }
+}
+
+/// How far a part can lie outside the span of the record that has it: a fragment (a visit up to
+/// [`FRAGMENT_GAP_MS`] from its train) does not widen the span. A day is more than enough.
+const PART_SLACK_MS: i64 = DAY_MS;
+
+/// The parts of the stored records that can share one with `recs`. A part has one place in time,
+/// inside the span of each record that has it (give or take [`PART_SLACK_MS`]), so a stored record
+/// with the same part overlaps the time of the new ones, however long the part is.
+fn parts_near(c: &rusqlite::Connection, recs: &[Value]) -> Result<HashSet<String>> {
+    let mut near: Option<(i64, i64)> = None;
+    for r in recs {
+        let anchor = r["anchor_ms"].as_i64().unwrap_or(0);
+        let fragments = r["fragments"].as_array().into_iter().flatten();
+        for x in std::iter::once(&r["span"]).chain(fragments) {
+            let a = x["start_ms"].as_i64().unwrap_or(anchor);
+            let b = x["end_ms"].as_i64().unwrap_or(anchor);
+            near = Some(near.map_or((a, b), |(lo, hi)| (lo.min(a), hi.max(b))));
+        }
+    }
+    let Some((lo, hi)) = near else {
+        return Ok(HashSet::new());
+    };
+    let mut st =
+        c.prepare_cached("SELECT keys FROM train_records WHERE end_ms >= ?1 AND start_ms <= ?2")?;
+    let mut rows = st.query(params![
+        lo.saturating_sub(PART_SLACK_MS),
+        hi.saturating_add(PART_SLACK_MS)
+    ])?;
+    let mut out = HashSet::new();
+    while let Some(r) = rows.next()? {
+        out.extend(r.get_ref(0)?.as_str()?.split(' ').map(str::to_owned));
+    }
+    Ok(out)
 }
 
 /// Build the records anchored in [from, to) and store them. Locks the database only to read

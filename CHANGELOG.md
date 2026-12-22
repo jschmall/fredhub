@@ -52,6 +52,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd image: a stop takes less than a second (it took about three), also while fredd waits for its next start.
 - fredd image: a command after the image name (`docker compose run fredd-eot rtl_test`) runs alone. Before, fredd ran next to it and
   could hold the dongle.
+- Hub: an update of the train records no longer searches all stored records, so its time does not grow with their number.
 
 ### Removed
 - **Breaking:** fredd image: the input `soapy:driver=rtlsdr` does not work any more. Use `rtlsdr:` with the serial number.

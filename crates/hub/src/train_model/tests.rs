@@ -833,6 +833,70 @@ fn records_keep_their_ids() {
     assert_eq!(db.train_record(id).unwrap().unwrap()["unit_addr"], 5);
 }
 
+/// Whether a stored record has one of these parts, from the text of every record (as before
+/// `parts_near`). `store_train_records` compares both for each record that any test stores.
+pub(crate) fn stored_by_scan(c: &rusqlite::Connection, keys: &[&str]) -> bool {
+    let mut st = c
+        .prepare_cached("SELECT 1 FROM train_records WHERE (' ' || keys || ' ') LIKE ?1 LIMIT 1")
+        .unwrap();
+    keys.iter()
+        .any(|k| st.exists([format!("% {k} %")]).unwrap())
+}
+
+/// The parts of the records near the window, against all records (the check is in
+/// `store_train_records`): visits of up to 60 days, records anchored at any time of their span,
+/// and fragments that lie outside it.
+#[test]
+fn a_part_stored_outside_the_window_is_found() {
+    const H: i64 = 3_600_000;
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    let mut seed = 7u64;
+    let mut rnd = |n: i64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        ((seed >> 33) as i64) % n
+    };
+    // presences by id: start and length, most of them short
+    let parts: Vec<(i64, i64)> = (0..400)
+        .map(|k| {
+            let len = match k % 10 {
+                0 => rnd(60 * 24 * H),
+                1 => rnd(40 * H),
+                _ => rnd(2 * H),
+            };
+            (T0 + rnd(60 * 24 * H), len + MIN)
+        })
+        .collect();
+    let mut kept = 0;
+    for step in 0..60 {
+        // the window moves through the time; a record's anchor moves within its span
+        let (from, to) = (T0 + step * 24 * H, T0 + (step + 1) * 24 * H);
+        let mut recs = Vec::new();
+        for (k, (a, len)) in parts.iter().enumerate() {
+            let anchor = a + rnd(*len);
+            let mut r = json!({"anchor_ms": anchor, "parts": [format!("visit:{k}")],
+                "span": {"start_ms": a, "end_ms": a + len}});
+            if k % 7 == 0 {
+                // a part of the same radio, up to an hour after the span
+                let f = a + len + rnd(FRAGMENT_GAP_MS);
+                r["parts"] = json!([format!("visit:{k}"), format!("visit:{}", 1000 + k)]);
+                r["fragments"] = json!([{"start_ms": f, "end_ms": f + H}]);
+            }
+            if anchor >= from && anchor < to {
+                kept += 1;
+                // now and then only the fragment is left of it
+                if k % 14 == 0 && step % 2 == 1 {
+                    r["parts"] = json!([format!("visit:{}", 1000 + k)]);
+                    r["span"] = r["fragments"][0].clone();
+                }
+                recs.push(r);
+            }
+        }
+        db.store_train_records(from, to, &recs).unwrap();
+    }
+    let n = db.train_records(0, 10_000).unwrap().len();
+    assert!(n < kept, "{n} of {kept}: no part was stored elsewhere");
+}
+
 #[test]
 fn record_lookup_by_part_or_time() {
     let mut db = Db::open(":memory:", 120_000).unwrap();
