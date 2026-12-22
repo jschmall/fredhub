@@ -75,7 +75,7 @@ To hear what is there, record the transmissions: set `FREDD_RECORD_DIR: "/rec"` 
 
 Select "No data" to see the reason.
 
-- **From the Doppler shift (EOT):** needs an SDR input (not rtl_airband), your position or `FREDHUB_TRACK_DISTANCE_M`, and a train
+- **From the Doppler shift (EOT):** not shown now, because [the method is under test](pages.md#speed-from-the-doppler-shift). It needs an SDR input (not rtl_airband), your position or `FREDHUB_TRACK_DISTANCE_M`, and a train
   that passes the antenna at more than about 5 mph. Many trains give no clear result. This is normal.
 - **From signals (ITC):** needs rail information for your line, with signals on both sides of your station. This is a work in progress outside
   the first line.

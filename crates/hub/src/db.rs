@@ -211,6 +211,9 @@ pub struct Point {
     pub bch_corrected: i64,
     pub pressure: Option<i64>,
     pub motion: bool,
+    /// EOT: sent by a repeater (true) or by the train itself (false); `None`: not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repeater: Option<bool>,
     /// The frame's raw bits (hex): frames of one transmission repeat the same message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
@@ -303,6 +306,7 @@ impl Db {
             ("frames", "freq_offset_hz", "REAL"),
             ("frames", "rf_dbfs", "REAL"),
             ("frames", "bch_corrected", "INTEGER NOT NULL DEFAULT 0"),
+            ("frames", "repeater", "INTEGER"),
             ("passes", "clean_frames", "INTEGER NOT NULL DEFAULT 0"),
             ("itc_waysides", "position_source", "TEXT"),
             ("itc_waysides", "position_confidence", "TEXT"),
@@ -413,10 +417,10 @@ impl Db {
             }
         };
         tx.execute(
-            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg, kind, freq_offset_hz, rf_dbfs, bch_corrected)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            "INSERT INTO frames (ts_ms, unit_addr, pass_id, station, pressure, motion, level_dbfs, msg, kind, freq_offset_hz, rf_dbfs, bch_corrected, repeater)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![ts_ms, unit, pass_id, station, pressure, motion as i64, level, msg.to_string(), kind,
-                    msg["freq_offset_hz"].as_f64(), msg["rf_dbfs"].as_f64(), corrected],
+                    msg["freq_offset_hz"].as_f64(), msg["rf_dbfs"].as_f64(), corrected, msg["repeater"].as_bool()],
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
@@ -662,7 +666,7 @@ impl Db {
     pub fn unit_points(&self, unit: i64, from_ms: i64, to_ms: i64) -> Result<Vec<Point>> {
         let mut st = self.conn.prepare_cached(
             "SELECT ts_ms, kind, freq_offset_hz, rf_dbfs, bch_corrected, pressure, motion,
-                    json_extract(msg, '$.raw') FROM frames
+                    json_extract(msg, '$.raw'), repeater FROM frames
              WHERE unit_addr = ?1 AND ts_ms BETWEEN ?2 AND ?3 ORDER BY ts_ms, id",
         )?;
         let rows = st.query_map(params![unit, from_ms, to_ms], |r| {
@@ -675,6 +679,7 @@ impl Db {
                 pressure: r.get(5)?,
                 motion: r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0,
                 raw: r.get(7)?,
+                repeater: r.get(8)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -793,6 +798,7 @@ mod tests {
         let mut c = msg(7, 80, true);
         c["freq_offset_hz"] = json!(280.5);
         c["rf_dbfs"] = json!(-41.2);
+        c["repeater"] = json!(true);
         db.insert(3_000, c).unwrap();
         let p = db.recent_passes(10).unwrap();
         assert_eq!((p.len(), p[0].clean_frames), (2, 1));
@@ -801,6 +807,9 @@ mod tests {
             (pts[0].freq_offset_hz, pts[0].rf_dbfs, pts[0].motion),
             (Some(280.5), Some(-41.2), true)
         );
+        // the sender: as stored, unknown for a message without it
+        assert_eq!(pts[0].repeater, Some(true));
+        assert_eq!(db.unit_points(51293, 0, 10_000).unwrap()[0].repeater, None);
         assert_eq!(db.passes_between(2_500, 3_500).unwrap().len(), 1);
     }
 
@@ -833,10 +842,7 @@ mod tests {
         let passes = db.passes_between(0, i64::MAX).unwrap();
         for t in crate::trains::group(&passes, 15 * 60_000) {
             let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms).unwrap();
-            let b = crate::trains::bursts(&pts);
-            let tx = crate::trains::transmitters(&b);
-            let main: Vec<_> = tx.first().map(|m| m.settled(&b)).unwrap_or_default();
-            let sp = crate::trains::speed(&main, d);
+            let a = crate::trains::analyse(&pts, t.kind, d);
             println!(
                 "{:>6} {:?} {} +{:>4} min  eot {:>4} hot {:>3} moving {:>4}  tx {:?}  speed {:?}",
                 t.unit_addr,
@@ -848,10 +854,11 @@ mod tests {
                 t.eot_frames,
                 t.hot_frames,
                 t.moving_frames,
-                tx.iter()
-                    .map(|x| (x.offset_hz, x.bursts, x.frames_per_burst))
+                a.transmitters
+                    .iter()
+                    .map(|x| (x.via, x.offset_hz, x.bursts, x.frames_per_burst))
                     .collect::<Vec<_>>(),
-                sp.map(|s| (s.speed_mph, s.rms_hz, s.ratio)),
+                a.fit.map(|f| f.map(|s| (s.speed_mph, s.rms_hz, s.ratio))),
             );
         }
     }

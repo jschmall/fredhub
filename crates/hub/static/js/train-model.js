@@ -7,7 +7,7 @@
 // while the record has a value from it (its chip then dashed). A section that
 // is shown but has no value says why ("—" with the reason, the API's `none`, A5).
 
-import { esc, num, fmtTime, fmtHm, fmtDate, fmtValue, fmtMph, fmtErr, noneMark, srcChip, disagreeBadge, dur, reasonText, LEGEND, MAX_LENGTH_MI, METHODS, stationName, tip, withStation } from "./fmt.js";
+import { esc, num, fmtTime, fmtHm, fmtDate, fmtValue, fmtMph, fmtErr, noneMark, srcChip, disagreeBadge, dur, reasonText, LEGEND, MAX_LENGTH_MI, METHODS, stationName, term, tip, withStation } from "./fmt.js";
 import { RECEIVERS, SIGNALS, cap, confidence, count, powerText, signalClass, trainPhrase } from "./words.js";
 import { locosInOrder, roadHtml, stateBadge, stateOf } from "./live-model.js";
 import { risingMileposts } from "./trains-model.js";
@@ -326,9 +326,9 @@ export function waysidesHtml(r) {
   return `<div class="scroll"><table class="cards"><thead><tr><th>Signal site</th><th>Mile marker</th><th>Front passed</th><th>Rear passed</th><th>Signal change</th><th>Speed from the last site</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-/** Brake air pressure over the time from the main transmitter's bursts (psi), or null. */
+/** Brake air pressure over the time (psi), or null. A repeater copy has the same data as the message of the train. */
 export function brakeSvg(bursts) {
-  const pts = (bursts || []).filter((b) => b.pressure != null && (b.transmitter ?? 0) === 0).sort((a, b) => a.ts_ms - b.ts_ms);
+  const pts = (bursts || []).filter((b) => b.pressure != null).sort((a, b) => a.ts_ms - b.ts_ms);
   if (pts.length < 2) return null;
   const W = 420, H = 120, L = 34, R = 6, T = 10, B = 20;
   const x0 = pts[0].ts_ms, x1 = pts.at(-1).ts_ms;
@@ -343,11 +343,12 @@ export function brakeSvg(bursts) {
     <text x="${(L + W) / 2}" y="${H - 4}" text-anchor="middle">Brake air pressure, psi</text></svg>`;
 }
 
+/** Who sent a message of the rear device (`via` of a transmitter or a burst). */
+const SENDER = { direct: "from the train", repeater: `from a ${term("repeater", "repeater")}`, unknown: "from an unknown sender" };
+
 export function eotHtml(r) {
   if (!r.eot) return { head: "", body: reasonBody(r, "eot", "not_heard") };
   const tx = r.transmitters || [];
-  const settled = tx.reduce((n, t) => n + (t.settled_bursts || 0), 0);
-  const keyup = tx.filter((t) => t.keyup_only).reduce((n, t) => n + (t.bursts || 0), 0);
   const bp = r.min_pressure != null || r.max_pressure != null
     ? `${r.min_pressure === r.max_pressure ? esc(r.min_pressure) : `${esc(r.min_pressure)} to ${esc(r.max_pressure)}`} psi.${r.last_pressure != null ? ` Last value: ${esc(r.last_pressure)} psi.` : ""}`
     : why(r, "brake_pipe");
@@ -355,7 +356,7 @@ export function eotHtml(r) {
     ? (r.moving_frames > 0 ? `The rear moved in ${esc(r.moving_frames)} of ${esc(r.eot_frames ?? "?")} messages.` : "The rear did not move.") : why(r, "motion");
   const d = r.speeds?.doppler;
   const dop = d?.mph != null ? fmtValue(fmtMph(d.mph), d) : why(r, "doppler", r.speed?.none);
-  const txText = tx.length ? `${settled} complete, ${keyup} short` : why(r, "transmitters");
+  const txText = tx.length ? tx.map((t) => `${esc(t.frames ?? 0)} ${SENDER[t.via] || SENDER.unknown}`).join(", ") : why(r, "transmitters");
   const join = `${confidence(r.eot.confidence || "unknown")}.${r.eot.join === "presence_overlap" ? " fredhub heard the device while the train came nearer."
     : r.eot.join === "closest_approach" ? ` The device was nearest to ${esc(stationName())} after the front passed.` : ""}`;
   const chart = brakeSvg(r.bursts);
@@ -366,7 +367,7 @@ export function eotHtml(r) {
       <dt>Match</dt><dd>${join}</dd>
       <dt>Heard</dt><dd>${esc(fmtHm(r.eot.start_ms))} to ${esc(fmtHm(r.eot.end_ms))}</dd>
       <dt>Brake air pressure</dt><dd>${bp}</dd><dt>Motion</dt><dd>${motion}</dd>
-      <dt>Speed from the rear device</dt><dd>${dop}</dd><dt>Transmissions</dt><dd>${txText}</dd></dl>
+      <dt>Speed from the rear device</dt><dd>${dop}</dd><dt>Messages</dt><dd>${txText}</dd></dl>
       ${(r.bursts || []).length ? `<button class="btn" data-act="doppler" style="margin-top:8px">Show the radio frequency data</button><div id="tp-doppler"></div>` : ""}</div>`,
   };
 }
@@ -429,7 +430,7 @@ export const REASON_LABELS = {
   at_station: ["Front passed the station", "itc"], speed_wayside: ["Speed at the station", "itc"], length: ["Length", "itc"],
   length_eot: ["Length from the rear device", "eot"], rear: ["Rear passed the station", "eot"], doppler: ["Speed from the rear device", "eot"],
   direction: ["Direction", "itc"], locos: ["Locomotives", "itc"], waysides: ["Signal sites passed", "itc"], legs: ["Speed between signal sites", "itc"],
-  eot: ["Rear device", "eot"], brake_pipe: ["Brake air pressure", "eot"], transmitters: ["Transmissions", "eot"], motion: ["Motion", "eot"],
+  eot: ["Rear device", "eot"], brake_pipe: ["Brake air pressure", "eot"], transmitters: ["Messages", "eot"], motion: ["Motion", "eot"],
   hot: ["Front device", "hot"], dpu: ["Remote locomotives", "dpu"],
 };
 

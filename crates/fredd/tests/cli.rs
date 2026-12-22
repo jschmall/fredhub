@@ -304,6 +304,8 @@ fn eot_and_hot_from_one_iq_capture() {
     let hot_msg = got.iter().find(|m| m["type"] == "hot").expect("hot frame");
     assert_eq!(eot_msg["eot"]["unit_addr"], 54321);
     assert_eq!(eot_msg["freq_hz"], center + 600_000);
+    assert_eq!(eot_msg["repeater"], false);
+    assert!(hot_msg.get("repeater").is_none());
     assert_eq!(hot_msg["hot"]["unit_addr"], 54321);
     assert_eq!(hot_msg["hot"]["command"], "status_request");
     assert_eq!(hot_msg["freq_hz"], center - 600_000);
@@ -372,6 +374,7 @@ fn probe_channel_next_to_eot() {
     assert!(eot_msg.get("probe_as").is_none());
     assert_eq!(probe["probe_as"], "eot");
     assert_eq!(probe["inverted"], true);
+    assert_eq!(probe["repeater"], false);
     assert_eq!(probe["freq_hz"], center + 587_500);
     assert_eq!(probe["eot"]["unit_addr"], 11111);
     assert!(

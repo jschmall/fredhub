@@ -40,6 +40,10 @@ the error correction). Frames from an SDR carry `freq_offset_hz`: how far the ca
 frequency, i.e. SDR and transmitter frequency error plus Doppler shift (about 1.5 Hz per m/s), and
 `rf_dbfs`: the RF level of the channel during the frame, which unlike `level_dbfs` falls with distance.
 
+EOT frames carry `repeater`: `false` when the train itself sent the frame, `true` when a repeater on the ground sent a copy. The
+field is absent when the input ended before that bit, and in messages from fredd 0.26.0 or older. For a copy, `rf_dbfs` and
+`freq_offset_hz` are those of the repeater, not of the train.
+
 ## Distributed power (DPU)
 
 Trains with remote-controlled locomotives in the middle or at the rear use 452.925, 452.950, 457.925 or 457.950 MHz;

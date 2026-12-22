@@ -107,7 +107,7 @@ This extends the table in [http-api.md](http-api.md#fields-and-the-receiver-each
 | Brake pipe (min, max, last), motion, marker, battery | `min_pressure`, `max_pressure`, `last_pressure`, `moving_frames`, bursts | EOT | confirmed (decoded) | Live, Trains, Train | hidden |
 | EOT closest approach (rear at the station) | `eot.closest` | EOT | `possible` (RF peak), `probable` (Doppler fit) | Train | hidden |
 | Doppler speed | `speed`, `speeds.doppler` | EOT | `estimated`, or `speed.none` reason | Trains, Train | hidden |
-| Transmitters, bursts, carrier offset chart | `transmitters`, `/api/trains/{id}` bursts | EOT | confirmed / settled flags | Train (EOT section) | hidden |
+| Senders, bursts, carrier offset chart | `transmitters`, `/api/trains/{id}` bursts | EOT | `via`: direct, repeater, unknown | Train (EOT section) | hidden |
 | Length, EOT after head | `length.eot` | ITC + EOT | `estimated` ± mi | Train, Trains (second value) | hidden |
 | Doppler vs wayside speed | `speeds.compare` | ITC + EOT | `disagree` flag | Live, Trains, Train | hidden |
 | Head-end link (HOT polls this EOT) | `hot_frames`, HOT frames in `/api/trains/{id}` | HOT (+ EOT for the link) | confirmed | Live, Trains, Train | hidden |

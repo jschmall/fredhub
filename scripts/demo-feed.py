@@ -68,7 +68,8 @@ def all_stats(n):
 
 def eot_burst(unit, psi):
     for k in range(rnd.randint(4, 8)):
-        send({"type": "eot", "level_dbfs": round(rnd.uniform(-24, -18), 1), "rf_dbfs": round(rnd.uniform(-52, -44), 1),
+        # the train sends its message twice, then a repeater sends the copies
+        send({"type": "eot", "repeater": k > 1, "level_dbfs": round(rnd.uniform(-24, -18), 1), "rf_dbfs": round(rnd.uniform(-52, -44), 1),
               "freq_offset_hz": round(rnd.uniform(-60, 60), 1), "raw": "%016x" % rnd.getrandbits(64),
               "eot": {"unit_addr": unit, "pressure_psig": psi, "motion": True, "marker_light": True,
                       "battery_cond": "ok", "battery_charge_raw": 0, "arm_status": "armed"}})

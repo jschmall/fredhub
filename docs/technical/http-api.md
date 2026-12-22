@@ -69,10 +69,16 @@ class, after the search and the direction but before the class filter: the chips
 adds `class`: `train` (a wayside track, or a moving train's EOT), `locos_only` (locomotive visits on no train),
 `polling` (HOT commands to an EOT not heard), `idle` (an EOT that never moved), `dpu_only`. Its `none` adds
 reasons for the list's other empty cells (A5): `locos` (`no_handover_near_head`, `ambiguous`), `direction`,
-`doppler` (`speed.none`, `eot_joined_early`, `not_moving`, `no_eot_frames`), `brake_pipe`, `hot`
+`doppler` (`speed.none`: `not_proven` while the method is under test, `no_direct_frames`, `too_few_bursts`, `no_clear_pass`,
+`no_track_distance`; `eot_joined_early`, `not_moving`, `no_eot_frames`), `brake_pipe`, `hot`
 (`no_hot_command`), `dpu` (`no_dpu`). Class and reasons are worked out when the list is read, so older records
 have them too. `format=csv` returns every record that passes the filters as `text/csv` (columns in
 `train_list::CSV_HEADER`; times as ms and the anchor in UTC). Without these parameters the reply is as before.
+
+*Rear device*: `transmitters[]` has one entry for each sender, `via` = `direct` (the train), `repeater` or `unknown` (frames from
+fredd 0.26.0 or older), with `frames`, `bursts`, `offset_hz`, `rf_dbfs` and pressures; `main` marks the first. Each of the
+`bursts` of one train has the same `via`. `doppler_trial` is a measured Doppler speed that is not shown yet (`speed_mph`,
+`closest_ms`, `rms_hz`, `ratio`): compare it with `speeds.wayside`.
 
 ### One train
 

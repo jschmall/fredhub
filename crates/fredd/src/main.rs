@@ -285,18 +285,69 @@ struct Message<'a> {
     inverted: Option<bool>,
     /// 63-bit codeword (data << check_bits | check; EOT check bits un-keyed), hex.
     raw: String,
+    /// EOT: a repeater sent this copy (true) or the train itself (false); absent when not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repeater: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     eot: Option<EotFrame>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hot: Option<HotFrame>,
 }
 
+/// A frame decoder of a channel.
+struct FrameDecoder {
+    dec: Decoder,
+    /// It complements the bits (mark/space swapped).
+    inverted: bool,
+    /// RF level of the frame that waits for the bit after it, taken when the frame ended.
+    pending_rf: Option<f32>,
+}
+
+/// A decoded frame with what the channel knows about it.
+struct Found {
+    d: Decoded,
+    inverted: bool,
+    rf_dbfs: Option<f32>,
+}
+
+impl FrameDecoder {
+    fn new(dec: Decoder, inverted: bool) -> Self {
+        FrameDecoder {
+            dec: dec.invert_bits(inverted),
+            inverted,
+            pending_rf: None,
+        }
+    }
+
+    /// Decode `samples` (`None`: the end of the input). `rf_dbfs`: the RF level now.
+    fn decode(&mut self, samples: Option<&[f32]>, rf_dbfs: Option<f32>, found: &mut Vec<Found>) {
+        let mut out = Vec::new();
+        let mut waited = self.dec.has_pending();
+        match samples {
+            Some(s) => self.dec.process(s, &mut out),
+            None => self.dec.finish(&mut out),
+        }
+        for d in out {
+            // the frame that waited comes first
+            let waited = std::mem::take(&mut waited);
+            found.push(Found {
+                d,
+                inverted: self.inverted,
+                rf_dbfs: if waited { self.pending_rf } else { rf_dbfs },
+            });
+        }
+        // `waited` still set: too few samples for one bit, the same frame waits on
+        if self.dec.has_pending() && !waited {
+            self.pending_rf = rf_dbfs;
+        }
+    }
+}
+
 /// One demodulated channel (or the whole audio input) and its decoders.
 struct Chan {
     /// IQ inputs: index of the shared first stage in `fronts`, and this channel's second stage.
     back: Option<(usize, Back)>,
-    /// Decoders and whether each one complements the bits (mark/space swapped).
-    decoders: Vec<(Decoder, bool)>,
+    decoders: Vec<FrameDecoder>,
     dpu: Option<DpuDecoder>,
     probe: bool,
     audio_rate: f64,
@@ -321,10 +372,64 @@ impl Chan {
     fn stats(&self) -> Stats {
         self.decoders
             .iter()
-            .map(|(d, _)| d.stats())
+            .map(|d| d.dec.stats())
             .chain(self.dpu.as_ref().map(|d| d.stats()))
             .reduce(add_stats)
             .unwrap_or_default()
+    }
+
+    /// Decode `samples` (`None`: the end of the input) and send the EOT and HOT frames.
+    fn send_frames(
+        &mut self,
+        samples: Option<&[f32]>,
+        args: &Args,
+        outputs: &[Output],
+    ) -> Result<()> {
+        let rf_dbfs = self.back.as_ref().map(|(_, b)| b.power_frame_dbfs());
+        let mut found = Vec::new();
+        for dec in &mut self.decoders {
+            dec.decode(samples, rf_dbfs, &mut found);
+        }
+        for Found {
+            d,
+            inverted,
+            rf_dbfs,
+        } in found
+        {
+            let proto = proto_name(d.frame.protocol());
+            let (eot, hot) = match d.frame {
+                Frame::Eot(f) => (Some(f), None),
+                Frame::Hot(f) => (None, Some(f)),
+            };
+            let msg = Message {
+                schema: SCHEMA,
+                kind: if self.probe { "probe" } else { proto },
+                time: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                stream_offset_s: (d.end_sample as f64 / self.audio_rate * 1000.0).round() / 1000.0,
+                station: args.station.as_deref(),
+                name: args.name.as_deref(),
+                freq_hz: self.freq_hz,
+                level_dbfs: round1(d.level_dbfs),
+                rf_dbfs: rf_dbfs.map(round1),
+                freq_offset_hz: self
+                    .back
+                    .is_some()
+                    .then(|| ((d.audio_mean as f64 * HZ_PER_UNIT) * 10.0).round() as f32 / 10.0),
+                bch_corrected: d.bch_corrected,
+                sync_errors: d.sync_errors,
+                probe_as: self.probe.then_some(proto),
+                inverted: self.probe.then_some(inverted),
+                raw: format!("{:016x}", d.codeword),
+                repeater: d.repeater,
+                eot,
+                hot,
+            };
+            let line = serde_json::to_string(&msg)?;
+            for o in outputs {
+                o.send(&line);
+            }
+        }
+        Ok(())
     }
 
     /// Seconds of signal processed.
@@ -618,7 +723,10 @@ fn main() -> Result<()> {
                 decoders: if protocols.is_empty() {
                     Vec::new()
                 } else {
-                    vec![(Decoder::with_protocols(rate, cfg, &protocols), false)]
+                    vec![FrameDecoder::new(
+                        Decoder::with_protocols(rate, cfg, &protocols),
+                        false,
+                    )]
                 },
                 dpu: (!dpu.is_empty()).then(|| DpuDecoder::new(rate)),
                 probe: false,
@@ -677,7 +785,10 @@ fn main() -> Result<()> {
                 v.push(Chan {
                     reporter: mk_reporter(proto_name(p), Some(freq), ar, i == 0),
                     back: Some((fronts.len() - 1, back)),
-                    decoders: vec![(Decoder::with_protocols(ar, cfg, &[p]), false)],
+                    decoders: vec![FrameDecoder::new(
+                        Decoder::with_protocols(ar, cfg, &[p]),
+                        false,
+                    )],
                     dpu: None,
                     probe: false,
                     audio_rate: ar,
@@ -731,11 +842,8 @@ fn main() -> Result<()> {
                         Vec::new()
                     } else {
                         vec![
-                            (Decoder::with_protocols(ar, cfg, &both), false),
-                            (
-                                Decoder::with_protocols(ar, cfg, &both).invert_bits(true),
-                                true,
-                            ),
+                            FrameDecoder::new(Decoder::with_protocols(ar, cfg, &both), false),
+                            FrameDecoder::new(Decoder::with_protocols(ar, cfg, &both), true),
                         ]
                     },
                     probe: !is_dpu,
@@ -750,7 +858,6 @@ fn main() -> Result<()> {
     let (mut audio, mut power) = (Vec::new(), Vec::new());
     let mut found_dpu: Vec<DpuDecoded> = Vec::new();
     let mut held = dedupe::Dedupe::new();
-    let mut found: Vec<Decoded> = Vec::new();
     let mut next_stats = Instant::now() + Duration::from_secs(args.stats_interval.max(1));
 
     // Reconnect attempts since samples last arrived (reset by samples).
@@ -848,46 +955,7 @@ fn main() -> Result<()> {
                 dec.process(samples, power, &mut found_dpu);
                 hold_dpu(&mut held, &mut found_dpu, ci, c, &args, &dpu);
             }
-            for (dec, inv) in &mut c.decoders {
-                dec.process(samples, &mut found);
-                for d in found.drain(..) {
-                    let proto = proto_name(d.frame.protocol());
-                    let (eot, hot) = match d.frame {
-                        Frame::Eot(f) => (Some(f), None),
-                        Frame::Hot(f) => (None, Some(f)),
-                    };
-                    let msg = Message {
-                        schema: SCHEMA,
-                        kind: if c.probe { "probe" } else { proto },
-                        time: chrono::Utc::now()
-                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                        stream_offset_s: (d.end_sample as f64 / c.audio_rate * 1000.0).round()
-                            / 1000.0,
-                        station: args.station.as_deref(),
-                        name: args.name.as_deref(),
-                        freq_hz: c.freq_hz,
-                        level_dbfs: (d.level_dbfs * 10.0).round() / 10.0,
-                        rf_dbfs: c
-                            .back
-                            .as_ref()
-                            .map(|(_, b)| (b.power_frame_dbfs() * 10.0).round() / 10.0),
-                        freq_offset_hz: c.back.as_ref().map(|_| {
-                            ((d.audio_mean as f64 * HZ_PER_UNIT) * 10.0).round() as f32 / 10.0
-                        }),
-                        bch_corrected: d.bch_corrected,
-                        sync_errors: d.sync_errors,
-                        probe_as: c.probe.then_some(proto),
-                        inverted: c.probe.then_some(*inv),
-                        raw: format!("{:016x}", d.codeword),
-                        eot,
-                        hot,
-                    };
-                    let line = serde_json::to_string(&msg)?;
-                    for o in &outputs {
-                        o.send(&line);
-                    }
-                }
-            }
+            c.send_frames(Some(samples), &args, &outputs)?;
         }
         // every channel has seen the stream up to here
         if let Some(c) = chans.iter().find(|c| c.dpu.is_some()) {
@@ -916,6 +984,7 @@ fn main() -> Result<()> {
         rep.report(run.core_stats(), None, false, Some(run.stats_extra()));
     }
     for (ci, c) in chans.iter_mut().enumerate() {
+        c.send_frames(None, &args, &outputs)?;
         if let Some(dec) = &mut c.dpu {
             dec.finish(&mut found_dpu);
             hold_dpu(&mut held, &mut found_dpu, ci, c, &args, &dpu);

@@ -11,6 +11,23 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- EOT: `repeater` in each message tells if the train itself sent it, or if a repeater on the ground sent a copy. Train details and
+  the Message log show it. This idea and the meaning of the bit come from [xng](https://github.com/airframesio/xng). Thank you!
+- API: `via` (`direct`, `repeater` or `unknown`) in `transmitters` and `bursts`.
+- API: `doppler_trial`, a measured speed from the rear device that is not shown yet.
+
+### Changed
+- The speed from the rear device is hidden until it agrees with the speed from the signals on at least 10 trains.
+- **Breaking:** API: `settled_bursts`, `keyup_step_hz` and `keyup_only` of `transmitters`, and `settled` and `keyup_hz` of `bursts`
+  are removed. Use `via`.
+- **Database:** `frames` has a new column, `repeater`. The hub makes its train records again once, at the first start. A rollback
+  is possible: the older version ignores the column.
+
+### Fixed
+- The speed from the rear device was measured mostly on repeater copies. A repeater does not move, so these speeds were wrong. Now
+  only messages that come directly from the train count, for the speed and for the time when the rear passed.
+
 ## [0.26.0] - 2026-12-21
 
 More train-control (ITC) and head-of-train (HOT) messages decode, and the battery charge of end-of-train units is correct.

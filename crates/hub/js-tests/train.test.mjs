@@ -50,7 +50,7 @@ const full = () => ({
   unit_addr: 13579, eot_frames: 300, moving_frames: 120, last_pressure: 88,
   eot: { unit_addr: 13579, kind: "train", confidence: "probable", join: "closest_approach", start_ms: NOW - 50 * MIN, end_ms: NOW - 20 * MIN,
     closest: { ms: NOW - 29 * MIN, error_s: 35, method: "rf_peak", confidence: "possible", source: "eot" } },
-  transmitters: [{ settled_bursts: 20, bursts: 20 }, { keyup_only: true, bursts: 5, settled_bursts: 0 }],
+  transmitters: [{ via: "direct", bursts: 20, frames: 40 }, { via: "repeater", bursts: 18, frames: 130 }],
   bursts: [{ ts_ms: NOW - 45 * MIN, pressure: 90, transmitter: 0, offset_hz: -700 }, { ts_ms: NOW - 30 * MIN, pressure: 80, transmitter: 0, offset_hz: -760 }],
   min_pressure: 73, max_pressure: 90, hot_frames: 12, hot: [{ ts_ms: NOW - 49 * MIN }, { ts_ms: NOW - 21 * MIN }],
   dpu: { train_key: "44", freq_hz: 457_925_000, units: [{ role: "lead", addr: "1a", state: { throttle: "N6", lead_mode: "power", auto_brake_psi: 0 } },

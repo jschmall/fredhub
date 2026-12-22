@@ -24,6 +24,7 @@ After an alternating bit-sync preamble, `...101010`, a frame is 74 bits:
 | 11 | frame sync `11100010010` |
 | 45 | data, sent LSB first per field (table below) |
 | 18 | BCH(63,45) check bits, MSB first, XORed with `101011011101110000` |
+| 1 | after the frame, outside the check bits: 1 = the train sent it, 0 = a repeater sent it |
 
 The decoder searches for the 17-bit word `10101011100010010` (last 6 preamble bits + frame sync).
 Generator polynomial: `1111001101000001111` (degree 18). The BCH data polynomial has data bit k as
@@ -45,6 +46,13 @@ the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 
 | 42 | motion detected |
 | 43 | marker light battery weak |
 | 44 | marker light on |
+
+**Repeaters.** A repeater on the ground receives a frame and sends it again, so that it goes farther. fredd reports the bit after the
+frame as `repeater`. The meaning of the bit comes from the notes of [xng](https://github.com/airframesio/xng), and 3,847
+recordings of one site confirm it: of 17,604 frames without a bit error, 4,341 are direct and 13,263 are copies. Before the
+frame sync, direct frames have the plain alternating pattern (97%) and copies end in one fixed other pattern,
+`0100011001` + `101010` (99%). The two have different carriers (200-300 Hz apart), and the level of the copies does not change
+while a train passes. No check bit covers this bit, so noise can change it.
 
 The battery field was read one bit off, and as charge left, before 0.26.0. On 75,000 stored frames bit 31 is set in 14. Units with
 battery condition `low` send 67 to 100 in bits 32-38 and units with `very_low` send 100, so the number is the charge used.

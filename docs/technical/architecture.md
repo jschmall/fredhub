@@ -55,17 +55,13 @@ Built at query time from passes, so the rules can change without a migration:
   `idle` (EOT moving in under 10% of frames), else `train`.
 - Corroboration: a pass counts once it has a frame without BCH correction, or two frames. Single
   corrected frames from unknown units (odd pressures, never heard again) were noise in the field data.
-- Transmitters: EOT frames are grouped into bursts (gaps < 5 s). An EOT transmitter's carrier settles during
-  each transmission (frames with the same message, gaps < 1.5 s): frames in the first 0.3 s read 200-300 Hz
-  above the settled offset, frames at 0.5 s are still about 100 Hz above, and only frames from 0.9 s on are
-  settled. Long transmissions (8-14 frames) settle; the short 2- and 4-frame transmissions that alternate with
-  them on the same address never do. A burst's offset is the median of its settled frames (or of all frames,
-  marked unsettled). Settled bursts are grouped into transmitters by offset (single-link, 60 Hz); every other
-  burst joins the transmitter whose settling range (settled offset up to settled + its measured key-up step,
-  widened by 60 Hz) holds it, else it forms a key-up-only transmitter. Before 0.11.0 the unsettled bursts were
-  taken for "a second transmitter 150-300 Hz higher" on most trains, and a strong pass near closest approach
-  (where more key-up frames decode) moved the main unit's bursts into it (issue #1). The speed fit uses only
-  settled bursts of the main transmitter.
+- Senders (`transmitters`): the bit after an EOT frame tells whether the train sent it (`direct`) or a repeater on the ground
+  (`repeater`); frames from fredd 0.26.0 or older are `unknown`. The frames of one sender with gaps under 5 s are a burst, with the
+  median of their carrier offsets. A repeater does not move: its copies have no Doppler shift, and their level is even (0-3 dB in
+  one pass, against 10-42 dB for direct frames in most passes). So the speed fit uses direct bursts only. The closest approach
+  uses direct bursts, and unknown ones as before. In 3,847 recordings of one site 75% of the frames were repeater copies.
+  Versions 0.11.0 to 0.26.0 took the 200-300 Hz between the two carriers for a carrier that settles after key-up, and fitted
+  the speed to "settled" frames, 98.5% of them copies.
 
 #### Speed
 
@@ -77,7 +73,10 @@ squares for c0, c1 over +-15 min. c1 absorbs the slow drift seen in the data (al
 together by about +-25 Hz over hours, also while stopped; the HOT transmitter on the same SDR did not,
 so it is not the SDR). A speed is reported only when both plateaus have bursts, the step explains most of
 the variance (residual < 35% of a drift-only line), the RMS residual is under 8 Hz and the step is over
-5 Hz. Per-burst offsets scatter by 3-6 Hz, so slow trains (under ~5 mph) are not measurable. d comes
+5 Hz. **The result is not shown yet**: few direct frames were compared with wayside speeds (45 against 40, 31 against 42 and
+27 against 44 mph). The API gives `speed.none` = `not_proven`, and the record keeps the result in `doppler_trial`.
+`SPEED_PROVEN` in `trains.rs` shows it again; the condition is 10 trains or more that agree with the wayside speed within
+10 mph. Until then the closest approach comes from the strongest direct burst only. Per-burst offsets scatter by 3-6 Hz, so slow trains (under ~5 mph) are not measurable. d comes
 from `FREDHUB_TRACK_DISTANCE_M` or the nearest main line in OpenStreetMap.
 
 #### Train model
@@ -118,7 +117,7 @@ is the same.
   switch, whose signals rest at stop and clear for the next route) only within 1.5 times that median (at least
   2 min more), never without an intermediate clear to compare with; never a clear first heard in a keepalive.
 - *Join*: an EOT presence joins the track whose head passed the station 1 min before to 15 min before its
-  closest approach (Doppler fit, else the strongest burst when 10 dB over the median while moving), the best
+  closest approach (the strongest direct burst when 10 dB over the median while moving), the best
   fit to the expected delay (block length / speed, else 90 s); a locomotive visit joins through a base
   handover 5 min before to 15 min after the head, in the track's direction (base positions projected on the
   line); a DPU train joins the record it overlaps most in time (half its time at least, clearly better than

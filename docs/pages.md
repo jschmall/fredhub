@@ -51,7 +51,11 @@ The frequency of the EOT signal is a little high while the train comes nearer, a
 about 1.4 Hz for each mph. fredhub calculates the speed from this step and the distance to the track. It needs an SDR input,
 and your position or `FREDHUB_TRACK_DISTANCE_M`.
 
-fredhub shows a speed only when the result is clear. There is no speed for a slow train (below about 5 mph), a train that
+**This speed is not shown now.** A repeater on the ground can send the EOT messages again, and it does not move. Up to 0.26.0,
+fredhub measured mostly these copies, so the speeds were wrong. fredhub now measures only the messages that come directly from
+the train, and shows the speed again when it agrees with the speed from the signals on sufficient trains.
+
+fredhub measures a speed only when the result is clear. There is no speed for a slow train (below about 5 mph), a train that
 stops, or a train that fredhub did not hear at the nearest point.
 
 fredhub also holds back a device when it heard only one message from it and that message needed error correction. Most

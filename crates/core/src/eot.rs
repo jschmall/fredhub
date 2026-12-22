@@ -5,6 +5,8 @@
 //! Data bit `k` (0-based, in air order) is the coefficient of `x^k` in the
 //! BCH data polynomial, and multi-bit fields are sent LSB first.
 //! Check bits are sent MSB first, XORed with [`crate::bch::CHECK_KEY`].
+//! One more bit follows the frame, outside the check bits: [`DIRECT_BIT`] when the train sent
+//! it, the other value when a repeater on the ground sent a copy.
 
 use crate::bch;
 use serde::Serialize;
@@ -16,6 +18,8 @@ pub const SYNC_BITS: u32 = 17;
 pub const FRAME_SYNC: u32 = 0b111_0001_0010;
 /// Bits after the 17-bit sync word: 45 data + 18 check.
 pub const PAYLOAD_BITS: usize = 63;
+/// The bit after a frame that comes from the train itself (a repeater sends the other value).
+pub const DIRECT_BIT: u8 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -154,7 +158,8 @@ pub fn codeword_to_payload(cw: u64) -> [u8; PAYLOAD_BITS] {
 }
 
 /// Full on-air bit sequence for a frame: `preamble_bits` of alternating bit sync
-/// (ending in `...1010`), then the 11-bit frame sync, data and check bits.
+/// (ending in `...1010`), then the 11-bit frame sync, data and check bits, and the bit that says
+/// that the train itself sent it.
 pub fn air_bits(frame: &EotFrame, preamble_bits: usize) -> Vec<u8> {
     let preamble_bits = preamble_bits.max(6);
     let mut out: Vec<u8> = (0..preamble_bits)
@@ -164,6 +169,7 @@ pub fn air_bits(frame: &EotFrame, preamble_bits: usize) -> Vec<u8> {
     let data = frame.to_data();
     let cw = bch::codeword(data, bch::check_bits(data));
     out.extend_from_slice(&codeword_to_payload(cw));
+    out.push(DIRECT_BIT);
     out
 }
 
@@ -223,7 +229,8 @@ mod tests {
     #[test]
     fn payload_roundtrip_is_valid_codeword() {
         let f = sample();
-        let bits = air_bits(&f, 24);
+        let mut bits = air_bits(&f, 24);
+        assert_eq!(bits.pop(), Some(DIRECT_BIT));
         let sync = bits[bits.len() - 63 - 17..bits.len() - 63]
             .iter()
             .fold(0u32, |a, &b| (a << 1) | b as u32);

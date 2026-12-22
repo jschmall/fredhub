@@ -4,13 +4,12 @@
 //! Observations this is built on (one main-line site, 2026-12):
 //! - A unit is often in range for hours: passes separated by a few minutes belong together.
 //! - A locomotive may poll an EOT that is out of range for hours: HOT frames only ("polling").
-//! - An EOT transmitter's carrier settles during each transmission: the first frames (about the
-//!   first 0.3 s) read some 200-300 Hz off the settled offset, frames at 0.5 s are still on the
-//!   way, and only frames from about 0.9 s on are settled. Short transmissions (2 or 4 frames)
-//!   never settle. Taken for a "second transmitter ~300 Hz off with 2-frame bursts" before
-//!   0.11.0; the frames of both carry the same address and alternate with the long ones.
-//!   Only settled bursts give an offset for the speed fit; the others are matched to the
-//!   transmitter whose settling range (settled .. settled + key-up step) they fall in.
+//! - Many EOT frames are copies from a repeater on the ground (75% there). The bit after the
+//!   frame tells which. The train sends a message, then the repeater sends it again on its own
+//!   carrier, 200-300 Hz away. A repeater does not move, so its copies have no Doppler shift and
+//!   an even level: only frames from the train itself show its speed and closest approach.
+//!   (0.11.0 to 0.26.0 took the step between the two for a carrier that settles after key-up,
+//!   and measured the speed almost only on the copies.)
 //! - Carrier offsets drift slowly (tens of Hz per hour), even for stopped units, so the speed
 //!   fit includes a linear drift term and looks only at the minutes around closest approach.
 
@@ -21,14 +20,9 @@ use serde::Serialize;
 const HZ_PER_MS: f64 = 457_937_500.0 / 299_792_458.0;
 /// Frames closer together than this form one burst.
 const BURST_GAP_MS: i64 = 5_000;
-/// Burst offsets further apart than this belong to different transmitters.
-const CLUSTER_GAP_HZ: f64 = 60.0;
-/// Frames of one transmission repeat one message no more than this far apart.
-const TX_GAP_MS: i64 = 1_500;
-/// A frame this long after the first frame of its transmission has a settled carrier.
-const SETTLE_MS: i64 = 900;
-/// Frames this soon after the first frame of a transmission are key-up frames.
-const KEYUP_MS: i64 = 300;
+/// Whether the Doppler speed is shown. It stays hidden (reported as [`NoSpeed::NotProven`], and
+/// kept as `doppler_trial`) until at least 10 trains agree with the wayside speed within 10 mph.
+const SPEED_PROVEN: bool = false;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,72 +112,69 @@ fn opt_max(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     }
 }
 
+/// Who sent a frame, from the bit after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Via {
+    /// The train itself.
+    Direct,
+    /// A repeater on the ground.
+    Repeater,
+    /// Not known: a frame from fredd 0.26.0 or older.
+    Unknown,
+}
+
+impl Via {
+    fn of(p: &Point) -> Self {
+        match p.repeater {
+            Some(false) => Via::Direct,
+            Some(true) => Via::Repeater,
+            None => Via::Unknown,
+        }
+    }
+}
+
+/// Frames of one sender, close together.
 #[derive(Debug, Clone, Serialize)]
 pub struct Burst {
     /// Time of the first frame.
     pub ts_ms: i64,
+    pub via: Via,
     pub frames: usize,
-    /// Median carrier offset, Hz: of the settled frames when there are any, else of all frames.
+    /// Median carrier offset, Hz.
     pub offset_hz: f64,
-    /// The offset comes from settled frames (0.9 s or more into a transmission).
-    pub settled: bool,
-    /// Median offset of the key-up frames (the first 0.3 s of a transmission), Hz.
-    pub keyup_hz: Option<f64>,
     /// Strongest RF level, dBFS (frames from fredd 0.5.0 on).
     pub rf_dbfs: Option<f64>,
     pub pressure: Option<i64>,
     pub motion: bool,
 }
 
-/// EOT frames (oldest first) -> bursts with a carrier offset.
+/// EOT frames (oldest first) -> bursts with a carrier offset, oldest first.
 pub fn bursts(points: &[Point]) -> Vec<Burst> {
-    let mut out: Vec<Vec<&Point>> = Vec::new();
-    for p in points
-        .iter()
-        .filter(|p| !p.hot && p.freq_offset_hz.is_some())
-    {
-        match out.last_mut() {
-            Some(b) if p.ts_ms - b.last().unwrap().ts_ms < BURST_GAP_MS => b.push(p),
-            _ => out.push(vec![p]),
-        }
-    }
-    out.into_iter()
-        .map(|b| {
-            // time of each frame since the first frame of its transmission (a new message, or a gap)
-            let mut since = Vec::with_capacity(b.len());
-            let mut start = b[0].ts_ms;
-            for (i, p) in b.iter().enumerate() {
-                if i > 0 && (p.raw != b[i - 1].raw || p.ts_ms - b[i - 1].ts_ms > TX_GAP_MS) {
-                    start = p.ts_ms;
-                }
-                since.push(p.ts_ms - start);
+    let mut out: Vec<Burst> = Vec::new();
+    for via in [Via::Direct, Via::Repeater, Via::Unknown] {
+        let mut groups: Vec<Vec<&Point>> = Vec::new();
+        for p in points
+            .iter()
+            .filter(|p| !p.hot && p.freq_offset_hz.is_some() && Via::of(p) == via)
+        {
+            match groups.last_mut() {
+                Some(b) if p.ts_ms - b[b.len() - 1].ts_ms < BURST_GAP_MS => b.push(p),
+                _ => groups.push(vec![p]),
             }
-            let offs = |f: &dyn Fn(i64) -> bool| -> Vec<f64> {
-                b.iter()
-                    .zip(&since)
-                    .filter(|(_, &s)| f(s))
-                    .filter_map(|(p, _)| p.freq_offset_hz)
-                    .collect()
-            };
-            let settled = offs(&|s| s >= SETTLE_MS);
-            let keyup = offs(&|s| s < KEYUP_MS);
-            (b, settled, keyup)
-        })
-        .map(|(b, settled, keyup)| Burst {
+        }
+        out.extend(groups.iter().map(|b| Burst {
             ts_ms: b[0].ts_ms,
+            via,
             frames: b.len(),
-            settled: !settled.is_empty(),
-            offset_hz: if settled.is_empty() {
-                median(b.iter().filter_map(|p| p.freq_offset_hz).collect())
-            } else {
-                median(settled)
-            },
-            keyup_hz: (!keyup.is_empty()).then(|| median(keyup)),
+            offset_hz: median(b.iter().filter_map(|p| p.freq_offset_hz).collect()),
             rf_dbfs: b.iter().filter_map(|p| p.rf_dbfs).reduce(f64::max),
             pressure: b.last().and_then(|p| p.pressure),
             motion: b.iter().any(|p| p.motion),
-        })
-        .collect()
+        }));
+    }
+    out.sort_by_key(|b| b.ts_ms);
+    out
 }
 
 fn median(mut v: Vec<f64>) -> f64 {
@@ -199,144 +190,120 @@ fn median(mut v: Vec<f64>) -> f64 {
     }
 }
 
+/// The bursts of one sender under a unit's address: the train itself or the repeater.
 #[derive(Debug, Clone, Serialize)]
 pub struct Transmitter {
-    /// The one with the most frames among those with settled bursts: the EOT unit itself.
+    /// The first of the list: the train itself when any frame came directly from it.
     pub main: bool,
+    pub via: Via,
     pub bursts: usize,
     pub frames: usize,
-    /// Median offset of the settled bursts (of all bursts for a key-up-only transmitter).
+    /// Median offset of its bursts.
     pub offset_hz: f64,
     pub frames_per_burst: f64,
     pub min_pressure: Option<i64>,
     pub max_pressure: Option<i64>,
     pub rf_dbfs: Option<f64>,
-    /// Bursts with settled frames (the only ones the speed fit uses).
-    pub settled_bursts: usize,
-    /// Key-up step: median of (key-up offset - settled offset) over its bursts that have both.
-    pub keyup_step_hz: Option<f64>,
-    /// No burst of this transmitter has settled frames, and none fits a settled transmitter.
-    pub keyup_only: bool,
-    /// Indexes into the burst list.
-    #[serde(skip)]
-    pub members: Vec<usize>,
 }
 
-impl Transmitter {
-    /// Its settled bursts, oldest first (for the speed fit).
-    pub fn settled(&self, bursts: &[Burst]) -> Vec<Burst> {
-        self.members
-            .iter()
-            .map(|&i| &bursts[i])
-            .filter(|b| b.settled)
-            .cloned()
-            .collect()
-    }
-}
-
-/// Single-link clusters of the given bursts by offset.
-fn clusters(bursts: &[Burst], idx: impl Iterator<Item = usize>) -> Vec<Vec<usize>> {
-    let mut idx: Vec<usize> = idx.collect();
-    idx.sort_by(|&a, &b| bursts[a].offset_hz.total_cmp(&bursts[b].offset_hz));
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    for i in idx {
-        match groups.last_mut() {
-            Some(g)
-                if bursts[i].offset_hz - bursts[*g.last().unwrap()].offset_hz <= CLUSTER_GAP_HZ =>
-            {
-                g.push(i)
-            }
-            _ => groups.push(vec![i]),
-        }
-    }
-    groups
-}
-
-/// Split bursts into transmitters: settled bursts by carrier offset (single-link clustering);
-/// every other burst joins the settled transmitter whose settling range (from its settled offset
-/// to settled + key-up step, widened by the cluster gap) holds its key-up or burst offset.
-/// Bursts that fit none are clustered among themselves as key-up-only transmitters.
+/// The senders heard, the train itself first.
 pub fn transmitters(bursts: &[Burst]) -> Vec<Transmitter> {
-    let settled: Vec<Vec<usize>> =
-        clusters(bursts, (0..bursts.len()).filter(|&i| bursts[i].settled));
     let r1 = |x: f64| (x * 10.0).round() / 10.0;
-    // per settled cluster: offset and key-up step
-    let mut groups: Vec<(Vec<usize>, f64, Option<f64>)> = settled
-        .into_iter()
-        .map(|g| {
-            let off = median(g.iter().map(|&i| bursts[i].offset_hz).collect());
-            let steps: Vec<f64> = g
-                .iter()
-                .filter_map(|&i| bursts[i].keyup_hz.map(|k| k - bursts[i].offset_hz))
-                .collect();
-            let step = (!steps.is_empty()).then(|| median(steps));
-            (g, off, step)
-        })
-        .collect();
-    let mut rest = Vec::new();
-    for i in (0..bursts.len()).filter(|&i| !bursts[i].settled) {
-        let b = &bursts[i];
-        let dist = |off: f64, step: Option<f64>| -> f64 {
-            let (lo, hi) = {
-                let s = step.unwrap_or(0.0);
-                (
-                    off.min(off + s) - CLUSTER_GAP_HZ,
-                    off.max(off + s) + CLUSTER_GAP_HZ,
-                )
-            };
-            // a key-up offset is compared with the key-up value, else the burst offset with the range
-            let x = b.keyup_hz.unwrap_or(b.offset_hz);
-            if x < lo {
-                lo - x
-            } else if x > hi {
-                x - hi
-            } else {
-                0.0
-            }
-        };
-        match groups
-            .iter_mut()
-            .map(|g| (dist(g.1, g.2), g))
-            .filter(|(d, _)| *d == 0.0)
-            .max_by_key(|(_, g)| g.0.iter().map(|&j| bursts[j].frames).sum::<usize>())
-        {
-            Some((_, g)) => g.0.push(i),
-            None => rest.push(i),
+    let mut out: Vec<Transmitter> = Vec::new();
+    for via in [Via::Direct, Via::Repeater, Via::Unknown] {
+        let g: Vec<&Burst> = bursts.iter().filter(|b| b.via == via).collect();
+        if g.is_empty() {
+            continue;
         }
-    }
-    let keyup_only = clusters(bursts, rest.into_iter());
-    let mut out: Vec<Transmitter> = groups
-        .into_iter()
-        .map(|(g, off, step)| (g, Some(off), step, false))
-        .chain(keyup_only.into_iter().map(|g| (g, None, None, true)))
-        .map(|(mut g, off, step, only)| {
-            g.sort();
-            let frames: usize = g.iter().map(|&i| bursts[i].frames).sum();
-            let ps: Vec<i64> = g.iter().filter_map(|&i| bursts[i].pressure).collect();
-            let rf: Vec<f64> = g.iter().filter_map(|&i| bursts[i].rf_dbfs).collect();
-            Transmitter {
-                main: false,
-                bursts: g.len(),
-                frames,
-                offset_hz: r1(
-                    off.unwrap_or_else(|| median(g.iter().map(|&i| bursts[i].offset_hz).collect()))
-                ),
-                frames_per_burst: r1(frames as f64 / g.len() as f64),
-                min_pressure: ps.iter().min().copied(),
-                max_pressure: ps.iter().max().copied(),
-                rf_dbfs: (!rf.is_empty()).then(|| r1(median(rf))),
-                settled_bursts: g.iter().filter(|&&i| bursts[i].settled).count(),
-                keyup_step_hz: step.map(r1),
-                keyup_only: only,
-                members: g,
-            }
-        })
-        .collect();
-    out.sort_by_key(|t| (t.keyup_only, std::cmp::Reverse(t.frames)));
-    if let Some(m) = out.first_mut() {
-        m.main = true;
+        let frames: usize = g.iter().map(|b| b.frames).sum();
+        let rf: Vec<f64> = g.iter().filter_map(|b| b.rf_dbfs).collect();
+        out.push(Transmitter {
+            main: out.is_empty(),
+            via,
+            bursts: g.len(),
+            frames,
+            offset_hz: r1(median(g.iter().map(|b| b.offset_hz).collect())),
+            frames_per_burst: r1(frames as f64 / g.len() as f64),
+            min_pressure: g.iter().filter_map(|b| b.pressure).min(),
+            max_pressure: g.iter().filter_map(|b| b.pressure).max(),
+            rf_dbfs: (!rf.is_empty()).then(|| r1(median(rf))),
+        });
     }
     out
+}
+
+/// What the EOT frames of one train say.
+pub struct Analysis {
+    pub bursts: Vec<Burst>,
+    pub transmitters: Vec<Transmitter>,
+    /// The fit to the direct frames; `None` unless the unit is a moving train.
+    pub fit: Option<Result<Speed, NoSpeed>>,
+    /// Closest approach: time, method, error in seconds.
+    pub closest: Option<(i64, &'static str, f64)>,
+}
+
+/// Speed and closest approach from the frames of one train (oldest first).
+pub fn analyse(points: &[Point], kind: Kind, track_m: Option<f64>) -> Analysis {
+    let bursts = bursts(points);
+    let direct: Vec<Burst> = of(&bursts, &[Via::Direct]);
+    let fit = (kind == Kind::Train).then(|| speed(&direct, track_m));
+    let closest = match &fit {
+        Some(Ok(s)) if SPEED_PROVEN => Some((s.closest_ms, "doppler", 30.0)),
+        // frames of an older fredd do not say who sent them: they count as before
+        _ => rf_peak(&of(&bursts, &[Via::Direct, Via::Unknown])),
+    };
+    Analysis {
+        transmitters: transmitters(&bursts),
+        bursts,
+        fit,
+        closest,
+    }
+}
+
+impl Analysis {
+    /// The speed that may be shown, or why there is none.
+    pub fn shown(&self) -> Option<Result<&Speed, NoSpeed>> {
+        self.fit.as_ref().map(|f| match f {
+            Ok(_) if !SPEED_PROVEN => Err(NoSpeed::NotProven),
+            Ok(s) => Ok(s),
+            Err(e) => Err(*e),
+        })
+    }
+
+    /// A speed that is measured but not shown, to compare with the wayside speed.
+    pub fn trial(&self) -> Option<&Speed> {
+        self.fit
+            .as_ref()
+            .and_then(|f| f.as_ref().ok())
+            .filter(|_| !SPEED_PROVEN)
+    }
+
+    /// `speed` of the API.
+    pub fn speed_json(&self) -> serde_json::Value {
+        match self.shown() {
+            Some(Ok(s)) => serde_json::json!(s),
+            Some(Err(e)) => serde_json::json!({ "none": e }),
+            None => serde_json::Value::Null,
+        }
+    }
+}
+
+fn of(bursts: &[Burst], via: &[Via]) -> Vec<Burst> {
+    let it = bursts.iter().filter(|b| via.contains(&b.via));
+    it.cloned().collect()
+}
+
+/// Closest approach from the strongest burst, when it stands out (10 dB over the median) and
+/// the unit was moving.
+fn rf_peak(b: &[Burst]) -> Option<(i64, &'static str, f64)> {
+    let mut rf: Vec<(f64, &Burst)> = b.iter().filter_map(|b| b.rf_dbfs.map(|r| (r, b))).collect();
+    if rf.len() < 5 {
+        return None;
+    }
+    let &(pk, pb) = rf.iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    rf.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let med = rf[rf.len() / 2].0;
+    (pk - med >= 10.0 && pb.motion).then_some((pb.ts_ms, "rf_peak", 35.0))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -360,10 +327,14 @@ pub struct Speed {
 pub enum NoSpeed {
     /// No distance to the track configured.
     NoTrackDistance,
-    /// Too few bursts from the main transmitter.
+    /// No frame is known to come directly from the train.
+    NoDirectFrames,
+    /// Too few direct bursts.
     TooFewBursts,
     /// No clear step from approaching to receding (slow, stopped, or closest approach not heard).
     NoClearPass,
+    /// Measured, but this method is not yet confirmed against wayside speeds.
+    NotProven,
 }
 
 /// Minutes of bursts on each side of closest approach used by the fit.
@@ -382,6 +353,9 @@ const MAX_GAP_S: f64 = 240.0;
 /// least squares for c0 and c1. Returns a speed only for a clear pass.
 pub fn speed(bursts: &[Burst], track_distance_m: Option<f64>) -> Result<Speed, NoSpeed> {
     let d = track_distance_m.ok_or(NoSpeed::NoTrackDistance)?;
+    if bursts.is_empty() {
+        return Err(NoSpeed::NoDirectFrames);
+    }
     if bursts.len() < 2 * MIN_SIDE {
         return Err(NoSpeed::TooFewBursts);
     }
@@ -558,8 +532,22 @@ mod tests {
         }
     }
 
-    /// Bursts every 60 s of a unit passing at `v` m/s, `d` m from the track, plus a second
-    /// transmitter 300 Hz higher every 3 minutes, drift and noise.
+    fn point(t: f64, off: f64, rf: f64, repeater: Option<bool>) -> Point {
+        Point {
+            ts_ms: (t * 1000.0) as i64,
+            hot: false,
+            freq_offset_hz: Some(off),
+            rf_dbfs: Some(rf),
+            bch_corrected: 0,
+            pressure: Some(86),
+            motion: true,
+            repeater,
+            raw: None,
+        }
+    }
+
+    /// Every 60 s a unit passing at `v` m/s, `d` m from the track, sends 2 frames, and a repeater
+    /// sends 8 copies 270 Hz lower, without Doppler shift and at an even level. Drift and noise.
     fn passing(v: f64, d: f64, noise: f64, seed: u64) -> Vec<Point> {
         let mut rng = Lcg(seed);
         let mut pts = Vec::new();
@@ -569,136 +557,91 @@ mod tests {
             let x = v * (t - t0);
             let doppler = -HZ_PER_MS * v * x / (d * d + x * x).sqrt();
             let drift = 280.0 + 15.0 * (t / 3600.0);
-            for j in 0..8 {
-                pts.push(Point {
-                    ts_ms: ((t + j as f64 * 0.25) * 1000.0) as i64,
-                    hot: false,
-                    freq_offset_hz: Some(drift + doppler + noise * rng.gauss()),
-                    rf_dbfs: Some(-40.0 - 20.0 * ((d * d + x * x).sqrt() / d).log10()),
-                    bch_corrected: 0,
-                    pressure: Some(86),
-                    motion: true,
-                    raw: None,
-                });
+            let rf = -40.0 - 20.0 * ((d * d + x * x).sqrt() / d).log10();
+            for j in 0..2 {
+                let off = drift + doppler + noise * rng.gauss();
+                pts.push(point(t + j as f64 * 0.13, off, rf, Some(false)));
             }
-            if k % 3 == 1 {
-                for j in 0..2 {
-                    pts.push(Point {
-                        ts_ms: ((t + 20.0 + j as f64 * 0.25) * 1000.0) as i64,
-                        hot: false,
-                        freq_offset_hz: Some(drift + 300.0 + doppler + noise * rng.gauss()),
-                        rf_dbfs: Some(-35.0),
-                        bch_corrected: 0,
-                        pressure: Some(89),
-                        motion: true,
-                        raw: None,
-                    });
-                }
+            for j in 0..8 {
+                let off = 10.0 + noise * rng.gauss();
+                pts.push(point(t + 0.5 + j as f64 * 0.25, off, -47.0, Some(true)));
             }
         }
-        pts.sort_by_key(|p| p.ts_ms);
         pts
     }
 
-    fn main_bursts(pts: &[Point]) -> (Vec<Burst>, Vec<Transmitter>) {
-        let b = bursts(pts);
-        let tx = transmitters(&b);
-        let main = tx[0].settled(&b);
-        (main, tx)
+    fn direct(pts: &[Point]) -> Vec<Burst> {
+        of(&bursts(pts), &[Via::Direct])
     }
 
     #[test]
-    fn separates_the_second_transmitter() {
-        let (_, tx) = main_bursts(&passing(15.0, 600.0, 3.0, 1));
+    fn separates_the_repeater() {
+        let a = analyse(&passing(15.0, 600.0, 3.0, 1), Kind::Train, Some(600.0));
+        let tx = &a.transmitters;
         assert_eq!(tx.len(), 2, "{tx:?}");
-        assert!(tx[0].main && tx[0].frames_per_burst == 8.0, "{tx:?}");
-        assert!(
-            (tx[1].offset_hz - tx[0].offset_hz - 300.0).abs() < 30.0,
-            "{tx:?}"
+        assert_eq!(
+            (tx[0].main, tx[0].via, tx[0].frames),
+            (true, Via::Direct, 240)
         );
-        assert_eq!(tx[1].max_pressure, Some(89));
-        // the 2-frame bursts never settle and are not in the main transmitter's settling range
-        assert!(tx[1].keyup_only && tx[1].settled_bursts == 0, "{tx:?}");
-        assert_eq!(tx[0].settled_bursts, 120);
+        assert_eq!(
+            (tx[1].main, tx[1].via, tx[1].frames),
+            (false, Via::Repeater, 960)
+        );
+        assert!((tx[1].offset_hz - 10.0).abs() < 3.0, "{tx:?}");
+        // the speed is measured on the direct frames, but not shown yet
+        let trial = a.trial().unwrap();
+        assert!((trial.speed_ms - 15.0).abs() <= 1.5, "{trial:?}");
+        assert_eq!(a.speed_json(), serde_json::json!({"none": "not_proven"}));
+        let (ms, how, _) = a.closest.unwrap();
+        assert_eq!(how, "rf_peak");
+        assert!((ms / 1000 - 3600).abs() <= 60, "{ms}");
     }
 
-    /// Issue #1 (a real pass, 2026-12): each transmission starts about 270 Hz above its settled
-    /// offset; frames at 0.5 s are still about 110 Hz above; 2- and 4-frame transmissions never
-    /// settle. Near closest approach (strong signal) the long transmissions were heard only in
-    /// part. Burst medians then jumped by 120-300 Hz, the hub split one unit into two
-    /// transmitters and the fit read 100 mph. All bursts must stay on one transmitter, and the
-    /// speed comes from settled frames only (or there is none).
+    /// A train heard only through the repeater has no speed and no closest approach, also when
+    /// one copy is strong.
     #[test]
-    fn key_up_frames_stay_on_one_transmitter() {
-        let (v, d, settled_hz) = (15.0, 720.0, -747.0);
-        let mut rng = Lcg(11);
-        let mut pts = Vec::new();
-        let t0 = 3_600.0;
-        let mut push = |t: f64, k: usize, settle: f64, raw: &str, rf: f64, pts: &mut Vec<Point>| {
-            let x = v * (t - t0);
-            let doppler = -HZ_PER_MS * v * x / (d * d + x * x).sqrt();
-            for j in 0..k {
-                // frames in pairs 0.13 s apart, pairs 0.5 s apart
-                let dt = (j / 2) as f64 * 0.5 + (j % 2) as f64 * 0.13;
-                let step = if dt < 0.3 {
-                    270.0
-                } else if dt < 0.9 {
-                    110.0
-                } else {
-                    0.0
-                };
-                pts.push(Point {
-                    ts_ms: ((t + dt) * 1000.0) as i64,
-                    hot: false,
-                    freq_offset_hz: Some(settle + doppler + step + 3.0 * rng.gauss()),
-                    rf_dbfs: Some(rf),
-                    bch_corrected: 0,
-                    pressure: Some(88),
-                    motion: true,
-                    raw: Some(raw.into()),
-                });
-            }
-        };
-        for m in 0..90 {
-            let t = m as f64 * 58.3 + 5.0;
-            let near = (t - t0).abs() < 100.0;
-            let rf = -45.0 + 30.0 * (-((t - t0) / 120.0).powi(2)).exp();
-            // long transmission (10 frames), cut to 4 near closest approach, a 4-frame one every third minute
-            let k = if near || m % 3 == 0 { 4 } else { 10 };
-            push(t, k, settled_hz, "5e", rf, &mut pts);
-            // the short 2-frame transmission on the same address, between the long ones
-            push(t + 25.0, 2, settled_hz, "5a", rf, &mut pts);
-        }
-        pts.sort_by_key(|p| p.ts_ms);
-        let b = bursts(&pts);
-        let tx = transmitters(&b);
-        assert_eq!(tx.len(), 1, "{tx:?}");
-        assert!(tx[0].main && !tx[0].keyup_only);
-        assert!((tx[0].offset_hz - settled_hz).abs() < 25.0, "{tx:?}");
-        assert!(
-            (tx[0].keyup_step_hz.unwrap() - 270.0).abs() < 10.0,
-            "{tx:?}"
+    fn nothing_from_the_repeater_alone() {
+        let mut pts = passing(15.0, 600.0, 3.0, 1);
+        pts.retain(|p| p.repeater == Some(true));
+        pts[400].rf_dbfs = Some(-20.0);
+        let a = analyse(&pts, Kind::Train, Some(600.0));
+        assert_eq!(
+            a.fit.as_ref().unwrap().as_ref().unwrap_err(),
+            &NoSpeed::NoDirectFrames
         );
-        let main = tx[0].settled(&b);
-        assert!(main.iter().all(|x| (x.offset_hz - settled_hz).abs() < 30.0));
-        match speed(&main, Some(d)) {
-            Ok(s) => assert!((s.speed_ms - v).abs() <= 2.0, "{s:?}"),
-            Err(e) => assert_eq!(e, NoSpeed::NoClearPass),
+        assert!(a.closest.is_none() && a.trial().is_none());
+    }
+
+    /// Frames of an older fredd: no speed, the closest approach as before.
+    #[test]
+    fn frames_without_the_bit() {
+        let mut pts = passing(15.0, 600.0, 3.0, 1);
+        pts.iter_mut().for_each(|p| p.repeater = None);
+        // the strongest frame of each burst counts; the level far away is under the repeater's
+        for p in &mut pts {
+            p.rf_dbfs = p.rf_dbfs.map(|r| if r == -47.0 { -60.0 } else { r });
         }
+        let a = analyse(&pts, Kind::Train, Some(600.0));
+        assert_eq!(a.transmitters.len(), 1);
+        assert_eq!(
+            a.speed_json(),
+            serde_json::json!({"none": "no_direct_frames"})
+        );
+        assert!((a.closest.unwrap().0 / 1000 - 3600).abs() <= 60);
     }
 
     #[test]
     fn finds_the_speed_of_a_passing_train() {
         for (v, seed) in [(8.0, 2), (15.0, 3), (25.0, 4), (35.0, 5)] {
-            let (b, _) = main_bursts(&passing(v, 600.0, 3.0, seed));
+            let b = direct(&passing(v, 600.0, 3.0, seed));
             let s = speed(&b, Some(600.0)).unwrap_or_else(|e| panic!("v={v}: {e:?}"));
             assert!((s.speed_ms - v).abs() <= 1.5, "v={v}: {s:?}");
             assert!((s.closest_ms / 1000 - 3600).abs() <= 60, "v={v}: {s:?}");
         }
     }
 
-    /// A real pass (2026-12, about 15 m/s by wayside times) gave 100 mph: the main transmitter's
-    /// bursts were missing for 6 minutes around closest approach and its offset was about 120 Hz
+    /// A real pass (2026-12, about 15 m/s by wayside times) gave 100 mph: its bursts
+    /// were missing for 6 minutes around closest approach and its offset was about 120 Hz
     /// lower afterwards. A step that big, across a gap, is not a speed.
     #[test]
     fn no_speed_across_a_gap_at_closest_approach() {
@@ -710,8 +653,7 @@ mod tests {
                 ts_ms: (t * 1000.0) as i64,
                 frames: 8,
                 offset_hz: if t < 1_200.0 { -624.0 } else { -745.0 } + 3.0 * rng.gauss(),
-                settled: true,
-                keyup_hz: None,
+                via: Via::Direct,
                 rf_dbfs: Some(-40.0 + 12.0 * (-((t - 1_180.0) / 300.0).powi(2)).exp()),
                 pressure: Some(88),
                 motion: true,
@@ -722,7 +664,7 @@ mod tests {
 
     #[test]
     fn no_speed_for_a_stopped_or_drifting_unit() {
-        let (b, _) = main_bursts(&passing(0.0, 600.0, 3.0, 6));
+        let b = direct(&passing(0.0, 600.0, 3.0, 6));
         assert_eq!(speed(&b, Some(600.0)).unwrap_err(), NoSpeed::NoClearPass);
         assert_eq!(speed(&b, None).unwrap_err(), NoSpeed::NoTrackDistance);
         assert_eq!(

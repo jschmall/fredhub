@@ -1340,30 +1340,18 @@ fn train_json(
     with_bursts: bool,
 ) -> Result<Value> {
     let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
-    let bursts = trains::bursts(&pts);
-    let tx = trains::transmitters(&bursts);
-    let main: Vec<trains::Burst> = tx.first().map(|m| m.settled(&bursts)).unwrap_or_default();
-    let speed = match t.kind {
-        trains::Kind::Train => match trains::speed(&main, track_m) {
-            Ok(s) => serde_json::json!(s),
-            Err(e) => serde_json::json!({ "none": e }),
-        },
-        _ => Value::Null,
-    };
+    let a = trains::analyse(&pts, t.kind, track_m);
     let mut v = serde_json::to_value(t)?;
-    v["transmitters"] = serde_json::to_value(&tx)?;
-    v["speed"] = speed;
+    v["transmitters"] = serde_json::to_value(&a.transmitters)?;
+    v["speed"] = a.speed_json();
     if with_bursts {
-        let which: Vec<usize> = (0..bursts.len())
-            .map(|i| tx.iter().position(|x| x.members.contains(&i)).unwrap_or(0))
-            .collect();
         v["bursts"] = Value::Array(
-            bursts
+            a.bursts
                 .iter()
-                .zip(which)
-                .map(|(b, w)| {
+                .map(|b| {
                     let mut j = serde_json::to_value(b).unwrap_or_default();
-                    j["transmitter"] = w.into();
+                    let tx = a.transmitters.iter().position(|x| x.via == b.via);
+                    j["transmitter"] = tx.unwrap_or(0).into();
                     j
                 })
                 .collect(),

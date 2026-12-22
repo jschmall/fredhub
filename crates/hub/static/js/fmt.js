@@ -177,7 +177,9 @@ export const disagreeBadge = (other = "", text = "") =>
 /** Why a value is missing while its receiver is on (API `none` codes, A5). "the station" becomes the label. */
 export const REASONS = {
   no_track_distance: "The position of the receiver is not configured.",
-  too_few_bursts: "fredhub heard too few messages.",
+  too_few_bursts: "fredhub heard too few messages directly from the train.",
+  no_direct_frames: "No message is known to come directly from the train.",
+  not_proven: "Not measured. fredhub does not show this speed until tests show that it is correct.",
   no_clear_pass: "The train was slow or stopped, or fredhub did not hear it at the nearest point.",
   no_block_clearing_at_station: "fredhub did not hear when the rear passed the signals.",
   not_at_station: "No signal data shows this train at the station.",

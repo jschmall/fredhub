@@ -150,6 +150,7 @@ pub(crate) fn eot(unit: i64, closest: i64) -> Eot {
         speed: json!({"none": "no_clear_pass"}),
         closest: Some((closest, "rf_peak", 35.0)),
         speed_ms: None,
+        trial: None,
     }
 }
 

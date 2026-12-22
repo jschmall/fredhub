@@ -44,6 +44,7 @@ Code: `radio_kind`, `packet_radios` and `loco_end` in `crates/core/src/itc/link.
 ## Step 4: busy and fast places
 
 - [ ] More than one line near the receiver (`station_on_line` picks only the nearest)
+- [ ] Doppler speed: show it again when 10 trains or more agree with the wayside speed within 10 mph (`doppler_trial`)
 - [ ] Doppler speed: the nearest main line can be the wrong one where lines run close together
 - [ ] Speed limits in the model: 90 mph between waysides (`LEG_MAX_MPH`), about 100 mph for Doppler (`V_MAX`)
 - [ ] Test the OpenStreetMap query in a large city. A wider test query (rail, subway and light rail, 25 km) returned 13.6 MB for

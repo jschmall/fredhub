@@ -165,6 +165,9 @@ pub struct Decoded {
     /// audio this is the carrier offset in units of the discriminator scale
     /// (see `iq::HZ_PER_UNIT`): the FFSK tones average out, the offset remains.
     pub audio_mean: f32,
+    /// EOT: the bit after the frame says whether a repeater sent it (`true`) or the train itself.
+    /// `None` for HOT, and when the input ended before that bit.
+    pub repeater: Option<bool>,
 }
 
 impl Decoded {
@@ -297,6 +300,8 @@ pub struct Decoder {
     demod: Demodulator,
     framers: Vec<Framer>,
     stats: Stats,
+    /// An EOT frame that waits for the bit after it.
+    pending: Option<Decoded>,
     power: f64,
     power_alpha: f64,
     /// Recent input samples (ring), for the per-frame mean.
@@ -323,6 +328,7 @@ impl Decoder {
                 .map(|&p| Framer::for_protocol(cfg, p))
                 .collect(),
             stats: Stats::default(),
+            pending: None,
             power: 0.0,
             power_alpha,
             // longest frame: HOT, 24 sync + 64 payload bits = 73 ms
@@ -344,6 +350,17 @@ impl Decoder {
         self.stats
     }
 
+    /// Whether a frame is complete but waits for the bit after it. It is the first frame that
+    /// the next [`process`](Self::process) gives.
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// End of the input: gives the frame that still waits for the bit after it.
+    pub fn finish(&mut self, out: &mut Vec<Decoded>) {
+        out.extend(self.pending.take());
+    }
+
     /// Feed audio samples (any amplitude scale; full scale = 1.0 for the level estimate).
     pub fn process(&mut self, samples: &[f32], out: &mut Vec<Decoded>) {
         for &x in samples {
@@ -356,6 +373,10 @@ impl Decoder {
             };
             let bit = bit ^ self.invert_bits as u8;
             self.stats.bits += 1;
+            if let Some(mut d) = self.pending.take() {
+                d.repeater = Some(bit != eot::DIRECT_BIT);
+                out.push(d);
+            }
             for fr in &mut self.framers {
                 if let Some(Framed {
                     frame,
@@ -383,7 +404,7 @@ impl Decoder {
                         .map(|k| self.recent[(self.recent_pos + len - k) % len] as f64)
                         .sum();
                     let audio_mean = (sum / n as f64) as f32;
-                    out.push(Decoded {
+                    let d = Decoded {
                         frame,
                         codeword,
                         bch_corrected: corrected,
@@ -392,7 +413,12 @@ impl Decoder {
                         end_sample: (self.stats.samples - 1).saturating_sub(late),
                         level_dbfs: (10.0 * (self.power.max(1e-12)).log10() + 3.0103) as f32,
                         audio_mean,
-                    });
+                        repeater: None,
+                    };
+                    match frame {
+                        Frame::Eot(_) => self.pending = Some(d),
+                        Frame::Hot(_) => out.push(d),
+                    }
                 }
             }
         }
@@ -461,7 +487,39 @@ mod tests {
         for chunk in audio.chunks(1000) {
             d.process(chunk, &mut out);
         }
+        d.finish(&mut out);
         out
+    }
+
+    #[test]
+    fn repeater_bit() {
+        let fs = 48000.0;
+        let f = frame(4242);
+        let direct = air_bits(&f, 48);
+        let mut copy = direct.clone();
+        *copy.last_mut().unwrap() ^= 1;
+        let mut audio = vec![0.0; 4800];
+        for bits in [&direct, &copy] {
+            audio.extend(modulate(bits, fs, 0.5));
+            audio.extend(vec![0.0; 48_000]);
+        }
+        let got = decode(&audio, fs);
+        let bits: Vec<_> = got.iter().map(|d| d.repeater).collect();
+        assert_eq!(bits, [Some(false), Some(true)]);
+        // the bit changes nothing else, and the frame still ends where it did before
+        assert_eq!(got[0].frame, got[1].frame);
+        assert!((got[0].level_dbfs - got[1].level_dbfs).abs() < 0.1);
+        let end = 4800.0 + (direct.len() - 1) as f64 * fs / BAUD;
+        let late = got[0].end_sample as f64 - end;
+        assert!((0.0..100.0).contains(&late), "{late}");
+        // the input stops before the bit: the frame is not lost
+        let mut d = Decoder::new(fs, Config::default());
+        let mut out = Vec::new();
+        d.process(&audio[..got[0].end_sample as usize + 1], &mut out);
+        assert!(out.is_empty() && d.has_pending());
+        d.finish(&mut out);
+        assert_eq!((out.len(), out[0].repeater), (1, None));
+        assert!(!d.has_pending());
     }
 
     #[test]
@@ -520,7 +578,7 @@ mod tests {
         let f = frame(4242);
         let mut bits = air_bits(&f, 48);
         let n = bits.len();
-        bits[n - 30] ^= 1;
+        bits[n - 31] ^= 1;
         let mut audio = vec![0.0; 1600];
         audio.extend(modulate(&bits, 16000.0, 0.5));
         audio.extend(vec![0.0; 1600]);
@@ -556,6 +614,7 @@ mod tests {
         for chunk in audio.chunks(1000) {
             d.process(chunk, &mut out);
         }
+        d.finish(&mut out);
         out
     }
 

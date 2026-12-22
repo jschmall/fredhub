@@ -222,6 +222,11 @@ function eotCells(f) {
     + `<td data-l="Paired" class="hide-n">${esc(PAIRED[e.arm_status] || "—")}</td>`;
 }
 
+/** Who sent a message: the bit after it (absent up to fredd 0.26.0). */
+const SENDER = { true: "from a repeater", false: "from the train" };
+const senders = (frames) => [false, true].map((k) => [frames.filter((x) => x.msg?.repeater === k).length, SENDER[k]])
+  .filter(([n]) => n).map(([n, s]) => `, ${n} ${s}`).join("");
+
 /** EOT rows: one per burst, its frames folded under it (open with `open` holding the burst key). */
 export function eotRowsHtml(frames, { open = new Set(), fresh = new Set() } = {}) {
   return bursts(frames).map((b) => {
@@ -229,11 +234,11 @@ export function eotRowsHtml(frames, { open = new Set(), fresh = new Set() } = {}
     const fixed = b.frames.filter((x) => x.msg?.bch_corrected).length;
     const head = `<tr class="row burst${fresh.has(f.id) ? " new" : ""}" data-burst="${esc(b.key)}"><td class="c1 mono">${toggle(o)} ${tms(f.ts_ms)}</td>`
       + `<td data-l="Rear device"><a href="#/eot/${esc(b.unit)}">${esc(b.unit)}</a></td>${eotCells(f)}`
-      + `<td class="num" data-l="Signal strength">${esc(sig(f.msg || {}))}</td><td>${count(n, "message")}${fixed ? `, ${fixed} repaired` : ""}</td>`
+      + `<td class="num" data-l="Signal strength">${esc(sig(f.msg || {}))}</td><td>${count(n, "message")}${senders(b.frames)}${fixed ? `, ${fixed} repaired` : ""}</td>`
       + `<td data-l="Visit" class="hide-n">${visitLink(f.pass_id)}</td></tr>`;
     if (!o) return head;
     return head + b.frames.map((x) => `<tr class="row sub"><td class="c1 mono">${tms(x.ts_ms)}</td><td></td>${eotCells(x)}`
-      + `<td class="num" data-l="Signal strength">${esc(sig(x.msg || {}))}</td><td class="muted mono" data-l="All data (hex)">${esc(x.msg?.raw ?? "")}${repaired(x.msg?.bch_corrected)}</td><td class="hide-n"></td></tr>`).join("");
+      + `<td class="num" data-l="Signal strength">${esc(sig(x.msg || {}))}</td><td class="muted mono" data-l="All data (hex)">${esc(x.msg?.raw ?? "")}${repaired(x.msg?.bch_corrected)}${SENDER[x.msg?.repeater] ? `, ${SENDER[x.msg.repeater]}` : ""}</td><td class="hide-n"></td></tr>`).join("");
   }).join("");
 }
 

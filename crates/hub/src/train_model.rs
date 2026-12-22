@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
 /// Bump to rebuild every record from the stored data at start-up.
-pub const MODEL_VERSION: i64 = 2;
+pub const MODEL_VERSION: i64 = 3;
 
 pub const SCHEMA: &str = "
 -- Per railroad line: what rising group numbers mean, which way signal 1 faces, milepost
@@ -241,6 +241,8 @@ pub struct Eot {
     /// Closest approach: (time, source, 1-sigma error in s).
     pub closest: Option<(i64, &'static str, f64)>,
     pub speed_ms: Option<f64>,
+    /// A Doppler speed that is measured but not shown (see `trains::Analysis::trial`).
+    pub trial: Option<trains::Speed>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1294,6 +1296,9 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
                 v[k] = x;
             }
         }
+        if let Some(s) = &e.trial {
+            v["doppler_trial"] = json!(s);
+        }
         keys.push(format!("eot:{}:{}", t.unit_addr, t.start_ms));
         if t.eot_frames > 0 {
             sources.push("eot");
@@ -1881,26 +1886,18 @@ impl Db {
         let passes = self.passes_between(lo, hi)?;
         let mut eot = Vec::new();
         for t in trains::group(&passes, gap_ms) {
-            let (transmitters, speed, closest, speed_ms) = if t.eot_frames > 0 {
+            let (transmitters, speed, closest, speed_ms, trial) = if t.eot_frames > 0 {
                 let pts = self.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
-                let b = trains::bursts(&pts);
-                let tx = trains::transmitters(&b);
-                let main = tx.first();
-                let settled = main.map(|m| m.settled(&b)).unwrap_or_default();
-                let fit = (t.kind == trains::Kind::Train).then(|| trains::speed(&settled, track_m));
-                let speed = match &fit {
-                    Some(Ok(s)) => json!(s),
-                    Some(Err(e)) => json!({ "none": e }),
-                    None => Value::Null,
-                };
-                let closest = match &fit {
-                    Some(Ok(s)) => Some((s.closest_ms, "doppler", 30.0)),
-                    _ => main.and_then(|m| rf_peak(&b, &m.members)),
-                };
-                let sp = fit.and_then(|f| f.ok()).map(|s| s.speed_ms);
-                (serde_json::to_value(&tx)?, speed, closest, sp)
+                let a = trains::analyse(&pts, t.kind, track_m);
+                (
+                    serde_json::to_value(&a.transmitters)?,
+                    a.speed_json(),
+                    a.closest,
+                    a.shown().and_then(|f| f.ok()).map(|s| s.speed_ms),
+                    a.trial().cloned(),
+                )
             } else {
-                (json!([]), Value::Null, None, None)
+                (json!([]), Value::Null, None, None, None)
             };
             eot.push(Eot {
                 train: t,
@@ -1908,6 +1905,7 @@ impl Db {
                 speed,
                 closest,
                 speed_ms,
+                trial,
             });
         }
         let rows = self.dpu_since(lo)?;
@@ -2294,23 +2292,6 @@ impl Db {
             .conn
             .execute("DELETE FROM train_records WHERE end_ms < ?1", [cutoff_ms])?)
     }
-}
-
-/// Closest approach from the strongest burst of the main transmitter, when it stands out
-/// (10 dB over the median) and the unit was moving.
-fn rf_peak(b: &[trains::Burst], members: &[usize]) -> Option<(i64, &'static str, f64)> {
-    let mut rf: Vec<(f64, &trains::Burst)> = members
-        .iter()
-        .filter_map(|&i| b[i].rf_dbfs.map(|r| (r, &b[i])))
-        .collect();
-    if rf.len() < 5 {
-        return None;
-    }
-    let peak = rf.iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
-    let (pk, pb) = (peak.0, peak.1);
-    rf.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let med = rf[rf.len() / 2].0;
-    (pk - med >= 10.0 && pb.motion).then_some((pb.ts_ms, "rf_peak", 35.0))
 }
 
 /// Build the records anchored in [from, to) and store them. Locks the database only to read
