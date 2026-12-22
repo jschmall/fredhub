@@ -33,6 +33,7 @@ The trains, lines and places in these pictures are made up. Map © OpenStreetMap
   a table. The track diagram needs only ITC, your position and rail information for your line.
 - **Rail information** (where each signal is) exists for one line today. For other lines and railroads it is a work in progress:
   see the [roadmap](roadmap.md). Until then, expect no positions, arrival times or track diagram in your area.
+- An empty page or list gives the reason, for example a receiver that sends no report.
 - "No data" has a reason: select it. "Likely" and "possible" mean that fredhub is not sure of a match. "±" is the usual size
   of the error.
 

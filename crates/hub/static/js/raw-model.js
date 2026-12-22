@@ -399,16 +399,15 @@ export function tabsHtml(tabs, st, src) {
 
 /** The empty-table text of a kind. */
 export const EMPTY = {
-  eot: "No rear device messages for these filters.",
-  hot: "No front device messages for these filters.",
-  dpu: "No remote locomotive messages for these filters.",
-  itc: "No train-control messages for these filters.",
-  probe: "No messages on the test channels.",
+  eot: "No rear device messages",
+  hot: "No front device messages",
+  dpu: "No remote locomotive messages",
+  itc: "No train-control messages",
+  probe: "No messages on the test channels",
 };
 
 /** DPU trains (GET /api/dpu): one row each, linked to the joined record and to its messages. */
 export function dpuTrainsHtml(trains = []) {
-  if (!trains.length) return `<div class="body muted">fredhub heard no trains with remote locomotives in the last 7 days.</div>`;
   const addrs = (t, role) => (t.units || []).filter((u) => u.role === role).map((u) => `<span class="mono">${esc(u.addr)}</span>`).join(", ") || `<span class="muted">Not heard</span>`;
   const n = (t, role) => (t.units || []).filter((u) => u.role === role).reduce((a, u) => a + (u.messages || 0), 0);
   return `<div class="scroll"><table class="cards"><thead><tr><th>Last heard</th><th class="num">MHz</th><th>Lead and remote radio address</th><th class="num">Messages (lead / remote)</th><th></th></tr></thead><tbody>${trains.map((t) => `<tr class="row"><td class="c1 mono">${esc(fmtDateTime(t.end_ms))}</td>`

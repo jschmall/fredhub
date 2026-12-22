@@ -7,6 +7,8 @@
 import { api, onLive } from "../api.js";
 import { esc, LEGEND, errorHtml } from "../fmt.js";
 import { sources } from "../store.js";
+import { emptyList, locoReason, receiverReason } from "../empty.js";
+import { emptyFacts } from "../empty-data.js";
 import {
   view, locoRows, filterLocos, railroads, filterUnits, locoTableHtml, unitTableHtml, tabsHtml,
   locoDetailHtml, unitDetailHtml, LOCO_FILTERS, UNIT_FILTERS, DPU_NOTE,
@@ -16,6 +18,7 @@ let el = null;
 let st = null; // { tab, q, f, rr, radio, unit }
 let locos = null; // /api/itc/locos
 let units = null; // /api/units
+let failed = {}; // { locos, units }: the error of a list that did not load
 let detail = null; // the selected unit's detail
 let unsub = [];
 let reloadTimer = null;
@@ -53,8 +56,13 @@ function setState(next, { reload = false } = {}) {
 
 async function loadList() {
   const n = ++seq;
-  const [l, u] = await Promise.all([api("api/itc/locos").catch(() => ({ locos: [], without_number: [] })), api("api/units?limit=1000").catch(() => [])]);
+  const err = {};
+  const [l, u] = await Promise.all([
+    api("api/itc/locos").catch((e) => { err.locos = e; return { locos: [], without_number: [] }; }),
+    api("api/units?limit=1000").catch((e) => { err.units = e; return []; }),
+  ]);
   if (n !== seq) return;
+  failed = err;
   locos = l;
   units = u;
 }
@@ -78,6 +86,12 @@ function filtersHtml(rows) {
     : "";
   const ph = st.tab === "locos" ? "Locomotive number or radio ID" : "Rear device number";
   return `<input class="input" id="eq-q" type="search" placeholder="${ph}" value="${esc(st.q)}" aria-label="Search">${chips}${rr}`;
+}
+
+/** An empty list: it did not load, the filters hide all of it, or the receiver gives the reason. */
+function noneHtml(why, { failed: e, heard, ...o }) {
+  if (e) return errorHtml(e);
+  return emptyList({ ...o, reasons: heard ? [] : [why(sources, emptyFacts(() => draw()))] });
 }
 
 function draw() {
@@ -108,11 +122,13 @@ function draw() {
   }
   if (st.tab === "locos") {
     const rows = filterLocos(all, st, now);
-    el.querySelector("#eq-list").innerHTML = locoTableHtml(rows, v, st.radio, now);
+    el.querySelector("#eq-list").innerHTML = rows.length ? locoTableHtml(rows, v, st.radio, now)
+      : noneHtml(locoReason, { failed: failed.locos, total: all.length, heard: all.some((r) => r.heard_ms), one: "locomotive", none: "fredhub has heard no locomotive." });
     side.innerHTML = detail?.radio_id ? locoDetailHtml(detail, v, { now }) : `<section class="card"><div class="body"><p class="muted">Select a locomotive to see its trains.</p></div></section>`;
   } else {
     const rows = filterUnits(units, st, now);
-    el.querySelector("#eq-list").innerHTML = unitTableHtml(rows, v, st.unit, now);
+    el.querySelector("#eq-list").innerHTML = rows.length ? unitTableHtml(rows, v, st.unit, now)
+      : noneHtml((s, facts) => receiverReason(s, "eot", facts), { failed: failed.units, total: units.length, heard: units.length > 0, one: "rear device", none: "fredhub has heard no rear device." });
     const u = units.find((x) => String(x.unit_addr) === String(st.unit));
     side.innerHTML = detail ? unitDetailHtml(u, detail, v, { now }) : `<section class="card"><div class="body"><p class="muted">Select a rear device to see its trains.</p></div></section>`;
   }

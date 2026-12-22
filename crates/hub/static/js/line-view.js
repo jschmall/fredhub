@@ -14,14 +14,14 @@ export const STUB_MI = 0.3;
 export const hasLine = (line) => !!(line && line.line && Array.isArray(line.waysides) && line.waysides.length >= 2);
 
 /** Why there is no line, in words for the page (the Receivers page tells what to configure). */
-export function noLineText(line) {
-  const why = {
-    no_line_data: "fredhub does not have the data of this rail line.",
+export function noLineWhy(line) {
+  return {
+    no_line_data: "fredhub has no rail information for this line.",
     no_station: "The position of the receiver is not configured.",
     no_wayside_positions: "fredhub does not have the position of a signal site near the receiver.",
   }[line?.reason] || "fredhub cannot read the data of this rail line now.";
-  return `No map and no track diagram. ${why}`;
 }
+export const noLineText = (line) => `No map and no track diagram. ${noLineWhy(line)}`;
 
 /** "northbound trains": the trains that signals facing `rising` or `falling` are for. */
 export const trainsFor = (line, facing) => {

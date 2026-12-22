@@ -5,6 +5,8 @@
 import { api } from "../api.js";
 import { esc, errorHtml } from "../fmt.js";
 import { sources, config } from "../store.js";
+import { emptyHtml, receiverReason } from "../empty.js";
+import { emptyFacts } from "../empty-data.js";
 import { RANGES, rangeOf, view, pageHtml } from "../itc-model.js";
 
 let el = null;
@@ -34,7 +36,10 @@ function draw() {
   if (!onScreen()) return stop();
   el.querySelector("#itc-ranges").innerHTML = RANGES.map((r) => `<button data-range="${r.key}"${r.key === range ? ` class="on"` : ""}>${esc(r.label)}</button>`).join("");
   if (!stats) return;
-  el.querySelector("#itc-body").innerHTML = pageHtml(stats, view(sources, stats), { now: Date.now(), range, open, gapMs: config.current?.itc_visit_gap_ms, chartWidth: window.matchMedia("(max-width: 760px)").matches ? 380 : 1000 });
+  // no message in the range: the reason first (the tables below only say that they are empty)
+  const none = stats.packets === 0
+    ? `<section class="card itc-none">${emptyHtml("fredhub heard no train-control messages in this time.", [receiverReason(sources, "itc", emptyFacts(() => draw()))])}</section>` : "";
+  el.querySelector("#itc-body").innerHTML = none + pageHtml(stats, view(sources, stats), { now: Date.now(), range, open, gapMs: config.current?.itc_visit_gap_ms, chartWidth: window.matchMedia("(max-width: 760px)").matches ? 380 : 1000 });
 }
 
 function showError(e) {

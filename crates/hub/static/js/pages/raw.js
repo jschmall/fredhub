@@ -5,6 +5,8 @@
 import { api, onLive } from "../api.js";
 import { esc, errorHtml } from "../fmt.js";
 import { sources } from "../store.js";
+import { emptyHtml, receiverReason } from "../empty.js";
+import { emptyFacts } from "../empty-data.js";
 import {
   tabsShown, stateFromQuery, hashOf, apiPath, tailQuery, tailOffered, liveRow, matches, createThrottle,
   rowsHtml, HEADS, EMPTY, tabsHtml, filterText, ITC_TYPES, PAGE, TAIL_KEEP, dpuTrainsHtml,
@@ -83,12 +85,26 @@ function status(note) {
   s.innerHTML = `<span class="chip on">${paused ? "Paused" : "● New messages"}</span>${sk ? ` <span class="muted">${sk.toLocaleString("en-US")} not shown</span>` : ""}`;
 }
 
+/** The reason of the receiver of this tab; the test channels have none. */
+const why = (again) => (st.kind === "probe" ? null : receiverReason(sources, st.kind, emptyFacts(() => { if (onScreen()) again(); })));
+
+/** An empty table: the filters hide the messages, or the receiver gives the reason. `again` draws it with newer facts. */
+function noneHtml(again) {
+  if (Object.keys(st.f).length) return emptyHtml(`${esc(EMPTY[st.kind])} for these filters.`);
+  return emptyHtml(`${esc(EMPTY[st.kind])}.`, [why(again)]);
+}
+
+function dpuNone() {
+  const again = () => { if (st.by && el.querySelector("#raw-table .empty-list")) el.querySelector("#raw-table").innerHTML = dpuNone(); };
+  return emptyHtml("fredhub heard no trains with remote locomotives in the last 7 days.", [why(again)]);
+}
+
 function drawRows() {
   const t = el.querySelector("#raw-table");
   if (!t) return;
   t.innerHTML = rows.length
     ? `<div class="scroll"><table class="cards raw-${st.kind}"><thead>${HEADS[st.kind]}</thead><tbody>${rowsHtml(st.kind, rows, { open, fresh })}</tbody></table></div>`
-    : `<div class="body muted">${esc(EMPTY[st.kind])}</div>`;
+    : noneHtml(() => rows.length || drawRows());
   el.querySelector("#raw-older").hidden = next == null;
 }
 
@@ -130,7 +146,7 @@ async function loadFirst() {
   if (st.by) {
     const d = await api("api/dpu?hours=168");
     if (n !== seq || !onScreen()) return;
-    el.querySelector("#raw-table").innerHTML = dpuTrainsHtml(d.trains);
+    el.querySelector("#raw-table").innerHTML = d.trains?.length ? dpuTrainsHtml(d.trains) : dpuNone();
     el.querySelector("#raw-older").hidden = true;
     return;
   }

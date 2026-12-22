@@ -291,7 +291,6 @@ export function changeCell(w, v, now = Date.now()) {
 }
 
 export function tableHtml(rows, v, sel = null, now = Date.now()) {
-  if (!rows.length) return `<div class="body"><p class="muted">No signal site found.</p></div>`;
   const none = `<span class="none">None</span>`;
   const tr = (w) => `<tr class="row${w.wiu === sel ? " sel" : ""}${v.itcLive ? "" : " stale"}" data-wiu="${esc(w.wiu)}">`
     + `<td class="num c1">${w.milepost != null ? `<b>${esc(num(w.milepost, 1))}</b>` : `<span class="muted">Not on the map</span>`}</td>`

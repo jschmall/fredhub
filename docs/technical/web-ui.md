@@ -84,6 +84,24 @@ The text on the pages is "On", "Late report", "No report" and "Disabled" for a r
   either band is; the Decoders page says which band. DPU fields of a train are not hidden when one band is down,
   but the Decoders page and the train's DPU section say "452 band not live".
 
+### Empty pages
+
+A page or a list with nothing to show gives the reason. The texts are in `js/empty.js` (pure), the facts come from
+`js/empty-data.js`, which loads them only while a page is empty and at most once a minute (`/api/stats` counts every stored message).
+
+| Cause | Known from | Confidence |
+|---|---|---|
+| A receiver sends no report | `/api/config` `sources` | confirmed |
+| The receiver is on, but no message of it is stored | `/api/stats` | confirmed |
+| Only damaged messages (ITC only) | `/api/itc/stats` `rx.crc_fail` | possible: noise gives damaged messages too |
+| ITC messages, but none from a signal site | `/api/stats`, `/api/itc/waysides` | confirmed |
+| No heard signal code has a known meaning | `devices[].aspect` is missing for every code | confirmed |
+| No rail information, or no receiver position | `/api/itc/line` `reason` | confirmed |
+| The filters or the time range hide everything | the page itself | confirmed |
+
+A fact that did not load gives no reason. EOT, HOT and DPU have no "heard but damaged" reason: their counters also rise on noise.
+What can be heard at a place is not a subject of these texts.
+
 ## Field → source matrix
 
 This extends the table in [http-api.md](http-api.md#fields-and-the-receiver-each-needs), extended to every field the pages show.

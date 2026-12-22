@@ -8,8 +8,10 @@
 import { api, onLive } from "../api.js";
 import { esc, LEGEND, fmtDateTime, stationName } from "../fmt.js";
 import { setPlace } from "../live-model.js";
-import { RECEIVERS, bound } from "../words.js";
+import { RECEIVERS, bound, count } from "../words.js";
 import { sources, config } from "../store.js";
+import { emptyHtml, trainReasons } from "../empty.js";
+import { emptyFacts } from "../empty-data.js";
 import {
   CLASSES, RANGES, activeStates, columns, tableHtml, stateFromQuery, queryOf, apiParams, chipsHtml, footerText, pagerHtml,
 } from "../trains-model.js";
@@ -75,6 +77,17 @@ function drawTop() {
   document.getElementById("page-right").innerHTML = `${custom}<span class="seg">${seg}</span><a class="btn" id="tr-csv" download="fredhub-trains.csv" href="api/trains?${apiParams(st, Date.now(), { csv: true })}">Download spreadsheet (CSV)</a>`;
 }
 
+/** An empty list: the filters or the page number hide the rows, only other records are there, or the reasons why nothing is. */
+function noneHtml(onlyTrains) {
+  const what = onlyTrains ? "trains" : "records";
+  if (st.q || st.dir) return emptyHtml(`No ${what}${st.q ? ` for “${esc(st.q)}”` : ""} for these filters in this time.`);
+  if (resp.total > 0) return emptyHtml("This page of the list is empty. Go to a page before it.");
+  const n = Object.entries(resp.counts || {}).reduce((a, [k, c]) => a + (st.classes.includes(k) ? 0 : c), 0);
+  const others = n ? [{ text: `This time has ${count(n, "record")} of other types. Select “Other records” to see them.` }] : [];
+  const past = st.until != null && st.until < Date.now(); // the receivers of today say nothing about a time in the past
+  return emptyHtml(`No ${what} in this time.`, [...others, ...(past ? [] : trainReasons(sources, emptyFacts(() => draw())))]);
+}
+
 function draw() {
   if (!onScreen() || !resp) return;
   drawTop();
@@ -99,7 +112,7 @@ function draw() {
   el.querySelector("#tr-dir").hidden = !src.isLive("itc") && !rows.some((r) => r.direction);
   el.querySelector("#tr-table").innerHTML = rows.length
     ? tableHtml(rows, src, active, Date.now(), { tech })
-    : `<div class="body"><p class="muted">No ${onlyTrains ? "trains" : "records"}${st.q ? ` for “${esc(st.q)}”` : ""} in this time.</p></div>`;
+    : noneHtml(onlyTrains);
   const { hidden } = columns(src, rows, active, { tech });
   el.querySelector("#tr-foot").innerHTML = `<span class="muted">${esc(footerText(resp, rows.length, onlyTrains ? "train" : "record"))}</span>${pagerHtml(st, resp.total)}`;
   el.querySelector("#tr-hidden").innerHTML = hidden.length

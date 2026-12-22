@@ -11,12 +11,19 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Empty pages now say why they are empty: a receiver sends no report, a receiver is on but fredhub has no messages from it, the
+  meaning of the signal codes is not known, the rail information is missing, or the filters hide everything.
+- Signals page: a note when fredhub does not know the meaning of any signal code that it heard on this line.
+
 ### Fixed
 - Train details: the chart "Movement of the train" drew the rear of the train one signal site too far back, so the train looked much
   longer than its length. The rear is now at the correct site. The chart draws no rear point where the rear is not known: after the
   last signal site, next to a signal site that is missing, and for a signal change that did not come from the rear of the train.
 - Train details and Signals: the time when the signal behind the train changed back is now called "Signal changed back", not "Rear
   passed". At that time the rear is at the next signal site.
+- Message log: an empty list always blamed the filters, also when no filter was set.
+- Equipment page: a list that did not load looked like an empty list. The page now shows the error.
 
 ## [0.29.0] - 2026-12-22
 

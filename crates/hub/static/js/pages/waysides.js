@@ -11,6 +11,8 @@ import { esc, errorHtml, fmtHm, stationName } from "../fmt.js";
 import { cap } from "../words.js";
 import { signalKey } from "../line-view.js";
 import { sources, config } from "../store.js";
+import { CODES_UNKNOWN, codesUnknown, emptyHtml, emptyList, signalReason } from "../empty.js";
+import { emptyFacts } from "../empty-data.js";
 import {
   RANGES, FILTERS, rangeOf, view, notLiveText, lanesModel, lanesSvg, lanesLegend, tableRows, filterRows,
   filterCounts, tableHtml, detailHtml,
@@ -128,19 +130,23 @@ function draw() {
   el.querySelector("#ws-banner").hidden = !nl;
   el.querySelector("#ws-banner").textContent = nl || "";
   const m = lanesModel(hist, { now });
+  const rows = tableRows(list, hist);
   el.querySelector("#ws-sub").textContent = "Each row is one signal site. The colors show what the signals showed.";
   el.querySelector("#ws-lanes").innerHTML = m.lanes.length
     ? `<div class="lanes-wrap${v.itcLive ? "" : " stale"}">${lanesSvg(m, { names: nm, nowLine: v.now, selected: st.wiu, stationLabel: stationName() })}</div>`
-    : `<p class="muted">fredhub has not heard a signal site on this line.</p>`;
+    : emptyHtml(rows.length ? "No signal site of this line has a history in this time." : "fredhub has heard no signal site.");
   el.querySelector("#ws-legend").innerHTML = m.lanes.length ? lanesLegend(m, nm) : "";
-  const rows = tableRows(list, hist);
   el.querySelector("#ws-count").innerHTML = `${rows.filter((w) => w.last_ms != null).length} signal sites heard`;
   const box = el.querySelector("#ws-filters");
   const q = box.querySelector("#ws-q");
   box.innerHTML = filtersHtml(rows, v);
   if (q) box.querySelector("#ws-q").replaceWith(q);
   const shown = filterRows(rows, st, now, v);
-  el.querySelector("#ws-list").innerHTML = tableHtml(shown, v, st.wiu, now);
+  el.querySelector("#ws-list").innerHTML = shown.length ? tableHtml(shown, v, st.wiu, now)
+    : emptyList({ total: rows.length, one: "signal site", none: "fredhub has heard no signal site.", reasons: rows.some((w) => w.last_ms != null) ? [] : [signalReason(sources, emptyFacts(() => draw()))] });
+  const codes = el.querySelector("#ws-codes");
+  codes.hidden = !codesUnknown(rows);
+  codes.textContent = codes.hidden ? "" : `${CODES_UNKNOWN} The page shows them as “Unknown”.`;
   const side = el.querySelector("#ws-detail");
   const w = list.find((x) => x.wiu === st.wiu);
   const h = one?.waysides?.find((x) => x.wiu === st.wiu);
@@ -197,6 +203,7 @@ export async function renderWaysides(page, q = {}) {
   st = { line: q.line || "", range: rangeOf(q.range).key, f: q.f || "24h", q: q.q || "", wiu: q.wiu || null };
   el.innerHTML = `<div class="top ws-top"><div class="right" id="ws-lines"></div></div>
   <p class="banner" id="ws-banner" hidden></p>
+  <p class="banner" id="ws-codes" hidden></p>
   <div class="stack">
     <div class="split">
       <section class="card"><header>Signals now <span class="right muted" id="ws-count"></span></header>

@@ -176,6 +176,5 @@ test("DPU and probe rows, and the DPU trains list", () => {
   assert.match(t, /href="#\/dpu\/12">Train/);
   assert.match(t, /href="#\/raw\/dpu\?train=12">Messages/);
   assert.match(t, /30 \/ 28/);
-  assert.match(R.dpuTrainsHtml([]), /no trains with remote locomotives/);
   assert.match(R.probeRowHtml({ ts_ms: NOW, freq_hz: 457_950_000, probe_as: "hot", inverted: true, hot: { unit_addr: 5, command: "status_request" } }), /HOT \(inverted\).*Status request/);
 });

@@ -299,6 +299,8 @@ svg text { font-family: system-ui, sans-serif; }
 .live-grid #mapbox { height: 470px; margin-bottom: 0; }
 @media (max-width: 1100px) { .live-grid.full { grid-template-columns: 1fr; } .live-grid.full .live-map { order: 2; } }
 .live-note { margin: 0; padding: 10px 14px; font-size: 13px; color: var(--warn); border-top: 1px solid var(--line); }
+.body.empty-list > p { margin: 0; padding: 0; } .empty-why { margin: 8px 0 0; padding-left: 18px; font-size: 13px; } .empty-why li + li { margin-top: 4px; }
+.body > .empty-list { padding: 0; } .empty-why a { white-space: nowrap; } .itc-none { margin-bottom: 14px; }
 .held-note { margin: 0; padding: 8px 14px; font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); }
 /* map */
 /* isolation: Leaflet stacks its layers up to z-index 1000; keep them inside the map, under the phone's "More" sheet and bars */

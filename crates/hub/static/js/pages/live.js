@@ -18,6 +18,8 @@ import {
   fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
   emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel, liveTitle, setPlace, stateBadge,
 } from "../live-model.js";
+import { emptyHtml, trainReasons } from "../empty.js";
+import { emptyFacts } from "../empty-data.js";
 import { layout, diagramSvg, diagramSub, diagramSides, signalKey, applyWayside } from "../line-view.js";
 
 let el = null; // the page element while Live is on screen
@@ -119,7 +121,11 @@ function draw() {
   const hidden = hiddenNow(src);
   let passing;
   if (activeError) passing = `<div class="body"><p class="muted">fredhub cannot show the trains now. The page tries again automatically.</p><details><summary>Technical details</summary><p class="mono faint">${esc(activeError)}</p></details></div>`;
-  else if (!trains.length) passing = `<div class="body"><p class="muted">${emptyText(today[0], src)}</p></div>`;
+  else if (!trains.length) {
+    // nothing all day: say why (a quiet hour after a train needs no reason)
+    const facts = today.length ? null : emptyFacts(() => draw());
+    passing = emptyHtml(emptyText(today[0], src), today.length ? [] : trainReasons(src, facts && { ...facts, line: lay.note ? null : line }));
+  }
   else if (full) passing = `<div class="tcs">${trains.map((t) => cardHtml(t, src, { fresh: s.fresh.has(t.id), tech })).join("")}</div>`;
   else passing = tableHtml(trains, src, { fresh: s.fresh })
     + (hidden.length ? `<p class="hidden-now muted">Not shown now: ${esc(hidden.join(", "))}. A receiver does not report. <a href="#/decoders">See Receivers →</a></p>` : "");

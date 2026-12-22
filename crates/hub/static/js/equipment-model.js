@@ -127,7 +127,6 @@ export function nowBadge(r, v) {
 }
 
 export function locoTableHtml(rows, v, sel = null, now = Date.now()) {
-  if (!rows.length) return `<div class="body"><p class="muted">No locomotive found.</p></div>`;
   const fits = (n) => (n ? ` <span class="muted"${tip("The time of this locomotive agrees with more than one train.", { word: "match" })}>possible on ${n} more</span>` : "");
   const tr = (r) => `<tr class="row${r.radio_id === sel ? " sel" : ""}" data-radio="${esc(r.radio_id)}">`
     + `<td class="c1">${r.number ? roadOf(r) : `<span class="muted">Number unknown (radio <span class="mono">${esc(r.radio_id)}</span>)</span>`}${nowBadge(r, v)}</td>`
@@ -137,7 +136,6 @@ export function locoTableHtml(rows, v, sel = null, now = Date.now()) {
 }
 
 export function unitTableHtml(units, v, sel = null, now = Date.now()) {
-  if (!units.length) return `<div class="body"><p class="muted">No rear device found.</p></div>`;
   const tr = (u) => `<tr class="row${String(u.unit_addr) === String(sel) ? " sel" : ""}" data-unit="${esc(u.unit_addr)}">`
     + `<td class="c1"><span class="road mid">${esc(u.unit_addr)}</span></td>`
     + `<td data-l="Last heard">${esc(ago(u.last_ms, now))}</td><td data-l="Trains">${u.trains ?? 0}</td></tr>`;
