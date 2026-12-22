@@ -37,6 +37,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   still there.
 
 ### Fixed
+- fredd: a DPU command that is sent a second time, with a mark in its header, was dropped as damaged. It is now decoded. The new
+  field `repeated` in the DPU message is true for such a copy. The meaning of the mark is inferred from one recording.
 - Without a name for the place, the pages said "Trains near station now". They now say "the receiver", as the documents tell.
 - An update that makes the train records again, or an import of line data, removed the signal sites, speed, length and locomotives of
   trains older than `FREDHUB_ITC_RETENTION_DAYS` (90 days), because the data for them is no longer stored. These older records now stay
