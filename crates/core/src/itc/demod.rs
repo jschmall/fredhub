@@ -86,6 +86,8 @@ pub struct Demod {
     pos: usize,
     quiet_until: usize,
     pending: Option<usize>,
+    /// Buffer index that the pending packet waits for: it is not tried again before.
+    need: usize,
     regs: [u64; SPS],
     delay: f64,
     pub stats: RateStats,
@@ -126,6 +128,7 @@ impl Demod {
             pos: SPS,
             quiet_until: 0,
             pending: None,
+            need: 0,
             regs: [0; SPS],
             stats: RateStats::default(),
         }
@@ -186,8 +189,12 @@ impl Demod {
     fn scan(&mut self, out: &mut Vec<ItcPacket>, last: bool) {
         loop {
             if let Some(k) = self.pending {
+                if !last && self.buf.len() <= self.need {
+                    break; // wait for more samples
+                }
+                self.need = 0;
                 match self.try_decode(k, last) {
-                    None => break, // wait for more samples
+                    None => break,
                     Some(None) => {
                         self.pending = None;
                         self.quiet_until = k + SPS;
@@ -236,18 +243,19 @@ impl Demod {
             self.quiet_until = self.quiet_until.saturating_sub(drop);
             if let Some(p) = self.pending.as_mut() {
                 *p -= drop;
+                self.need = self.need.saturating_sub(drop);
             }
         }
     }
 
-    /// None: need more samples. Some(None): not a packet. Some(Some): a packet with a valid
+    /// None: need more samples, up to the index put in `need`. Some(None): not a packet. Some(Some): a packet with a valid
     /// header, and the buffer index after its last symbol. Every sample phase around the hit
     /// whose sync fits is tried, best fit first, until one passes the CRC.
     #[allow(clippy::type_complexity)]
     fn try_decode(&mut self, k: usize, last: bool) -> Option<Option<(ItcPacket, usize)>> {
-        let wait = |last: bool| if last { Some(None) } else { None };
         if k + SPS > self.buf.len() {
-            return wait(last);
+            self.need = k + SPS - 1;
+            return last.then_some(None);
         }
         let mut cands: Vec<(usize, u32, f32)> = (k..k + SPS)
             .map(|c| {
@@ -260,15 +268,21 @@ impl Demod {
         if cands.is_empty() {
             return Some(None);
         }
-        self.stats.syncs += 1;
         let mut fallback = None;
         for &(kb, errs, _) in &cands {
             match self.decode_at(kb, errs) {
-                Err(()) => return wait(last),
+                Err(need) if !last => {
+                    self.need = need;
+                    return None;
+                }
+                Err(_) => {
+                    fallback = None;
+                    break;
+                }
                 Ok(None) => {}
                 Ok(Some(r)) if r.0.ok => {
-                    self.count(&r.0);
-                    return Some(Some(r));
+                    fallback = Some(r);
+                    break;
                 }
                 Ok(Some(r)) => {
                     if fallback.is_none() {
@@ -277,6 +291,7 @@ impl Demod {
                 }
             }
         }
+        self.stats.syncs += 1;
         if let Some(r) = &fallback {
             self.count(&r.0);
         }
@@ -292,11 +307,13 @@ impl Demod {
         }
     }
 
-    /// Decode with the last sync symbol at buffer index kb. Err: need more samples.
-    fn decode_at(&self, kb: usize, sync_errors: u32) -> Result<Option<(ItcPacket, usize)>, ()> {
+    /// Decode with the last sync symbol at buffer index kb. Err: the buffer
+    /// index that it needs.
+    fn decode_at(&self, kb: usize, sync_errors: u32) -> Result<Option<(ItcPacket, usize)>, usize> {
         let n = self.buf.len();
-        if kb + SPS * HEADER_SYMS >= n {
-            return Err(());
+        let header_end = kb + SPS * HEADER_SYMS;
+        if header_end >= n {
+            return Err(header_end);
         }
         // Carrier offset from the sync symbols: mean of z * conj(ideal).
         let mut acc = C32::default();
@@ -328,7 +345,7 @@ impl Demod {
         let e = frame::air_bytes(len);
         let end = kb + SPS * (HEADER_SYMS + 4 * e);
         if end >= n {
-            return Err(());
+            return Err(end);
         }
         let coherent = self.coherent(kb, theta, word, 4 * e);
         let mut body = decode_symbols(&coherent, len);

@@ -33,6 +33,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   each line, use `docker compose logs -t fredhub`.
 - fredhub image: when the hub stops with an error, the container stops too, and Docker starts it again if the compose file has a
   `restart` line, as the example has. Before, the hub started again inside the container.
+- fredd: ITC decoding uses less CPU time while there are messages. The decoded messages are the same.
+- fredd: `syncs` in the reports of the ITC decoder, and `fredhub_decoder_syncs` in `/metrics`, now count each start word once. Before,
+  they counted it again for each block of samples while the message arrived, so the new numbers are much lower.
 - **Breaking:** fredhub image: programs that the hub does not use, such as `curl`, `python3` and `s6`, are gone. `sh` and `bash` are
   still there.
 - fredd image: it now builds on a plain Debian 13 system and is less than half the size. It needs no change in the compose file or
