@@ -37,6 +37,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd: `syncs` in the reports of the ITC decoder, and `fredhub_decoder_syncs` in `/metrics`, now count each start word once. Before,
   they counted it again for each block of samples while the message arrived, so the new numbers are much lower.
 - fredd: EOT, HOT and DPU decoding uses about half the CPU time or less. The decoded messages are the same.
+- Hub: page files and API answers from 1 KB are sent with gzip to browsers and programs that accept it. The first page loads about one
+  third of the bytes. A program that does not ask for gzip gets the same answers as before.
 - **Breaking:** fredhub image: programs that the hub does not use, such as `curl`, `python3` and `s6`, are gone. `sh` and `bash` are
   still there.
 - fredd image: it now builds on a plain Debian 13 system and is less than half the size. It needs no change in the compose file or

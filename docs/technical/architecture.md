@@ -171,7 +171,8 @@ max 250 ms through the main connection, and median 2.2 ms and max 3.8 ms through
 #### Browser code
 
 Native ES modules from `crates/hub/static/` (no build step), embedded in the binary by
-`crates/hub/build.rs` and served with an ETag. `js/fmt.js` formats (time in the station's zone, units, errors,
+`crates/hub/build.rs` and served with an ETag. `build.rs` also makes the gzip form of each file, which has its own ETag; the
+API answers are compressed when they are sent (`compression` in `main.rs`, fastest level, from 1 KB). `js/fmt.js` formats (time in the station's zone, units, errors,
 confidence marks), `js/router.js` maps every route of older versions to its new place, `js/sources.js` holds the
 hide rule, and one module per page in `js/pages/` with its pure part beside it (`js/*-model.js`); the pages before
 the redesign were removed in 0.20.0. Tests:
