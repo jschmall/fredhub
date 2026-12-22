@@ -650,3 +650,23 @@ fn invalid_float_samples_do_not_stop_decoding() {
         assert_eq!(eot_units(&got), [1, 2, 3, 4], "wav, {bad}");
     }
 }
+
+/// A file is read much faster than the messages go out: all of them must arrive before fredd ends.
+#[test]
+fn a_file_sends_every_message_over_udp_before_the_end() {
+    let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sink.set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let out = format!("json:udp:{}", sink.local_addr().unwrap());
+    run_stdin(
+        &["-i", "stdin:16000:f32", "-o", &out],
+        &f32_bytes(&eot_seconds(120)),
+    );
+    // fredd has ended: what did not arrive is lost
+    let mut buf = [0u8; 4096];
+    let mut got = Vec::new();
+    while let Ok(n) = sink.recv(&mut buf) {
+        got.push(serde_json::from_slice(&buf[..n]).unwrap());
+    }
+    assert_eq!(eot_units(&got), (1..=120).collect::<Vec<u64>>());
+}

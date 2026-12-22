@@ -548,7 +548,7 @@ fn proto_name(p: Protocol) -> &'static str {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let outputs: Vec<Output> = args
+    let mut outputs: Vec<Output> = args
         .output
         .iter()
         .map(|s| Output::parse(s.trim()))
@@ -996,6 +996,12 @@ fn main() -> Result<()> {
         }
     }
     send_dpu(&outputs, held.take(f64::INFINITY))?;
+    let limit = if src.is_live() {
+        output::FLUSH_STOP
+    } else {
+        output::FLUSH_END
+    };
+    output::flush(&mut outputs, limit);
     for c in &mut chans {
         let s = c.stats();
         c.reporter.report(s, None, false, None);

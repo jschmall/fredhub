@@ -49,6 +49,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   reads such a sample as 0. This applies to float audio over UDP and stdin, to float WAV files, and to SoapySDR.
 - fredd: with one DPU channel and an input that stops between transmissions (rtl_airband with `continuous = false`), a DPU message came
   only with the next transmission. It now comes at once. With two or more DPU channels, fredd still waits 1 s to drop copies.
+- fredd: when the name server did not answer, each message over UDP stopped the decoder for about 10 seconds, and signal was lost. fredd
+  now sends UDP separately from the decoding and uses the last known address of the hub. When more than 1024 messages wait, it drops
+  new ones and writes that to the log.
 
 ### Security
 - Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this
