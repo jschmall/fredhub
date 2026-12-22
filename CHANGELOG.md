@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-22
+
+The carrier frequency of end-of-train messages is more accurate, as a preparation for the speed from the rear device.
+
 ### Added
 - EOT: `freq_quality` in each message from an SDR tells how steady the carrier was. It is low when reflections disturbed the signal.
 - API: `disturbed` in `bursts`.
@@ -1005,7 +1009,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/jschmall/fredhub/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/jschmall/fredhub/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/jschmall/fredhub/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/jschmall/fredhub/compare/v0.25.0...v0.26.0
