@@ -15,6 +15,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - A logo, in `docs/images/`.
 - Forms on GitHub for reception reports, bugs and corrections. The README links to them.
 - Documentation: links to the ITC capture kit, for recordings from other areas.
+- New versions get a release on GitHub, with their text from this changelog.
 
 ### Changed
 - Documentation: a short README with "Will it work where I live?", and separate guides for install, configuration, line data,

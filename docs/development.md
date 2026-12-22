@@ -33,6 +33,7 @@ scripts/cargo.sh test --release --workspace
 scripts/js-test.sh                                 # browser code; Node 20 or its container
 scripts/test_check_changelog.py                    # tests of the next script
 scripts/check-changelog.py                         # CHANGELOG.md, the version tags and Cargo.toml agree
+scripts/test_github_releases.py                    # tests of the script that makes the GitHub releases
 ```
 
 Try the decoder with the recording:
@@ -145,3 +146,8 @@ If you are not sure, ask: must a person who updates know this, or can that perso
 5. Run the [tests](#build-and-test), with `scripts/check-changelog.py`.
 6. Commit "Release X.Y.Z", and make the annotated tag `vX.Y.Z`.
 7. Run `scripts/check-changelog.py` again, then push the branch and the tag. Never move or delete a tag that is pushed.
+
+GitHub then makes the release of the tag, with its text from the changelog: `.github/workflows/releases.yml` runs
+`scripts/github-releases.py`. To see the text before, use `scripts/github-releases.py --show X.Y.Z`. If a release is missing (GitHub
+starts nothing when more than three tags arrive together), open Actions > releases > Run workflow on GitHub: `list` shows what is
+missing, `make` makes it. A release that exists does not change by itself: after a correction in the changelog, edit it on GitHub.

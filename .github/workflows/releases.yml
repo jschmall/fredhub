@@ -1,0 +1,44 @@
+# A GitHub release for each version tag, with its text from CHANGELOG.md.
+# - A new tag vX.Y.Z makes its release. GitHub starts nothing when more than three tags arrive in one push.
+# - By hand (Actions > releases > Run workflow): makes every missing release, or only lists them.
+# The rules are in docs/development.md, "Releases".
+name: releases
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: List the missing releases, or make them
+        type: choice
+        options: [list, make]
+        default: list
+
+permissions:
+  contents: write
+
+# one run at a time, so that two runs never make the same release
+concurrency:
+  group: releases
+
+jobs:
+  release:
+    # by hand only on the default branch: its changelog has the corrected text of all versions
+    if: github.event_name == 'push' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # all tags
+          persist-credentials: false
+      - run: python3 scripts/check-changelog.py
+      - if: github.event_name == 'push'
+        run: python3 scripts/github-releases.py --tag "$GITHUB_REF_NAME"
+      - if: github.event_name == 'workflow_dispatch' && inputs.mode == 'list'
+        run: python3 scripts/github-releases.py --dry-run
+      - if: github.event_name == 'workflow_dispatch' && inputs.mode == 'make'
+        run: python3 scripts/github-releases.py --all
