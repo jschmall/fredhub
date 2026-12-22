@@ -40,6 +40,61 @@ pub fn lowpass(cutoff_hz: f64, sample_rate: f64, taps: usize) -> Vec<f32> {
     h.into_iter().map(|v| v as f32).collect()
 }
 
+/// Dot product of two slices whose length is a multiple of 8 (eight accumulators, so the
+/// compiler can use SIMD without reordering a single sum).
+#[inline]
+pub(crate) fn dot8(a: &[f32], b: &[f32]) -> f32 {
+    let mut acc = [0f32; 8];
+    for (x, y) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+        for i in 0..8 {
+            acc[i] += x[i] * y[i];
+        }
+    }
+    (acc[0] + acc[4]) + (acc[1] + acc[5]) + ((acc[2] + acc[6]) + (acc[3] + acc[7]))
+}
+
+/// Filter taps for [`dot8`]: zeros in front, where the oldest samples are, up to a multiple of 8.
+pub(crate) fn pad8(taps: &[f32]) -> Vec<f32> {
+    let mut v = vec![0.0; taps.len().next_multiple_of(8) - taps.len()];
+    v.extend_from_slice(taps);
+    v
+}
+
+/// The last `len` samples of a signal as one slice, oldest first.
+pub(crate) struct Window {
+    buf: Vec<f32>,
+    len: usize,
+    end: usize,
+}
+
+impl Window {
+    /// Samples taken before the window moves back to the start of the buffer.
+    const ROOM: usize = 1024;
+
+    pub(crate) fn new(len: usize) -> Self {
+        Window {
+            buf: vec![0.0; len + Self::ROOM],
+            len,
+            end: len,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, x: f32) {
+        if self.end == self.buf.len() {
+            self.buf.copy_within(self.end - self.len.., 0);
+            self.end = self.len;
+        }
+        self.buf[self.end] = x;
+        self.end += 1;
+    }
+
+    #[inline]
+    pub(crate) fn get(&self) -> &[f32] {
+        &self.buf[self.end - self.len..self.end]
+    }
+}
+
 /// Order-3 CIC decimator (exact integer arithmetic, wrapping by design).
 /// Cheap first stage for multi-MS/s captures: its nulls sit exactly on the
 /// frequencies that would alias onto the channel.
@@ -208,8 +263,8 @@ impl Front {
 pub struct Back {
     mixer: Option<Mixer>,
     taps: Vec<f32>,
-    hist: Vec<C32>,
-    pos: usize,
+    hist_re: Window,
+    hist_im: Window,
     decim: usize,
     phase: usize,
     prev: C32,
@@ -237,11 +292,12 @@ impl Back {
             let ntaps = ((5.5 * mid_rate / CHANNEL_TRANSITION_HZ) as usize).clamp(15, 2047);
             lowpass(cutoff, mid_rate, ntaps)
         };
+        let taps = pad8(&taps);
         Back {
             mixer: (offset_hz != 0.0).then(|| Mixer::new(offset_hz, mid_rate)),
-            hist: vec![C32::default(); taps.len()],
+            hist_re: Window::new(taps.len()),
+            hist_im: Window::new(taps.len()),
             taps,
-            pos: 0,
             decim,
             phase: 0,
             prev: C32::default(),
@@ -293,7 +349,6 @@ impl Back {
     }
 
     fn process_with(&mut self, mid: &[C32], audio: &mut Vec<f32>, mut power: impl FnMut(f64)) {
-        let n = self.taps.len();
         for &s in mid {
             let s = match &mut self.mixer {
                 None => s,
@@ -305,21 +360,17 @@ impl Back {
                     }
                 }
             };
-            self.hist[self.pos] = s;
-            self.pos = (self.pos + 1) % n;
+            self.hist_re.push(s.re);
+            self.hist_im.push(s.im);
             self.phase += 1;
             if self.phase < self.decim {
                 continue;
             }
             self.phase = 0;
-            // FIR over history; hist[pos] is the oldest sample
-            let (mut re, mut im) = (0f32, 0f32);
-            let (older, newer) = self.hist.split_at(self.pos);
-            for (t, v) in self.taps.iter().zip(newer.iter().chain(older.iter())) {
-                re += t * v.re;
-                im += t * v.im;
-            }
-            let y = C32 { re, im };
+            let y = C32 {
+                re: dot8(&self.taps, self.hist_re.get()),
+                im: dot8(&self.taps, self.hist_im.get()),
+            };
             let p = (y.re * y.re + y.im * y.im) as f64;
             power(p);
             self.pow_sum += p;
@@ -404,6 +455,31 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn windowed_filter_equals_the_plain_sum() {
+        let x: Vec<f32> = (0..5000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 8) as f32 / (1 << 23) as f32 - 1.0)
+            .collect();
+        for n in [1, 7, 8, 29, 121, 353] {
+            let taps: Vec<f32> = (0..n).map(|i| 1.0 / (i + 1) as f32).collect();
+            let padded = pad8(&taps);
+            let mut w = Window::new(padded.len());
+            for (i, &v) in x.iter().enumerate() {
+                w.push(v);
+                let plain: f64 = taps
+                    .iter()
+                    .rev()
+                    .zip(x[..=i].iter().rev())
+                    .map(|(t, v)| *t as f64 * *v as f64)
+                    .sum();
+                assert!(
+                    (dot8(&padded, w.get()) as f64 - plain).abs() < 1e-5,
+                    "{n} {i}"
+                );
+            }
+        }
     }
 
     #[test]

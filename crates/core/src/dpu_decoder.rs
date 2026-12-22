@@ -7,7 +7,7 @@
 use crate::decoder::Stats;
 use crate::dpu::{self, DpuFrame, LENGTHS, MAX_LEN, MIN_LEN};
 use crate::ffsk::{bandpass, BAUD};
-use crate::iq::lowpass;
+use crate::iq::{dot8, lowpass, pad8};
 use std::f64::consts::TAU;
 
 const CENTRE_HZ: f64 = 1700.0;
@@ -40,15 +40,15 @@ pub struct DpuDecoded {
 struct Fir {
     taps: Vec<f32>,
     buf: Vec<f32>,
+    delay: usize,
 }
 
 impl Fir {
     fn new(taps: Vec<f32>) -> Self {
+        let delay = taps.len() / 2;
+        let taps = pad8(&taps);
         let buf = vec![0.0; taps.len() - 1];
-        Fir { taps, buf }
-    }
-    fn delay(&self) -> usize {
-        self.taps.len() / 2
+        Fir { taps, buf, delay }
     }
     /// Filter a block (taps are symmetric).
     fn run(&mut self, x: &[f32]) -> Vec<f32> {
@@ -56,7 +56,7 @@ impl Fir {
         let out = self
             .buf
             .windows(self.taps.len())
-            .map(|w| w.iter().zip(&self.taps).map(|(a, b)| a * b).sum())
+            .map(|w| dot8(w, &self.taps))
             .collect();
         self.buf.drain(..x.len());
         out
@@ -108,7 +108,7 @@ impl DpuDecoder {
         let n = ((0.7 * spb).round() as usize).max(1) | 1;
         let smooth = Fir::new(vec![1.0 / n as f32; n]);
         let (lp_i, lp_q) = (Fir::new(lp.clone()), Fir::new(lp));
-        let delay = (pre.delay() + lp_i.delay() + smooth.delay()) as u64;
+        let delay = (pre.delay + lp_i.delay + smooth.delay) as u64;
         let sync = dpu::SYNC
             .iter()
             .flat_map(|&b| dpu::word_bits(b))
