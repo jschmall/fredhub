@@ -453,6 +453,28 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_copy_is_a_message_of_its_own() {
+        let fs = 48_000.0;
+        let first = dpu::encode(&[
+            0x43, 1, 2, 3, 0x25, 0xa0, 10, 10, 10, 0x8e, 0, 0, 0x1d, 80, 0, 24, 0x3f,
+        ]);
+        let mut copy = first.clone();
+        copy[3] ^= 8;
+        copy[22] ^= 8;
+        let mut a = vec![0.0; 4800];
+        for m in [&first, &copy] {
+            a.extend(modulate(m, fs, 0.4));
+            a.extend(vec![0.0; 4800]);
+        }
+        let got = decode(&a, fs, 4096);
+        let seen: Vec<_> = got
+            .iter()
+            .map(|d| (d.bytes.clone(), d.frame.repeated, d.corrected))
+            .collect();
+        assert_eq!(seen, [(first, false, 0), (copy, true, 0)]);
+    }
+
+    #[test]
     fn noisy_messages_decode_and_noise_gives_nothing() {
         let fs = 51_200.0;
         let got = decode(&stream(fs, 0.3), fs, 4096);

@@ -106,7 +106,7 @@ patents 4582280 and 6401015. Lead and remotes of a train take turns on one chann
 
 | Byte | Content |
 |---|---|
-| 3 | `43` lead, `C4` remote |
+| 3 | `43` lead, `C4` remote, `4B` repeated copy of a lead message (see below) |
 | 4-5 | address of the transmitting unit (not a road number) |
 | 6 | same on the lead and remote of a train (`train_key`), meaning unknown |
 | 7 | bits 0-4: sequence number, echoed by the remote |
@@ -122,6 +122,12 @@ patents 4582280 and 6401015. Lead and remotes of a train take turns on one chann
 Throttle: `8A` idle, `8B`-`92` notch 1-8, below `8A` dynamic brake, `0A` off; bit 5 is set for a moment on a change. Mode: `11`
 idle, `13` power, `15` dynamic set-up, `1D` dynamic. Automatic brake: `80` released, else psi reduction x 2. Unverified: flow
 and tractive effort units, lead dynamic brake, dynamic brake steps. Unknown: bytes 8 and 18 on.
+
+**Repeated copies.** In one recording from another site, the lead's commands come a second time about 0.3 s later. The copy is the
+same message, but bit 3 of byte 3 is set (`43` becomes `4B`) and the LRC fits the new byte. The CRC does not change: it is correct
+only with that bit cleared. This is confirmed on the few copies in that recording. That the bit means "repeated copy" is inferred.
+Who sends the copy (the lead, a remote or a repeater) is unknown. The captures of the first site have no such message. fredd reports
+these messages with `repeated`: true. A remote message with this bit was not heard, and fredd does not accept one.
 
 fredd (`dpu_decoder.rs`) makes a soft bit stream (band-pass, discriminator around 1700 Hz), finds the two sync words in it
 by correlation, which also gives the bit timing, and samples the rest from there. When the checksums fail it tries
