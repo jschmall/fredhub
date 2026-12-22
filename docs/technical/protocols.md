@@ -127,4 +127,4 @@ fredd (`dpu_decoder.rs`) makes a soft bit stream (band-pass, discriminator aroun
 by correlation, which also gives the bit timing, and samples the rest from there. When the checksums fail it tries
 the two weakest bits of at most three words with bad parity, and accepts the result only if both checksums then pass. A strong
 signal is also decodable on the neighbouring channel, so identical messages on two channels within 0.5 s are
-sent once, the strongest.
+sent once, the strongest. For this, fredd holds each message for 1 s of received signal. With one DPU channel it holds nothing.

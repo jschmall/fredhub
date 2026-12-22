@@ -862,7 +862,7 @@ fn main() -> Result<()> {
     };
     let (mut audio, mut power) = (Vec::new(), Vec::new());
     let mut found_dpu: Vec<DpuDecoded> = Vec::new();
-    let mut held = dedupe::Dedupe::new();
+    let mut held = dedupe::Dedupe::new(chans.iter().filter(|c| c.dpu.is_some()).count());
     let mut next_stats = Instant::now() + Duration::from_secs(args.stats_interval.max(1));
 
     // Reconnect attempts since samples last arrived (reset by samples).
