@@ -9,7 +9,8 @@ The JSON message format has its own `schema` number, raised only when it changes
 
 ### Changed
 - Documentation: a short README with "Will it work where I live?", and separate guides for install, configuration, line data,
-  the pages and troubleshooting. Technical documents moved to `docs/technical/`, old plans and mockups to `docs/archive/`.
+  the pages and troubleshooting. Positions and arrival times outside the first line are described as work in progress. New demo
+  screenshots. Technical documents moved to `docs/technical/`, old plans and mockups to `docs/archive/`.
 
 ### Fixed
 - Documentation: the Doppler shift of EOT is about 1.4 Hz per mph across a pass, not 3 to 3.4. The speed calculation was correct.

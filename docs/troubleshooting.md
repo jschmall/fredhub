@@ -64,11 +64,11 @@ To hear what is there, record the transmissions: set `FREDD_RECORD_DIR: "/rec"` 
 | What you see | Reason |
 |---|---|
 | No trains | No train is near. **Trains** shows the older ones |
-| "Position unknown" | fredhub hears the train, but has no signal data for it. Positions need ITC and [line data](line-data.md) |
+| "Position unknown" | fredhub hears the train, but has no signal data for it. Positions need ITC and rail information for your line. That works on one line today, and is a work in progress for others: see the [roadmap](roadmap.md) |
 | "Map off", and a table | The map needs the EOT, HOT and ITC receivers, all on. Receivers shows which one is not |
 | No map, with all receivers on | `FREDHUB_LAT` and `FREDHUB_LON` are not set, or `FREDHUB_MAP` is `off` |
 | "The rail lines are not on the map yet" | The OpenStreetMap server did not answer. fredhub tries again after some minutes, then each hour |
-| No track diagram | There is no line data, or your station is not on that line. `/api/itc/line` gives the `reason` |
+| No track diagram | fredhub has no rail information for your line yet (work in progress), or your station is not on the line that it knows. `/api/itc/line` gives the `reason` |
 | Signals show code numbers | The meaning of the codes of this railroad is not known: [itc-railroads.md](technical/itc-railroads.md) |
 
 ## No speed
@@ -77,7 +77,8 @@ Select "No data" to see the reason.
 
 - **From the Doppler shift (EOT):** needs an SDR input (not rtl_airband), your position or `FREDHUB_TRACK_DISTANCE_M`, and a train
   that passes the antenna at more than about 5 mph. Many trains give no clear result. This is normal.
-- **From signals (ITC):** needs line data with mileposts on both sides of your station.
+- **From signals (ITC):** needs rail information for your line, with signals on both sides of your station. This is a work in progress outside
+  the first line.
 - **A wrong Doppler speed:** the nearest main line on the map is possibly not the line of the train. Set
   `FREDHUB_TRACK_DISTANCE_M`.
 

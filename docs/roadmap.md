@@ -5,7 +5,8 @@ without a change to the code. Where a signal or a railroad is not supported, the
 "Nationwide support", copied here because the issue list is not public.)
 
 Today EOT, HOT and DPU should work in most places. The ITC part (positions, arrival times, direction, length) depends on the
-IDs and codes of one railroad, and on [line data](line-data.md) that is made by hand. Nothing below is done, unless it has a mark.
+IDs and codes of one railroad, and on rail information that is made by hand ([line-data.md](line-data.md)). Gathering it for
+more lines and railroads is a work in progress: until it is ready, expect delays, gaps and mistakes. Nothing below is done, unless it has a mark.
 
 ## Step 1: radio IDs (wrong data, first)
 
@@ -28,7 +29,7 @@ Code: `radio_kind` in `crates/core/src/itc/link.rs`, `is_base` and `is_loco_pref
 
 - [ ] Coverage check: for a position, list the railroads near it and what each SDR can hear, also when the answer is "nothing"
 - [ ] Empty pages give the reason, for example "signals heard, but the meaning of this railroad's codes is not known"
-- [ ] Show which line data is missing, and how to add it
+- [ ] Show which rail information is missing
 - [x] Documentation: [how to import signal sites and lines](line-data.md)
 - [ ] ITC channels: use the channels that beacons announce, not only the nine defaults
 

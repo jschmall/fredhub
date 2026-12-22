@@ -3,9 +3,10 @@
 fredhub receives the radio messages that freight trains send, and shows the trains in a web page.
 It needs a computer with Docker and one to three low-cost USB radio receivers (RTL-SDR dongles).
 
-![Live page with one train on the way (demo data)](docs/screenshots/live.png)
+![Live page: one train just passed, one is on the way (demo data)](docs/screenshots/live.png)
 
-*Demo data: the train, the line and the place are made up. Map © OpenStreetMap contributors.*
+*Demo data: the trains, the line and the place are made up. Positions like these work on one real line today:
+[see below](#will-it-work-where-i-live). Map © OpenStreetMap contributors.*
 
 If you know ADS-B: **fredd** is the decoder (as dump1090 or acarsdec), and **fredhub** is the web page and the
 history (as tar1090 or acarshub). fredhub only receives.
@@ -23,13 +24,13 @@ history (as tar1090 or acarshub). fredhub only receives.
 
 **Live trains**
 - Trains near you now, updated as messages arrive *(any receiver)*
-- Where each train is, when it arrives, and a track diagram *(ITC + [line data](docs/line-data.md))*
-- The same on a map *(EOT + HOT + ITC, all three + line data)*
+- Where each train is, when it arrives, and a track diagram *(ITC; work in progress outside the first line)*
+- The same on a map *(EOT + HOT + ITC, all three; work in progress outside the first line)*
 
 **History**
 - A list of trains, with search, filters and a CSV file *(any receiver)*
 - Speed from the Doppler shift of the EOT signal, when the train passes clearly *(EOT)*
-- Direction, speed and length from the signals that the train passed *(ITC + line data)*
+- Direction, speed and length from the signals that the train passed *(ITC; work in progress outside the first line)*
 - Brake air pressure and motion at the rear of the train *(EOT)*
 
 **Equipment**
@@ -55,15 +56,19 @@ All development and tests used **one receiver site**, near one Union Pacific lin
 |---|---|
 | EOT, HOT, DPU | **Should work in most freight areas** of North America: the frequencies and formats are common. Not yet confirmed at a second site. |
 | ITC: towers and messages | Should work where railroads use ITC. The nine default channels can be different in your area. |
-| ITC: positions, arrival times, signal names | **Proven on one Union Pacific line only.** You must make and import [data for your line](docs/line-data.md). |
+| ITC: positions, arrival times, signal names | **Work on one Union Pacific line today, and not yet in your area.** Other lines and railroads are a work in progress. |
 | Other railroads (BNSF, CSX, NS, CN, CPKC) | Signals show code numbers, not names. Train positions do not work yet, and locomotive numbers can be missing or wrong. |
 | Subways, and lines with ACSES (Amtrak Northeast Corridor) | **Not supported.** |
 | Other continents | Not tested, and probably different systems. |
 
-A passenger train without an EOT device sends nothing on the EOT channel. The work to support more places is in
-the [roadmap](docs/roadmap.md) (issue #11). Reports from other areas help most.
+**Positions and arrival times need rail information:** where each signal is, and what its codes mean. We are gathering it for
+other lines and railroads. Until it is ready, expect delays, gaps and mistakes. Without it, you still get the trains that
+fredhub hears, their EOT data and the signal messages, but not where a train is or when it arrives. The plan is in the
+[roadmap](docs/roadmap.md) (issue #11). Reports from other areas help most.
 
-**Start with one dongle for EOT.** It is the cheapest test, and it needs no line data.
+A passenger train without an EOT device sends nothing on the EOT channel.
+
+**Start with one dongle for EOT.** It is the cheapest test.
 
 ## Hardware
 
@@ -112,8 +117,7 @@ No message after some trains passed? See [troubleshooting](docs/troubleshooting.
 
 ## Documents
 
-- [Install](docs/install.md) · [Configuration](docs/configuration.md) · [Line data](docs/line-data.md) ·
-  [The pages](docs/pages.md) · [Troubleshooting](docs/troubleshooting.md)
+- [Install](docs/install.md) · [Configuration](docs/configuration.md) · [The pages](docs/pages.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Development](docs/development.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [All documents](docs/README.md)
 
 ## How to help

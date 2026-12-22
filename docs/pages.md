@@ -8,7 +8,7 @@ more technical terms.
 |---|---|---|
 | **Live** | The trains near you now, and the trains that passed today | Any receiver; the map and the track diagram need more, see below |
 | **Trains** | One row for each train: time, direction, locomotives, speed, length. Filters, search and a CSV file. "Show technical columns" adds the rear device, brake air pressure, front device and remote locomotives | Any receiver |
-| **Train details** | One train: a chart of its movement, and the evidence for each value | Any receiver; the chart needs ITC and line data |
+| **Train details** | One train: a chart of its movement, and the evidence for each value | Any receiver; the chart needs ITC and rail information for the line |
 | **Equipment** | Locomotives and rear devices, each with its trains | ITC for locomotives, EOT for rear devices |
 | **Signals** | Each signal and switch now, its history, and the trains that passed it | ITC |
 | **Train-control radio** | Radio towers, channels and message rates of the 220 MHz network | ITC |
@@ -16,6 +16,10 @@ more technical terms.
 | **Message log** | Each stored message, newest first, with filters. It can add new messages as they arrive (at most 10 rows a second) | Any receiver |
 
 On a phone, the menu is a bar with Live, Trains, Equipment, Signals and More.
+
+The trains, lines and places in these pictures are made up. Map © OpenStreetMap contributors.
+
+![Live page on a phone (demo data)](screenshots/live-phone.png)
 
 ![Trains page (demo data)](screenshots/trains.png)
 
@@ -26,7 +30,9 @@ On a phone, the menu is a bar with Live, Trains, Equipment, Signals and More.
 - A receiver counts as on while its last report is less than 5 minutes old. Values that need a receiver that is off are
   hidden. Old trains keep what was recorded.
 - **The map on Live** shows only while the EOT, HOT *and* ITC receivers are all on, and it needs your position. Otherwise Live shows
-  a table. The track diagram needs only ITC, your position and line data.
+  a table. The track diagram needs only ITC, your position and rail information for your line.
+- **Rail information** (where each signal is) exists for one line today. For other lines and railroads it is a work in progress:
+  see the [roadmap](roadmap.md). Until then, expect no positions, arrival times or track diagram in your area.
 - "No data" has a reason: select it. "Likely" and "possible" mean that fredhub is not sure of a match. "±" is the usual size
   of the error.
 

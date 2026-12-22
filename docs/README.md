@@ -7,10 +7,10 @@
 | [install.md](install.md) | Choose a setup, set dongle serial numbers, wideband SDRs, update, back up |
 | [configuration.md](configuration.md) | Every setting of fredd and fredhub |
 | [pages.md](pages.md) | What each web page shows and what it needs |
-| [line-data.md](line-data.md) | Make and import signal sites and lines, for positions and arrival times |
 | [troubleshooting.md](troubleshooting.md) | No dongle, no messages, empty pages, no speed, slow computer |
 | [glossary.html](glossary.html) | The words of the web pages and the technical terms (open it in a browser) |
 | [roadmap.md](roadmap.md) | What does not work yet, and the plan |
+| [line-data.md](line-data.md) | **Optional and experimental**, for advanced users: make your own signal sites and lines |
 
 ## Technical
 

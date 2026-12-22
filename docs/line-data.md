@@ -1,12 +1,16 @@
 # Line data: signal sites and lines
 
-ITC messages say what a signal shows, but not where the signal is. You must supply that for your line. Without it, fredhub
-shows signal states and locomotives, but no train positions, arrival times, direction, length or speed from signals.
+> **Optional and experimental, for advanced users.** You do not need this page to use fredhub. Gathering rail information for more
+> lines and railroads is a work in progress: see the [roadmap](roadmap.md). The file formats can change.
+
+ITC messages say what a signal shows, but not where the signal is. fredhub does not contain this information yet, for any line. The
+one line that works uses files made as described here. Without the information, fredhub shows signal states and locomotives, but no
+train positions, arrival times, direction, length or speed from signals.
 
 **Confirmed on one Union Pacific line only.** On other railroads the codes of the signals have no known meaning, so
 fredhub cannot find trains from them yet, also with line data: see [itc-railroads.md](technical/itc-railroads.md).
 
-There is no finished data to download. You make two text files:
+There is no finished data to download yet. To try it on your line now, you make two text files:
 
 | File | One row for each | Tells fredhub |
 |---|---|---|
