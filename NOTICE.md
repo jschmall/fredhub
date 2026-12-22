@@ -30,6 +30,12 @@ fredhub is an independent implementation. No code from the projects below is inc
 
 ## Included and used
 
+- **rtl-sdr** 2.0.2 (GPL-2.0-or-later), https://gitea.osmocom.org/sdr/rtl-sdr: in the fredd image, compiled from the unchanged
+  source. fredd starts its program `rtl_sdr` and loads its library to list the dongles. License and source version in the image:
+  `/usr/share/doc/rtl-sdr/`.
+- **SoapySDR** (BSL-1.0) with its Airspy and remote modules, **tini** (MIT) and the **Debian** system: in the fredd image, as Debian
+  packages. Their licenses are in `/usr/share/doc/*/copyright` there.
+
 - **Leaflet** 1.9.4 (BSD-2-Clause), https://leafletjs.com: the map page. Included unmodified in
   `crates/hub/static/vendor/leaflet/` with its license.
 - **OpenStreetMap** data (ODbL), © OpenStreetMap contributors, https://www.openstreetmap.org/copyright:

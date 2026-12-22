@@ -7,7 +7,7 @@ How the program works: [architecture.md](technical/architecture.md). Rules for t
 | `crates/core` | Signal processing and the EOT, HOT, DPU and ITC protocols. No input or output |
 | `crates/fredd` | The decoder program |
 | `crates/hub` | The hub program `fredhub`; its web pages are in `crates/hub/static` |
-| `docker/` | Dockerfile and service files of both images |
+| `docker/` | Dockerfile of both images, start script (fredd) and service files (fredhub) |
 | `scripts/` | Development and line data tools |
 | `fixtures/` | Test data |
 
@@ -79,30 +79,37 @@ docker buildx build -f docker/Dockerfile --target fredd   --platform linux/amd64
 docker buildx build -f docker/Dockerfile --target fredhub --platform linux/amd64,linux/arm64 -t REGISTRY/fredhub:X.Y.Z --push .
 ```
 
+Test the images. This needs no radio, and takes about one minute for fredd:
+
+```sh
+scripts/test-fredd-image.sh fredd:latest
+scripts/test-fredhub-image.sh fredhub:latest
+```
+
+Both images are a small Debian with `tini` and the program. The Debian is fixed to one day, so two builds give the same packages. `DEBIAN` (the image, with its digest) and
+`SNAPSHOT` (the date of the packages) in `docker/Dockerfile` belong together. Renew both at each release, for the security updates:
+take the newest `debian:trixie-YYYYMMDD-slim` from Docker Hub with its digest, and set `SNAPSHOT` to `YYYYMMDDT000000Z`.
+
 The Rust stage runs on the build computer and cross-compiles, so arm64 does not need a slow emulated compiler. The other stages
 need QEMU for the other platform. To build for one small computer without a registry, use one platform and `--load`, then
 `docker save ... | ssh HOST docker load`.
-
-The fredhub image is a small Debian (`debian:trixie-slim`) with `tini` and the program. Its packages come from
-snapshot.debian.org, all from one day. For newer packages, change `DEBIAN` and `SNAPSHOT` in `docker/Dockerfile` together: do this at
-each release. To test an image without a radio: `scripts/test-fredhub-image.sh fredhub:latest`.
 
 The images have software of other people. Three things go with them:
 
 - `docker/LICENSES.md`: which parts there are, and where their licences are. A new part that is not a Debian package needs a line.
 - `rust-libraries.txt` in the image: the licence texts of the Rust libraries. `scripts/rust-notices.py` makes it during the build.
-- The source image (target `fredhub-source`): the source of the Debian packages, in the same versions. Never publish an image
+- The source image (targets `fredd-source` and `fredhub-source`): the source of the Debian packages, in the same versions, and for
+  fredd also of rtl-sdr. Never publish an image
   without it. Never delete it while the image can be downloaded.
 
 ### Published images
 
-No images are published yet. `.github/workflows/images.yml` is ready for the hub and waits for the fredd image. It starts with each
+No images are published yet. `.github/workflows/images.yml` is ready for the hub; fredd is not in its list yet. It starts with each
 version tag, or by hand (Actions > images > Run workflow). It tests the code, then builds and tests each image on amd64 and on
 arm64. It publishes nothing while `IMAGES` in that file does not have both `fredd` and `fredhub`, because a hub needs a decoder of the
 same version.
 
-To add fredd, make the target `fredd-source` in `docker/Dockerfile`. It must hold the source of the Debian packages and of the
-`rtl-sdr` that is compiled for the image. Add fredd to `docker/LICENSES.md`, then set `IMAGES: "fredd fredhub"`. After that:
+To add fredd, first test its image with a real dongle, then set `IMAGES: "fredd fredhub"`. After that:
 
 - Each version tag publishes `X.Y.Z-source`, `X.Y.Z` and `latest`, in this order. By hand, it publishes only `test-source` and `test`.
 - A published version is never replaced. If a run stops halfway, make a new version.
@@ -167,9 +174,11 @@ If you are not sure, ask: must a person who updates know this, or can that perso
    new heading, write one plain sentence that says what the version brings.
 3. At the end of the file, add the compare link of the version, and let the `[Unreleased]` link start at `vX.Y.Z`.
 4. Set the version in `Cargo.toml` and `Cargo.lock`.
-5. Run the [tests](#build-and-test), with `scripts/check-changelog.py`.
-6. Commit "Release X.Y.Z", and make the annotated tag `vX.Y.Z`.
-7. Run `scripts/check-changelog.py` again, then push the branch and the tag. Never move or delete a tag that is pushed.
+5. Renew the Debian date of the images ([Images](#images)), build both and run `scripts/test-fredd-image.sh` and
+   `scripts/test-fredhub-image.sh`.
+6. Run the [tests](#build-and-test), with `scripts/check-changelog.py`.
+7. Commit "Release X.Y.Z", and make the annotated tag `vX.Y.Z`.
+8. Run `scripts/check-changelog.py` again, then push the branch and the tag. Never move or delete a tag that is pushed.
    The tag also starts [the images](#published-images) on GitHub.
 
 GitHub then makes the release of the tag, with its text from the changelog: `.github/workflows/releases.yml` runs

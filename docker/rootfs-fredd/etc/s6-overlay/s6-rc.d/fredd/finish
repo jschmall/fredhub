@@ -1,5 +1,0 @@
-#!/bin/sh
-# Don't hammer a missing SDR / unreachable rtl_tcp: wait before s6 restarts fredd.
-# Stay under s6-overlay's 5 s limit for finish scripts (S6_KILL_FINISH_MAXTIME), or s6 kills this script.
-[ "$1" != "0" ] && sleep 4
-exit 0

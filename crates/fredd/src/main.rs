@@ -179,7 +179,8 @@ struct Args {
     name: Option<String>,
 
     /// Exit (code 3) when the decode loop makes no progress for this many seconds, e.g. a
-    /// SoapySDR call that never returns; s6/Docker then restart fredd. 0 = off. Live inputs only.
+    /// SoapySDR call that never returns; the start script of the container then starts fredd
+    /// again. 0 = off. Live inputs only.
     #[arg(long, env = "FREDD_WATCHDOG_S", default_value_t = 30)]
     watchdog_s: u64,
 }

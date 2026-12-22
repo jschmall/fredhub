@@ -197,7 +197,24 @@ instead of a straight line, and place trains on the map.
 
 ### Containers
 
-The fredhub image is a small Debian with `tini` as its first program; `start-fredhub.sh` makes the folder of the database and starts
-the hub. When the hub stops with an error, the container stops, and the restart rule of Docker starts it again. The fredd image builds on
-the sdr-enthusiasts `docker-baseimage` (s6-overlay, env-var config, multi-arch). Images are built for amd64 and arm64. A GitHub
-Actions workflow is ready, but it publishes nothing yet: see [development.md](../development.md#published-images).
+Both images build on Debian trixie slim, fixed to one day: the image by its digest, the packages by a date of snapshot.debian.org.
+`tini` is their first program.
+
+The fredhub image: `start-fredhub.sh` makes the folder of the database and starts the hub. When the hub stops with an error, the
+container stops, and the restart rule of Docker starts it again.
+
+The fredd image has:
+
+- rtl-sdr 2.0.2 from Osmocom, compiled in the Dockerfile: Debian's package reads USB with zero-copy on, and fredd is tested
+  without it. The build stops if the library has zero-copy, cannot detach the kernel driver, does not know the RTL-SDR Blog V4,
+  or if there is a second librtlsdr. The license and the exact source version are in `/usr/share/doc/rtl-sdr/`.
+- SoapySDR with the Airspy and remote (SoapyRemote) modules. There is no rtlsdr module: it would bring a second librtlsdr.
+- `start-fredd.sh`, which starts fredd again when it ends by itself: after 5 seconds, or after 1 second when it ended
+  without an error (a file input). The container stays up. A leftover `rtl_sdr` is stopped before the next start. TERM and INT go to
+  fredd as TERM, and the container ends with fredd's exit code. With a command after the image name, that command runs and fredd
+  does not.
+
+`scripts/test-fredd-image.sh` checks this without a dongle.
+
+Images are built for amd64 and arm64. A GitHub Actions workflow is ready, but it publishes nothing yet: see
+[development.md](../development.md#published-images).

@@ -3,7 +3,7 @@
 //! A SoapySDR call can block forever (seen when the SoapyRemote server restarted under a running
 //! fredd: no error, no timeout, the read or close just never returned). Nothing in-process can
 //! recover from that, so a separate thread watches a heartbeat the main loop touches and exits
-//! non-zero, without running destructors (those are what can block). s6 / Docker restart fredd.
+//! non-zero, without running destructors (those are what can block). The start script of the image starts fredd again.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
