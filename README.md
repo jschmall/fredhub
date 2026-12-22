@@ -1,4 +1,9 @@
-# fredhub
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" alt="fredhub" height="96">
+  </picture>
+</h1>
 
 fredhub receives the radio messages that freight trains send, and shows the trains in a web page.
 It needs a computer with Docker and one to three low-cost USB radio receivers (RTL-SDR dongles).

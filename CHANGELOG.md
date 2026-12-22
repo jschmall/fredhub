@@ -8,6 +8,7 @@ The JSON message format has its own `schema` number, raised only when it changes
 ## Unreleased
 
 ### Added
+- A logo, in `docs/images/`.
 - Forms on GitHub for reception reports, bugs and corrections. The README links to them.
 
 ### Changed
