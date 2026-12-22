@@ -44,6 +44,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - The length of a train was sometimes much too long or too short (such as 14 miles), when a signal site was missing next to the
   receiver or when something else kept a signal red. fredhub now does not use these signal times. Without a good time, there is no length.
 
+### Security
+- Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this
+  (RUSTSEC-2026-0650).
+
 ## [0.30.0] - 2026-12-22
 
 A new page tells which railroads and radios you can hear at a position, and empty pages say why they are empty.

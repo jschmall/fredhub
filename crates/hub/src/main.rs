@@ -2370,6 +2370,23 @@ pub(crate) mod tests {
         assert!(parse("garbage").is_none());
     }
 
+    /// serde_json before 1.0.157 lost its depth limit at each `RawValue` key inside another one
+    /// (RUSTSEC-2026-0650): one datagram overflowed the stack and ended the hub.
+    #[test]
+    fn deeply_nested_datagram_is_refused() {
+        let mut json = String::from("1");
+        for _ in 0..66 {
+            let inner = json.replace('\\', "\\u005c").replace('"', "\\u0022");
+            json = format!(
+                "{}{{\"$serde_json::private::RawValue\":\"{inner}\"}}{}",
+                "[".repeat(124),
+                "]".repeat(124)
+            );
+        }
+        assert!(json.len() < 65_000, "fits in one datagram");
+        assert!(parse(&json).is_none());
+    }
+
     pub(crate) fn state(token: &str) -> super::St {
         let args = Args::parse_from(["fredhub"]);
         std::sync::Arc::new(super::AppState {
