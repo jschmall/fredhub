@@ -5,7 +5,7 @@ Start with these three:
 ```sh
 docker compose ps                      # is each container "healthy"?
 docker compose logs --tail 50 fredd-eot    # what does the receiver say?
-docker compose logs --tail 50 fredhub
+docker compose logs --tail 50 -t fredhub    # -t: with the time of each line (UTC)
 ```
 
 Then open the **Receivers** page. It shows which receivers are on, their processing speed and their lost data.
@@ -99,7 +99,8 @@ Signs: `realtime` below about 0.98, and `overflows` that go up.
 
 ## A program starts again and again
 
-The program starts again inside its container, so `docker compose ps` does not show a restart. The log repeats the reason.
+The log repeats the reason. `docker compose ps` shows `Restarting` for the hub. fredd starts again inside its container, so
+`docker compose ps` does not show a restart of fredd.
 
 | Container | Usual reason |
 |---|---|
