@@ -16,9 +16,14 @@ architecture and frame formats are in `docs/technical/`, old plans in `docs/arch
 ## Versions and releases
 
 - SemVer (0.x), one version for the whole workspace (`version` in the root `Cargo.toml`).
-- Every user-visible change adds a line under `## Unreleased` in `CHANGELOG.md`, in the same commit.
-- Release: rename `Unreleased` to `## X.Y.Z - date`, bump `Cargo.toml` (and `Cargo.lock`), commit
-  "Release X.Y.Z", annotated tag `vX.Y.Z`, push branch and tag to `origin` (Forgejo).
+- Changelog (full rules: `docs/development.md`, "Changelog"): every change that a user, an operator or an API user can notice
+  adds its entry under `## [Unreleased]` in `CHANGELOG.md`, **in the same commit**. No entry for refactors, tests or lint.
+  - Groups: Added, Changed, Deprecated, Removed, Fixed, Security. No others ("Docs" is not a group).
+  - Marks at the start of an entry: `**Breaking:**`, `**Database:**` (say if a rollback is possible), `**Setting:**`, `**Update:**`.
+  - Plain words, short sentences. No private issue numbers (`#8`), no site details, no guesses.
+- Release: heading `## [X.Y.Z] - YYYY-MM-DD` with one summary sentence, compare link at the end of the file, bump `Cargo.toml`
+  (and `Cargo.lock`), run the tests and `scripts/check-changelog.py`, commit "Release X.Y.Z", annotated tag `vX.Y.Z`,
+  push branch and tag to `origin` (Forgejo). Never move or delete a pushed tag.
 - The JSON `schema` number changes only when the message format breaks.
 
 ## Publishing
