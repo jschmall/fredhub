@@ -69,7 +69,7 @@ scripts/demo-feed.py --hub 127.0.0.1:5550                  # made-up live messag
 
 ## Images
 
-`docker compose build` makes images for your own computer. For amd64 and arm64:
+`docker compose build fredd-eot fredhub` makes images for your own computer. For amd64 and arm64:
 
 ```sh
 docker buildx build -f docker/Dockerfile --target fredd   --platform linux/amd64,linux/arm64 -t REGISTRY/fredd:X.Y.Z --push .

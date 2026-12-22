@@ -97,7 +97,8 @@ The example file starts three receivers. In `docker-compose.yml`:
 2. At `fredd-hot` and `fredd-itc`, set `FREDD_ENABLED: "false"`.
 
 ```sh
-docker compose up -d --build
+docker compose build fredd-eot fredhub   # makes the two images
+docker compose up -d
 ```
 
 **Check that it works:**

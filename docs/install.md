@@ -123,8 +123,12 @@ speed. This sends your position to other servers: see [privacy](configuration.md
 ```sh
 docker compose stop fredhub && docker compose cp fredhub:/data ./fredhub-backup   # see below
 git pull
-docker compose up -d --build
+docker compose build fredd-eot fredhub
+docker compose up -d
 ```
+
+Do not use `docker compose up -d --build` with the example file. Three services share the image `fredd:latest`, and the build
+can stop with `image "docker.io/library/fredd:latest": already exists`.
 
 Read [CHANGELOG.md](../CHANGELOG.md) first. The hub converts its database at the start when that is necessary. An older version
 cannot always open a converted database, so keep the backup until the new version works. The example compose file can
