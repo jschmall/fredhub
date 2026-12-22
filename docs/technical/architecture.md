@@ -124,12 +124,13 @@ starts (plus one day) stays as it is, made by the older model version. The rest 
 - *Wayside speed*: between the passages around the station, widened to at least 3 miles; error from the
   milepost errors (`position_error_m`, default 0.2 mi) and 4 s per passage.
 - *Length*: block clearing, (signal behind back to proceed at wayside k - head at k+1) x speed, for the pairs
-  at the station; and (EOT closest approach - head at the station) x speed. Both "estimated" with an error.
+  at the station, never across a missing wayside (group numbers that are not neighbours); and (EOT closest approach - head at the station) x speed. Both "estimated" with an error.
   *Rear clears*: only a clear that is the rear passing gives the length, the rear and the end of the
   track's part of the span (`waysides[].clear_rear`): at an intermediate signal unless later than 3 times the
   track's median intermediate delay (at least 10 min); at a control point (`control_point`: a wayside with a
   switch, whose signals rest at stop and clear for the next route) only within 1.5 times that median (at least
-  2 min more), never without an intermediate clear to compare with; never a clear first heard in a keepalive.
+  2 min more), never without an intermediate clear to compare with; never a clear first heard in a keepalive. The rear passes the waysides in order and never before
+  the head, so a clear before the head at the next wayside, or after the clear of a wayside further on, does not count.
 - *Join*: an EOT presence joins the track whose head passed the station 1 min before to 15 min before its
   closest approach (the strongest direct burst when 10 dB over the median while moving), the best
   fit to the expected delay (block length / speed, else 90 s); a locomotive visit joins through a base

@@ -377,6 +377,37 @@ fn only_rear_clears_give_length_and_span() {
     let r = build_with(&all, &[], None);
     assert_eq!(rear(&r, 13), false);
     assert!(r["length"].get("block").is_none());
+
+    // held by something else for 7 min more, not late: the rear was at the site after it before
+    // that, so it is not the rear
+    let r = build_with(&[], &[(13, 7 * MIN)], None);
+    assert_eq!(rear(&r, 12), true);
+    assert_eq!(rear(&r, 13), false);
+    assert_eq!(rear(&r, 14), true);
+    let b = r["length"]["block"]["miles"].as_f64().unwrap();
+    assert!((b - 1.42).abs() < 0.05, "{b}");
+}
+
+#[test]
+fn a_missing_wayside_gives_no_length() {
+    // the tail clears the block to the next wayside: with that one missing from the track, the
+    // clear against the head at the one after it is not the length (3.78 mi)
+    let miles = |missing: &[i64]| {
+        let mut inp = inputs(vec![]);
+        run(&mut inp, true, 34.0, T0, 400);
+        let gone: Vec<String> = missing
+            .iter()
+            .map(|g| format!("7{RR}{LN}{g:03}03"))
+            .collect();
+        inp.changes.retain(|c| !gone.contains(&c.wiu));
+        let recs = build(&inp);
+        with_track(&recs)[0]["length"]["block"]["miles"].as_f64()
+    };
+    assert!((miles(&[]).unwrap() - 3.78).abs() < 0.05);
+    // the pairs on both sides of the station's pair
+    assert!((miles(&[12, 15]).unwrap() - 3.78).abs() < 0.05);
+    // every pair at the station
+    assert_eq!(miles(&[11, 13, 15]), None);
 }
 
 #[test]
