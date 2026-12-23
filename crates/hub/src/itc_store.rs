@@ -353,15 +353,6 @@ impl Db {
         Ok(id)
     }
 
-    /// Stored ITC packets per link type, ascending type.
-    pub fn itc_type_counts(&self) -> Result<Vec<(i64, i64)>> {
-        let mut st = self.conn.prepare(
-            "SELECT link_type, COUNT(*) FROM itc_packets GROUP BY link_type ORDER BY link_type",
-        )?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
     /// Delete raw ITC packets: CNTL, QSTAT, ACK, and wayside packets that changed no state,
     /// sent before `raw_cutoff_ms`; every packet sent before `cutoff_ms`. Returns how many.
     pub fn prune_itc(&mut self, cutoff_ms: i64, raw_cutoff_ms: i64) -> Result<usize> {

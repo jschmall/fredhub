@@ -1,6 +1,7 @@
 //! fredhub: receive fredd JSON over UDP, store it, serve a web UI.
 
 mod active;
+mod counts;
 mod db;
 mod dpu;
 mod equipment;
@@ -174,6 +175,10 @@ struct AppState {
     live: broadcast::Sender<String>,
     received: AtomicU64,
     rejected: AtomicU64,
+    /// How many messages are stored, as of the last question for it ([`stored`]).
+    counts: Mutex<counts::Counts>,
+    /// How often old data was deleted: then `counts` starts again.
+    deletes: AtomicU64,
     /// Latest stats message per decoder (keyed by station, else input), with receive time.
     decoders: Mutex<receivers::Receivers>,
     cfg: Config,
@@ -533,6 +538,8 @@ async fn main() -> Result<()> {
         live,
         received: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
+        counts: Mutex::default(),
+        deletes: AtomicU64::new(0),
         decoders: Mutex::default(),
         cfg: cfg.clone(),
         setup,
@@ -1158,6 +1165,7 @@ fn prune_loop(st: St, days: i64) {
             db.prune(cutoff)
                 .and_then(|_| db.prune_train_records(cutoff))
         };
+        st.deletes.fetch_add(1, Ordering::AcqRel);
         if let Err(e) = r {
             eprintln!("fredhub: prune failed: {e}");
         }
@@ -1194,6 +1202,7 @@ fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
                 .and_then(|_| db.prune_itc_model(cutoff))
                 .and_then(|_| db.prune_itc_stats(now))
         };
+        st.deletes.fetch_add(1, Ordering::AcqRel);
         if let Err(e) = r {
             eprintln!("fredhub: ITC prune failed: {e}");
         }
@@ -1263,15 +1272,24 @@ async fn api_unit(
     })))
 }
 
-async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
-    // it counts every stored message, so not on a thread that serves the other pages
-    let s = st.clone();
-    let (t, itc) = tokio::task::spawn_blocking(move || {
-        let db = s.read();
-        anyhow::Ok((db.totals()?, db.itc_type_counts()?))
+/// How many messages are stored, and the ITC packets of each link type.
+async fn stored(st: &St) -> Result<(db::Totals, Vec<(i64, i64)>)> {
+    // the first time, and after a delete, it counts every stored message: not on a thread that
+    // serves the other pages
+    let st = st.clone();
+    tokio::task::spawn_blocking(move || {
+        // the lock first, so that each count reads a newer state of the database than the last one
+        let mut c = st.counts.lock().unwrap();
+        let deletes = st.deletes.load(Ordering::Acquire);
+        let db = st.read();
+        db.count(&mut c, deletes)?;
+        Ok((db.totals_with(&c)?, c.itc_types()))
     })
-    .await
-    .map_err(anyhow::Error::from)??;
+    .await?
+}
+
+async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
+    let (t, itc) = stored(&st).await?;
     let by_type: serde_json::Map<String, Value> = itc
         .iter()
         .map(|&(ty, n)| (format!("{ty:#04x}"), n.into()))
@@ -2344,7 +2362,7 @@ async fn live(
 }
 
 async fn metrics(State(st): State<St>) -> ApiResult<Response> {
-    let t = st.read().totals()?;
+    let (t, _) = stored(&st).await?;
     let (waiting, lost) = st.inbox.counts();
     let body = format!(
         "# HELP fredhub_messages_received_total Messages accepted since start.\n\
@@ -2652,6 +2670,8 @@ pub(crate) mod tests {
             live: super::broadcast::channel(16).0,
             received: Default::default(),
             rejected: Default::default(),
+            counts: Default::default(),
+            deletes: Default::default(),
             decoders: Default::default(),
             cfg: Config::from_args(&args).unwrap(),
             setup: super::setup::tests::setup(&args),

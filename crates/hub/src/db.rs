@@ -692,17 +692,6 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn totals(&self) -> Result<Totals> {
-        Ok(self.conn.query_row(
-            &format!("SELECT (SELECT COUNT(*) FROM frames WHERE kind = 'eot'), (SELECT COUNT(*) FROM frames WHERE kind = 'hot'),
-                    (SELECT COUNT(*) FROM passes WHERE {CORROBORATED}), (SELECT COUNT(DISTINCT unit_addr) FROM passes WHERE {CORROBORATED}),
-                    (SELECT MAX(ts_ms) FROM frames),
-                    (SELECT COUNT(*) FROM probe_frames), (SELECT COUNT(*) FROM dpu_messages)"),
-            [],
-            |r| Ok(Totals { frames: r.get(0)?, hot_frames: r.get(1)?, passes: r.get(2)?, units: r.get(3)?, last_frame_ms: r.get(4)?, probe_frames: r.get(5)?, dpu_messages: r.get(6)? }),
-        )?)
-    }
-
     /// Corroborated passes overlapping [from_ms, to_ms], oldest first.
     pub fn passes_between(&self, from_ms: i64, to_ms: i64) -> Result<Vec<Pass>> {
         let mut st = self.conn.prepare(&format!(
