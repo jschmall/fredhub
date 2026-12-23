@@ -1,5 +1,6 @@
 //! 1200 baud FFSK (mark 1200 Hz = 1, space 1800 Hz = 0) modem for FM-demodulated audio.
 
+use crate::iq::{dot8, pad8, Window};
 use std::f64::consts::TAU;
 
 pub const BAUD: f64 = 1200.0;
@@ -80,7 +81,7 @@ pub struct Demodulator {
     /// Clock-recovery loop gain (fraction of the timing error corrected per transition).
     pub gain: f64,
     /// Optional band-pass prefilter taps (applied before the correlators).
-    pre: Option<(Vec<f32>, Vec<f32>, usize)>,
+    pre: Option<(Vec<f32>, Window)>,
     mark: Tone,
     space: Tone,
     phase: f64,
@@ -99,8 +100,9 @@ impl Demodulator {
         let len = (sample_rate / BAUD).round().max(4.0) as usize;
         let pre = prefilter.then(|| {
             let taps = bandpass(700.0, 2300.0, sample_rate, (sample_rate / 400.0) as usize);
-            let n = taps.len();
-            (taps, vec![0f32; n], 0usize)
+            let taps = pad8(&taps);
+            let window = Window::new(taps.len());
+            (taps, window)
         });
         Demodulator {
             pre,
@@ -120,15 +122,9 @@ impl Demodulator {
     pub fn push(&mut self, x: f32) -> Option<u8> {
         let x = match &mut self.pre {
             None => x,
-            Some((taps, hist, pos)) => {
-                let n = taps.len();
-                hist[*pos] = x;
-                *pos = (*pos + 1) % n;
-                let (older, newer) = hist.split_at(*pos);
-                taps.iter()
-                    .zip(newer.iter().chain(older.iter()))
-                    .map(|(t, v)| t * v)
-                    .sum()
+            Some((taps, window)) => {
+                window.push(x);
+                dot8(taps, window.get())
             }
         };
         let x = x as f64;

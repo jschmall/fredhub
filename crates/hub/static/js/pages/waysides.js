@@ -6,7 +6,8 @@
 // train messages on the live socket reload the page's data, at most every 10 s; the lanes move
 // on every minute.
 
-import { api, onLive } from "../api.js";
+import { api, onLive, onReconnect } from "../api.js";
+import { every, reloader, whenShown } from "../hidden.js";
 import { esc, errorHtml, fmtHm, stationName } from "../fmt.js";
 import { cap } from "../words.js";
 import { signalKey } from "../line-view.js";
@@ -27,8 +28,7 @@ let hist = null; // /api/itc/waysides/history (lanes)
 let list = null; // /api/itc/waysides
 let one = null; // the selected wayside's history (24 h, with changes)
 let unsub = [];
-let reloadTimer = null;
-let tick = null;
+let reloadPage = async () => {}; // loads and draws the page on screen
 let typing = null;
 let seq = 0;
 let moreOpen = false;
@@ -50,13 +50,14 @@ const names = (h) => {
   return { rising: a?.rising, falling: a?.falling };
 };
 
+const reload = reloader(() => reloadPage().catch(() => {}));
+
 function stop() {
   unsub.forEach((f) => f());
   unsub = [];
-  clearTimeout(reloadTimer);
-  clearInterval(tick);
+  reload.stop();
   clearTimeout(typing);
-  reloadTimer = tick = typing = null;
+  typing = null;
 }
 
 function queryOf(s) {
@@ -120,7 +121,7 @@ function filtersHtml(rows, v) {
 }
 
 function draw() {
-  if (!onScreen() || !hist || !list) return;
+  if (!onScreen() || !hist || !list || whenShown(draw)) return;
   const v = view(sources, hist);
   const now = Date.now();
   const nm = names(hist);
@@ -181,17 +182,15 @@ function bind() {
 }
 
 /** Reload on wayside and train messages (at most every 10 s) and every minute (the lanes move on). */
-function follow(key, reload) {
+function follow(key, load) {
+  reloadPage = async () => { if (onScreen(key)) await load(); };
   unsub.push(sources.subscribe(() => (onScreen(key) ? draw1(key) : stop())));
   unsub.push(onLive((m) => {
     if (!onScreen(key)) return stop();
-    if ((m.kind !== "wayside" && m.kind !== "train") || reloadTimer) return;
-    reloadTimer = setTimeout(() => {
-      reloadTimer = null;
-      if (onScreen(key)) reload().catch(() => {});
-    }, 10_000);
+    if (m.kind === "wayside" || m.kind === "train") reload.soon(10_000);
   }));
-  tick = setInterval(() => (onScreen(key) ? reload().catch(() => {}) : stop()), 60_000);
+  unsub.push(onReconnect(reload.now));
+  unsub.push(every(() => (onScreen(key) ? reload.now() : stop()), 60_000, { reloads: true }));
 }
 
 let draw1 = () => {};
@@ -251,6 +250,7 @@ export async function renderWaysidePage(page, wiu) {
   }
   draw1 = () => {
     if (!onScreen("wayside")) return stop();
+    if (whenShown(draw1)) return;
     const v = view(sources, d.h);
     const now = Date.now();
     const nm = names(d.h);

@@ -63,6 +63,19 @@ Old routes keep working: `#/dashboard`, `#/live` → `#/`; `#/eot`, `#/hot` → 
 `#/equipment/locos`; `#/dpu`, `#/dpu/{id}` → `#/trains?kind=dpu`, the joined record that holds the DPU train;
 `#/record/{id}` → `#/train/{id}`; `#/train/{unit}/{start}` → the record whose EOT part it is.
 
+### Hidden tabs
+
+`js/hidden.js` keeps a page in a hidden tab from work that only the screen needs. Rules for a page:
+
+- A function that draws starts with `if (whenShown(draw)) return;`: it then runs once when the tab is back.
+- A poll or a clock uses `every(f, ms)`, not `setInterval`. A load after live messages uses `reloader(f)`.
+- A page that uses live messages registers its load with `onReconnect` (`js/api.js`). The polls of the same data get `reloads: true`.
+
+The live socket stays open in a hidden tab, because its messages keep the page's data current and cost little: with demo data
+64 ms of CPU time in 150 s. If it closes, it opens again when the tab is back. After more than 30 s a new socket always replaces it (a phone
+that was asleep can have a dead one that looks open), and the page loads again. The log's own socket for ITC packets does close, because it
+has much more data.
+
 ### The source rule
 
 The shell reads `/api/config` `sources` at start and every 30 s, and updates it at once from each `decoder` event on

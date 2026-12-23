@@ -17,4 +17,8 @@ chrono = { workspace = true }
 tokio = { workspace = true }
 axum = { version = "0.8", features = ["ws"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
 ureq = { version = "2", features = ["json"] }
+
+[build-dependencies]
+flate2 = "1"

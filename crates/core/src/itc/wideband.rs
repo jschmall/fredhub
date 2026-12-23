@@ -10,7 +10,7 @@
 //! saves most of the decoding work on quiet channels.
 
 use super::{frame, ItcPacket, ItcReceiver, Mode};
-use crate::iq::C32;
+use crate::iq::{dot8, C32};
 use std::collections::VecDeque;
 
 /// Sample rate of each channel after the down-converter.
@@ -63,19 +63,6 @@ pub fn kaiser_lowpass(pass_hz: f64, stop_hz: f64, rate: f64, atten_db: f64) -> V
     let sum: f64 = h.iter().sum();
     h.iter_mut().for_each(|v| *v /= sum);
     h.into_iter().map(|v| v as f32).collect()
-}
-
-/// Dot product of two slices whose length is a multiple of 8 (eight accumulators, so the
-/// compiler can use SIMD without reordering a single sum).
-#[inline]
-fn dot8(a: &[f32], b: &[f32]) -> f32 {
-    let mut acc = [0f32; 8];
-    for (x, y) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
-        for i in 0..8 {
-            acc[i] += x[i] * y[i];
-        }
-    }
-    (acc[0] + acc[4]) + (acc[1] + acc[5]) + ((acc[2] + acc[6]) + (acc[3] + acc[7]))
 }
 
 /// Split a decimation into two stages: the second (sharp) one by 2-6, the first by the rest.

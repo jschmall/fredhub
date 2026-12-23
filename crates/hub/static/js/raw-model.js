@@ -189,6 +189,13 @@ export function createThrottle({ rate = 10, burst = 10, queueMax = 50 } = {}) {
   };
 }
 
+/** The live rows that the list does not have. A live packet has no id: time, channel and content tell. */
+export function notIn(rows, add) {
+  const keys = (r) => [r.id != null && `i${r.id}`, `${r.ts_ms} ${r.freq_hz ?? r.channel_hz ?? ""} ${r.payload ?? r.raw ?? r.msg?.raw ?? ""}`].filter(Boolean);
+  const have = new Set(rows.slice(0, PAGE + 50).flatMap((r) => keys(r)));
+  return add.filter((r) => !keys(r).some((k) => have.has(k)));
+}
+
 // ------------------------------------------------------------------ rows
 
 const MHZ = (hz, d = 4) => (hz == null ? "—" : (hz / 1e6).toFixed(d));

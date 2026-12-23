@@ -20,7 +20,7 @@ mod waysides_page;
 use anyhow::{Context, Result};
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -33,6 +33,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::net::UdpSocket;
 use tokio::sync::broadcast;
+use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
+use tower_http::compression::CompressionLayer;
+use tower_http::CompressionLevel;
 
 #[derive(Parser, Debug, Clone)]
 #[command(name = "fredhub", version, about = "Web hub for fredd EOT frames")]
@@ -651,6 +654,7 @@ fn app(state: St) -> Router {
         .route("/metrics", get(metrics))
         .route("/healthz", get(|| async { "ok" }))
         .fallback(static_fallback)
+        .layer(compression())
         .with_state(state)
 }
 
@@ -1166,37 +1170,75 @@ fn content_type(path: &str) -> &'static str {
 }
 
 /// A file from `static/` (embedded at build time). The browser revalidates with the ETag, so a
-/// new version is picked up at once; the vendored Leaflet is cached for a day.
+/// new version is picked up at once; the vendored Leaflet is cached for a day. A browser that accepts
+/// gzip gets the form that `build.rs` compressed, which has an ETag of its own.
 fn static_file(path: &str, req: &HeaderMap) -> Response {
     let path = static_alias(path);
-    let Some((_, etag, body)) = embedded::STATIC_FILES.iter().find(|f| f.0 == path) else {
+    let Some((_, hash, plain, gz)) = embedded::STATIC_FILES.iter().find(|f| f.0 == path) else {
         return StatusCode::NOT_FOUND.into_response();
+    };
+    let zip = !gz.is_empty() && accepts_gzip(req);
+    let etag = if zip {
+        format!("\"{hash}-gzip\"")
+    } else {
+        format!("\"{hash}\"")
     };
     let cache = if path.starts_with("vendor/") {
         "max-age=86400"
     } else {
         "no-cache"
     };
-    if req
+    // a proxy can make the tag weak (W/"...")
+    let known = req
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v == *etag)
-    {
-        return (
-            StatusCode::NOT_MODIFIED,
-            [(header::ETAG, *etag), (header::CACHE_CONTROL, cache)],
-        )
-            .into_response();
+        .is_some_and(|v| {
+            v.split(',')
+                .any(|t| t.trim().trim_start_matches("W/") == etag)
+        });
+    let mut r = if known {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        let body = if zip { *gz } else { *plain };
+        ([(header::CONTENT_TYPE, content_type(&path))], body).into_response()
+    };
+    let h = r.headers_mut();
+    h.insert(header::ETAG, etag.parse().expect("hex"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    if !gz.is_empty() {
+        h.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     }
-    (
-        [
-            (header::CONTENT_TYPE, content_type(&path)),
-            (header::ETAG, *etag),
-            (header::CACHE_CONTROL, cache),
-        ],
-        *body,
-    )
-        .into_response()
+    if zip && !known {
+        h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    r
+}
+
+/// Whether the request accepts gzip (`gzip;q=0` says no).
+fn accepts_gzip(req: &HeaderMap) -> bool {
+    req.get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|item| {
+            let mut parts = item.split(';').map(str::trim);
+            parts.next().is_some_and(|n| n.eq_ignore_ascii_case("gzip"))
+                && !parts.any(|p| {
+                    p.strip_prefix("q=")
+                        .is_some_and(|q| q.parse::<f32>().is_ok_and(|q| q <= 0.0))
+                })
+        })
+}
+
+/// Answers from this size are compressed: a smaller one fits in one network packet anyway.
+const COMPRESS_FROM: u16 = 1024;
+
+/// Compression of the API answers, at the fastest level. The live socket is not affected, the
+/// static files are compressed before (`build.rs`).
+fn compression() -> CompressionLayer<impl Predicate> {
+    CompressionLayer::new()
+        .quality(CompressionLevel::Fastest)
+        .compress_when(SizeAbove::new(COMPRESS_FROM).and(NotForContentType::IMAGES))
 }
 
 async fn static_fallback(uri: axum::http::Uri, req: HeaderMap) -> Response {
@@ -3218,6 +3260,104 @@ pub(crate) mod tests {
         assert_eq!(by("/api/raw/itc?type=0x05&channel=220.1375").0, 200);
         assert_eq!(by("/api/raw/eot?type=cntl").0, 400);
         assert_eq!(by("/api/raw/nope").0, 400);
+    }
+
+    #[tokio::test]
+    async fn static_files_are_compressed_for_those_who_accept_it() {
+        use super::{static_file, HeaderMap, StatusCode};
+        let with = |k: &'static str, v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(k, v.parse().unwrap());
+            h
+        };
+        let plain = static_file("js/main.js", &HeaderMap::new());
+        assert!(!plain.headers().contains_key("content-encoding"));
+        assert_eq!(plain.headers()["vary"], "accept-encoding");
+        for yes in ["gzip", "deflate, GZIP;q=0.5, br"] {
+            let r = static_file("js/main.js", &with("accept-encoding", yes));
+            assert_eq!(r.headers()["content-encoding"], "gzip", "{yes}");
+            assert_ne!(r.headers()["etag"], plain.headers()["etag"]);
+            let etag = r.headers()["etag"].to_str().unwrap().to_owned();
+            let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+            assert_eq!(body[..2], [0x1f, 0x8b]);
+            for known in [etag.clone(), format!("W/{etag}"), format!("\"x\", {etag}")] {
+                let mut h = with("accept-encoding", yes);
+                h.insert("if-none-match", known.parse().unwrap());
+                let r = static_file("js/main.js", &h);
+                assert_eq!(r.status(), StatusCode::NOT_MODIFIED);
+                assert_eq!(r.headers()["etag"], etag.as_str());
+                assert!(!r.headers().contains_key("content-encoding"));
+            }
+        }
+        for no in ["br", "gzip;q=0", "identity"] {
+            let r = static_file("js/main.js", &with("accept-encoding", no));
+            assert!(!r.headers().contains_key("content-encoding"), "{no}");
+        }
+        // an image is compressed already
+        let r = static_file(
+            "vendor/leaflet/images/layers.png",
+            &with("accept-encoding", "gzip"),
+        );
+        assert!(!r.headers().contains_key("content-encoding"));
+        assert!(!r.headers().contains_key("vary"));
+    }
+
+    /// The layer over a real connection: large answers only, not twice, and not the live socket.
+    #[tokio::test]
+    async fn large_api_answers_are_compressed() {
+        use axum::http::header::CONTENT_TYPE;
+        let app = axum::Router::new()
+            .route("/large", axum::routing::get(|| async { "a".repeat(5_000) }))
+            .route("/small", axum::routing::get(|| async { "a".repeat(500) }))
+            .route(
+                "/image",
+                axum::routing::get(|| async { ([(CONTENT_TYPE, "image/png")], "a".repeat(5_000)) }),
+            )
+            .route(
+                "/file",
+                axum::routing::get(|h: super::HeaderMap| async move {
+                    super::static_file("js/main.js", &h)
+                }),
+            )
+            .layer(super::compression());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        tokio::task::spawn_blocking(move || {
+            // the answer as it is on the wire: ureq would unpack it
+            let get = |p: &str, enc: &str| {
+                use std::io::{Read, Write};
+                let mut c = std::net::TcpStream::connect(addr).unwrap();
+                write!(c, "GET {p} HTTP/1.0\r\naccept-encoding: {enc}\r\n\r\n").unwrap();
+                let mut all = Vec::new();
+                c.read_to_end(&mut all).unwrap();
+                let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+                let head = String::from_utf8_lossy(&all[..end]).to_lowercase();
+                let of = |k: &str| {
+                    head.lines()
+                        .find_map(|l| l.strip_prefix(k).map(|v| v.trim().to_owned()))
+                };
+                let vary = of("vary:").unwrap_or_default();
+                (of("content-encoding:"), vary, all[end + 4..].to_vec())
+            };
+            let (e, v, b) = get("/large", "gzip");
+            assert_eq!(e.as_deref(), Some("gzip"));
+            assert!(v.contains("accept-encoding") && b.len() < 200, "{v}");
+            let (e, v, b) = get("/large", "identity");
+            assert!(e.is_none() && v.contains("accept-encoding") && b.len() == 5_000);
+            assert_eq!(get("/small", "gzip").2.len(), 500);
+            assert_eq!(get("/image", "gzip").2.len(), 5_000);
+            // the static file as it is embedded
+            let (e, _, b) = get("/file", "gzip");
+            let gz = super::embedded::STATIC_FILES
+                .iter()
+                .find(|f| f.0 == "js/main.js")
+                .unwrap()
+                .3;
+            assert!(e.as_deref() == Some("gzip") && b == gz);
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

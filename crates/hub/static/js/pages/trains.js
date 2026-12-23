@@ -5,7 +5,8 @@
 // Filters live in the route's query, changed in place (history.replaceState) so typing in the
 // search keeps its focus. A `train` message on the live socket reloads the list, at most every 5 s.
 
-import { api, onLive } from "../api.js";
+import { api, onLive, onReconnect } from "../api.js";
+import { reloader, whenShown } from "../hidden.js";
 import { esc, LEGEND, fmtDateTime, stationName } from "../fmt.js";
 import { setPlace } from "../live-model.js";
 import { RECEIVERS, bound, count } from "../words.js";
@@ -21,7 +22,6 @@ let st = null; // page state (filters)
 let resp = null; // last /api/trains response
 let active = new Map();
 let unsub = [];
-let reloadTimer = null;
 let typing = null;
 let seq = 0;
 let tech = localStorage.getItem("fredhub-trains-tech") === "1"; // "Show technical columns"
@@ -29,12 +29,14 @@ let other = false; // "Other records" open
 
 const onScreen = () => el && el.isConnected && el.dataset.page === "trains";
 
+const reload = reloader(() => { if (onScreen()) load().then(draw, () => {}); });
+
 function stop() {
   unsub.forEach((f) => f());
   unsub = [];
-  clearTimeout(reloadTimer);
+  reload.stop();
   clearTimeout(typing);
-  reloadTimer = typing = null;
+  typing = null;
 }
 
 /** datetime-local value of a time in the browser's zone (the inputs' own zone). */
@@ -89,7 +91,7 @@ function noneHtml(onlyTrains) {
 }
 
 function draw() {
-  if (!onScreen() || !resp) return;
+  if (!onScreen() || !resp || whenShown(draw)) return;
   drawTop();
   const src = sources;
   const rows = resp.trains || [];
@@ -204,10 +206,7 @@ export async function renderTrains(page, q) {
   unsub.push(sources.subscribe(() => draw()));
   unsub.push(onLive((m) => {
     if (!onScreen()) return stop();
-    if (m.kind !== "train" || reloadTimer) return;
-    reloadTimer = setTimeout(() => {
-      reloadTimer = null;
-      if (onScreen()) load().then(draw, () => {});
-    }, 5_000);
+    if (m.kind === "train") reload.soon(5_000);
   }));
+  unsub.push(onReconnect(reload.now));
 }

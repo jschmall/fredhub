@@ -3,22 +3,20 @@
 // Redraws on each `decoder` event (at most every 2 s), on a source change and every 10 s;
 // reloads /api/itc/stats, /api/stats and the probe frames every 60 s.
 
-import { api, onLive } from "../api.js";
+import { api, onLive, onReconnect } from "../api.js";
+import { every, whenShown } from "../hidden.js";
 import { errorHtml } from "../fmt.js";
 import { sources, config } from "../store.js";
 import { pageHtml } from "../decoders-model.js";
 
 let el = null;
 let data = null;
-let timers = [];
 let unsubs = [];
 let pending = null;
 
 const onScreen = () => el && el.isConnected && el.dataset.page === "decoders";
 
 function stop() {
-  timers.forEach(clearInterval);
-  timers = [];
   unsubs.forEach((u) => u());
   unsubs = [];
   clearTimeout(pending);
@@ -27,7 +25,7 @@ function stop() {
 
 function draw() {
   if (!onScreen()) return stop();
-  if (!data) return;
+  if (!data || whenShown(draw)) return;
   const box = el.querySelector("#dec-body");
   const open = new Set([...box.querySelectorAll("details[data-fold][open]")].map((x) => x.dataset.fold));
   data.noPlace = !!config.current && config.current.lat == null;
@@ -70,6 +68,13 @@ export async function renderDecoders(page) {
     pending ||= setTimeout(() => { pending = null; draw(); }, 2000);
   }));
   unsubs.push(sources.subscribe(() => draw()));
-  timers.push(setInterval(draw, 10_000));
-  timers.push(setInterval(() => (onScreen() ? loadSlow().then(draw, () => {}) : stop()), 60_000));
+  unsubs.push(onReconnect(async () => {
+    if (!onScreen()) return stop();
+    const [list] = await Promise.all([api("api/decoders").catch(() => []), loadSlow()]);
+    for (const d of list) if (!(byKey.get(d.key)?.received_ms > d.received_ms)) byKey.set(d.key, d);
+    data.decoders = [...byKey.values()];
+    draw();
+  }));
+  unsubs.push(every(draw, 10_000));
+  unsubs.push(every(() => (onScreen() ? loadSlow().then(draw, () => {}) : stop()), 60_000, { reloads: true }));
 }

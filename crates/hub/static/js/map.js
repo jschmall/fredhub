@@ -5,7 +5,8 @@
 // page's slot (showMap) and parked when the page goes.
 import { addCreditsToggle } from "./map-credits.js";
 import { sources, config } from "./store.js";
-import { api } from "./api.js";
+import { api, onReconnect } from "./api.js";
+import { every } from "./hidden.js";
 import { loadTracks } from "./tracks.js";
 import { esc, num, ago, fmtHm as clock, hasStationLabel, stationName } from "./fmt.js";
 import { SIGNALS, count, signalLabel } from "./words.js";
@@ -86,7 +87,8 @@ export async function initMap() {
   if (M.pendingTrains) setTrains(M.pendingTrains, M.trainLabel);
   loadBeacons();
   loadWaysides();
-  setInterval(loadWaysides, 30000);
+  every(loadWaysides, 30000);
+  onReconnect(loadBeacons);
   try { drawTracks(await loadTracks()); } catch (_) { setNote("The rail lines are not on the map yet. fredhub tries again automatically."); }
 }
 
@@ -185,7 +187,7 @@ export function onLiveBeacon(m) {
   const x = putBeacon(m.base);
   if (m.ping) ping(x);
 }
-setInterval(() => beacons.forEach(dimStale), 30000);
+every(() => beacons.forEach(dimStale), 30000);
 
 // ITC waysides: a point per wayside with an imported position, coloured by its current state.
 // Hidden while no ITC decoder is live (the state would be old).

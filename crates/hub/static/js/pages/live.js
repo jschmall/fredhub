@@ -8,7 +8,8 @@
 // frame events; a tick drops trains whose time is up when no event says so. Earlier today is
 // loaded again every minute.
 
-import { api, onLive, onLiveState } from "../api.js";
+import { api, onLive, onReconnect } from "../api.js";
+import { every, reloader, whenShown } from "../hidden.js";
 import { esc, LEGEND, stationName, tip } from "../fmt.js";
 import { count } from "../words.js";
 import { config, sources, live } from "../store.js";
@@ -26,11 +27,6 @@ let el = null; // the page element while Live is on screen
 let unsub = [];
 let earlier = []; // /api/trains records (last 24 h)
 let activeError = null; // why /api/trains/active failed, if it did
-let tickTimer = null;
-let refetchTimer = null;
-let lineTimer = null;
-let earlierTimer = null;
-let tracksTimer = null;
 let wsTimer = null;
 let line = null; // /api/itc/line
 let mapShown = false; // the map has been put in its slot (it stays there, hidden in table view)
@@ -43,13 +39,9 @@ const onScreen = () => el && el.isConnected && el.dataset.page === "live";
 function stop() {
   unsub.forEach((f) => f());
   unsub = [];
-  clearInterval(tickTimer);
-  clearTimeout(refetchTimer);
-  clearInterval(lineTimer);
-  clearInterval(earlierTimer);
-  clearInterval(tracksTimer);
+  refetch.stop();
   clearTimeout(wsTimer);
-  tickTimer = refetchTimer = lineTimer = earlierTimer = tracksTimer = wsTimer = null;
+  wsTimer = null;
 }
 
 async function loadLine() {
@@ -71,21 +63,17 @@ async function load() {
 }
 
 /** Locomotives on no train change with visits that the events do not carry whole: fetch again, at most every 10 s. */
-function refetchSoon(ms = 10_000) {
-  if (refetchTimer) return;
-  refetchTimer = setTimeout(async () => {
-    refetchTimer = null;
-    if (!onScreen()) return;
-    try {
-      const a = await api("api/trains/active");
-      const s = live.get();
-      s.locos = a.locos || [];
-      for (const t of a.trains || []) if (!s.trains.has(t.id)) { s.trains.set(t.id, t); s.fresh.add(t.id); }
-      for (const id of [...s.trains.keys()]) if (!(a.trains || []).some((t) => t.id === id)) s.trains.delete(id);
-      draw();
-    } catch (_) { /* next event or reconnect tries again */ }
-  }, ms);
-}
+const refetch = reloader(async () => {
+  if (!onScreen()) return;
+  try {
+    const a = await api("api/trains/active");
+    const s = live.get();
+    s.locos = a.locos || [];
+    for (const t of a.trains || []) if (!s.trains.has(t.id)) { s.trains.set(t.id, t); s.fresh.add(t.id); }
+    for (const id of [...s.trains.keys()]) if (!(a.trains || []).some((t) => t.id === id)) s.trains.delete(id);
+    draw();
+  } catch (_) { /* next event or reconnect tries again */ }
+});
 
 function header(s) {
   const c = counts(s);
@@ -110,7 +98,7 @@ async function fetchTracks() {
 }
 
 function draw() {
-  if (!onScreen()) return;
+  if (!onScreen() || whenShown(draw)) return;
   const s = live.get();
   const src = sources;
   const lay = layout(src, line);
@@ -171,7 +159,12 @@ function showLayout(lay, trains) {
 /** Wayside changes come in bursts: draw at most once a second. */
 function waysideSoon() {
   if (wsTimer) return;
-  wsTimer = setTimeout(() => { wsTimer = null; if (onScreen()) { refreshWaysides(); draw(); } }, 1000);
+  wsTimer = setTimeout(() => { wsTimer = null; drawWaysides(); }, 1000);
+}
+function drawWaysides() {
+  if (!onScreen() || whenShown(drawWaysides)) return;
+  refreshWaysides();
+  draw();
 }
 
 /** Between events: drop trains whose leave time or silence window has passed (the hub's next update says so too). */
@@ -231,25 +224,26 @@ export async function renderLive(page) {
       }
       draw();
     }
-    if (m.kind === "loco") refetchSoon();
+    if (m.kind === "loco") refetch.soon(10_000);
   }));
   // after a reconnect the events in between are lost: load again
-  let first = true;
-  unsub.push(onLiveState(async (up) => {
-    if (first) { first = false; return; }
-    if (up && onScreen()) { await load().catch(() => {}); draw(); }
+  unsub.push(onReconnect(async () => {
+    if (!onScreen()) return;
+    refetch.stop();
+    await load().catch(() => {});
+    draw();
   }));
   // the records of earlier today change after the page loaded (the model's updates join parts
   // and replace records): load them again every minute, so no replaced record lingers
-  earlierTimer = setInterval(async () => {
+  unsub.push(every(async () => {
     if (!onScreen()) return;
     const t = await api("api/trains?hours=24").catch(() => null);
     if (t?.trains && onScreen()) { earlier = t.trains; draw(); }
-  }, 60_000);
+  }, 60_000, { reloads: true }));
   // the line data changes only with an import; its wayside states come with the events
-  lineTimer = setInterval(async () => { if (onScreen()) { await loadLine(); draw(); } }, 5 * 60_000);
+  unsub.push(every(async () => { if (onScreen()) { await loadLine(); draw(); } }, 5 * 60_000, { reloads: true }));
   unsub.push(sources.subscribe(() => draw()));
-  tickTimer = setInterval(tick, 5_000);
+  unsub.push(every(tick, 5_000));
   fetchTracks();
-  tracksTimer = setInterval(fetchTracks, 60_000);
+  unsub.push(every(fetchTracks, 60_000));
 }

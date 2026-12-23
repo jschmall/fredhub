@@ -3,6 +3,7 @@
 // the last hour); while ITC is not live the last known values stay, in gray (itc-model.js).
 
 import { api } from "../api.js";
+import { every, whenShown } from "../hidden.js";
 import { esc, errorHtml } from "../fmt.js";
 import { sources, config } from "../store.js";
 import { emptyHtml, receiverReason } from "../empty.js";
@@ -12,7 +13,7 @@ import { RANGES, rangeOf, view, pageHtml } from "../itc-model.js";
 let el = null;
 let range = "24h";
 let stats = null;
-let timer = null;
+let stopTimer = null;
 let unsub = null;
 let seq = 0;
 const open = new Set(); // towers with open details
@@ -20,8 +21,8 @@ const open = new Set(); // towers with open details
 const onScreen = () => el && el.isConnected && el.dataset.page === "itc";
 
 function stop() {
-  clearInterval(timer);
-  timer = null;
+  stopTimer?.();
+  stopTimer = null;
   if (unsub) unsub();
   unsub = null;
 }
@@ -34,6 +35,7 @@ async function load() {
 
 function draw() {
   if (!onScreen()) return stop();
+  if (whenShown(draw)) return;
   el.querySelector("#itc-ranges").innerHTML = RANGES.map((r) => `<button data-range="${r.key}"${r.key === range ? ` class="on"` : ""}>${esc(r.label)}</button>`).join("");
   if (!stats) return;
   // no message in the range: the reason first (the tables below only say that they are empty)
@@ -46,9 +48,9 @@ function showError(e) {
   if (onScreen()) el.querySelector("#itc-body").innerHTML = `<section class="card">${errorHtml(e)}</section>`;
 }
 
-function every() {
-  clearInterval(timer);
-  timer = setInterval(() => (onScreen() ? load().then(draw, () => {}) : stop()), range === "1h" ? 20_000 : 60_000);
+function follow() {
+  stopTimer?.();
+  stopTimer = every(() => (onScreen() ? load().then(draw, () => {}) : stop()), range === "1h" ? 20_000 : 60_000);
 }
 
 export async function renderItc(page, q = {}) {
@@ -73,7 +75,7 @@ export async function renderItc(page, q = {}) {
     history.replaceState(null, "", `#/itc${range === "24h" ? "" : `?range=${range}`}`);
     draw();
     load().then(draw, showError);
-    every();
+    follow();
   });
   unsub = sources.subscribe(() => (onScreen() ? draw() : stop()));
   draw();
@@ -83,5 +85,5 @@ export async function renderItc(page, q = {}) {
     return showError(e);
   }
   draw();
-  every();
+  follow();
 }

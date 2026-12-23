@@ -11,6 +11,7 @@ import { initTheme } from "./theme.js";
 import { buildShell, setActive, setTitle, setIntro, renderSources, renderConn } from "./shell.js";
 import { initTips } from "./tips.js";
 import { PAGES } from "./pages.js";
+import { every, whenShown } from "./hidden.js";
 import { onLiveBeacon, parkMap } from "./map.js";
 
 const $page = document.getElementById("page");
@@ -58,9 +59,13 @@ async function loadConfig() {
   } catch (_) { return false; }
 }
 
+function showSources() {
+  if (!whenShown(showSources)) renderSources(sources.get());
+}
+
 // the shell follows the source state; a page re-renders when the view mode changes
 sources.subscribe((s, wasMode) => {
-  renderSources(s);
+  showSources();
   if (current && wasMode && wasMode !== s.mode) render();
 });
 
@@ -75,9 +80,9 @@ buildShell();
 initTips();
 initTheme();
 renderConn();
-setInterval(() => renderConn(), 1000);
-setInterval(() => sources.set(tick(sources.get())), 10_000);
-setInterval(loadConfig, 30_000);
+every(() => renderConn(), 1000);
+every(() => sources.set(tick(sources.get())), 10_000, { reloads: true });
+every(loadConfig, 30_000, { reloads: true });
 window.addEventListener("hashchange", () => { window.scrollTo(0, 0); render(); });
 
 await loadConfig();
