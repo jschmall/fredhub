@@ -26,6 +26,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   messages, “Older” goes on with the day before. Before, a search by ID stopped after the last day, and a search for a quiet channel
   read all packets. The API paths `/api/raw/itc` and `/api/itc/packets` do the same: follow `next_before` until it is `null`, also
   when a page is empty.
+- **Database:** the hub deletes the index `frames_pass`, because another index does the same work. A rollback is possible: 0.31.0
+  makes the index again at its start.
 
 ### Fixed
 - Hub: `received` in `/api/stats` and `fredhub_messages_received_total` in `/metrics` counted a packet with an ITC beacon twice. The

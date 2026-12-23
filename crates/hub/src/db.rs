@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS frames (
     kind TEXT NOT NULL DEFAULT 'eot'
 );
 CREATE INDEX IF NOT EXISTS frames_ts ON frames(ts_ms);
-CREATE INDEX IF NOT EXISTS frames_pass ON frames(pass_id);
 CREATE INDEX IF NOT EXISTS frames_unit ON frames(unit_addr, ts_ms);
 -- Frames found on fredd probe channels (survey of unknown traffic, e.g. DPU); not part of passes.
 CREATE TABLE IF NOT EXISTS probe_frames (
@@ -116,6 +115,8 @@ pub fn itc_ids(msg: &Value) -> Vec<String> {
 /// Created after the migrations (it needs the `kind` column).
 const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS frames_pass_kind ON frames(pass_id, kind, ts_ms);
+-- versions before 0.32.0 had an index on `pass_id` alone: the one above does the same
+DROP INDEX IF EXISTS frames_pass;
 ";
 
 pub struct Db {
