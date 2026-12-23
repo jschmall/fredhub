@@ -71,6 +71,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub: after an internal error (a panic) the hub could continue to run without storing anything, while its health check said that all was
   well. The hub now stops with exit code 101, and Docker starts it again if the compose file has a `restart` line, as the example has. The
   reason is in the log.
+- Hub: one EOT or HOT message with a number in the field `raw` stopped all updates of the trains for up to 36 hours. While it was
+  stored, the hub could also not make all train records again, as some updates of fredhub need. The hub now refuses such a message
+  and counts it as rejected. If one is already stored, the hub does not use it for trains, and writes this to the log at most once
+  per hour. fredd does not send such messages.
 
 ### Security
 - Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this

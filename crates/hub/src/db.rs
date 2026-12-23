@@ -4,6 +4,8 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const SCHEMA: &str = "
 PRAGMA journal_mode = WAL;
@@ -201,6 +203,35 @@ fn itc_row(r: &rusqlite::Row) -> rusqlite::Result<ItcBase> {
     })
 }
 
+fn point_row(r: &rusqlite::Row) -> rusqlite::Result<Point> {
+    Ok(Point {
+        ts_ms: r.get(0)?,
+        hot: r.get::<_, String>(1)? == "hot",
+        freq_offset_hz: r.get(2)?,
+        rf_dbfs: r.get(3)?,
+        bch_corrected: r.get(4)?,
+        pressure: r.get(5)?,
+        motion: r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0,
+        raw: r.get(7)?,
+        repeater: r.get(8)?,
+        freq_quality: r.get(9)?,
+    })
+}
+
+/// The train model reads the same frames every few seconds: one log line per hour is enough.
+fn log_bad_frames(unit: i64, count: usize, id: i64, e: &rusqlite::Error) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if last.is_some_and(|t| t.elapsed() < Duration::from_secs(3600)) {
+        return;
+    }
+    *last = Some(Instant::now());
+    eprintln!(
+        "fredhub: {count} stored messages of unit {unit} have a field of the wrong type and are not used for trains \
+         (first: message {id}, {e}). This line comes at most once per hour."
+    );
+}
+
 /// One frame of a unit, reduced to what train and speed analysis needs.
 #[derive(Debug, Clone, Serialize)]
 pub struct Point {
@@ -349,7 +380,7 @@ impl Db {
         conn.execute_batch(INDEXES)?;
         if crate::itc_store::migrate(&mut conn)? {
             // the old packet table's pages are free now: give them back to the disk
-            let t0 = std::time::Instant::now();
+            let t0 = Instant::now();
             conn.execute_batch("VACUUM")?;
             eprintln!(
                 "fredhub: database compacted (VACUUM) in {:.1} s",
@@ -668,28 +699,26 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The frames of one unit in [from_ms, to_ms], oldest first, reduced to [`Point`]s.
+    /// The frames of one unit in [from_ms, to_ms], oldest first, reduced to [`Point`]s. A stored
+    /// frame with a field of the wrong type is left out: it must not stop the train model.
     pub fn unit_points(&self, unit: i64, from_ms: i64, to_ms: i64) -> Result<Vec<Point>> {
         let mut st = self.conn.prepare_cached(
             "SELECT ts_ms, kind, freq_offset_hz, rf_dbfs, bch_corrected, pressure, motion,
-                    json_extract(msg, '$.raw'), repeater, freq_quality FROM frames
+                    json_extract(msg, '$.raw'), repeater, freq_quality, id FROM frames
              WHERE unit_addr = ?1 AND ts_ms BETWEEN ?2 AND ?3 ORDER BY ts_ms, id",
         )?;
-        let rows = st.query_map(params![unit, from_ms, to_ms], |r| {
-            Ok(Point {
-                ts_ms: r.get(0)?,
-                hot: r.get::<_, String>(1)? == "hot",
-                freq_offset_hz: r.get(2)?,
-                rf_dbfs: r.get(3)?,
-                bch_corrected: r.get(4)?,
-                pressure: r.get(5)?,
-                motion: r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0,
-                raw: r.get(7)?,
-                repeater: r.get(8)?,
-                freq_quality: r.get(9)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut rows = st.query(params![unit, from_ms, to_ms])?;
+        let (mut out, mut bad) = (Vec::new(), Vec::new());
+        while let Some(r) = rows.next()? {
+            match point_row(r) {
+                Ok(p) => out.push(p),
+                Err(e) => bad.push((r.get::<_, i64>(10)?, e)),
+            }
+        }
+        if let Some((id, e)) = bad.first() {
+            log_bad_frames(unit, bad.len(), *id, e);
+        }
+        Ok(out)
     }
 
     /// Delete frames and passes that ended before `cutoff_ms`.
@@ -762,6 +791,90 @@ mod tests {
         assert_eq!(page2, vec![a1.pass_id]);
         assert_eq!(db.prune(100_000).unwrap(), 2);
         assert_eq!(db.totals().unwrap().frames, 1);
+    }
+
+    /// Fields of the wrong type in stored messages: the train model leaves these frames out and
+    /// goes on, and the other trains stay the same.
+    #[test]
+    fn bad_stored_messages_do_not_stop_the_train_model() {
+        use crate::train_model::{rebuild_all, update, Update};
+        const NOW: i64 = 1_800_000_000_000;
+        let t0 = NOW - 600_000;
+        let frame = |unit: i64, raw: Value| {
+            let mut m = msg(unit, 80, true);
+            m["freq_offset_hz"] = json!(-40.0);
+            m["rf_dbfs"] = json!(-50.0);
+            m["raw"] = raw;
+            m
+        };
+        let build = |bad: bool| {
+            let mut db = Db::open(":memory:", 120_000).unwrap();
+            for i in 0..12 {
+                db.insert(t0 + i * 10_000, frame(7, json!("01ab"))).unwrap();
+                let d = json!({"type": "dpu", "freq_hz": 457_925_000, "raw": "01", "dpu": {"train_key": "55",
+                    "addr": "0102", "role": "remote", "kind": "status", "status": {"brake_pipe_psi": 90.0}}});
+                db.insert_dpu(t0 + i * 10_000, &d).unwrap();
+            }
+            if bad {
+                for (i, raw) in [json!(12), json!(1.5), json!(true), json!({}), json!([1])]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let i = i as i64;
+                    db.insert(t0 + i * 10_000, frame(9, raw.clone())).unwrap();
+                    let d = json!({"type": "dpu", "freq_hz": 457_950_000, "raw": raw, "freq_offset_hz": "x", "dpu": {"train_key": "66",
+                        "addr": "0304", "role": "remote", "kind": "status", "status": raw}});
+                    db.insert_dpu(t0 + i * 10_000, &d).unwrap();
+                }
+                // every other column that is read, with text that is no number
+                for col in [
+                    "freq_offset_hz",
+                    "rf_dbfs",
+                    "bch_corrected",
+                    "pressure",
+                    "motion",
+                    "repeater",
+                    "freq_quality",
+                ] {
+                    let f = db.insert(t0 + 60_000, frame(9, json!("01ab"))).unwrap();
+                    db.conn
+                        .execute(
+                            &format!("UPDATE frames SET {col} = 'x' WHERE id = ?1"),
+                            params![f.id],
+                        )
+                        .unwrap();
+                }
+                db.insert(t0 + 70_000, frame(9, json!("01ab"))).unwrap();
+            }
+            Mutex::new(db)
+        };
+        // the records without their ids; those of the bad messages apart
+        let records = |db: &Mutex<Db>| {
+            let mut all = db.lock().unwrap().train_records(0, 100).unwrap();
+            for r in &mut all {
+                r.as_object_mut().unwrap().remove("id");
+            }
+            all.retain(|r| r["unit_addr"] != 9 && !r["dpu"].to_string().contains("66"));
+            all.sort_by_key(|r| r.to_string());
+            for r in &mut all {
+                r.as_object_mut().unwrap().remove("parts"); // row ids
+            }
+            all
+        };
+        let (good, bad) = (build(false), build(true));
+        for db in [&good, &bad] {
+            rebuild_all(db, NOW, 0, 120_000, None, None).unwrap();
+        }
+        let want = records(&good);
+        assert!(!want.is_empty());
+        assert_eq!(records(&bad), want);
+        for how in [Update::Fast, Update::Full] {
+            update(&bad, how, NOW, 120_000, None, None).unwrap();
+            assert_eq!(records(&bad), want);
+        }
+        // the good frame of the same unit is still used (`{}` and `[1]` are read as text)
+        let pts = bad.lock().unwrap().unit_points(9, 0, NOW).unwrap();
+        assert_eq!(pts.len(), 3);
     }
 
     fn hot(unit: i64) -> Value {
