@@ -47,8 +47,8 @@ Code: `radio_kind`, `packet_radios` and `loco_end` in `crates/core/src/itc/link.
 - [ ] Doppler speed: show it again when 10 trains or more agree with the wayside speed within 10 mph (`doppler_trial`)
 - [ ] Doppler speed: the nearest main line can be the wrong one where lines run close together
 - [ ] Speed limits in the model: 90 mph between waysides (`LEG_MAX_MPH`), about 100 mph for Doppler (`V_MAX`)
-- [ ] Test the OpenStreetMap query in a large city. A wider test query (rail, subway and light rail, 25 km) returned 13.6 MB for
-  New York, and failed once with HTTP 502 for Chicago
+- [x] Test the OpenStreetMap query in a large city. New York (8.2 MB, 7,535 tracks) and Chicago (8.6 MB, 9,379 tracks) work. The
+  public server was full (HTTP 502) for 5 of 9 requests; fredhub tries again by itself
 
 ## Step 5: other people can run it
 

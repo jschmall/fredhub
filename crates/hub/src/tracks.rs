@@ -126,6 +126,17 @@ pub fn distance_to(lat: f64, lon: f64, coords: &[[f64; 2]]) -> Option<(f64, [f64
     best
 }
 
+/// Refuse an answer that is not complete. When a query runs out of time or memory, Overpass still
+/// answers HTTP 200, with the ways it had until then (or none) and the error in `remark`. Kept,
+/// that would be the map for `REFRESH_DAYS`.
+pub fn complete(v: &serde_json::Value) -> Result<()> {
+    if let Some(r) = v["remark"].as_str().filter(|r| r.contains("error")) {
+        anyhow::bail!("the server stopped the query: {r}");
+    }
+    anyhow::ensure!(v["elements"].is_array(), "the answer has no list of ways");
+    Ok(())
+}
+
 /// Parse an Overpass `out geom tags` answer.
 pub fn parse_overpass(v: &serde_json::Value) -> Vec<Line> {
     let mut out = Vec::new();
@@ -232,6 +243,7 @@ impl Source {
             .context("overpass request")?
             .into_json()
             .context("overpass answer")?;
+        complete(&body).context("overpass answer")?;
         let t = Tracks {
             fetched_ms: chrono::Utc::now().timestamp_millis(),
             radius_m: self.radius_m,
@@ -361,6 +373,23 @@ mod tests {
             (2, Some("Example Subdivision"))
         );
         assert!((m.distance_m - 786.0).abs() < 5.0);
+    }
+
+    #[test]
+    fn an_answer_that_is_not_complete_is_refused() {
+        let way = serde_json::json!({"type": "way", "id": 1,
+            "geometry": [{"lat": 45.0, "lon": -100.0}, {"lat": 45.1, "lon": -100.0}]});
+        let timeout = "runtime error: Query timed out in \"query\" at line 1 after 91 seconds.";
+        for elements in [serde_json::json!([]), serde_json::json!([way])] {
+            let ok = serde_json::json!({"elements": elements});
+            assert!(complete(&ok).is_ok());
+            let cut = serde_json::json!({"elements": elements, "remark": timeout});
+            assert!(complete(&cut)
+                .unwrap_err()
+                .to_string()
+                .contains("timed out"));
+        }
+        assert!(complete(&serde_json::json!({})).is_err());
     }
 
     #[test]

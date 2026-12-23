@@ -216,7 +216,8 @@ same query (a union) for those within 2 km (`CORRIDOR_M`) of the station's line:
 wayside positions in milepost order as a linestring (rounded to 1e-4 deg, at most 200 points). Caches them in
 `railways.json` next to the database with the corridor they were fetched for, refreshes monthly and when the
 corridor changes (compared every 5 min, so a line import is picked up), and retries failed fetches after
-1, 2, 5, 15 min then hourly. The map routes the station's line over these ways (main line preferred) between
+1, 2, 5, 15 min then hourly. An answer with an error in `remark` (Overpass sends HTTP 200 when a query
+runs out of time or memory) counts as failed. The map routes the station's line over these ways (main line preferred) between
 neighbouring waysides. Nearest line: flat projection around the station, point-to-segment distance;
 main = `usage=main` without `service`. A later step can fit the Doppler curve along the real track shape
 instead of a straight line, and place trains on the map.

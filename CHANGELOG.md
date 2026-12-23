@@ -11,6 +11,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Fixed
+- Map: when the server for the rail lines ran out of time or memory, fredhub could keep an empty or partial map for 30 days. It now
+  keeps the map that it has, writes the reason to the log, and tries again.
+- Map: the page opens faster in a large city, where there are thousands of tracks. The name of a track is now at the pointer.
+
 ## [0.31.0] - 2026-12-22
 
 Ready images replace the build at the installation, a new page saves the settings of the place, and the hub also takes messages during long jobs.
