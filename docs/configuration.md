@@ -113,6 +113,15 @@ You can also save these settings on the page **Setup** (`#/setup`), without a ch
 | `FREDHUB_TRACKS_RADIUS_M` | `25000` | Search radius for rail lines around the station, meters (1000-100000). With line data, fredhub also gets the rail within 2 km of your line, for its full length |
 | `FREDHUB_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Server for the rail lines (Overpass API) |
 
+### Network
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDHUB_ALLOWED_HOSTS` | | Names under which people open fredhub, separated with commas, for example `fredhub.example.com,fredhub`. fredhub then refuses all other names (answer 421). This stops a web site that points its own name at the address of your hub. IP addresses and `localhost` always work. Empty: all names. Include the names that other programs use, such as Prometheus |
+
+Behind a proxy, let the proxy keep the header `Host` or send `X-Forwarded-Host`, or put the public name in `FREDHUB_ALLOWED_HOSTS`. Else the pages
+do not get live messages.
+
 ### Storage
 
 | Variable | Default | Meaning |

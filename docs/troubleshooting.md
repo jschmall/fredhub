@@ -70,6 +70,7 @@ To hear what is there, record the transmissions: set `FREDD_RECORD_DIR: "/rec"` 
 | **Setup** does not take the code | The code is in the newest lines of `docker compose logs fredhub \| grep "setup code"` |
 | **Setup** shows a setting that you cannot change | The compose file sets it. Delete the line there, then `docker compose up -d` |
 | "The rail lines are not on the map yet" | The OpenStreetMap server did not answer. fredhub tries again after some minutes, then each hour |
+| The page says that it is not connected, and the log says `live socket refused` | A proxy changes the name of your hub: see [Network](configuration.md#network) |
 | No track diagram | fredhub has no rail information for your line yet (work in progress), or your station is not on the line that it knows. `/api/itc/line` gives the `reason` |
 | Signals show code numbers | The meaning of the codes of this railroad is not known: [itc-railroads.md](technical/itc-railroads.md) |
 

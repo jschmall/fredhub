@@ -5,20 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>fredhub</title>
-<script>
-// before the first paint: the saved theme (or ?theme= for screenshots), so the page does not flash
-(function () {
-  var q = new URLSearchParams(location.search).get("theme");
-  var t = /^(auto|light|dark)$/.test(q || "") ? q : (localStorage.getItem("fredhub-theme") || "auto");
-  var r = document.documentElement;
-  r.dataset.theme = t;
-  r.dataset.dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches) ? "1" : "0";
-  // errors are also written to <html data-js-errors>, for the headless smoke test (scripts/js-test.sh)
-  var note = function (m) { r.dataset.jsErrors = (r.dataset.jsErrors ? r.dataset.jsErrors + " | " : "") + m; };
-  addEventListener("error", function (e) { note(e.message || "error"); });
-  addEventListener("unhandledrejection", function (e) { note(String(e.reason && e.reason.message || e.reason)); });
-})();
-</script>
+<script src="js/first.js"></script>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="css/fredhub.css">
 </head>

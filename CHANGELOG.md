@@ -18,6 +18,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd: the statistics have `lost_s`, all the time of lost samples in seconds, also from losses too short for `overflows`. The
   Receivers page shows it at “Lost data”, and `/metrics` has `fredhub_decoder_lost_seconds`. For RTL-SDR and `rtltcp:` inputs. The
   meaning of `overflows` does not change.
+- **Setting:** `FREDHUB_ALLOWED_HOSTS` has the names under which the hub answers. It is empty at first, which allows all names. See
+  [Network](docs/configuration.md#network).
 
 ### Changed
 - Hub: `/api/stats` and `/metrics` answer faster with a large database: the hub counts only the messages that are new since the last
@@ -61,6 +63,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Security
 - Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
   sends made-up beacons could fill the database, the memory and the map.
+- **Breaking:** a page of a different web site cannot open the live socket (`/api/live`) of your hub any more. Programs that are no
+  browser are not affected. If your proxy changes the header `Host` and sends no `X-Forwarded-Host`, set `FREDHUB_ALLOWED_HOSTS`, or
+  the pages get no live messages.
+- Hub: the web pages have a content policy: the browser runs only the scripts of the hub, and gets data and images only from the
+  hub, the map servers and the rail map.
 
 ## [0.31.0] - 2026-12-22
 

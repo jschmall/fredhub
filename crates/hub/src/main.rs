@@ -6,6 +6,7 @@ mod db;
 mod dpu;
 mod equipment;
 mod fair;
+mod guard;
 mod ingest;
 mod itc;
 mod itc_stats;
@@ -105,6 +106,10 @@ struct Args {
         hide_env_values = true
     )]
     carto_key: String,
+    /// Host names that the hub answers to, comma-separated (e.g. fredhub.example.com). Empty: all.
+    /// IP addresses and localhost always work.
+    #[arg(long, env = "FREDHUB_ALLOWED_HOSTS", default_value = "")]
+    allowed_hosts: String,
     /// Overpass API endpoint.
     #[arg(
         long,
@@ -291,6 +296,9 @@ struct Config {
     station_label: String,
     /// Empty: the browser's own zone.
     timezone: String,
+    /// Host names that the hub answers to (empty: all). Not for the pages.
+    #[serde(skip)]
+    allowed_hosts: Vec<String>,
 }
 
 fn opt_f64(name: &str, s: &str) -> Result<Option<f64>> {
@@ -381,6 +389,7 @@ impl Config {
             itc_retention_days: a.itc_retention_days,
             station_label,
             timezone,
+            allowed_hosts: guard::parse_hosts(&a.allowed_hosts)?,
         })
     }
 }
@@ -725,6 +734,10 @@ fn app(state: St) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .fallback(static_fallback)
         .layer(compression())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            guard::layer,
+        ))
         .with_state(state)
 }
 
@@ -2384,8 +2397,24 @@ struct LiveQuery {
 async fn api_live(
     State(st): State<St>,
     Query(q): Query<LiveQuery>,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
+    if !guard::origin_allowed(&headers, &st.cfg.allowed_hosts) {
+        guard::log_refused(|| {
+            format!(
+                "live socket refused: the page is from {:?}, but the request is for {:?}. Behind a proxy: let it keep the header \
+                 Host, or set FREDHUB_ALLOWED_HOSTS",
+                guard::shown(headers.get(header::ORIGIN)),
+                guard::shown(headers.get(header::HOST)),
+            )
+        });
+        return (
+            StatusCode::FORBIDDEN,
+            "a page of a different site cannot open the live socket\n",
+        )
+            .into_response();
+    }
     let topics = match raw::Topics::parse(
         q.topics.as_deref(),
         q.link_type.as_deref(),
@@ -3643,6 +3672,53 @@ pub(crate) mod tests {
         );
         assert!(!r.headers().contains_key("content-encoding"));
         assert!(!r.headers().contains_key("vary"));
+    }
+
+    /// The security headers, the check of the host name, and who may open a live socket.
+    #[tokio::test]
+    async fn hosts_origins_and_headers() {
+        let args = Args::parse_from(["fredhub", "--allowed-hosts", "fredhub.example.com"]);
+        let mut st = std::sync::Arc::into_inner(state("")).unwrap();
+        let open = super::app(state(""));
+        st.cfg = Config::from_args(&args).unwrap();
+        let listed = super::app(std::sync::Arc::new(st));
+        let mut at = Vec::new();
+        for app in [open, listed] {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            at.push(l.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(l, app).await });
+        }
+        tokio::task::spawn_blocking(move || {
+            let ask = |i: usize, head: &str| {
+                use std::io::{Read, Write};
+                let mut c = std::net::TcpStream::connect(at[i]).unwrap();
+                write!(c, "GET {head}\r\n\r\n").unwrap();
+                let (mut b, mut one) = (Vec::new(), [0u8]);
+                while !b.ends_with(b"\r\n\r\n") && c.read(&mut one).unwrap() == 1 {
+                    b.push(one[0]);
+                }
+                String::from_utf8(b).unwrap().to_lowercase()
+            };
+            let page = ask(0, "/ HTTP/1.1\r\nhost: any.example");
+            assert!(page.starts_with("http/1.1 200"));
+            assert!(page.contains("content-security-policy: default-src 'self'; script-src 'self';"));
+            assert!(page.contains("x-content-type-options: nosniff"));
+            let api = ask(0, "/api/itc HTTP/1.1\r\nhost: any.example");
+            assert!(api.contains("nosniff") && !api.contains("content-security-policy"));
+            for (host, ok) in [("fredhub.example.com", true), ("127.0.0.1", true), ("any.example", false)] {
+                let r = ask(1, &format!("/api/itc HTTP/1.1\r\nhost: {host}"));
+                assert!(r.starts_with(if ok { "http/1.1 200" } else { "http/1.1 421" }), "{r}");
+            }
+            let live = |origin: &str| {
+                ask(0, &format!("/api/live HTTP/1.1\r\nhost: hub:8083\r\nconnection: upgrade\r\nupgrade: websocket\r\n\
+                                 sec-websocket-version: 13\r\nsec-websocket-key: AAAAAAAAAAAAAAAAAAAAAA=={origin}"))
+            };
+            assert!(live("").starts_with("http/1.1 101"));
+            assert!(live("\r\norigin: http://hub:8083").starts_with("http/1.1 101"));
+            assert!(live("\r\norigin: https://evil.example").starts_with("http/1.1 403"));
+        })
+        .await
+        .unwrap();
     }
 
     /// Long histories are cut, and the answer says so.
