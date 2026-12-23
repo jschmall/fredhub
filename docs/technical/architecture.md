@@ -83,7 +83,10 @@ squares for c0, c1 over +-15 min. c1 absorbs the slow drift seen in the data (al
 together by about +-25 Hz over hours, also while stopped; the HOT transmitter on the same SDR did not,
 so it is not the SDR). A speed is reported only when both plateaus have bursts, the step explains most of
 the variance (residual < 35% of a drift-only line), the RMS residual is under 8 Hz and the step is over
-5 Hz. **The result is not shown yet**: few direct frames were compared with wayside speeds (45 against 40, 31 against 42 and
+5 Hz. The search stops at 45 m/s (100 mph, `V_MAX`), and this is sufficient: freight trains, which have the EOT, run at most at
+80 mph ([49 CFR 213.9](https://www.ecfr.gov/current/title-49/section-213.9), class 5 track), and most passenger trains need no EOT
+([49 CFR 232.407(e)](https://www.ecfr.gov/current/title-49/section-232.407)). On the recordings, limits from 45 to 70 m/s give the same speeds. In a simulation, a
+higher limit takes a carrier step of 150 Hz or more, which is no train, for a speed. A faster train gets no speed, not a wrong one. **The result is not shown yet**: few direct frames were compared with wayside speeds (45 against 40, 31 against 42 and
 27 against 44 mph). The API gives `speed.none` = `not_proven`, and the record keeps the result in `doppler_trial`.
 `SPEED_PROVEN` in `trains.rs` shows it again; the condition is 10 trains or more that agree with the wayside speed within
 10 mph. Until then the closest approach comes from the strongest direct burst only. On 38 trains in the recordings (27 with direct frames) the fit gives a speed
@@ -118,8 +121,16 @@ one day before those are built again then.
 - *Wayside track* (ITC): a signal that changes from a proceed code to an occupied code (`class` column of the
   railroad's code table: UP 14 restricting and 15 stop, inferred) is a head passing it, in the direction the
   signal faces. Unknown codes are neither. A change that drops signals facing both ways is not a passage.
-  Passages are chained in group order (next wayside 1-6 groups on, 10 s-30 min later, at most 90 mph between
-  mileposts); tracks of fewer than 3 passages are dropped (signals also drop when a route is set).
+  Passages are chained in group order (next wayside 1-6 groups on, 10 s-30 min later, at a speed that a train can have between
+  the mileposts, see *Fast trains*); tracks of fewer than 3 passages are dropped (signals also drop when a route is set).
+  *Fast trains*: a leg up to 90 mph (`LEG_MAX_MPH`) counts by itself. A leg from 90 to 180 mph (`LEG_FAST_MPH`) counts only when the leg
+  before or after it has at least 2/3 of its speed: a real train is fast on more than one leg, and signals that drop for a route are not.
+  In 4 days of data of one line (119 tracks, no train over about 80 mph), a limit of 125 or 150 mph without this condition changed 7 and 17
+  tracks, and the new fast legs had slow legs beside them, so they were wrong. With the condition all tracks stayed the same. No recording has a train
+  over 90 mph: that case is tested with made-up trains only. Milepost errors also break the tracks of slower trains: with errors of 0.1 mi, a made-up 79 mph
+  train past 11 waysides was one track in 48% of the runs before, and in 99% now. Why 180: the fastest
+  passenger trains on lines with ITC radio run at 110 to 125 mph ([class 6 and 7 track](https://www.ecfr.gov/current/title-49/section-213.307)),
+  and milepost errors make a leg look faster.
   *Head times*: a wayside repeats a new state every 4 s for 120 s, then about every 15 min. A change
   heard in fewer than 3 transmissions with no other change soon after was first heard in a later keepalive: it
   may have happened any time since the wayside's previous packet; a burst heard over less than 120 s may have
