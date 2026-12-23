@@ -17,11 +17,16 @@ changed setting) and **Update** (something to do). Entries use the file names an
   import files to copy. Live and Trains link to it when they have no trains for one of these reasons.
 
 ### Fixed
+- Hub: a locomotive of a railroad whose radio IDs fredhub does not know had no visit before the message with its number, and earlier visits were
+  missing. Now its visits start at its first message. A locomotive whose number is cut off in the message also gets a visit, with the
+  number unknown. A radio that gives no locomotive address stays an unknown radio, because it can be a signal.
+- **Database:** three new tables, `itc_radio_visits`, `itc_radio_visit_bases` and `itc_loco_radios`, and ITC model version 6: the hub makes the ITC
+  data again once from the stored packets at the first start. A rollback to 0.31.0 is possible. It makes the ITC data again too, and
+  deletes locomotive visits older than `FREDHUB_ITC_RAW_DAYS`.
 - Hub: an update with a new ITC model deleted locomotive visits, base handovers and radio sightings older than
   `FREDHUB_ITC_RAW_DAYS` (7 days by default). They now stay. Only the newer ones are made again.
 - Hub: after such an update, trains no longer point to locomotive visits that are gone, and the packets of a locomotive and the
-  messages of a wayside are not counted twice or lost. **Database:** no new tables or columns, and no conversion now. A rollback to 0.31.0 is
-  possible. But 0.31.0 still deletes the older visits when it opens a database that a later ITC model made.
+  messages of a wayside are not counted twice or lost.
 
 ## [0.31.0] - 2026-12-22
 

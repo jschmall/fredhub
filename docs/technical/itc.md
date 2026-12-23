@@ -146,8 +146,16 @@ version) is built from the stored packets at start-up, and live packets are appl
   with the base the packet names (the base end of a unicast), channel and link type. Packets name one base. A run of
   sightings of one radio by one base, link type and channel, no more than 5 minutes apart, is one row with its count
   (`n`), first and last time and first packet.
-- **Visits** (`itc_visits`, `itc_visit_bases`): the sightings of one locomotive radio (prefix 49 or 83, or one with a
-  binding), no more than `FREDHUB_ITC_VISIT_GAP` minutes apart (default 10). The base handover is the sequence of
+- **Which radio is a locomotive**: one with prefix 49 or 83, one with a road number, or one that gives an address of its own that
+  starts with `l.` when the rest is cut off or not readable (`itc_loco_radios`; confirmed by the address format, not by the number). The hub
+  does not make up a number: the page shows the radio ID and "number unknown". These things are no proof, and the hub does not use them:
+  that a radio moves between bases (in 4 days of data on one line, 26 of 31 radios with a wayside prefix registered at two bases or more), or that it has the same
+  first byte as a known locomotive (one prefix can have several kinds of radio; not known for other railroads).
+- **Visits of other radios** (`itc_radio_visits`, `itc_radio_visit_bases`): the hub keeps the visits of each radio that is not a base and not a
+  known locomotive apart. No page and no route shows them: most are waysides. When the radio turns out to be a locomotive, they move to
+  the locomotive visits, so its visit starts at its first packet, not at the one with the number. A number that comes later goes to the
+  same visit. Train records of the last day get the locomotive at once, older ones at the next start of the hub.
+- **Visits** (`itc_visits`, `itc_visit_bases`): the sightings of one locomotive radio, no more than `FREDHUB_ITC_VISIT_GAP` minutes apart (default 10). The base handover is the sequence of
   serving bases. An ACQ, ACK or unicast packet (registration traffic) moves the serving base at once. CNTL and QSTAT
   move it only after 3 in a row from the new base, because a base still names a locomotive for a while after it left.
   Radio IDs are found by prefix, so a few are false (seen once or twice): the API hides visits with fewer than 3

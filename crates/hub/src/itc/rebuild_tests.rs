@@ -16,6 +16,12 @@ const CUT: i64 = T0 + 13 * DAY + DAY / 2;
 const DAILY: u32 = 0x49f0a1; // every day from 11:50 to 12:20
 const LONG: u32 = 0x49f0a2; // from 30 h before the cut until 5 h after it
 const SOON: u32 = 0x49f0a3; // a visit that ends just before the cut, the next starts soon after it
+                            // radios with a prefix that says nothing
+const LATE: u32 = 0x21f0b1; // every day from 13:00 to 13:20, gives its number on the 16th day at 13:10
+const EARLY: u32 = 0x21f0b2; // at 14:00, gives its number on the 3rd day
+const CUT_OFF: u32 = 0x21f0b3; // at 15:00, only ever gives an address without its end, on the 16th day
+const OTHER: u32 = 0x21f0b4; // at 16:00, gives a wayside address
+const SILENT: u32 = 0x21f0b5; // from an hour before the cut until an hour after it, gives nothing
 const BASE: u32 = 0x48f001;
 const BASE2: u32 = 0x38aa01; // its prefix is not a base's: learned from its CNTL
 const WAYSIDE: u64 = 780_299_901_203; // changes every day
@@ -49,6 +55,22 @@ fn named(loco: u32, number: &str) -> (i64, Vec<u8>) {
     (0x70, p)
 }
 
+/// A message from `radio`, whose own address is `from`. Without `end`, the packet ends in the address.
+fn addressed(radio: u32, from: &str, end: bool) -> (i64, Vec<u8>) {
+    let mut m = vec![0x18, 0, 0, 1, 2, 3, 4];
+    m.extend(b"b.xx\0");
+    m.extend(from.bytes());
+    if end {
+        m.push(0);
+    }
+    let mut p = [u24(radio), u24(BASE)].concat();
+    p.extend([0x10, 0, m.len() as u8 + 12]);
+    p.extend([u24(radio), u24(BASE)].concat());
+    p.extend([0, 0x10, 0xaa, 0xbb, 0, m.len() as u8]);
+    p.extend(m);
+    (0x70, p)
+}
+
 fn signals(wiu: u64, codes: &[u8]) -> (i64, Vec<u8>) {
     let mut p = wiu.to_be_bytes()[3..].to_vec();
     p.extend([0x82, 7, 1]);
@@ -71,6 +93,13 @@ fn hub() -> Db {
 
 fn hub_until(days: i64) -> Db {
     let mut d = super::tests::db();
+    for (ts, p) in packets(days) {
+        put(&mut d, ts, p, true);
+    }
+    d
+}
+
+fn packets(days: i64) -> Vec<(i64, (i64, Vec<u8>))> {
     let mut all: Vec<(i64, (i64, Vec<u8>))> = Vec::new();
     for day in 0..days {
         let t = T0 + day * DAY + DAY / 2;
@@ -87,6 +116,21 @@ fn hub_until(days: i64) -> Db {
             all.push((t + 5 * MIN + 100 + s * 4_000, signals(WAYSIDE, &[3, 15])));
         }
         all.push((t + 12 * MIN + 100, signals(WAYSIDE, &[3, 8])));
+        for (h, radio) in [(1, LATE), (2, EARLY), (3, CUT_OFF), (4, OTHER)] {
+            for k in 0..=20 {
+                let base = if k < 8 { BASE } else { BASE2 };
+                all.push((t + (h * 60 + k) * MIN + 11, cntl(base, radio)));
+            }
+        }
+        all.push((t + 250 * MIN, addressed(OTHER, "w.xx.999100", true)));
+        match day {
+            2 => all.push((t + 130 * MIN, named(EARLY, "1003"))),
+            15 => {
+                all.push((t + 70 * MIN, named(LATE, "1004")));
+                all.push((t + 190 * MIN, addressed(CUT_OFF, "l.xx.xx+10", false)));
+            }
+            _ => {}
+        }
         if day < 3 {
             all.push((t, signals(GONE, &[14, 3])));
         }
@@ -95,6 +139,9 @@ fn hub_until(days: i64) -> Db {
         all.push((CUT - 30 * 60 * MIN + k * 5 * MIN + 1, cntl(BASE, LONG)));
     }
     all.push((CUT - 29 * 60 * MIN, named(LONG, "1002")));
+    for k in -30..30 {
+        all.push((CUT + k * 2 * MIN + 13, cntl(BASE, SILENT)));
+    }
     for k in 0..10 {
         all.push((CUT - (12 - k) * MIN + 3, cntl(BASE, SOON)));
         all.push((CUT + (9 + k) * MIN + 3, cntl(BASE, SOON)));
@@ -110,10 +157,7 @@ fn hub_until(days: i64) -> Db {
     }
     all.retain(|p| p.0 < T0 + days * DAY);
     all.sort_by_key(|p| p.0);
-    for (ts, p) in all {
-        put(&mut d, ts, p, true);
-    }
-    d
+    all
 }
 
 fn rows(d: &Db, sql: &str) -> Vec<String> {
@@ -130,32 +174,39 @@ fn rows(d: &Db, sql: &str) -> Vec<String> {
     r.collect::<rusqlite::Result<_>>().unwrap()
 }
 
-/// Everything the model made, without the ids of the visits.
-fn all(d: &Db) -> Vec<(&'static str, Vec<String>)> {
-    vec![
-        (
-            "visits",
-            rows(
-                d,
+/// The visits in one of the pairs of tables, and their handovers, without the ids.
+fn visit_rows(d: &Db, t: VisitTables) -> [Vec<String>; 2] {
+    let VisitTables { visits, bases } = t;
+    [
+        rows(
+            d,
+            &format!(
                 "SELECT radio_id, start_ms, end_ms, sightings, base_id, cand_base, cand_n, cand_ms
-                 FROM itc_visits ORDER BY radio_id, start_ms",
+                 FROM {visits} ORDER BY radio_id, start_ms"
             ),
         ),
+        rows(
+            d,
+            &format!(
+                "SELECT x.radio_id, x.start_ms, b.seq, b.base_id, b.start_ms, b.end_ms, b.sightings, b.via
+                 FROM {bases} b LEFT JOIN {visits} x ON x.id = b.visit_id ORDER BY 1, 2, 3"
+            ),
+        ),
+    ]
+}
+
+/// Everything the model made, without the ids of the visits.
+fn all(d: &Db) -> Vec<(&'static str, Vec<String>)> {
+    let [visits, handovers] = visit_rows(d, LOCO_VISITS);
+    let [radio_visits, radio_handovers] = visit_rows(d, RADIO_VISITS);
+    vec![
+        ("visits", visits),
+        ("handovers", handovers),
+        ("visits of other radios", radio_visits),
+        ("handovers of other radios", radio_handovers),
         (
-            "handovers",
-            rows(
-                d,
-                "SELECT radio_id, b.* FROM (SELECT visit_id AS v, seq, base_id, start_ms, end_ms, sightings, via
-                   FROM itc_visit_bases) b JOIN itc_visits x ON x.id = b.v ORDER BY radio_id, b.start_ms, seq",
-            )
-            .iter()
-            // (the second value is the visit's id)
-            .map(|r| {
-                let mut f: Vec<&str> = r.split(' ').collect();
-                f.remove(1);
-                f.join(" ")
-            })
-            .collect(),
+            "locomotives without a number",
+            rows(d, "SELECT * FROM itc_loco_radios ORDER BY 1"),
         ),
         (
             "sightings",
@@ -241,7 +292,19 @@ fn nothing_is_lost_when_raw_packets_are_gone() {
     let mut d = hub();
     d.prune_itc(T0 - 70 * DAY, CUT).unwrap();
     let (want, old) = (all(&d), ids(&d));
-    assert_eq!(want[0].1.len(), 20 + 1 + 2);
+    // each of the locomotives with an unknown prefix has all of its visits, also those before its address
+    assert_eq!(want[0].1.len(), 20 + 1 + 2 + 3 * 20);
+    assert_eq!(want[2].1.len(), 20 + 1);
+    for (radio, number) in [(LATE, Some("1004")), (EARLY, Some("1003")), (CUT_OFF, None)] {
+        let v = d
+            .itc_visits(Some(&format!("{radio:06x}")), None, None, 1, 100)
+            .unwrap();
+        assert_eq!(v.len(), 20);
+        for v in v {
+            assert_eq!(v["loco"]["number"].as_str(), number, "{v}");
+            assert_eq!(v["bases"].as_array().unwrap().len(), 2, "{v}");
+        }
+    }
     rebuild(&mut d);
     same(&d, &want, "one new version");
     let new = ids(&d);
@@ -261,6 +324,18 @@ fn nothing_is_lost_when_raw_packets_are_gone() {
         rebuild(&mut d);
         same(&d, &want, "and so on");
     }
+}
+
+/// A hub that reads all the packets at once has the same as one that heard them one by one.
+#[test]
+fn the_stored_packets_make_the_same_model() {
+    let live = hub();
+    let mut d = super::tests::db();
+    for (ts, p) in packets(20) {
+        put(&mut d, ts, p, false);
+    }
+    read(&mut d, 0, 500, usize::MAX);
+    same(&d, &all(&live), "read at once");
 }
 
 #[test]
