@@ -47,9 +47,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   numbers rise a little more slowly now.
 - Hub: line data that you import while the train records are built again now counts for all of them. Before, a part of the records
   could keep the old line data.
-- Hub: when the OpenStreetMap server does not finish the query for the railway lines, the hub asks again after some minutes. Before,
-  it kept an answer without lines for 30 days, so the map had no lines and the speed no distance to the track. A hub that has such
-  an answer asks again after the update.
+- Hub: when the OpenStreetMap server does not finish the query for the railway lines, the hub keeps the map that it has, writes the
+  reason to the log, and asks again after some minutes. Before, it kept an empty or partial answer for 30 days, so the map had no
+  lines and the speed no distance to the track. A hub that has an answer without lines asks again after the update.
 - Hub: a message with a number that is too large for the database is refused and counted as `rejected`. Before, it caused the error
   `db insert failed` in the log, or an EOT message was stored for the device `-1`.
 - Hub API: `/api/trains/{id}` (page Train details) finds the visit of a locomotive that had more than 1,000 visits after it, and
@@ -67,6 +67,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
   send to the first one.
 - Trains page: “Show technical columns” and “Other records” also work after you leave the page and come back.
 - Web pages: when a page loads slowly and you go to another page, the late answer does not change the new page any more.
+- Map: the page opens faster in a large city, where there are thousands of tracks. The name of a track is now at the pointer.
 
 ### Security
 - Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that

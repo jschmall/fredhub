@@ -104,10 +104,17 @@ function setNote(text) {
 /** Draw the railway lines (an /api/tracks response), once; before the map exists there is nothing to do. */
 export function drawTracks(t) {
   if (!M.map || M.railLines) return;
+  // OSM rail thin and muted; the station's line (from the line data) is drawn over it. One shape for all
+  // tracks with the same label: a large city has more than 9,000 tracks, and one shape for each stops the page
+  const byLabel = new Map();
   for (const l of t.lines) {
-    // OSM rail thin and muted; the station's line (from the line data) is drawn over it
-    L.polyline(l.coords, { className: "osm-rail", weight: 1.6, pane: "rail", interactive: true })
-      .bindTooltip(esc([l.name, TRACK[l.service] || TRACK[l.usage] || ""].filter(Boolean).join(" · ") || "Rail line")).addTo(M.rail);
+    const label = [l.name, TRACK[l.service] || TRACK[l.usage] || ""].filter(Boolean).join(" · ") || "Rail line";
+    if (byLabel.has(label)) byLabel.get(label).push(l.coords); else byLabel.set(label, [l.coords]);
+  }
+  for (const [label, coords] of byLabel) {
+    // sticky: the label is at the pointer, not at the middle of the shape
+    L.polyline(coords, { className: "osm-rail", weight: 1.6, pane: "rail", interactive: true })
+      .bindTooltip(esc(label), { sticky: true }).addTo(M.rail);
   }
   M.railLines = t.lines;
   if (M.line) setLine(M.line);
