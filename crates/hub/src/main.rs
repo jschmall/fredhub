@@ -13,6 +13,7 @@ mod itc_stats;
 mod itc_store;
 mod raw;
 mod receivers;
+mod serve;
 mod setup;
 mod tracks;
 mod train_list;
@@ -626,14 +627,19 @@ async fn main() -> Result<()> {
         state.setup.shown_code()
     );
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
-    let server = axum::serve(listener, app(state.clone())).with_graceful_shutdown(async move {
-        let _ = stopped.wait_for(|s| *s).await;
-    });
-    let mut server = tokio::spawn(async move { server.await });
+    let app = app(state.clone());
+    let mut server = tokio::spawn(serve::serve(
+        listener,
+        app,
+        serve::Limits::default(),
+        async move {
+            let _ = stopped.wait_for(|s| *s).await;
+        },
+    ));
     let term = shutdown();
     tokio::pin!(term);
     let restart = tokio::select! {
-        r = &mut server => return Ok(r??),
+        r = &mut server => return Ok(r?),
         _ = &mut term => false,
         _ = state.restart.notified() => true,
     };
@@ -2428,12 +2434,18 @@ async fn api_live(
     ws.on_upgrade(move |socket| live(socket, rx, packets, topics))
 }
 
+/// How often the live socket asks its client for a sign of life, and how long it waits for one.
+const LIVE_PING: std::time::Duration = std::time::Duration::from_secs(30);
+const LIVE_SILENT: std::time::Duration = std::time::Duration::from_secs(100);
+
 async fn live(
     mut socket: WebSocket,
     mut rx: broadcast::Receiver<String>,
     mut packets: Option<broadcast::Receiver<std::sync::Arc<raw::LivePacket>>>,
     topics: raw::Topics,
 ) {
+    let mut ping = tokio::time::interval(LIVE_PING);
+    let mut heard = tokio::time::Instant::now();
     loop {
         let pk = async {
             match packets.as_mut() {
@@ -2456,9 +2468,16 @@ async fn live(
                 Err(_) => break,
             },
             incoming = socket.recv() => match incoming {
-                Some(Ok(_)) => continue,
+                Some(Ok(_)) => heard = tokio::time::Instant::now(),
                 _ => break,
             },
+            _ = ping.tick() => {
+                if heard.elapsed() > LIVE_SILENT
+                    || socket.send(WsMessage::Ping(Default::default())).await.is_err()
+                {
+                    break;
+                }
+            }
         }
     }
 }
@@ -3686,7 +3705,8 @@ pub(crate) mod tests {
         for app in [open, listed] {
             let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             at.push(l.local_addr().unwrap());
-            tokio::spawn(async move { axum::serve(l, app).await });
+            let never = std::future::pending::<()>();
+            tokio::spawn(super::serve::serve(l, app, Default::default(), never));
         }
         tokio::task::spawn_blocking(move || {
             let ask = |i: usize, head: &str| {

@@ -44,7 +44,7 @@ and 503 when the queue of messages to store is full.
 
 A web page can open this socket only when it comes from the hub itself: the name in the header `Origin` must be the name in `Host` or
 `X-Forwarded-Host`, or be in [`FREDHUB_ALLOWED_HOSTS`](../configuration.md#network). Else the answer is 403. A program that sends no `Origin` can
-always connect.
+always connect. The hub sends a WebSocket ping each 30 seconds and closes a socket that does not answer for 100 seconds.
 
 `/api/live` sends one JSON object for each event, with its `kind`: `frame` (EOT and HOT), `dpu`, `probe`, `itc` (a beacon),
 `decoder` (a stats message), `train`, `wayside` and `loco` (a change), and `itc_packet` only on request, as in

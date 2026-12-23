@@ -120,7 +120,7 @@ You can also save these settings on the page **Setup** (`#/setup`), without a ch
 | `FREDHUB_ALLOWED_HOSTS` | | Names under which people open fredhub, separated with commas, for example `fredhub.example.com,fredhub`. fredhub then refuses all other names (answer 421). This stops a web site that points its own name at the address of your hub. IP addresses and `localhost` always work. Empty: all names. Include the names that other programs use, such as Prometheus |
 
 Behind a proxy, let the proxy keep the header `Host` or send `X-Forwarded-Host`, or put the public name in `FREDHUB_ALLOWED_HOSTS`. Else the pages
-do not get live messages.
+do not get live messages. fredhub accepts 512 connections at a time, and closes a connection without data after 5 minutes.
 
 ### Storage
 

@@ -462,6 +462,8 @@ dependencies = [
  "flate2",
  "fredhub-core",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "rusqlite",
  "serde",
  "serde_json",

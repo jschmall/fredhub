@@ -68,6 +68,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   the pages get no live messages.
 - Hub: the web pages have a content policy: the browser runs only the scripts of the hub, and gets data and images only from the
   hub, the map servers and the rail map.
+- Hub: it accepts 512 connections at a time, a request must arrive in 60 seconds, and a connection without data ends after 5
+  minutes. Before, a program that opens connections and sends nothing could stop the pages.
 
 ## [0.31.0] - 2026-12-22
 

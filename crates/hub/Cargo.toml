@@ -19,6 +19,8 @@ axum = { version = "0.8", features = ["ws"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
 futures-util = { version = "0.3", default-features = false }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "service", "tokio"] }
 ureq = { version = "2", features = ["json"] }
 
 [build-dependencies]
