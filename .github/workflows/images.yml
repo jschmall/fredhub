@@ -1,7 +1,8 @@
 # The container images fredhub and fredd, for amd64 and arm64, on ghcr.io.
 # - A new tag vX.Y.Z publishes X.Y.Z, X.Y.Z-source and latest. A published version is never replaced.
 # - By hand (Actions > images > Run workflow): publishes only "test" and "test-source".
-# A hub without a decoder is of no use: nothing is published until IMAGES has both. Until then this only builds and tests.
+# A hub without a decoder is of no use: nothing gets a name until both images and their source images passed on both computers.
+# If a run fails: "Re-run failed jobs". It continues where it stopped.
 # The rules are in docs/development.md, "Images".
 name: images
 
@@ -20,8 +21,8 @@ concurrency:
 env:
   REGISTRY: ghcr.io/jschmall
   # In the order of publishing. Each NAME needs in docker/Dockerfile the targets NAME and NAME-source, and the test
-  # scripts/test-NAME-image.sh. To add the decoder: "fredd fredhub".
-  IMAGES: "fredhub"
+  # scripts/test-NAME-image.sh. The decoder is first: a hub never has a name before its decoder has one.
+  IMAGES: "fredd fredhub"
 
 jobs:
   check:
@@ -39,6 +40,7 @@ jobs:
           persist-credentials: false
       - run: python3 scripts/check-changelog.py
       - run: python3 scripts/test_check_changelog.py
+      - run: python3 scripts/test_publish_images.py
       - id: version
         run: |
           if [ "$GITHUB_EVENT_NAME" != push ]; then echo "version=test" >> "$GITHUB_OUTPUT"; exit 0; fi
@@ -63,7 +65,7 @@ jobs:
           for image in fredd fredhub; do
             case " $IMAGES " in *" $image "*) ;; *)
               publish=false
-              echo "::notice::Nothing is published: the image $image is not ready (IMAGES in images.yml)." ;;
+              echo "::notice::Nothing is published: IMAGES in images.yml does not have $image." ;;
             esac
           done
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
@@ -107,6 +109,10 @@ jobs:
             docker buildx build -f docker/Dockerfile --target "$image" --load \
               --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               -t "$image:check" .
+            docker image inspect "$image:check" | jq -e --arg version "$VERSION" '.[0].Config.Labels
+              | .["org.opencontainers.image.version"] == $version
+                and .["org.opencontainers.image.source"] == "https://github.com/jschmall/fredhub"
+                and (.["org.opencontainers.image.licenses"] | length > 0)' || { echo "a label of $image is wrong"; exit 1; }
             "scripts/test-$image-image.sh" "$image:check"
           done
       - uses: docker/login-action@v3
@@ -134,7 +140,8 @@ jobs:
         with:
           name: digests-${{ matrix.arch }}
           path: digests
-          retention-days: 1
+          retention-days: 7 # so long can "Re-run failed jobs" finish a version
+          overwrite: true # by "Re-run all jobs"
 
   publish:
     needs: [check, build]
@@ -142,10 +149,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      contents: read
       packages: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: digests-*
@@ -157,25 +168,9 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Refuse to replace a published version
-        if: needs.check.outputs.version != 'test'
-        run: |
-          for image in $IMAGES; do
-            for name in "$REGISTRY/$image:$VERSION" "$REGISTRY/$image:$VERSION-source"; do
-              if docker buildx imagetools inspect "$name" > answer 2>&1; then echo "$name exists already"; exit 1; fi
-              # another error (no network, no login) does not mean that the version is free
-              grep -qi 'not found' answer || { cat answer; exit 1; }
-            done
-          done
       - name: Publish, the sources first and latest last
         run: |
-          name() { # TARGET TAG: give the uploads of both computers one name
-            docker buildx imagetools create -t "$REGISTRY/${1%-source}:$2" \
-              "$REGISTRY/${1%-source}@$(cat "digests/$1-amd64")" "$REGISTRY/${1%-source}@$(cat "digests/$1-arm64")"
-          }
-          for image in $IMAGES; do name "$image-source" "$VERSION-source"; done
-          for image in $IMAGES; do name "$image" "$VERSION"; done
-          if [ "$VERSION" != test ]; then
-            for image in $IMAGES; do name "$image" latest; done
-          fi
-          for image in $IMAGES; do docker buildx imagetools inspect "$REGISTRY/$image:$VERSION"; done
+          tags=$(git ls-remote --tags --refs origin 'v*')
+          NEWEST=$(sed -nE 's|.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p' <<< "$tags" | sort -V | tail -n 1)
+          export NEWEST
+          scripts/publish-images.sh "$VERSION" digests

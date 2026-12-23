@@ -90,7 +90,7 @@ FROM fredd-packages AS fredd
 LABEL org.opencontainers.image.title="fredd" \
       org.opencontainers.image.description="Railroad EOT telemetry decoder (fredhub)" \
       org.opencontainers.image.source="https://github.com/jschmall/fredhub" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="MIT AND GPL-2.0-or-later"
 ENV FREDD_INPUT="rtlsdr:index=0" \
     FREDD_OUTPUT="json:stdout" \
     FREDD_STATS_INTERVAL=60 \
