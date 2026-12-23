@@ -189,7 +189,9 @@ The train model loop reads its data through one more read-only connection, and t
 With WAL, a read does not wait for a write transaction: a page never waits for a train model update, it reads the
 last committed state. An in-memory database (tests) has no readers and reads on the main connection. On a copy of a live database,
 with full train model updates running back to back (median 168 ms each), 50 `/api/units` reads took median 112 ms and
-max 250 ms through the main connection, and median 2.2 ms and max 3.8 ms through the pool.
+max 250 ms through the main connection, and median 2.2 ms and max 3.8 ms through the pool. Everything that one page reads through a
+connection is of one state of the database (a read transaction). `/api/stats` counts all stored messages, so it runs on a thread for
+slow work and does not hold up the other pages.
 
 #### Browser code
 

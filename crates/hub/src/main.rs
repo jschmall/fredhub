@@ -1250,10 +1250,14 @@ async fn api_unit(
 }
 
 async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
-    let (t, itc) = {
-        let db = st.read();
-        (db.totals()?, db.itc_type_counts()?)
-    };
+    // it counts every stored message, so not on a thread that serves the other pages
+    let s = st.clone();
+    let (t, itc) = tokio::task::spawn_blocking(move || {
+        let db = s.read();
+        anyhow::Ok((db.totals()?, db.itc_type_counts()?))
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
     let by_type: serde_json::Map<String, Value> = itc
         .iter()
         .map(|&(ty, n)| (format!("{ty:#04x}"), n.into()))
@@ -2658,6 +2662,24 @@ pub(crate) mod tests {
         let reader = super::Db::open_reader(&path, 120_000).unwrap();
         st.model_reader = reader.map(super::Mutex::new);
         (dir, std::sync::Arc::new(st))
+    }
+
+    /// What a page reads is of one state of the database: a commit in between does not show.
+    #[test]
+    fn a_page_reads_one_state() {
+        let (dir, st) = file_state("snapshot");
+        let eot = |u: i64| serde_json::json!({"type": "eot", "eot": {"unit_addr": u}});
+        st.db.lock().unwrap().insert(1_000, eot(1)).unwrap();
+        let page = st.read();
+        assert_eq!(page.totals().unwrap().frames, 1);
+        st.db.lock().unwrap().insert(2_000, eot(2)).unwrap();
+        assert_eq!(page.totals().unwrap().frames, 1);
+        assert_eq!(page.recent_passes(10).unwrap().len(), 1);
+        drop(page);
+        for _ in 0..=super::db::READERS {
+            assert_eq!(st.read().totals().unwrap().frames, 2);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The train model loop reads its data while another thread has the main connection.

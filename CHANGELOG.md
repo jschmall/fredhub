@@ -58,6 +58,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub: ITC packets that arrive within one second are stored together, so the disk gets about 70% less data. After a crash or a loss of
   power, up to about one second of ITC packets can be missing, or more if the hub was busy with a long job. A normal stop stores
   everything.
+- Hub: `/api/stats` no longer holds up the other pages while it counts the stored messages. All parts of an answer are now from the same
+  moment, also when new messages are stored meanwhile.
 
 ### Removed
 - **Breaking:** fredd image: the input `soapy:driver=rtlsdr` does not work any more. Use `rtlsdr:` with the serial number.
