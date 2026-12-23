@@ -11,6 +11,7 @@ import { storedOf } from "./decoders-model.js";
 
 const RECEIVERS_LINK = ` <a href="#/decoders">See Receivers →</a>`;
 const SETUP_LINK = ` <a href="#/setup">Go to Setup →</a>`;
+export const RAIL_LINK = ` <a href="#/waysides?info=1">See what is missing →</a>`;
 const reason = (text, link = "") => ({ text, link });
 const rx = (k) => cap(`the ${RECEIVERS[k].rx}`);
 
@@ -47,7 +48,7 @@ export function signalReason(src, facts, now) {
   if (r) return r;
   if (!facts?.waysides) return null;
   if (!facts.waysides.some((w) => w.last_ms != null)) return storedOf(facts.stats).itc > 0 ? reason(NO_SITES) : null;
-  return codesUnknown(facts.waysides) ? reason(`${CODES_UNKNOWN} It cannot find trains from these signals.`) : null;
+  return codesUnknown(facts.waysides) ? reason(`${CODES_UNKNOWN} It cannot find trains from these signals.`, RAIL_LINK) : null;
 }
 
 /** Why there is no locomotive: the receiver, or ITC messages in which none was found (its ID can be there, but not understood). */
@@ -62,7 +63,7 @@ export function trainReasons(src, facts, now) {
   const out = MAIN.filter((k) => k !== "itc").map((k) => receiverReason(src, k, facts, now));
   const itc = signalReason(src, facts, now);
   out.push(itc);
-  if (!itc && facts?.line && !facts.line.line) out.push(reason(`${noLineWhy(facts.line)} Thus, fredhub cannot find trains from the signals.`));
+  if (!itc && facts?.line && !facts.line.line) out.push(reason(`${noLineWhy(facts.line)} Thus, fredhub cannot find trains from the signals.`, RAIL_LINK));
   return [...out.filter(Boolean), ...none];
 }
 

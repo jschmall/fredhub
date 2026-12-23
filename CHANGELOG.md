@@ -11,6 +11,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Signals page: **Rail information** shows, for each line that fredhub hears, what is missing to find trains from the signals: mile
+  markers, positions, directions, the meaning of the signal codes, or the position of the receiver. It has the first lines of the
+  import files to copy. Live and Trains link to it when they have no trains for one of these reasons.
+
 ### Fixed
 - Hub: an update with a new ITC model deleted locomotive visits, base handovers and radio sightings older than
   `FREDHUB_ITC_RAW_DAYS` (7 days by default). They now stay. Only the newer ones are made again.

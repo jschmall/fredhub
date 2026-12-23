@@ -14,6 +14,8 @@ import { signalKey } from "../line-view.js";
 import { sources, config } from "../store.js";
 import { CODES_UNKNOWN, codesUnknown, emptyHtml, emptyList, signalReason } from "../empty.js";
 import { emptyFacts } from "../empty-data.js";
+import { copyFrom } from "../copy.js";
+import { railHtml, railRows, railSummary } from "../rail-info.js";
 import {
   RANGES, FILTERS, rangeOf, view, notLiveText, lanesModel, lanesSvg, lanesLegend, tableRows, filterRows,
   filterCounts, tableHtml, detailHtml,
@@ -33,6 +35,16 @@ let typing = null;
 let seq = 0;
 let moreOpen = false;
 const folds = new Set(); // open folds of the detail, kept when the page draws again
+
+let railShown = ""; // the HTML on screen: drawn again only after a change, so that a selected text stays selected
+
+function drawRail() {
+  const rows = railRows(list, hist.lines);
+  const station = config.current?.lat != null;
+  const html = railHtml(rows, station);
+  el.querySelector("#ws-rail .right").textContent = railSummary(rows, station);
+  if (html !== railShown) el.querySelector("#ws-rail-body").innerHTML = railShown = html;
+}
 
 /** Put the detail in a box; its open folds stay open. */
 function putDetail(box, html) {
@@ -148,6 +160,7 @@ function draw() {
   const codes = el.querySelector("#ws-codes");
   codes.hidden = !codesUnknown(rows);
   codes.textContent = codes.hidden ? "" : `${CODES_UNKNOWN} The page shows them as “Unknown”.`;
+  drawRail();
   const side = el.querySelector("#ws-detail");
   const w = list.find((x) => x.wiu === st.wiu);
   const h = one?.waysides?.find((x) => x.wiu === st.wiu);
@@ -160,6 +173,8 @@ function draw() {
 
 function bind() {
   el.addEventListener("click", (e) => {
+    const c = e.target.closest("button[data-copy]");
+    if (c) return copyFrom(el, c);
     if (e.target.closest("button[data-more]")) { moreOpen = !moreOpen; if (!moreOpen && FILTERS.find((f) => f.key === st.f)?.more) return setState({ ...st, f: "24h" }); return draw(); }
     const b = e.target.closest("button[data-f]");
     if (b) return setState({ ...st, f: b.dataset.f });
@@ -214,13 +229,18 @@ export async function renderWaysides(page, q = {}) {
       <p class="card-intro" id="ws-sub"></p>
       <div class="body scroll" id="ws-lanes"><p class="muted">Please wait…</p></div>
       <div class="body" id="ws-legend" style="padding-top:0"></div></section>
+    <details class="card fold" id="ws-rail"><summary>Rail information <span class="right"></span></summary><div id="ws-rail-body"></div></details>
     <p class="trains-hidden muted" id="ws-hidden"></p>
     <p class="muted" style="font-size:12px">The railroad does not publish its signal codes. fredhub estimated their meaning from train movements. A meaning can be incorrect.</p>
   </div>`;
+  railShown = "";
   bind();
   draw1 = () => draw();
   await load();
   draw();
+  // the link "See what is missing" of an empty page
+  const rail = el.querySelector("#ws-rail");
+  if (q.info && rail) { rail.open = true; rail.scrollIntoView(); }
   follow("waysides", () => load().then(draw));
 }
 
