@@ -1107,6 +1107,8 @@ fn parse(line: &str) -> Option<Incoming> {
         return None;
     }
     match v["type"].as_str()? {
+        // `raw` may be missing, but the train model reads it as text
+        "eot" | "hot" if !v["raw"].is_null() && !v["raw"].is_string() => None,
         "eot" if v["eot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
         "hot" if v["hot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
         "probe"
@@ -2579,6 +2581,18 @@ pub(crate) mod tests {
             assert!(parse(&line).is_none(), "{line}");
         }
         assert!(parse("garbage").is_none());
+        for (kind, raw, ok) in [
+            ("eot", r#""01ab""#, true),
+            ("hot", "null", true),
+            ("eot", "12", false),
+            ("hot", "1.5", false),
+            ("eot", "true", false),
+            ("eot", "{}", false),
+        ] {
+            let line =
+                format!(r#"{{"schema":1,"type":"{kind}","raw":{raw},"{kind}":{{"unit_addr":7}}}}"#);
+            assert_eq!(parse(&line).is_some(), ok, "{line}");
+        }
     }
 
     #[test]

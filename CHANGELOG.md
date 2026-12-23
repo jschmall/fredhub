@@ -95,6 +95,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub: messages were lost, or got a receive time that was up to half a minute late, while the hub was busy with a long job: the first
   minutes after an update, a rebuild of the train records or a delete of old data. The hub now takes each message at once, notes its
   time and stores it when the database is free. All pages, also `/healthz`, stopped during such a job; they now answer.
+- Hub: one EOT or HOT message with a number in the field `raw` stopped all updates of the trains for up to 36 hours. While it was
+  stored, the hub could also not make all train records again, as some updates of fredhub need. The hub now refuses such a message
+  and counts it as rejected. If one is already stored, the hub does not use it for trains, and writes this to the log at most once
+  per hour. fredd does not send such messages.
 
 ### Security
 - Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this

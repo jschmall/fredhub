@@ -14,6 +14,9 @@ format breaks. The formats on the air are in [protocols.md](protocols.md). For e
  "level_dbfs":-9.8,"bch_corrected":0,"hot":{"unit_addr":10690,"command":"status_request", ...}}
 ```
 
+`raw` has the bits of the message as hex text. The hub refuses an EOT or HOT message with a different type there, and counts it as
+rejected.
+
 ## What EOT and HOT messages mean
 
 Typical decodes and what they mean (fields abbreviated; values as fredd reports them):
