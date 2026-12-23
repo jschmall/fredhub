@@ -1188,6 +1188,8 @@ fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
     while !st.itc_ready.load(Ordering::Acquire) {
         std::thread::sleep(std::time::Duration::from_secs(10));
     }
+    // where the wayside packets of the next run start: those before are looked at only once
+    let mut from = i64::MIN;
     loop {
         let now = chrono::Utc::now().timestamp_millis();
         let cutoff = cutoff_ms(now, days);
@@ -1196,12 +1198,25 @@ fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
         } else {
             cutoff
         };
-        let r = {
+        let mut prune = itc_store::ItcPrune::new(cutoff, raw, from);
+        let r = loop {
+            // new messages are stored between the steps
+            let step = st.db.lock().unwrap().prune_itc_step(&mut prune);
+            match step {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => break Err(e),
+            }
+            // a packet can be stored late, so not exactly from here
+            from = raw.saturating_sub(86_400_000);
             let mut db = st.db.lock().unwrap();
-            db.prune_itc(cutoff, raw)
-                .and_then(|_| db.prune_itc_model(cutoff))
-                .and_then(|_| db.prune_itc_stats(now))
+            break db
+                .prune_itc_model(cutoff)
+                .and_then(|_| db.prune_itc_stats(now));
         };
+        if prune.deleted > 100_000 {
+            eprintln!("fredhub: {} old ITC packets deleted", prune.deleted);
+        }
         st.deletes.fetch_add(1, Ordering::AcqRel);
         if let Err(e) = r {
             eprintln!("fredhub: ITC prune failed: {e}");

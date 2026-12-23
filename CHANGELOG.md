@@ -38,6 +38,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   reads less data for each train.
 - Hub: the list of one ITC message type with few messages opens at once with a large database. Before, the hub read all stored
   packets.
+- Hub: it deletes old ITC packets in small steps, and stores new messages between them. Before, one large delete, for example after
+  a lower `FREDHUB_ITC_RAW_DAYS`, stopped the storing of all messages until it was done.
 
 ### Security
 - Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that

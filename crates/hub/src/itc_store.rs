@@ -52,6 +52,46 @@ CREATE INDEX IF NOT EXISTS itc_packets_type ON itc_packets(link_type, ts_ms);
 /// lives on in sightings and visits).
 pub const SHORT_TYPES: &str = "1, 3, 5";
 
+/// Deletes old ITC packets in small steps ([`Db::prune_itc_step`]), so that new messages are stored
+/// between them: a shorter FREDHUB_ITC_RAW_DAYS can delete some million packets.
+///
+/// It deletes CNTL, QSTAT, ACK, and wayside packets that changed no state, sent before
+/// `raw_cutoff_ms`, and every packet sent before `cutoff_ms`.
+#[derive(Debug)]
+pub struct ItcPrune {
+    cutoff_ms: i64,
+    raw_cutoff_ms: i64,
+    /// Wayside packets from before this time were looked at in an earlier run.
+    from_ms: i64,
+    stage: usize,
+    /// Time and id of the last wayside packet looked at.
+    after: (i64, i64),
+    /// The id that belongs to `cutoff_ms`.
+    below: Option<i64>,
+    /// Packets for one step.
+    step: i64,
+    pub deleted: usize,
+}
+
+impl ItcPrune {
+    /// [`SHORT_TYPES`]
+    const SHORT: [i64; 3] = [1, 3, 5];
+    const WAYSIDE: [i64; 2] = [51, 52];
+
+    pub fn new(cutoff_ms: i64, raw_cutoff_ms: i64, from_ms: i64) -> ItcPrune {
+        ItcPrune {
+            cutoff_ms,
+            raw_cutoff_ms,
+            from_ms,
+            stage: 0,
+            after: (from_ms, i64::MIN),
+            below: None,
+            step: 5_000,
+            deleted: 0,
+        }
+    }
+}
+
 /// `link_type` filter value for both wayside types (0x33 half rate, 0x34 full rate).
 pub const ANY_WAYSIDE: i64 = -1;
 
@@ -383,23 +423,85 @@ impl Db {
         Ok(id)
     }
 
-    /// Delete raw ITC packets: CNTL, QSTAT, ACK, and wayside packets that changed no state,
-    /// sent before `raw_cutoff_ms`; every packet sent before `cutoff_ms`. Returns how many.
-    pub fn prune_itc(&mut self, cutoff_ms: i64, raw_cutoff_ms: i64) -> Result<usize> {
+    /// One step of [`ItcPrune`]: delete some packets. False: nothing is left to delete.
+    pub fn prune_itc_step(&mut self, p: &mut ItcPrune) -> Result<bool> {
         let tx = self.conn.transaction()?;
-        let mut n = tx.execute(
-            &format!("DELETE FROM itc_packets WHERE link_type IN ({SHORT_TYPES}) AND ts_ms < ?1"),
-            [raw_cutoff_ms],
-        )?;
-        n += tx.execute(
-            "DELETE FROM itc_packets WHERE link_type IN (51, 52) AND ts_ms < ?1
-             AND id NOT IN (SELECT packet_id FROM itc_wayside_changes WHERE packet_id IS NOT NULL)",
-            [raw_cutoff_ms],
-        )?;
-        let cut = id_at(&tx, cutoff_ms)?;
-        n += tx.execute("DELETE FROM itc_packets WHERE id < ?1", [cut])?;
+        match p.stage {
+            // these types are deleted from the start of their index
+            s if s < ItcPrune::SHORT.len() => {
+                let n = tx
+                    .prepare_cached(
+                        "DELETE FROM itc_packets WHERE id IN
+                         (SELECT id FROM itc_packets WHERE link_type = ?1 AND ts_ms < ?2 LIMIT ?3)",
+                    )?
+                    .execute(params![ItcPrune::SHORT[s], p.raw_cutoff_ms, p.step])?;
+                p.deleted += n;
+                if (n as i64) < p.step {
+                    p.stage += 1;
+                }
+            }
+            // packets that changed a signal stay, so go on after the last one looked at
+            s if s < ItcPrune::SHORT.len() + ItcPrune::WAYSIDE.len() => {
+                let ty = ItcPrune::WAYSIDE[s - ItcPrune::SHORT.len()];
+                let seen: Vec<(i64, i64)> = tx
+                    .prepare_cached(
+                        "SELECT ts_ms, id FROM itc_packets
+                         WHERE link_type = ?1 AND ts_ms < ?2 AND (ts_ms, id) > (?3, ?4)
+                         ORDER BY ts_ms, id LIMIT ?5",
+                    )?
+                    .query_map(
+                        params![ty, p.raw_cutoff_ms, p.after.0, p.after.1, p.step],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )?
+                    .collect::<rusqlite::Result<_>>()?;
+                if let (Some(first), Some(last)) = (seen.first(), seen.last()) {
+                    // a change has the time of its packet
+                    let keep: std::collections::HashSet<i64> = tx
+                        .prepare_cached(
+                            "SELECT packet_id FROM itc_wayside_changes
+                             WHERE ts_ms BETWEEN ?1 AND ?2 AND packet_id IS NOT NULL",
+                        )?
+                        .query_map([first.0, last.0], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    let mut del = tx.prepare_cached("DELETE FROM itc_packets WHERE id = ?1")?;
+                    for (_, id) in seen.iter().filter(|(_, id)| !keep.contains(id)) {
+                        p.deleted += del.execute([id])?;
+                    }
+                    p.after = *last;
+                }
+                if (seen.len() as i64) < p.step {
+                    p.stage += 1;
+                    p.after = (p.from_ms, i64::MIN);
+                }
+            }
+            _ => {
+                let below = match p.below {
+                    Some(b) => b,
+                    None => *p.below.insert(id_at(&tx, p.cutoff_ms)?),
+                };
+                let n = tx
+                    .prepare_cached(
+                        "DELETE FROM itc_packets WHERE id IN
+                         (SELECT id FROM itc_packets WHERE id < ?1 ORDER BY id LIMIT ?2)",
+                    )?
+                    .execute([below, p.step])?;
+                p.deleted += n;
+                if (n as i64) < p.step {
+                    tx.commit()?;
+                    return Ok(false);
+                }
+            }
+        }
         tx.commit()?;
-        Ok(n)
+        Ok(true)
+    }
+
+    /// All steps of an [`ItcPrune`] at once. Returns how many packets were deleted.
+    #[cfg(test)]
+    pub fn prune_itc(&mut self, cutoff_ms: i64, raw_cutoff_ms: i64) -> Result<usize> {
+        let mut p = ItcPrune::new(cutoff_ms, raw_cutoff_ms, i64::MIN);
+        while self.prune_itc_step(&mut p)? {}
+        Ok(p.deleted)
     }
 
     /// Stored packets, newest first.
@@ -733,5 +835,63 @@ mod tests {
         assert_eq!(all(q(Some(6), None, None, Some(15_000 * 28_800))), (15, 1));
         assert_eq!(all(q(Some(5), None, None, None)).0, 29_970);
         assert_eq!(all(q(None, None, None, None)), (30_000, 601));
+    }
+
+    #[test]
+    fn old_packets_go_in_small_steps() {
+        let mut d = Db::open(":memory:", 120_000).unwrap();
+        d.conn.execute_batch("BEGIN").unwrap();
+        for i in 0..4_000i64 {
+            let ty = [1, 3, 5, 51, 52, 112][i as usize % 6];
+            // (some packets come out of order)
+            let t = 10_000 + i * 10 - if i % 50 == 0 { 95 } else { 0 };
+            let m = json!({"channel_hz": 220_137_500, "mode": "FR", "link_type": ty, "len": 2, "payload": "00"});
+            let id = insert(&d.conn, None, t, t, &m).unwrap();
+            if ty > 50 && ty < 100 && i % 7 == 0 {
+                d.conn
+                    .execute(
+                        "INSERT INTO itc_wayside_changes (wiu, ts_ms, packet_id, link_type, status, devices, changed)
+                         VALUES ('x', ?1, ?2, ?3, '', '[]', '[]')",
+                        params![t, id, ty],
+                    )
+                    .unwrap();
+            }
+        }
+        d.conn.execute_batch("COMMIT").unwrap();
+        let left = |d: &Db| -> Vec<i64> {
+            let mut st = d
+                .conn
+                .prepare("SELECT id FROM itc_packets ORDER BY id")
+                .unwrap();
+            let v = st.query_map([], |r| r.get(0)).unwrap();
+            v.collect::<rusqlite::Result<_>>().unwrap()
+        };
+        let mut from = i64::MIN;
+        for raw in [20_000, 30_000, 45_000] {
+            let cutoff = raw - 15_000;
+            let cut = id_at(&d.conn, cutoff).unwrap();
+            let expect: Vec<i64> = {
+                let mut st = d
+                    .conn
+                    .prepare(
+                        "SELECT id FROM itc_packets p WHERE id >= ?2 AND (link_type = 112 OR ts_ms >= ?1
+                         OR id IN (SELECT packet_id FROM itc_wayside_changes)) ORDER BY id",
+                    )
+                    .unwrap();
+                let v = st.query_map([raw, cut], |r| r.get(0)).unwrap();
+                v.collect::<rusqlite::Result<_>>().unwrap()
+            };
+            let mut p = ItcPrune::new(cutoff, raw, from);
+            p.step = 37;
+            let mut before = left(&d).len();
+            while d.prune_itc_step(&mut p).unwrap() {
+                let n = left(&d).len();
+                assert!(before - n <= 37);
+                before = n;
+            }
+            assert_eq!(left(&d), expect);
+            from = raw - 1_000;
+        }
+        assert!(!left(&d).is_empty());
     }
 }
