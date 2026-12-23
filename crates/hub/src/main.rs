@@ -1704,17 +1704,14 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
                 .collect(),
             q: q.q.clone().filter(|x| !x.trim().is_empty()),
             dir: q.dir.clone(),
-            offset: if csv { 0 } else { q.offset.unwrap_or(0) },
-            limit: if csv {
-                100_000
-            } else {
-                q.limit.unwrap_or(100).clamp(1, 1000)
-            },
+            offset: q.offset.unwrap_or(0),
+            limit: q.limit.unwrap_or(100).clamp(1, 1000),
         };
-        let list = db.train_list(&lq)?;
         if csv {
-            return Ok(TrainsReply::Csv(train_list::csv(&list.trains)));
+            let ids = db.train_ids(&lq)?;
+            return Ok(TrainsReply::Csv(csv_body(st.clone(), lq, ids)));
         }
+        let list = db.train_list(&lq)?;
         return Ok(TrainsReply::Json(Json(serde_json::json!({
             "since_ms": lq.since, "until_ms": q.until, "sort": if lq.sort == train_list::Sort::End { "end" } else { "anchor" },
             "track_distance_m": track_m, "model_ready": true, "trains": list.trains,
@@ -1741,9 +1738,47 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
     )))
 }
 
+/// Records read at once for the CSV file.
+const CSV_STEP: usize = 200;
+
+/// The CSV file of these records. They are read in steps while the file goes out, so that a year of
+/// trains does not have to fit into the memory, and other requests get the database between them.
+fn csv_body(st: St, q: train_list::Query, ids: Vec<i64>) -> axum::body::Body {
+    let head = format!("{}\n", train_list::CSV_HEADER);
+    let job = std::sync::Arc::new((st, q, ids));
+    let steps = futures_util::stream::unfold((0, head), move |(at, mut out)| {
+        let job = job.clone();
+        async move {
+            if at > 0 && at >= job.2.len() {
+                return None;
+            }
+            let to = at + CSV_STEP;
+            let part = tokio::task::spawn_blocking(move || {
+                let (st, q, ids) = &*job;
+                st.read().train_csv(q, &ids[at..to.min(ids.len())])
+            })
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|r| r);
+            // an error ends the connection before the end of the file, so the browser reports it
+            Some(match part {
+                Ok(p) => {
+                    out.push_str(&p);
+                    (Ok(out), (to, String::new()))
+                }
+                Err(e) => {
+                    eprintln!("fredhub: CSV file: {e}");
+                    (Err(std::io::Error::other(e)), (usize::MAX, String::new()))
+                }
+            })
+        }
+    });
+    axum::body::Body::from_stream(steps)
+}
+
 enum TrainsReply {
     Json(Json<Value>),
-    Csv(String),
+    Csv(axum::body::Body),
 }
 
 impl IntoResponse for TrainsReply {
@@ -3134,6 +3169,34 @@ pub(crate) mod tests {
         assert!(ct.starts_with("text/csv"));
         let text = String::from_utf8(b.to_vec()).unwrap();
         assert_eq!(text.lines().count(), 7);
+        // a file of more than one step is the same as the whole list at once
+        let many: Vec<_> = (0..450)
+            .map(|i| {
+                let mut r = recs[i % recs.len()].clone();
+                let at = t0 + 200_000_000 + (i as i64 * 7_919) % 450 * 1_000;
+                r["anchor_ms"] = at.into();
+                r["span"] = serde_json::json!({"start_ms": at, "end_ms": at + 500});
+                r["parts"] = serde_json::json!([format!("pass:{i}")]);
+                r
+            })
+            .collect();
+        let mut db = st.db.lock().unwrap();
+        let (lo, hi) = (t0 + 190_000_000, t0 + 300_000_000);
+        db.store_train_records(lo, hi, &many).unwrap();
+        let lq = crate::train_list::Query {
+            since: lo,
+            until: hi,
+            classes: vec!["idle".into(), "locos_only".into()],
+            limit: 100_000,
+            ..Default::default()
+        };
+        let whole = crate::train_list::csv(&db.train_list(&lq).unwrap().trains);
+        let ids = db.train_ids(&lq).unwrap();
+        drop(db);
+        assert!(ids.len() == 450 && whole.lines().count() > 200);
+        let file = super::csv_body(st.clone(), lq, ids);
+        let file = to_bytes(file, 1 << 24).await.unwrap().to_vec();
+        assert_eq!(String::from_utf8(file).unwrap(), whole);
         // without the new parameters: as before (no class, all records since `hours`)
         let r = super::api_trains(super::State(st.clone()), super::Query(q("{}")))
             .await

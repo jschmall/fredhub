@@ -40,6 +40,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   packets.
 - Hub: it deletes old ITC packets in small steps, and stores new messages between them. Before, one large delete, for example after
   a lower `FREDHUB_ITC_RAW_DAYS`, stopped the storing of all messages until it was done.
+- Hub: the CSV file of the Trains page needs little memory also for a long time range: the hub reads the records in steps while it
+  sends the file. Before, 36,500 records needed about 1.5 GB. The limit of 100,000 records is gone.
 
 ### Security
 - Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
