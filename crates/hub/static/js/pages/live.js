@@ -19,7 +19,7 @@ import {
   fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
   emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel, liveTitle, setPlace, stateBadge,
 } from "../live-model.js";
-import { emptyHtml, trainReasons } from "../empty.js";
+import { RAIL_LINK, emptyHtml, trainReasons } from "../empty.js";
 import { emptyFacts } from "../empty-data.js";
 import { layout, diagramSvg, diagramSub, diagramSides, signalKey, applyWayside } from "../line-view.js";
 
@@ -118,7 +118,7 @@ function draw() {
   else passing = tableHtml(trains, src, { fresh: s.fresh })
     + (hidden.length ? `<p class="hidden-now muted">Not shown now: ${esc(hidden.join(", "))}. A receiver does not report. <a href="#/decoders">See Receivers →</a></p>` : "");
   if (!activeError) passing += heldHtml(heldList(s), src);
-  if (lay.note) passing += `<p class="live-note">${esc(lay.note)}</p>`;
+  if (lay.note) passing += `<p class="live-note">${esc(lay.note)}${RAIL_LINK}</p>`;
   const locos = src.visible("itc") ? locosHtml(s.locos) : "";
   const $ = (id) => el.querySelector(`#${id}`);
   $("ln-grid").classList.toggle("full", full);

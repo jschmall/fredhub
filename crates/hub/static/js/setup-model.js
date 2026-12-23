@@ -5,6 +5,7 @@ import { ago, esc, num } from "./fmt.js";
 import { parsePosition } from "./coverage-model.js";
 import { chName, chTotal, instances } from "./decoders-model.js";
 import { count } from "./words.js";
+import { copyHtml } from "./copy.js";
 
 /** What the select offers; other combinations from the compose file are added when they are in use. */
 export const UNITS = { "mph,kmh": "mph, and km/h in small text", "kmh,mph": "km/h, and mph in small text", mph: "mph only", kmh: "km/h only", ms: "m/s only" };
@@ -87,9 +88,6 @@ ${field("code", "Setup code", `<input class="input mono" id="su-code" name="code
 <div class="su-end"><button class="btn su-save">Save and restart fredhub</button><span id="su-msg" role="status"></span></div>
 </form></section>`;
 }
-
-/** A text to copy, with its button (pages/setup.js does the copy). */
-export const copyHtml = (id, text) => `<div class="su-copy"><pre id="${id}">${esc(text)}</pre><button type="button" class="btn" data-copy="${id}">Copy</button></div>`;
 
 /** Each receiver that sent a report: if it reports now, and if it has decoded a message. Only the counters, no guess. */
 export function receiversHtml(decoders, { now = Date.now(), liveMs = 300_000 } = {}) {

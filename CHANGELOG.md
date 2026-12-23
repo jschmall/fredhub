@@ -11,6 +11,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Signals page: **Rail information** shows, for each line that fredhub hears, what is missing to find trains from the signals: mile
+  markers, positions, directions, the meaning of the signal codes, or the position of the receiver. It has the first lines of the
+  import files to copy. Live and Trains link to it when they have no trains for one of these reasons.
+
 ## [0.31.0] - 2026-12-22
 
 Ready images replace the build at the installation, a new page saves the settings of the place, and the hub also takes messages during long jobs.
