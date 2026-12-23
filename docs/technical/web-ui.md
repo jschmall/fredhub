@@ -114,7 +114,7 @@ A page or a list with nothing to show gives the reason. The texts are in `js/emp
 | No rail information, or no receiver position | `/api/itc/line` `reason` | confirmed |
 | The filters or the time range hide everything | the page itself | confirmed |
 
-A fact that did not load gives no reason. EOT, HOT and DPU have no "heard but damaged" reason: their counters also rise on noise.
+The reasons about rail information and signal codes link to **Signals**, "Rail information". A fact that did not load gives no reason. EOT, HOT and DPU have no "heard but damaged" reason: their counters also rise on noise.
 What can be heard at a place is not a subject of these texts.
 
 ## Field → source matrix
@@ -255,6 +255,9 @@ the fields in the [matrix](#field--source-matrix). Links to a mockup show the la
 - **History** after the list: one lane for each signal in mile-marker order, colored by state over time, with the trains.
 - Site details: each signal with its direction, switches, the trains that passed; sections with all changes and with the
   technical data (site ID, equipment, position source).
+- **Rail information** (closed at first; `#/waysides?info=1` opens it): for each line with a heard signal site, how many sites have a
+  mile marker and a position, if the directions are imported, and if the signal codes have a known meaning. The title names what is
+  missing. For the gaps it has the first lines of the import files to copy. File: `js/rail-info.js`; no API of its own.
 - ITC off: the last known states, faint, with the time.
 
 ### Train-control radio
