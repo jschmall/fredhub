@@ -76,6 +76,8 @@ reasons for the list's other empty cells (A5): `locos` (`no_handover_near_head`,
 (`no_hot_command`), `dpu` (`no_dpu`). Class and reasons are worked out when the list is read, so older records
 have them too. `format=csv` returns every record that passes the filters as `text/csv` (columns in
 `train_list::CSV_HEADER`; times as ms and the anchor in UTC). Without these parameters the reply is as before.
+The default `limit` of 100 belongs to the list only: `/api/trains` with `hours` alone, or without parameters, returns every record of the
+time. For one page of the last day, use `/api/trains?limit=100`.
 
 *Rear device*: `transmitters[]` has one entry for each sender, `via` = `direct` (the train), `repeater` or `unknown` (frames from
 fredd 0.26.0 or older), with `frames`, `bursts`, `offset_hz`, `rf_dbfs` and pressures; `main` marks the first. Each of the

@@ -52,7 +52,7 @@ Code: `radio_kind`, `packet_radios` and `loco_end` in `crates/core/src/itc/link.
 
 ## Step 5: other people can run it
 
-- [ ] Published images for amd64 and arm64
+- [x] Published images for amd64 and arm64 (0.31.0)
 - [x] First-run setup page
 - [ ] One tester each in BNSF, CSX and NS territory
 

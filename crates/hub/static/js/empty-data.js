@@ -1,5 +1,5 @@
 // The facts for the reasons in js/empty.js. Loaded only while a page is empty, and at most once a
-// minute: /api/stats counts every stored message.
+// minute: they need a number of requests.
 import { api } from "./api.js";
 import { sources } from "./store.js";
 import { storedOf } from "./decoders-model.js";
