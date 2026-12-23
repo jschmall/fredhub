@@ -11,6 +11,12 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- **Setting:** `FREDD_ITC_ADD_CHANNELS` (default `false`): the ITC receiver also decodes the channels that the radio towers near you
+  name, not only the channels of `FREDD_ITC_CHANNELS`. The dongle must receive them without a new center frequency.
+- Receivers page, fredd log and stats (`itc_missing_channels`, `itc_added_channels`): the channels that radio towers name and the
+  receiver does not decode, and the channels that it added.
+
 ## [0.31.0] - 2026-12-22
 
 Ready images replace the build at the installation, a new page saves the settings of the place, and the hub also takes messages during long jobs.

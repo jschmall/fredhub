@@ -105,6 +105,20 @@ wayside, `b.<rr>.<app>` back office, `c.<...>.log.gz` a file name. A locomotive 
 handshake names for itself (it is the same radio as by prefix in 406 of 406 stored packets), else to the end whose own address it is,
 else to the end that is not a base (48xxxx). If that is not clear, to none. The payload is never cut short: addresses start after about byte 28.
 
+### Channels that beacons name
+
+- The **local channel** (payload byte 12) is the base's own channel: confirmed, each base sends on the channel that it names. The
+  ITCR system specification (2012) says that a base controls one local channel, and that the common channel is the same everywhere.
+- The **channel list** (from byte 16) has 6 channels: 127, 126, 125, 114, 113, 101, the same in all stored beacons of every base.
+  Some bases have a local channel that is not in it (141 and 167). Its meaning is inferred: the "primary local channels", which
+  the specification puts in the lower half of the band (220-221 MHz). So the list can be the same in the whole country, and the local
+  channel is the field that shows what a different area uses.
+- The specification lists 14 channels for the whole country: 102, 113, 114, 125, 126, 127, 136, 142, 153, 154, 165, 166, 167 and 176. Seven
+  of them are not in fredd's default list: 220.9875, 221.1375, 221.4125, 221.4375, 221.7125, 221.7375 and 221.9875 MHz. Not tested
+  on the air. All channels from 220 to 222 MHz are inside the default capture.
+- Some beacons have the tag `8a` in place of `88` (about 1 in 700) and the same layout. The meaning is unknown, and
+  the parser leaves them raw.
+
 ## fredd
 
 `FREDD_PROTOCOLS=itc` runs `itc::wideband::ItcBank` on one IQ input. Defaults: 2.4 MS/s, center 221.05625 MHz (automatic,
@@ -122,6 +136,10 @@ nine channels 220.1125, 220.1375, 220.4125, 220.4375, 220.7125, 220.7375, 220.76
   quickly and rises slowly while the gate is closed. The gate opens 10 dB over the floor, decodes from 0.3 s before
   that, and closes after 0.5 s below 6 dB over the floor. Each opening gets a fresh receiver. A gate open for 60 s
   raises a floor that lies below every frame of that time.
+- **Named channels** (`crates/fredd/src/announced.rs`): fredd counts the local channel and the list of each beacon with a good
+  CRC. A channel that two beacons named counts. With `FREDD_ITC_ADD_CHANNELS=true`, fredd adds it to the channelizer if it is inside the
+  capture (at most 16; the center does not change). If not, it is in `itc_missing_channels` of the stats and once in the log. Nothing is
+  stored: after a start, fredd learns the channels again. A quiet channel costs about 0.1% of a core, a busy one about 1%.
 - **Times**: the sample index of the sync start, converted to wall-clock time from the arrival time of the samples
   (RTL-SDR inputs are read in their own thread, which stamps each block).
 - **Frequency error**: each packet carries the carrier offset measured over its sync word. Base stations are
@@ -233,6 +251,8 @@ The endpoints that serve this data are in [http-api.md](http-api.md#train-contro
   The default 16-bit samples test fredd alone: 8-bit IQ made from these recordings loses weak packets that a real
   capture keeps (their noise is inside their channel and below one 8-bit step, see the comments in the test);
   `FREDHUB_ITC_FORMAT=cu8` shows that case.
+  A second test starts fredd with 220.1375 MHz alone and `FREDD_ITC_ADD_CHANNELS=true`. fredd must find every channel that
+  the recorded beacons name (7 of the other 8), and decode each from then on like the first test.
 
 Measured on the development machine (Xeon E3-1275 v3, one core = 100%), 2.4 MS/s, nine channels, fredd on the synthetic
 capture: 0.10.0 (a mixer and two FIR stages per channel) used 32.7% of one core with the gate (open 67% of the

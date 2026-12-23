@@ -36,15 +36,25 @@ const pct = (x, d = 0) => (x == null ? "—" : `${num(x * 100, d)}%`);
 export const rtClass = (rt) => (rt == null ? "" : rt > 0.98 && rt < 1.02 ? "ok" : rt > 0.9 ? "warn" : "bad");
 
 const TEXT_FIELDS = new Set(["type", "time", "station", "name", "channel", "input"]);
+const LIST_FIELDS = new Set(["itc_channels", "itc_added_channels", "itc_missing_channels"]);
 const isObject = (v) => v != null && typeof v === "object" && !Array.isArray(v);
 const cleanFields = (o, texts) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([k, v]) =>
-  v === null || k === "enabled" || (k === "itc_channels" && Array.isArray(v)) || (texts.has(k) ? typeof v === "string" : Number.isFinite(v))));
+  v === null || k === "enabled" || (LIST_FIELDS.has(k) && Array.isArray(v)) || (texts.has(k) ? typeof v === "string" : Number.isFinite(v))));
 
 /** A stats message without the fields that have the wrong type: one bad report must not stop the page. */
 export function cleanStats(stats) {
   const s = cleanFields(stats, TEXT_FIELDS);
   if (s.itc_channels) s.itc_channels = s.itc_channels.filter(isObject).map((c) => cleanFields(c, new Set()));
+  for (const k of ["itc_added_channels", "itc_missing_channels"]) if (s[k]) s[k] = s[k].filter(Number.isFinite);
   return s;
+}
+
+/** The channels that radio towers name: those that this receiver added, and those that it does not decode. */
+export function namedChannelsHtml(s = {}) {
+  const list = (a) => a.map((f) => esc(MHZ(f))).join(", ");
+  const added = s.itc_added_channels || [], missing = s.itc_missing_channels || [];
+  return (added.length ? `<div class="body muted">Added because radio towers name them: ${list(added)} MHz.</div>` : "")
+    + (missing.length ? `<div class="body"><span class="warn">Radio towers here name channels that this receiver does not decode: ${list(missing)} MHz.</span> <span class="muted">See FREDD_ITC_ADD_CHANNELS in the configuration.</span></div>` : "");
 }
 
 /** The source of a stats message ("eot+hot" of an audio input: both). */
@@ -235,7 +245,7 @@ export function instanceHtml(inst, now = Date.now()) {
     : `<div class="body facts">${facts.join("")}</div>
 <div class="scroll"><table class="cards"><thead><tr><th>Channel</th><th class="num">MHz</th><th class="num">${term("processing-speed")}</th><th class="num">${term("signal-level", "Signal level (average / highest, dBFS)")}</th><th class="num">Messages</th><th class="num">${term("damaged")}</th><th>Last report</th></tr></thead><tbody>
 ${inst.channels.map((c) => channelRow(c, inst, now)).join("")}</tbody></table></div>
-${set ? `<div class="body"><details data-fold="set-${esc(inst.name)}"><summary>Radio settings</summary><p class="mono" style="margin:6px 0 0">${set}</p></details></div>` : ""}`;
+${inst.channels.map((c) => namedChannelsHtml(c.stats)).join("")}${set ? `<div class="body"><details data-fold="set-${esc(inst.name)}"><summary>Radio settings</summary><p class="mono" style="margin:6px 0 0">${set}</p></details></div>` : ""}`;
   return `<section class="card dec-inst${inst.live || inst.disabled ? "" : " stale"}" data-inst="${esc(inst.name)}">${head}${body}</section>`;
 }
 

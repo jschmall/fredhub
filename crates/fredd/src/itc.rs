@@ -2,6 +2,7 @@
 //! each packet with a good CRC sent as an `itc_packet` message. Beacons are also sent in the
 //! older `itc` form that fredhub 0.9.x reads.
 
+use crate::announced::Announced;
 use crate::output::Output;
 use anyhow::Result;
 use fredhub_core::iq::C32;
@@ -19,6 +20,8 @@ pub const DEFAULT_CHANNELS: &str =
     "220112500,220137500,220412500,220437500,220712500,220737500,220762500,221112500,221762500";
 pub const DEFAULT_CENTER: u32 = 221_056_250;
 pub const DEFAULT_RATE: u32 = 2_400_000;
+/// The most channels that beacons can add: a limit for the processor time.
+const MAX_ADDED: usize = 16;
 /// Beacons in the moving average of the carrier offset.
 const OFFSET_BEACONS: usize = 64;
 
@@ -68,6 +71,12 @@ pub struct ItcRun {
     last_time: SystemTime,
     offsets: VecDeque<f32>,
     found: Vec<WidePacket>,
+    /// The channels that beacons name.
+    announced: Announced,
+    /// Decode the named channels too.
+    add_channels: bool,
+    /// The channels added because beacons name them.
+    added: Vec<u64>,
     station: Option<String>,
     name: Option<String>,
     schema: u32,
@@ -82,11 +91,13 @@ fn stamp(t: SystemTime) -> String {
 }
 
 impl ItcRun {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         rate: f64,
         center_hz: u32,
         channels: &[u32],
         gate: bool,
+        add_channels: bool,
         station: Option<String>,
         name: Option<String>,
         schema: u32,
@@ -101,6 +112,9 @@ impl ItcRun {
             last_time: SystemTime::now(),
             offsets: VecDeque::new(),
             found: Vec::new(),
+            announced: Announced::default(),
+            add_channels,
+            added: Vec::new(),
             station,
             name,
             schema,
@@ -134,6 +148,33 @@ impl ItcRun {
         self.last_time - Duration::from_secs_f64(back)
     }
 
+    /// Channels that beacons name now for the second time: decode them, or say why not.
+    fn named(&mut self, channels: Vec<u64>) {
+        for f in channels {
+            if self.bank.channels_hz().contains(&f) {
+                continue;
+            }
+            let mhz = f as f64 / 1e6;
+            let what = if !self.bank.reaches(f) {
+                "not decoded: it is outside the SDR's range at this center and sample rate"
+            } else if !self.add_channels {
+                "not decoded: set FREDD_ITC_ADD_CHANNELS to true, or add it to FREDD_ITC_CHANNELS"
+            } else if self.added.len() >= MAX_ADDED {
+                "not decoded: too many channels were added"
+            } else {
+                match self.bank.add_channel(f) {
+                    Ok(()) => {
+                        self.added.push(f);
+                        "decoded from now on"
+                    }
+                    Err(_) => "not decoded: it is outside the SDR's range",
+                }
+            };
+            let at = self.samples as f64 / self.rate;
+            eprintln!("fredd: ITC: base stations name channel {mhz:.4} MHz, {what} ({at:.1} s)");
+        }
+    }
+
     fn emit(&mut self, found: &mut Vec<WidePacket>, outputs: &[Output]) -> Result<()> {
         for w in found.drain(..) {
             let p = &w.packet;
@@ -165,6 +206,8 @@ impl ItcRun {
             };
             let mut lines = vec![serde_json::to_string(&msg)?];
             if let Message::Beacon(b) = &fields {
+                let named = self.announced.beacon(b);
+                self.named(named);
                 // base stations are GPS-locked: their offset is the SDR's error
                 self.offsets.push_back(p.freq_offset_hz);
                 if self.offsets.len() > OFFSET_BEACONS {
@@ -233,12 +276,19 @@ impl ItcRun {
         let (dec, all): (u64, u64) = st
             .iter()
             .fold((0, 0), |a, s| (a.0 + s.decoded_samples, a.1 + s.samples));
+        let missing: Vec<u64> = self
+            .announced
+            .channels_hz()
+            .filter(|f| !freqs.contains(f))
+            .collect();
         json!({
             "itc_packets": st.iter().map(|s| s.packets_ok).sum::<u64>(),
             "itc_crc_fail": st.iter().map(|s| s.crc_fail).sum::<u64>(),
             "itc_offset_hz": self.offset_hz(),
             "itc_offset_beacons": self.offsets.len(),
             "itc_gate_duty": duty(dec, all),
+            "itc_added_channels": self.added,
+            "itc_missing_channels": missing,
             "itc_channels": st.iter().zip(&freqs).map(|(s, f)| json!({
                 "freq_hz": f,
                 "packets": s.packets_ok,

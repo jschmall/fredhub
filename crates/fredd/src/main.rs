@@ -1,5 +1,6 @@
 //! fredd: decode railroad EOT/HOT/DPU telemetry and emit JSON lines.
 
+mod announced;
 mod center;
 mod dedupe;
 mod input;
@@ -85,6 +86,11 @@ struct Args {
     /// 0.3 s preroll and 0.5 s hang). Saves CPU on quiet channels; false decodes every sample.
     #[arg(long, env = "FREDD_ITC_GATE", default_value = "true", value_parser = parse_bool, action = clap::ArgAction::Set)]
     itc_gate: bool,
+
+    /// ITC: also decode the channels that base stations name in their beacons, when they are
+    /// inside the capture (the SDR is not tuned again). At most 16 channels are added.
+    #[arg(long, env = "FREDD_ITC_ADD_CHANNELS", default_value = "false", value_parser = parse_bool, action = clap::ArgAction::Set)]
+    itc_add_channels: bool,
 
     /// EOT channel frequency in Hz.
     #[arg(long, env = "FREDD_FREQ", default_value_t = 457_937_500)]
@@ -687,6 +693,7 @@ fn main() -> Result<()> {
                 tuning.center_hz,
                 &itc_channels,
                 args.itc_gate,
+                args.itc_add_channels,
                 args.station.clone(),
                 args.name.clone(),
                 SCHEMA,
