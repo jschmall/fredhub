@@ -637,6 +637,7 @@ table.cards tr.more { display: table-row; }
 .su-copy pre { flex: 1; min-width: 0; margin: 0; padding: 7px 10px; overflow-x: auto; font-size: 12.5px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; }
 .su-help p { margin: 0; font-size: 13.5px; } .su-help .su-copy + p, .su-help .su-row + p { margin-top: 12px; }
 .rail-todo h3 { margin: 16px 0 4px; font-size: 13.5px; } .rail-todo h3:first-child { margin-top: 0; } .rail-todo p { max-width: 75ch; } .rail-todo .su-copy pre { max-height: 220px; overflow-y: auto; tab-size: 16; }
+#ws-rail .rail-export { border-top: 1px solid var(--line); } .rail-export .links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 0; } .rail-export .links b { flex-basis: 100%; }
 #ws-rail { scroll-margin-top: 64px; }
 #ws-rail .bad { color: var(--bad); } #ws-rail .ok { color: var(--ok); }
 .su-note { border-bottom: 0; } .banner.su-ok { margin: 0; border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }

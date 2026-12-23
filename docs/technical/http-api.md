@@ -29,6 +29,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/tracks` | Rail lines around the station (OpenStreetMap) and the nearest ones |
 | `/api/live` | WebSocket with [live messages](#live-websocket) |
 | `POST /api/ingest` | Take one ITC beacon: [messages.md](messages.md#itc-base-station-beacons). Needs the token |
+| `/api/itc/waysides/export?line=`, `/api/itc/lines/export?line=` | [One line](../line-data.md#export-a-line) (`railroad:line`) as the import files (TSV); `notes=1` adds the `evidence` note. 404: nothing imported |
 | `POST /api/itc/waysides/import`, `/api/itc/lines/import`, `/api/itc/locos/import` | [Imports](../line-data.md#import). Need the token |
 | `/metrics` | [Prometheus metrics](metrics.md) |
 | `/healthz` | `ok` |

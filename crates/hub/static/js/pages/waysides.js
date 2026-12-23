@@ -16,6 +16,7 @@ import { CODES_UNKNOWN, codesUnknown, emptyHtml, emptyList, signalReason } from 
 import { emptyFacts } from "../empty-data.js";
 import { copyFrom } from "../copy.js";
 import { railHtml, railRows, railSummary } from "../rail-info.js";
+import { exportHtml, exportRows } from "../line-export.js";
 import {
   RANGES, FILTERS, rangeOf, view, notLiveText, lanesModel, lanesSvg, lanesLegend, tableRows, filterRows,
   filterCounts, tableHtml, detailHtml,
@@ -41,7 +42,7 @@ let railShown = ""; // the HTML on screen: drawn again only after a change, so t
 function drawRail() {
   const rows = railRows(list, hist.lines);
   const station = config.current?.lat != null;
-  const html = railHtml(rows, station);
+  const html = railHtml(rows, station) + exportHtml(exportRows(list, hist.lines));
   el.querySelector("#ws-rail .right").textContent = railSummary(rows, station);
   if (html !== railShown) el.querySelector("#ws-rail-body").innerHTML = railShown = html;
 }

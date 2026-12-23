@@ -137,6 +137,28 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @lines.tsv http://<hub>:808
 **Check:** Live shows the track diagram, with your station as a dashed line. This needs `FREDHUB_LAT` and `FREDHUB_LON`, and
 the ITC receiver must be on. The map also needs the EOT and HOT receivers. `http://<hub>:8080/api/itc/line` shows the line, or the `reason` that there is none.
 
+## Export a line
+
+Open **Signals**, **Rail information**, **Export a line**. It downloads what you imported for one line, as the same two files: to keep a
+copy, to edit it, or to give it to someone. The other hub reads them with the import above.
+
+- Not in the files: your position, the name of your station, trains, times, and signal sites that you heard but did not import.
+- The `evidence` note of the line is only in the file **Directions with your note**. If you import a file without the note, fredhub
+  deletes the note of that line.
+- An approximate milepost loses its `~`: fredhub does not store it.
+- A column that is empty for all sites is not in the file. An empty cell in another column deletes that value in the hub that imports the file.
+
+**Before you give the files to someone:** read them. They have the names and sources that you wrote, and they show a line near you. If
+the positions come from `wayside-positions.py`, they are made with OpenStreetMap data. Then keep the line about OpenStreetMap at the top:
+its license (ODbL) asks for it. See [data-packs.md](technical/data-packs.md#licenses-of-the-source-data).
+
+Over HTTP, without a token:
+
+```sh
+curl -OJ 'http://<hub>:8080/api/itc/waysides/export?line=802:999'
+curl -OJ 'http://<hub>:8080/api/itc/lines/export?line=802:999'          # &notes=1 adds the note
+```
+
 ## Locomotive numbers
 
 fredhub learns the number of a locomotive when it hears a message that has it. No import is necessary. If you already have a list,

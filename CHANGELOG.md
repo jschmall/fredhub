@@ -15,6 +15,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Signals page: **Rail information** shows, for each line that fredhub hears, what is missing to find trains from the signals: mile
   markers, positions, directions, the meaning of the signal codes, or the position of the receiver. It has the first lines of the
   import files to copy. Live and Trains link to it when they have no trains for one of these reasons.
+- Signals page: **Export a line**, in **Rail information**, downloads the signal sites and the directions that you imported for a line, as
+  files that the import reads. They do not have your position, trains, times, or sites that you only heard.
+- Hub API: `GET /api/itc/waysides/export` and `GET /api/itc/lines/export` give the same files. No token is necessary, as for the other reads.
 
 ## [0.31.0] - 2026-12-22
 
