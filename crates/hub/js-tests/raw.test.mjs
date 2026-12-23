@@ -133,7 +133,7 @@ test("EOT frames fold into bursts; a row opens to its frames", () => {
 
 test("ITC rows: summary per link type, the payload with its IDs in bold", () => {
   const cntl = { id: 1, ts_ms: NOW, channel_hz: 220_412_500, mode: "FR", link_type: 5, link_type_name: "cntl", len: 18, payload: "48ff1049ff07",
-    fields: { kind: "cntl", radios: { v: [{ id: "48ff10", kind: "base", offset: 0 }, { id: "49ff07", kind: "up_loco", offset: 3 }], c: "confirmed" } }, rs: [0, 2], rs_corrected: 2 };
+    fields: { kind: "cntl", radios: { v: [{ id: "48ff10", kind: "base", offset: 0 }, { id: "49ff07", kind: "locomotive", railroad: "up", offset: 3 }], c: "confirmed" } }, rs: [0, 2], rs_corrected: 2 };
   assert.match(R.itcSummary(cntl), /48ff10.*names.*49ff07/);
   assert.equal(R.payloadHex(cntl), "<b>48</b> <b>ff</b> <b>10</b> <b>49</b> <b>ff</b> <b>07</b>");
   const ws = { ...cntl, link_type: 0x34, link_type_name: "wayside", fields: { kind: "wayside", address: { v: "780299901203", c: "confirmed" },

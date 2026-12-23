@@ -1835,7 +1835,7 @@ pub(crate) mod tests {
     fn radios(kind: &str, base: &str, loco: &str) -> Value {
         json!({"kind": kind, "radios": {"v": [
             {"id": base, "kind": "base", "offset": 0},
-            {"id": loco, "kind": "up_loco", "offset": 12}], "c": "confirmed"}})
+            {"id": loco, "kind": "locomotive", "railroad": "up", "offset": 12}], "c": "confirmed"}})
     }
 
     fn pkt(ts: i64, link_type: i64, fields: Value) -> Value {
@@ -2102,6 +2102,49 @@ pub(crate) mod tests {
         // retention
         assert!(d.prune_itc_model(m + 1).unwrap() > 0);
         assert!(d.itc_visits(None, None, None, 1, 10).unwrap().is_empty());
+    }
+
+    /// The hub reads the radios of a fredd before and after the change of the names of the kinds.
+    #[test]
+    fn radio_kinds_of_an_older_fredd() {
+        let model = |loco: Value, wayside: Value, other: Value| {
+            let mut d = db();
+            for (i, base) in ["48aa01", "38aa01"].iter().enumerate() {
+                let mut v = vec![json!({"id": base, "kind": "base", "offset": 0})];
+                for (k, (id, more)) in [("49aaaa", &loco), ("4c21aa", &wayside), ("21bb02", &other)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let mut r = more.clone();
+                    r["id"] = json!(id);
+                    r["offset"] = json!(12 + 4 * k);
+                    v.push(r);
+                }
+                let f = json!({"kind": "cntl", "radios": {"v": v, "c": "confirmed"}});
+                feed(&mut d, i as i64, 5, f);
+            }
+            let sightings: Vec<(String, Option<String>, i64)> = d
+                .conn
+                .prepare("SELECT radio_id, base_id, n FROM itc_sightings ORDER BY 1, 2")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            (sightings, d.itc_visits(None, None, None, 1, 10).unwrap())
+        };
+        let old = model(
+            json!({"kind": "up_loco"}),
+            json!({"kind": "up_wayside"}),
+            json!({"kind": "other"}),
+        );
+        let new = model(
+            json!({"kind": "locomotive", "railroad": "up"}),
+            json!({"kind": "wayside", "railroad": "up"}),
+            json!({"kind": "unknown"}),
+        );
+        assert_eq!((old.0.len(), old.1.len()), (6, 1));
+        assert_eq!(old, new);
     }
 
     #[test]
