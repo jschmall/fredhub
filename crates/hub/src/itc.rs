@@ -2596,8 +2596,15 @@ pub(crate) mod tests {
         let v = d.itc_visits(None, None, None, 1, 10).unwrap();
         assert_eq!(v[0]["sightings"], 5);
         let p = d
-            .itc_packets(Some(5), None, Some("49aaaa"), Some(5), 2)
-            .unwrap();
+            .itc_packets(&crate::itc_store::PacketQuery {
+                link_type: Some(5),
+                id: Some("49aaaa"),
+                before: Some(5),
+                limit: 2,
+                ..Default::default()
+            })
+            .unwrap()
+            .items;
         assert_eq!(
             p.iter()
                 .map(|p| p["id"].as_i64().unwrap())

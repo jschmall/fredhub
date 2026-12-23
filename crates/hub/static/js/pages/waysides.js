@@ -83,6 +83,7 @@ function queryOf(s) {
 }
 
 function setState(next, { reload = false } = {}) {
+  if (!onScreen()) return; // (a search text that was still being typed)
   const sel = next.wiu !== st?.wiu;
   st = next;
   const q = queryOf(st);
@@ -107,7 +108,9 @@ async function loadOne() {
   if (!st.wiu) return;
   const now = Date.now();
   const p = new URLSearchParams({ wiu: st.wiu, since: String(now - DETAIL_MS), until: String(now) });
-  one = await api(`api/itc/waysides/history?${p}`).catch(() => null);
+  const { wiu } = st;
+  const o = await api(`api/itc/waysides/history?${p}`).catch(() => null);
+  if (st.wiu === wiu) one = o;
 }
 
 function showError(e) {
@@ -237,6 +240,7 @@ export async function renderWaysides(page, q = {}) {
   bind();
   draw1 = () => draw();
   await load();
+  if (!page.isConnected) return; // another page is open now
   draw();
   // the link "See what is missing" of an empty page
   const rail = el.querySelector("#ws-rail");
@@ -264,6 +268,7 @@ export async function renderWaysidePage(page, wiu) {
     return { h, w };
   };
   let d = await get();
+  if (!page.isConnected) return; // another page is open now
   if (!d) {
     page.innerHTML = `<section class="card"><div class="body"><p>fredhub does not know this signal site.</p><p class="muted mono">${esc(wiu)}</p><p><a href="#/waysides">← Signals</a></p></div></section>`;
     return;

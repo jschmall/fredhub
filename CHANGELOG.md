@@ -25,6 +25,12 @@ changed setting) and **Update** (something to do). Entries use the file names an
   every railroad. Before, it was `up_loco`, `amtrak_loco`, `up_wayside`, `base` or `other`. The new field `railroad` (`up` or `amtk`) is there
   when the radio ID shows the railroad. A script that reads these names must change. An older hub works with the new fredd, and the
   new hub with an older fredd. No change to the database.
+- Hub: `/api/stats` and `/metrics` answer faster with a large database: the hub counts only the messages that are new since the last
+  request, and all of them after it deletes old data.
+- Hub: a search for an ITC packet by ID or channel on the Message log page looks at one day for each page. When there are older
+  messages, “Older” goes on with the day before. Before, a search by ID stopped after the last day, and a search for a quiet channel
+  read all packets. The API paths `/api/raw/itc` and `/api/itc/packets` do the same: follow `next_before` until it is `null`, also
+  when a page is empty.
 
 ### Fixed
 - Hub: a locomotive of a railroad whose radio IDs fredhub does not know had no visit before the message with its number, and earlier visits were
@@ -37,6 +43,34 @@ changed setting) and **Update** (something to do). Entries use the file names an
   `FREDHUB_ITC_RAW_DAYS` (7 days by default). They now stay. Only the newer ones are made again.
 - Hub: after such an update, trains no longer point to locomotive visits that are gone, and the packets of a locomotive and the
   messages of a wayside are not counted twice or lost.
+- Hub: `received` in `/api/stats` and `fredhub_messages_received_total` in `/metrics` counted a packet with an ITC beacon twice. The
+  numbers rise a little more slowly now.
+- Hub: line data that you import while the train records are built again now counts for all of them. Before, a part of the records
+  could keep the old line data.
+- Hub: when the OpenStreetMap server does not finish the query for the railway lines, the hub asks again after some minutes. Before,
+  it kept an answer without lines for 30 days, so the map had no lines and the speed no distance to the track. A hub that has such
+  an answer asks again after the update.
+- Hub: a message with a number that is too large for the database is refused and counted as `rejected`. Before, it caused the error
+  `db insert failed` in the log, or an EOT message was stored for the device `-1`.
+- Hub API: `/api/trains/{id}` (page Train details) finds the visit of a locomotive that had more than 1,000 visits after it, and
+  reads less data for each train.
+- Hub: the list of one ITC message type with few messages opens at once with a large database. Before, the hub read all stored
+  packets.
+- Hub: it deletes old ITC packets in small steps, and stores new messages between them. Before, one large delete, for example after
+  a lower `FREDHUB_ITC_RAW_DAYS`, stopped the storing of all messages until it was done.
+- Hub: the CSV file of the Trains page needs little memory also for a long time range: the hub reads the records in steps while it
+  sends the file. Before, 36,500 records needed about 1.5 GB. The limit of 100,000 records is gone.
+- fredd: `FREDD_GAIN=0` with an RTL-SDR (`rtlsdr:`) gives the lowest gain of the tuner. Before, it gave automatic gain.
+- fredd: a TCP output (`json:tcp:`) sends the messages that still wait at the end of a recording and when fredd stops, like the UDP
+  output. Before, they could get lost.
+- fredd: a UDP output works with a hub name that has an IPv6 address only, and tries the other addresses of a name when it cannot
+  send to the first one.
+- Trains page: “Show technical columns” and “Other records” also work after you leave the page and come back.
+- Web pages: when a page loads slowly and you go to another page, the late answer does not change the new page any more.
+
+### Security
+- Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
+  sends made-up beacons could fill the database, the memory and the map.
 
 ## [0.31.0] - 2026-12-22
 

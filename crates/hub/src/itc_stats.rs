@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS itc_rx_last (station TEXT PRIMARY KEY, ms INTEGER NOT
 pub const BUCKET_MS: i64 = 600_000;
 /// Buckets are kept this long: the page's longest range is 7 days.
 pub const KEEP_MS: i64 = 8 * 86_400_000;
+/// The largest increase of a channel counter from one stats message to the next.
+const MAX_INCREASE: i64 = 1_000_000_000;
 /// The longest range `/api/itc/stats` answers, in hours.
 pub const MAX_HOURS: i64 = 192;
 
@@ -239,11 +241,14 @@ impl Db {
             };
             let inc = |k: &str| {
                 let (now, then) = (c[k].as_i64().unwrap_or(0), before(hz, k));
-                if now >= then {
-                    now - then
+                let n = if now >= then {
+                    now.saturating_sub(then)
                 } else {
                     now
-                }
+                };
+                // no receiver counts so much between two reports: the sums of the buckets must
+                // stay in the range of the database
+                n.clamp(0, MAX_INCREASE)
             };
             st.execute(params![
                 bucket(ms),

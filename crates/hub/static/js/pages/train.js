@@ -55,14 +55,16 @@ export async function renderTrain(page, id, q = {}) {
   el.dataset.page = "train";
   el.dataset.id = String(id);
   try {
-    rec = await load(id);
+    const r = await load(id);
+    if (!page.isConnected) return; // another page is open now
+    rec = r;
   } catch (e) {
-    if (!is404(e)) throw e;
+    if (!is404(e) || !page.isConnected) throw e;
     // an id that went away: the record that holds this train now (else the nearest the time)
     const p = new URLSearchParams({ id });
     if (q.t) p.set("t", q.t);
     const hit = await api(`api/trains/lookup?${p}`).catch(() => null);
-    if (hit?.id != null && String(hit.id) !== String(id)) return location.replace(`#/train/${hit.id}?t=${hit.anchor_ms}`);
+    if (page.isConnected && hit?.id != null && String(hit.id) !== String(id)) return location.replace(`#/train/${hit.id}?t=${hit.anchor_ms}`);
     throw e;
   }
   draw();

@@ -355,6 +355,13 @@ impl Drop for ChildGuard {
     }
 }
 
+/// The gain for `rtl_sdr -g`. It takes 0 as automatic gain, so 0 dB must be another number: it uses the
+/// gain of the tuner that is nearest.
+fn rtl_sdr_gain(db: f32) -> String {
+    // (it calculates in whole tenths of a dB)
+    if db.abs() < 0.1 { 0.1 } else { db }.to_string()
+}
+
 fn rtl_sdr(device: &str, t: &Tuning) -> Result<Cu8Reader> {
     use crate::rtl_device;
     let sel = rtl_device::Select::parse(device)?;
@@ -376,7 +383,7 @@ fn rtl_sdr(device: &str, t: &Tuning) -> Result<Cu8Reader> {
         &t.ppm.to_string(),
     ]);
     if let Some(g) = t.gain_db {
-        cmd.args(["-g", &g.to_string()]);
+        cmd.args(["-g", &rtl_sdr_gain(g)]);
     }
     cmd.arg("-").stdout(Stdio::piped()).stdin(Stdio::null());
     let mut child = cmd.spawn().context("start rtl_sdr (is it installed?)")?;
@@ -607,5 +614,18 @@ mod gap_tests {
         assert!((lost - 10.0 * 65_536.0 / 2.4e6).abs() < 0.03, "{lost}");
         let (n, _) = run(&[100, 101, 102, 103, 900, 901, 902, 903, 904], None);
         assert_eq!(n, 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gain_of_zero_is_not_automatic() {
+        assert_eq!(rtl_sdr_gain(0.0), "0.1");
+        assert_eq!(rtl_sdr_gain(0.05), "0.1");
+        assert_eq!(rtl_sdr_gain(40.2), "40.2");
+        assert_eq!(rtl_sdr_gain(-1.0), "-1");
     }
 }

@@ -36,7 +36,7 @@ An empty default means "not set". For on/off settings of fredd, `true`, `1`, `on
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FREDD_GAIN` | `auto` | Tuner gain in dB, for example `40.2`, or `auto` |
+| `FREDD_GAIN` | `auto` | Tuner gain in dB, for example `40.2`, or `auto`. `0` is the lowest gain and not automatic. The tuner uses the nearest gain that it has |
 | `FREDD_GAIN_ELEMENTS` | | Gain of each stage for SoapySDR devices, for example `LNA=10,MIX=8,VGA=10`. Applied after `FREDD_GAIN` |
 | `FREDD_PPM` | `0` | Frequency correction, whole ppm. See [frequency error](install.md#frequency-error-itc) |
 | `FREDD_SAMPLE_RATE` | `960000`; `2400000` for `itc` | SDR sample rate. The default is for an RTL-SDR. Airspy Mini: `6000000`, Airspy R2: `10000000`. For `itc`: a multiple of 48000 |

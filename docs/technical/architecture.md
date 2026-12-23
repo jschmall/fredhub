@@ -164,7 +164,7 @@ each wayside's last state before their data: a drop is a change from a proceed c
 longer than the fast update's 6 h had no state there, so its drop as the next train passed went unseen. The two
 updates then built different tracks for one train, with other record ids and locomotives (0.13.0 and 0.14.0).
 An EOT presence or a DPU train that is only partly in this data is read whole, back to its first message
-(`Db::whole_presences`, `Db::whole_dpu_since`): that message is in the key of the part, so the record keeps its id. (Up to
+(`Db::whole_presences`, `Db::whole_dpu_between`): that message is in the key of the part, so the record keeps its id. (Up to
 0.30.0 it was cut: a rear device heard for longer than 6 h got a new start, part and record id at almost each fast update.)
 A record anchored more than a day ago whose train is still heard gets its new state from the full update.
 
@@ -193,8 +193,11 @@ With WAL, a read does not wait for a write transaction: a page never waits for a
 last committed state. An in-memory database (tests) has no readers and reads on the main connection. On a copy of a live database,
 with full train model updates running back to back (median 168 ms each), 50 `/api/units` reads took median 112 ms and
 max 250 ms through the main connection, and median 2.2 ms and max 3.8 ms through the pool. Everything that one page reads through a
-connection is of one state of the database (a read transaction). `/api/stats` counts all stored messages, so it runs on a thread for
-slow work and does not hold up the other pages.
+connection is of one state of the database (a read transaction). `/api/stats` and `/metrics` need the number of
+stored messages: `counts.rs` keeps the numbers in the memory and counts only the messages that are new since the last request. The first
+request, and the first one after old data is deleted, count all of them, on a thread for slow work that does not hold up the other pages.
+
+Old ITC packets are deleted in steps of 5,000, and the main connection is free between them, so new messages are stored in the meantime.
 
 #### Browser code
 

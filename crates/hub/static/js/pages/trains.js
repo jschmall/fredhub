@@ -47,6 +47,7 @@ const localInput = (ms) => {
 };
 
 function setState(next, { reload = true } = {}) {
+  if (!onScreen()) return; // (a search text that was still being typed)
   st = next;
   const q = queryOf(st);
   history.replaceState(null, "", `#/trains${q ? `?${q}` : ""}`);
@@ -202,6 +203,7 @@ export async function renderTrains(page, q) {
   bind();
   bindTop();
   await load();
+  if (!page.isConnected) return; // another page is open now
   draw();
   unsub.push(sources.subscribe(() => draw()));
   unsub.push(onLive((m) => {

@@ -171,6 +171,9 @@ pub struct DpuRow {
     pub msg: Value,
 }
 
+/// ITC base stations kept. A receiver hears some dozens; more are made-up messages.
+pub const MAX_ITC_BASES: i64 = 1_000;
+
 /// An ITC base station: its position and latest beacon.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ItcBase {
@@ -527,10 +530,12 @@ impl Db {
     }
 
     /// Record one ITC beacon (already validated), sent at `ts_ms`: the base station as it now
-    /// stands. A beacon older than the latest one counts but changes nothing else.
+    /// stands. A beacon older than the latest one counts but changes nothing else. A new base takes
+    /// the place of another one when there are [`MAX_ITC_BASES`]: the one with the fewest beacons,
+    /// so one-time names go before a real base.
     pub fn insert_itc_beacon(&mut self, ts_ms: i64, msg: &Value) -> Result<ItcBase> {
         let b = &msg["itc"];
-        Ok(self.conn.query_row(
+        let base = self.conn.query_row(
             &format!(
                 "INSERT INTO itc_bases ({ITC_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1)
                  ON CONFLICT(base_id) DO UPDATE SET
@@ -553,7 +558,15 @@ impl Db {
                 ts_ms
             ],
             itc_row,
-        )?)
+        )?;
+        if base.beacons == 1 {
+            self.conn.execute(
+                "DELETE FROM itc_bases WHERE base_id IN (SELECT base_id FROM itc_bases WHERE base_id <> ?1
+                   ORDER BY beacons, last_ms LIMIT MAX(0, (SELECT COUNT(*) FROM itc_bases) - ?2))",
+                params![base.base_id, MAX_ITC_BASES],
+            )?;
+        }
+        Ok(base)
     }
 
     /// Every ITC base station heard.
@@ -679,17 +692,6 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn totals(&self) -> Result<Totals> {
-        Ok(self.conn.query_row(
-            &format!("SELECT (SELECT COUNT(*) FROM frames WHERE kind = 'eot'), (SELECT COUNT(*) FROM frames WHERE kind = 'hot'),
-                    (SELECT COUNT(*) FROM passes WHERE {CORROBORATED}), (SELECT COUNT(DISTINCT unit_addr) FROM passes WHERE {CORROBORATED}),
-                    (SELECT MAX(ts_ms) FROM frames),
-                    (SELECT COUNT(*) FROM probe_frames), (SELECT COUNT(*) FROM dpu_messages)"),
-            [],
-            |r| Ok(Totals { frames: r.get(0)?, hot_frames: r.get(1)?, passes: r.get(2)?, units: r.get(3)?, last_frame_ms: r.get(4)?, probe_frames: r.get(5)?, dpu_messages: r.get(6)? }),
-        )?)
-    }
-
     /// Corroborated passes overlapping [from_ms, to_ms], oldest first.
     pub fn passes_between(&self, from_ms: i64, to_ms: i64) -> Result<Vec<Pass>> {
         let mut st = self.conn.prepare(&format!(
@@ -741,16 +743,35 @@ impl Db {
         Ok(out)
     }
 
-    /// DPU messages since `from_ms`, oldest first, with the earlier ones of the trains that were
-    /// already heard then (gaps up to `gap_ms`): the first message of each train is its real first.
-    pub fn whole_dpu_since(&self, from_ms: i64, gap_ms: i64) -> Result<Vec<DpuRow>> {
-        let mut out = self.dpu_since(from_ms)?;
-        let mut first: std::collections::BTreeMap<(Option<String>, i64, String), i64> =
-            Default::default();
+    /// DPU messages in [from_ms, to_ms], oldest first, with the earlier and later ones of the
+    /// trains heard at its ends (gaps up to `gap_ms`): each train is whole.
+    pub fn whole_dpu_between(&self, from_ms: i64, to_ms: i64, gap_ms: i64) -> Result<Vec<DpuRow>> {
+        // a train can have messages before and after the range, and none in it
+        let from_ms = from_ms - gap_ms;
+        let mut out =
+            self.dpu_where("WHERE ts_ms >= ?1 AND ts_ms <= ?2", params![from_ms, to_ms])?;
+        type Train = (Option<String>, i64, String);
+        let key = |r: &DpuRow| (r.station.clone(), r.freq_hz, r.train_key.clone());
+        let mut first: std::collections::BTreeMap<Train, i64> = Default::default();
         for r in out.iter().take_while(|r| r.ts_ms - gap_ms < from_ms) {
-            first
-                .entry((r.station.clone(), r.freq_hz, r.train_key.clone()))
-                .or_insert(r.ts_ms);
+            first.entry(key(r)).or_insert(r.ts_ms);
+        }
+        let mut last: std::collections::BTreeMap<Train, i64> = Default::default();
+        let near = |r: &&DpuRow| r.ts_ms.saturating_add(gap_ms) > to_ms;
+        for r in out.iter().rev().take_while(near) {
+            last.entry(key(r)).or_insert(r.ts_ms);
+        }
+        for ((station, freq, key), mut end) in last {
+            let mut read_to = to_ms;
+            while end.saturating_add(gap_ms) > read_to {
+                let rows = self.dpu_where(
+                    "WHERE ts_ms > ?1 AND ts_ms <= ?2 AND station IS ?3 AND freq_hz = ?4 AND train_key = ?5",
+                    params![read_to, end + gap_ms, station, freq, key],
+                )?;
+                read_to = end + gap_ms;
+                end = rows.last().map_or(end, |r| r.ts_ms);
+                out.extend(rows);
+            }
         }
         for ((station, freq, key), mut start) in first {
             let mut read_from = from_ms;
@@ -1149,6 +1170,65 @@ mod tests {
         assert_eq!(all[0], b);
         db.prune(1_800).unwrap();
         assert_eq!(db.itc_bases().unwrap(), [b]);
+    }
+
+    #[test]
+    fn made_up_bases_do_not_fill_the_table() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let m = |base: String| json!({"schema":1,"type":"itc","itc":{"kind":"beacon","base_id":base,"lat":45.5,"lon":-100.25,"channel":102}});
+        for t in 1..=2 {
+            db.insert_itc_beacon(t, &m("48f001".into())).unwrap();
+        }
+        db.conn.execute_batch("BEGIN").unwrap();
+        for i in 0..MAX_ITC_BASES + 50 {
+            db.insert_itc_beacon(10 + i, &m(format!("{i:06x}")))
+                .unwrap();
+        }
+        db.conn.execute_batch("COMMIT").unwrap();
+        let all = db.itc_bases().unwrap();
+        assert_eq!(all.len() as i64, MAX_ITC_BASES);
+        assert!(all.iter().any(|b| b.base_id == "48f001" && b.beacons == 2));
+        let newest = format!("{:06x}", MAX_ITC_BASES + 49);
+        assert!(all.iter().any(|b| b.base_id == newest));
+    }
+
+    /// The messages of a time range, with the whole trains at its ends: the same trains as from all
+    /// messages, without a read of all of them.
+    #[test]
+    fn dpu_trains_of_a_time_range_are_whole() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let mut x = 1u64;
+        let mut t = 0;
+        for _ in 0..600 {
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let r = (x >> 33) as i64;
+            t += r % 700;
+            let m = json!({"schema":1,"type":"dpu","freq_hz":457_925_000 + r / 7 % 2,
+                "dpu":{"role":"lead","kind":"poll","addr":"0102","train_key":format!("{}", r / 50 % 3)}});
+            db.insert_dpu(t, &m).unwrap();
+        }
+        let gap = 1_500;
+        let trains = |rows: &[DpuRow], lo: i64, hi: i64| {
+            let mut v: Vec<(i64, i64, usize)> = crate::dpu::group(rows, gap)
+                .iter()
+                .filter(|d| d.end_ms >= lo && d.start_ms <= hi)
+                .map(|d| (d.start_ms, d.end_ms, d.messages))
+                .collect();
+            v.sort();
+            v
+        };
+        let all = db.dpu_since(0).unwrap();
+        let mut some = 0;
+        for lo in (0..t).step_by(7_919) {
+            for hi in [lo, lo + 900, lo + 20_000] {
+                let part = db.whole_dpu_between(lo, hi, gap).unwrap();
+                assert_eq!(trains(&part, lo, hi), trains(&all, lo, hi), "{lo} {hi}");
+                some += usize::from(part.len() < all.len() / 2);
+            }
+        }
+        assert!(some > 20, "most ranges read a small part only");
     }
 
     #[test]

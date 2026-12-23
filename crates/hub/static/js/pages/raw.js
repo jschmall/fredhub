@@ -115,7 +115,10 @@ const why = (again) => (st.kind === "probe" ? null : receiverReason(sources, st.
 
 /** An empty table: the filters hide the messages, or the receiver gives the reason. `again` draws it with newer facts. */
 function noneHtml(again) {
-  if (Object.keys(st.f).length) return emptyHtml(`${esc(EMPTY[st.kind])} for these filters.`);
+  if (Object.keys(st.f).length) {
+    if (next != null) return emptyHtml(`${esc(EMPTY[st.kind])} for these filters in the last day that fredhub looked at. Select “Older” to look at the day before.`);
+    return emptyHtml(`${esc(EMPTY[st.kind])} for these filters.`);
+  }
   return emptyHtml(`${esc(EMPTY[st.kind])}.`, [why(again)]);
 }
 
@@ -222,6 +225,7 @@ export async function renderRaw(page, kind, q = {}) {
   paused = false;
   st = stateFromQuery(kind, q);
   const [stats, decs] = await Promise.all([api("api/stats").catch(() => null), api("api/decoders").catch(() => [])]);
+  if (!page.isConnected) return; // another page is open now
   const probing = decs.some((d) => String(d.stats?.channel || "").startsWith("probe-"));
   const tabs = tabsShown(sources, storedOf(stats), { probing, current: st.kind });
   const right = document.getElementById("page-right");

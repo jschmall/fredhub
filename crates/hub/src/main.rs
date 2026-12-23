@@ -1,6 +1,7 @@
 //! fredhub: receive fredd JSON over UDP, store it, serve a web UI.
 
 mod active;
+mod counts;
 mod db;
 mod dpu;
 mod equipment;
@@ -174,6 +175,10 @@ struct AppState {
     live: broadcast::Sender<String>,
     received: AtomicU64,
     rejected: AtomicU64,
+    /// How many messages are stored, as of the last question for it ([`stored`]).
+    counts: Mutex<counts::Counts>,
+    /// How often old data was deleted: then `counts` starts again.
+    deletes: AtomicU64,
     /// Latest stats message per decoder (keyed by station, else input), with receive time.
     decoders: Mutex<receivers::Receivers>,
     cfg: Config,
@@ -533,6 +538,8 @@ async fn main() -> Result<()> {
         live,
         received: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
+        counts: Mutex::default(),
+        deletes: AtomicU64::new(0),
         decoders: Mutex::default(),
         cfg: cfg.clone(),
         setup,
@@ -759,6 +766,9 @@ fn decoder_stats(st: &AppState, now: i64, msg: Value) {
     publish(st, "decoder", out.to_string());
 }
 
+/// Bases with their channels whose newest beacon is kept in memory, to spot repeats.
+const ITC_LAST_MAX: usize = 4 * db::MAX_ITC_BASES as usize;
+
 /// A beacon heard longer ago than this is recorded but sends out no ring on the map.
 const ITC_PING_MAX_AGE_MS: i64 = 60_000;
 
@@ -933,6 +943,12 @@ fn itc_beacon(
         return Ok(0);
     }
     let base = db.insert_itc_beacon(sent, msg)?;
+    if beacons.last.len() >= ITC_LAST_MAX && !beacons.last.contains_key(&key) {
+        let oldest = beacons.last.iter().min_by_key(|x| *x.1);
+        if let Some(k) = oldest.map(|x| x.0.clone()) {
+            beacons.last.remove(&k);
+        }
+    }
     let old = beacons.last.insert(key.clone(), sent);
     beacons.before.push((key, old));
     let ping = now - sent < ITC_PING_MAX_AGE_MS;
@@ -961,16 +977,14 @@ fn itc_packet(
     db.insert_itc_packet_model(now, sent, msg, model.0, model.1, &mut events)?;
     live.extend(events.into_iter().map(Live::Event));
     live.push(Live::Packet(number, sent));
-    let beacon = itc_packet_beacon(msg).map(|b| itc_beacon(db, beacons, now, &b, live));
-    Ok(1 + match beacon {
-        Some(Ok(n)) => n,
-        Some(Err(e)) => {
+    // (one message, so the beacon in it does not count again)
+    if let Some(b) = itc_packet_beacon(msg) {
+        if let Err(e) = itc_beacon(db, beacons, now, &b, live) {
             // the packet itself is stored
             eprintln!("fredhub: db insert failed: {e}");
-            0
         }
-        None => 0,
-    })
+    }
+    Ok(1)
 }
 
 /// The `itc` beacon message equivalent to an `itc_packet` that holds a beacon with a position.
@@ -1088,12 +1102,17 @@ fn valid_itc_beacon(b: &Value) -> bool {
         && (b["lat"].as_f64(), b["lon"].as_f64()) != (Some(0.0), Some(0.0))
 }
 
+/// A whole number from 0 that the database can hold (64 bits with a sign).
+fn whole(v: &Value) -> bool {
+    v.as_i64().is_some_and(|n| n >= 0)
+}
+
 /// An `itc_packet` worth storing: channel, mode, link type, length and payload hex.
 fn valid_itc_packet(v: &Value) -> bool {
-    v["channel_hz"].is_u64()
+    whole(&v["channel_hz"])
         && matches!(v["mode"].as_str(), Some("HR" | "FR"))
         && v["link_type"].as_u64().is_some_and(|t| t <= 255)
-        && v["len"].is_u64()
+        && whole(&v["len"])
         && v["payload"]
             .as_str()
             .is_some_and(|s| s.len() % 2 == 0 && s.bytes().all(|c| c.is_ascii_hexdigit()))
@@ -1109,16 +1128,16 @@ fn parse(line: &str) -> Option<Incoming> {
     match v["type"].as_str()? {
         // `raw` may be missing, but the train model reads it as text
         "eot" | "hot" if !v["raw"].is_null() && !v["raw"].is_string() => None,
-        "eot" if v["eot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
-        "hot" if v["hot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
+        "eot" if whole(&v["eot"]["unit_addr"]) => Some(Incoming::Frame(v)),
+        "hot" if whole(&v["hot"]["unit_addr"]) => Some(Incoming::Frame(v)),
         "probe"
-            if v["freq_hz"].is_u64()
-                && matches!(v["probe_as"].as_str(), Some(k @ ("eot" | "hot")) if v[k]["unit_addr"].is_u64()) =>
+            if whole(&v["freq_hz"])
+                && matches!(v["probe_as"].as_str(), Some(k @ ("eot" | "hot")) if whole(&v[k]["unit_addr"])) =>
         {
             Some(Incoming::Probe(v))
         }
         "dpu"
-            if v["freq_hz"].is_u64()
+            if whole(&v["freq_hz"])
                 && ["train_key", "addr", "role", "kind"]
                     .iter()
                     .all(|k| v["dpu"][k].is_string()) =>
@@ -1146,6 +1165,7 @@ fn prune_loop(st: St, days: i64) {
             db.prune(cutoff)
                 .and_then(|_| db.prune_train_records(cutoff))
         };
+        st.deletes.fetch_add(1, Ordering::AcqRel);
         if let Err(e) = r {
             eprintln!("fredhub: prune failed: {e}");
         }
@@ -1168,6 +1188,8 @@ fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
     while !st.itc_ready.load(Ordering::Acquire) {
         std::thread::sleep(std::time::Duration::from_secs(10));
     }
+    // where the wayside packets of the next run start: those before are looked at only once
+    let mut from = i64::MIN;
     loop {
         let now = chrono::Utc::now().timestamp_millis();
         let cutoff = cutoff_ms(now, days);
@@ -1176,12 +1198,26 @@ fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
         } else {
             cutoff
         };
-        let r = {
+        let mut prune = itc_store::ItcPrune::new(cutoff, raw, from);
+        let r = loop {
+            // new messages are stored between the steps
+            let step = st.db.lock().unwrap().prune_itc_step(&mut prune);
+            match step {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => break Err(e),
+            }
+            // a packet can be stored late, so not exactly from here
+            from = raw.saturating_sub(86_400_000);
             let mut db = st.db.lock().unwrap();
-            db.prune_itc(cutoff, raw)
-                .and_then(|_| db.prune_itc_model(cutoff))
-                .and_then(|_| db.prune_itc_stats(now))
+            break db
+                .prune_itc_model(cutoff)
+                .and_then(|_| db.prune_itc_stats(now));
         };
+        if prune.deleted > 100_000 {
+            eprintln!("fredhub: {} old ITC packets deleted", prune.deleted);
+        }
+        st.deletes.fetch_add(1, Ordering::AcqRel);
         if let Err(e) = r {
             eprintln!("fredhub: ITC prune failed: {e}");
         }
@@ -1251,15 +1287,24 @@ async fn api_unit(
     })))
 }
 
-async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
-    // it counts every stored message, so not on a thread that serves the other pages
-    let s = st.clone();
-    let (t, itc) = tokio::task::spawn_blocking(move || {
-        let db = s.read();
-        anyhow::Ok((db.totals()?, db.itc_type_counts()?))
+/// How many messages are stored, and the ITC packets of each link type.
+async fn stored(st: &St) -> Result<(db::Totals, Vec<(i64, i64)>)> {
+    // the first time, and after a delete, it counts every stored message: not on a thread that
+    // serves the other pages
+    let st = st.clone();
+    tokio::task::spawn_blocking(move || {
+        // the lock first, so that each count reads a newer state of the database than the last one
+        let mut c = st.counts.lock().unwrap();
+        let deletes = st.deletes.load(Ordering::Acquire);
+        let db = st.read();
+        db.count(&mut c, deletes)?;
+        Ok((db.totals_with(&c)?, c.itc_types()))
     })
-    .await
-    .map_err(anyhow::Error::from)??;
+    .await?
+}
+
+async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
+    let (t, itc) = stored(&st).await?;
     let by_type: serde_json::Map<String, Value> = itc
         .iter()
         .map(|&(ty, n)| (format!("{ty:#04x}"), n.into()))
@@ -1659,17 +1704,14 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
                 .collect(),
             q: q.q.clone().filter(|x| !x.trim().is_empty()),
             dir: q.dir.clone(),
-            offset: if csv { 0 } else { q.offset.unwrap_or(0) },
-            limit: if csv {
-                100_000
-            } else {
-                q.limit.unwrap_or(100).clamp(1, 1000)
-            },
+            offset: q.offset.unwrap_or(0),
+            limit: q.limit.unwrap_or(100).clamp(1, 1000),
         };
-        let list = db.train_list(&lq)?;
         if csv {
-            return Ok(TrainsReply::Csv(train_list::csv(&list.trains)));
+            let ids = db.train_ids(&lq)?;
+            return Ok(TrainsReply::Csv(csv_body(st.clone(), lq, ids)));
         }
+        let list = db.train_list(&lq)?;
         return Ok(TrainsReply::Json(Json(serde_json::json!({
             "since_ms": lq.since, "until_ms": q.until, "sort": if lq.sort == train_list::Sort::End { "end" } else { "anchor" },
             "track_distance_m": track_m, "model_ready": true, "trains": list.trains,
@@ -1696,9 +1738,47 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
     )))
 }
 
+/// Records read at once for the CSV file.
+const CSV_STEP: usize = 200;
+
+/// The CSV file of these records. They are read in steps while the file goes out, so that a year of
+/// trains does not have to fit into the memory, and other requests get the database between them.
+fn csv_body(st: St, q: train_list::Query, ids: Vec<i64>) -> axum::body::Body {
+    let head = format!("{}\n", train_list::CSV_HEADER);
+    let job = std::sync::Arc::new((st, q, ids));
+    let steps = futures_util::stream::unfold((0, head), move |(at, mut out)| {
+        let job = job.clone();
+        async move {
+            if at > 0 && at >= job.2.len() {
+                return None;
+            }
+            let to = at + CSV_STEP;
+            let part = tokio::task::spawn_blocking(move || {
+                let (st, q, ids) = &*job;
+                st.read().train_csv(q, &ids[at..to.min(ids.len())])
+            })
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|r| r);
+            // an error ends the connection before the end of the file, so the browser reports it
+            Some(match part {
+                Ok(p) => {
+                    out.push_str(&p);
+                    (Ok(out), (to, String::new()))
+                }
+                Err(e) => {
+                    eprintln!("fredhub: CSV file: {e}");
+                    (Err(std::io::Error::other(e)), (usize::MAX, String::new()))
+                }
+            })
+        }
+    });
+    axum::body::Body::from_stream(steps)
+}
+
 enum TrainsReply {
     Json(Json<Value>),
-    Csv(String),
+    Csv(axum::body::Body),
 }
 
 impl IntoResponse for TrainsReply {
@@ -1776,13 +1856,7 @@ async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResul
     let mut visits = Vec::new();
     for l in r["locos"].as_array().cloned().unwrap_or_default() {
         if let (Some(radio), Some(vid)) = (l["radio_id"].as_str(), l["visit_id"].as_i64()) {
-            if let Some(v) = db
-                .itc_visits(Some(radio), None, None, 1, 1000)?
-                .into_iter()
-                .find(|v| v["id"].as_i64() == Some(vid))
-            {
-                visits.push(v);
-            }
+            visits.extend(db.itc_visit(radio, vid)?);
         }
     }
     r["visits"] = Value::Array(visits);
@@ -1835,6 +1909,12 @@ fn train_model_loop(st: St) {
                 }
             }
             st.trains_ready.store(true, Ordering::Release);
+            // line data imported since the check or during the rebuild: build them again. (An
+            // import after this check sets `trains_ready` back by itself.)
+            if !st.read().train_model_current().unwrap_or(true) {
+                st.trains_ready.store(false, Ordering::Release);
+                continue;
+            }
         }
         let mut ran = false;
         if now - last_full >= FULL_EVERY_MS {
@@ -2132,7 +2212,7 @@ async fn api_itc_wayside(
     })
 }
 
-/// Stored packets, newest first. Next page: `before` = the last `id` of this one.
+/// Stored packets, newest first. Next page: `before` = `next_before` of this one.
 async fn api_itc_packets(State(st): State<St>, Query(q): Query<ItcQuery>) -> ApiResult<Response> {
     let ty = match q.link_type.as_deref().filter(|s| !s.is_empty()) {
         Some(s) => match raw::parse_link_type(s) {
@@ -2143,13 +2223,18 @@ async fn api_itc_packets(State(st): State<St>, Query(q): Query<ItcQuery>) -> Api
     };
     let limit = q.limit(100);
     let id = q.id.as_deref().map(str::to_ascii_lowercase);
-    let packets = st
-        .read()
-        .itc_packets(ty, q.since, id.as_deref(), q.before, limit)?;
-    let next = (packets.len() as i64 == limit)
-        .then(|| packets.last().and_then(|p| p["id"].as_i64()))
-        .flatten();
-    Ok(Json(serde_json::json!({ "packets": packets, "next_before": next })).into_response())
+    let p = st.read().itc_packets(&itc_store::PacketQuery {
+        link_type: ty,
+        channel_hz: None,
+        since: q.since,
+        id: id.as_deref(),
+        before: q.before,
+        limit,
+    })?;
+    Ok(
+        Json(serde_json::json!({ "packets": p.items, "next_before": p.next_before }))
+            .into_response(),
+    )
 }
 
 /// Raw data page: stored frames, messages or packets of one kind, newest first, paged by id.
@@ -2332,7 +2417,7 @@ async fn live(
 }
 
 async fn metrics(State(st): State<St>) -> ApiResult<Response> {
-    let t = st.read().totals()?;
+    let (t, _) = stored(&st).await?;
     let (waiting, lost) = st.inbox.counts();
     let body = format!(
         "# HELP fredhub_messages_received_total Messages accepted since start.\n\
@@ -2640,6 +2725,8 @@ pub(crate) mod tests {
             live: super::broadcast::channel(16).0,
             received: Default::default(),
             rejected: Default::default(),
+            counts: Default::default(),
+            deletes: Default::default(),
             decoders: Default::default(),
             cfg: Config::from_args(&args).unwrap(),
             setup: super::setup::tests::setup(&args),
@@ -2951,6 +3038,8 @@ pub(crate) mod tests {
         let old =
             super::itc_packet_beacon(&serde_json::from_str(&line("48a0b1", &t2)).unwrap()).unwrap();
         store_one(&st, now.timestamp_millis(), super::ItcMessage::Beacon(old));
+        // two messages, each counted once
+        assert_eq!(st.received.load(super::Ordering::Relaxed), 2);
         let bases = st.db.lock().unwrap().itc_bases().unwrap();
         assert_eq!(bases.len(), 1);
         assert_eq!(bases[0].base_id, "48a0b1");
@@ -3080,6 +3169,34 @@ pub(crate) mod tests {
         assert!(ct.starts_with("text/csv"));
         let text = String::from_utf8(b.to_vec()).unwrap();
         assert_eq!(text.lines().count(), 7);
+        // a file of more than one step is the same as the whole list at once
+        let many: Vec<_> = (0..450)
+            .map(|i| {
+                let mut r = recs[i % recs.len()].clone();
+                let at = t0 + 200_000_000 + (i as i64 * 7_919) % 450 * 1_000;
+                r["anchor_ms"] = at.into();
+                r["span"] = serde_json::json!({"start_ms": at, "end_ms": at + 500});
+                r["parts"] = serde_json::json!([format!("pass:{i}")]);
+                r
+            })
+            .collect();
+        let mut db = st.db.lock().unwrap();
+        let (lo, hi) = (t0 + 190_000_000, t0 + 300_000_000);
+        db.store_train_records(lo, hi, &many).unwrap();
+        let lq = crate::train_list::Query {
+            since: lo,
+            until: hi,
+            classes: vec!["idle".into(), "locos_only".into()],
+            limit: 100_000,
+            ..Default::default()
+        };
+        let whole = crate::train_list::csv(&db.train_list(&lq).unwrap().trains);
+        let ids = db.train_ids(&lq).unwrap();
+        drop(db);
+        assert!(ids.len() == 450 && whole.lines().count() > 200);
+        let file = super::csv_body(st.clone(), lq, ids);
+        let file = to_bytes(file, 1 << 24).await.unwrap().to_vec();
+        assert_eq!(String::from_utf8(file).unwrap(), whole);
         // without the new parameters: as before (no class, all records since `hours`)
         let r = super::api_trains(super::State(st.clone()), super::Query(q("{}")))
             .await

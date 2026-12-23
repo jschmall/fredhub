@@ -168,15 +168,36 @@ fn ambiguous(r: &Value) -> bool {
     })
 }
 
+impl Query {
+    /// Whether the record passes the search and the direction.
+    fn finds(&self, r: &Value) -> bool {
+        let dir = self.dir.as_deref().filter(|d| !d.is_empty());
+        self.q.as_deref().map_or(true, |x| matches(r, x))
+            && dir.map_or(true, |d| {
+                r["direction"]["value"]
+                    .as_str()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(d))
+            })
+    }
+
+    fn has_class(&self, c: &str) -> bool {
+        self.classes.is_empty() || self.classes.iter().any(|x| x == c)
+    }
+
+    fn order(&self) -> &'static str {
+        match self.sort {
+            Sort::Anchor => "anchor_ms DESC, id DESC",
+            Sort::End => "end_ms DESC, id DESC",
+        }
+    }
+}
+
 impl Db {
     /// The Trains list: rows of the records overlapping the range, filtered, one page.
     pub fn train_list(&self, q: &Query) -> Result<List> {
-        let order = match q.sort {
-            Sort::Anchor => "anchor_ms DESC, id DESC",
-            Sort::End => "end_ms DESC, id DESC",
-        };
         let mut st = self.conn.prepare(&format!(
-            "SELECT record FROM train_records WHERE end_ms >= ?1 AND start_ms <= ?2 ORDER BY {order}"
+            "SELECT record FROM train_records WHERE end_ms >= ?1 AND start_ms <= ?2 ORDER BY {}",
+            q.order()
         ))?;
         let rows = st.query_map(params![q.since, q.until], |r| r.get::<_, String>(0))?;
         let mut out = List::default();
@@ -187,26 +208,50 @@ impl Db {
             let Ok(r) = serde_json::from_str::<Value>(&s?) else {
                 continue;
             };
-            if q.q.as_deref().is_some_and(|x| !matches(&r, x)) {
+            if !q.finds(&r) {
                 continue;
-            }
-            if let Some(d) = q.dir.as_deref().filter(|d| !d.is_empty()) {
-                if !r["direction"]["value"]
-                    .as_str()
-                    .is_some_and(|v| v.eq_ignore_ascii_case(d))
-                {
-                    continue;
-                }
             }
             let c = class(&r);
             *out.counts.entry(c.into()).or_default() += 1;
-            if !q.classes.is_empty() && !q.classes.iter().any(|x| x == c) {
+            if !q.has_class(c) {
                 continue;
             }
             out.total += 1;
             out.ambiguous += usize::from(ambiguous(&r));
             if out.total > q.offset && out.trains.len() < q.limit {
                 out.trains.push(row(r));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The ids of the records in the time range, in the order of the list. (The filters that need
+    /// the record itself come later, in [`Db::train_csv`].)
+    pub fn train_ids(&self, q: &Query) -> Result<Vec<i64>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT id FROM train_records WHERE end_ms >= ?1 AND start_ms <= ?2 ORDER BY {}",
+            q.order()
+        ))?;
+        let ids = st.query_map(params![q.since, q.until], |r| r.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The CSV lines of these records, without those that the filters leave out.
+    pub fn train_csv(&self, q: &Query, ids: &[i64]) -> Result<String> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT record FROM train_records WHERE id = ?1")?;
+        let mut out = String::new();
+        for id in ids {
+            // (a record can be gone since its id was read)
+            let mut rows = st.query([id])?;
+            let Some(s) = rows.next()? else { continue };
+            let Ok(r) = serde_json::from_str::<Value>(s.get_ref(0)?.as_str()?) else {
+                continue;
+            };
+            if q.finds(&r) && q.has_class(class(&r)) {
+                out.push_str(&csv_line(&row(r)));
+                out.push('\n');
             }
         }
         Ok(out)
@@ -309,6 +354,7 @@ pub fn csv_line(r: &Value) -> String {
 }
 
 /// The whole list as CSV (header, then the rows).
+#[cfg(test)]
 pub fn csv(rows: &[Value]) -> String {
     let mut out = String::from(CSV_HEADER);
     out.push('\n');

@@ -49,6 +49,7 @@ function queryOf(s) {
 }
 
 function setState(next, { reload = false } = {}) {
+  if (!onScreen()) return; // (a search text that was still being typed)
   const sel = next.radio !== st?.radio || next.unit !== st?.unit;
   st = next;
   const q = queryOf(st);
@@ -71,8 +72,11 @@ async function loadList() {
 
 async function loadDetail() {
   detail = null;
-  if (st.tab === "locos" && st.radio) detail = await api(`api/itc/locos/${encodeURIComponent(st.radio)}`).catch(() => null);
-  if (st.tab === "eot" && st.unit) detail = await api(`api/units/${encodeURIComponent(st.unit)}`).catch(() => null);
+  const { tab, radio, unit } = st;
+  const path = tab === "locos" && radio ? `api/itc/locos/${encodeURIComponent(radio)}` : tab === "eot" && unit ? `api/units/${encodeURIComponent(unit)}` : null;
+  if (!path) return;
+  const d = await api(path).catch(() => null);
+  if (st.tab === tab && st.radio === radio && st.unit === unit) detail = d;
 }
 
 function showError(e) {
@@ -180,6 +184,7 @@ export async function renderEquipment(page, tab, q = {}) {
   bind();
   await loadList();
   await loadDetail();
+  if (!page.isConnected) return; // another page is open now
   draw();
   unsub.push(sources.subscribe(() => draw()));
   unsub.push(onLive((m) => {
@@ -200,16 +205,19 @@ export async function renderUnitPage(page, kind, id) {
     try {
       d = await api(`api/itc/locos/${encodeURIComponent(id)}`);
     } catch (e) {
+      if (!page.isConnected) return; // another page is open now
       if (!(e?.status === 404 || /: 404$/.test(e?.message || ""))) throw e;
       page.innerHTML = `<section class="card"><div class="body"><p>fredhub does not know a locomotive with radio ID <span class="mono">${esc(id)}</span>. fredhub deletes old data after some time.</p><p><a href="#/equipment/locos">← Locomotives</a></p></div></section>`;
       return;
     }
+    if (!page.isConnected) return; // another page is open now
     const draw1 = () => { if (!page.isConnected || page.dataset.page !== "loco") return stop(); if (whenShown(draw1)) return; page.innerHTML = locoDetailHtml(d, v0(), { page: true }); };
     draw1();
     unsub.push(sources.subscribe(draw1));
     return;
   }
   const [d, us] = await Promise.all([api(`api/units/${encodeURIComponent(id)}`), api("api/units?limit=1000").catch(() => [])]);
+  if (!page.isConnected) return; // another page is open now
   const u = us.find((x) => String(x.unit_addr) === String(id));
   const draw1 = () => { if (!page.isConnected || page.dataset.page !== "eot-unit") return stop(); if (whenShown(draw1)) return; page.innerHTML = unitDetailHtml(u, d, view(sources, { units: u ? [u] : [] }), { page: true }); };
   draw1();

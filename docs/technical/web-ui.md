@@ -102,7 +102,7 @@ The text on the pages is "On", "Late report", "No report" and "Disabled" for a r
 ### Empty pages
 
 A page or a list with nothing to show gives the reason. The texts are in `js/empty.js` (pure), the facts come from
-`js/empty-data.js`, which loads them only while a page is empty and at most once a minute (`/api/stats` counts every stored message).
+`js/empty-data.js`, which loads them only while a page is empty and at most once a minute (they need a number of requests).
 
 | Cause | Known from | Confidence |
 |---|---|---|
