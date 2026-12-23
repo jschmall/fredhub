@@ -15,7 +15,7 @@ scrape_configs:
 | Metric | Type | Meaning |
 |---|---|---|
 | `fredhub_messages_received_total` | counter | Messages accepted since the start |
-| `fredhub_messages_rejected_total` | counter | Messages that were not valid (also an EOT or HOT message whose `raw` is not text), and [stats](messages.md#stats) of more than 256 channels |
+| `fredhub_messages_rejected_total` | counter | Messages that were not valid, and [stats](messages.md#stats) of more than 256 channels |
 | `fredhub_frames{type="eot"\|"hot"\|"probe"\|"dpu"}` | gauge | Messages in the database. ITC packets are not here: see `/api/stats` |
 | `fredhub_passes` | gauge | Passes in the database |
 | `fredhub_units` | gauge | Different EOT devices in the database |

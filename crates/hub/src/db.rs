@@ -699,8 +699,7 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The frames of one unit in [from_ms, to_ms], oldest first, reduced to [`Point`]s. A stored
-    /// frame with a field of the wrong type is left out: it must not stop the train model.
+    /// The frames of one unit in [from_ms, to_ms], oldest first, reduced to [`Point`]s.
     pub fn unit_points(&self, unit: i64, from_ms: i64, to_ms: i64) -> Result<Vec<Point>> {
         let mut st = self.conn.prepare_cached(
             "SELECT ts_ms, kind, freq_offset_hz, rf_dbfs, bch_corrected, pressure, motion,
@@ -710,6 +709,7 @@ impl Db {
         let mut rows = st.query(params![unit, from_ms, to_ms])?;
         let (mut out, mut bad) = (Vec::new(), Vec::new());
         while let Some(r) = rows.next()? {
+            // a frame with a field of the wrong type must not stop the train model: left out
             match point_row(r) {
                 Ok(p) => out.push(p),
                 Err(e) => bad.push((r.get::<_, i64>(10)?, e)),
