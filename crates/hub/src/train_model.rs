@@ -27,7 +27,7 @@ use anyhow::{bail, Result};
 use fredhub_core::itc::codes::{self, Class};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Bump to rebuild the records from the stored data at start-up (those whose data is still stored).
 pub const MODEL_VERSION: i64 = 4;
@@ -1896,7 +1896,8 @@ impl Db {
     }
 
     /// Everything the model needs for the records anchored in [from, to): the data from
-    /// `margin` before `from`.
+    /// `margin` before `from`. An EOT presence or a DPU train that is only partly in that time
+    /// is read whole: its start is in the key of its part, which must stay the same.
     pub fn train_inputs(
         &self,
         from: i64,
@@ -1909,7 +1910,7 @@ impl Db {
         let lo = from - margin;
         let hi = to + margin;
         // EOT presences, each with its bursts, transmitters, speed and closest approach
-        let passes = self.passes_between(lo, hi)?;
+        let passes = self.whole_presences(lo, hi, gap_ms)?;
         let mut eot = Vec::new();
         for t in trains::group(&passes, gap_ms) {
             let (transmitters, speed, closest, speed_ms, trial) = if t.eot_frames > 0 {
@@ -1934,7 +1935,7 @@ impl Db {
                 trial,
             });
         }
-        let rows = self.dpu_since(lo)?;
+        let rows = self.whole_dpu_since(lo, gap_ms)?;
         let mut dpu = dpu::group(&rows, gap_ms);
         dpu.retain(|d| d.start_ms <= hi);
         // visits with their handovers
@@ -2057,9 +2058,17 @@ impl Db {
         )?)
     }
 
-    /// Replace the records anchored in [from, to) with `recs` (those anchored outside are
-    /// dropped). A record keeps the id of an old one that shares a part.
+    /// [`Db::store_records`] for tests, without `follow`.
+    #[cfg(test)]
     pub fn store_train_records(&mut self, from: i64, to: i64, recs: &[Value]) -> Result<usize> {
+        self.store_records(from, to, recs, false)
+    }
+
+    /// Replace the records anchored in [from, to) with `recs` (those anchored outside are
+    /// dropped). A record keeps the id of an old one that shares a part. With `follow`, a record
+    /// anchored before the window that a new one continues (see [`continues`]) gets its new state
+    /// too: a train that stays longer than the window.
+    fn store_records(&mut self, from: i64, to: i64, recs: &[Value], follow: bool) -> Result<usize> {
         let tx = self.conn.transaction()?;
         // (id, keys, anchor, start, end) of the window's rows
         type OldRow = (i64, String, i64, i64, i64);
@@ -2091,11 +2100,12 @@ impl Db {
             "DELETE FROM train_records WHERE anchor_ms >= ?1 AND anchor_ms < ?2",
             params![from, to],
         )?;
-        let mut used: std::collections::HashSet<i64> = Default::default();
+        let mut stored = parts_near(&tx, recs)?;
+        let mut used: HashSet<i64> = HashSet::new();
         let mut n = 0;
         for r in recs {
             let anchor = r["anchor_ms"].as_i64().unwrap_or(0);
-            if anchor < from || anchor >= to {
+            if anchor >= to {
                 continue;
             }
             let keys: Vec<&str> = r["parts"]
@@ -2108,38 +2118,32 @@ impl Db {
                 .find(|id| !used.contains(*id))
                 .copied();
             // the key of a part already stored outside this window: same record, keep it there
-            let elsewhere: Option<i64> = keys.iter().find_map(|k| {
-                tx.query_row(
-                    "SELECT id FROM train_records WHERE (' ' || keys || ' ') LIKE ?1 LIMIT 1",
-                    [format!("% {k} %")],
-                    |r| r.get(0),
-                )
-                .optional()
-                .ok()
-                .flatten()
-            });
-            if id.is_none() && elsewhere.is_some() {
-                continue;
-            }
-            let mut rec = r.clone();
-            let span = (
-                r["span"]["start_ms"].as_i64().unwrap_or(anchor),
-                r["span"]["end_ms"].as_i64().unwrap_or(anchor),
+            let elsewhere = keys.iter().any(|k| stored.contains(*k));
+            #[cfg(test)]
+            assert_eq!(
+                elsewhere,
+                tests::stored_by_scan(&tx, &keys),
+                "the records near the window against all of them: {keys:?}"
             );
+            let id = match id {
+                // (its anchor can move to before the window, such as back to the start of a long
+                // presence: the record stays)
+                Some(id) if anchor >= from || !elsewhere => Some(id),
+                None if elsewhere && follow => match continues(&tx, from, &keys, r)? {
+                    Some(id) => Some(id),
+                    None => continue,
+                },
+                None if elsewhere || anchor < from => continue,
+                None => None,
+                Some(_) => continue,
+            };
             let id = id.unwrap_or_else(|| {
                 next_id += 1;
                 next_id - 1
             });
-            tx.execute(
-                "INSERT INTO train_records (id, anchor_ms, start_ms, end_ms, keys, record) VALUES (?1, ?2, ?3, ?4, ?5, '')",
-                params![id, anchor, span.0, span.1, keys.join(" ")],
-            )?;
+            put_record(&tx, id, &keys, r)?;
             used.insert(id);
-            rec["id"] = id.into();
-            tx.execute(
-                "UPDATE train_records SET record = ?1 WHERE id = ?2",
-                params![rec.to_string(), id],
-            )?;
+            stored.extend(keys.iter().map(|k| k.to_string()));
             n += 1;
         }
         // ids of the window that no record kept: remembered for old links (`lookup`)
@@ -2267,14 +2271,62 @@ impl Db {
             return Ok(None);
         }
         let pat = format!("% {} %", p.replace('_', "\\_"));
-        Ok(self
+        let hit = self
             .conn
             .query_row(
                 "SELECT id, anchor_ms FROM train_records WHERE ' ' || keys || ' ' LIKE ?1 ESCAPE '\\' LIMIT 1",
                 [pat],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .optional()?)
+            .optional()?;
+        match hit {
+            Some(h) => Ok(Some(h)),
+            None => self.record_around_part(p),
+        }
+    }
+
+    /// The record of the EOT presence or DPU train that a part with another start belongs to:
+    /// in 0.30.0 and older, the start of a long one moved with the time that the model read, and
+    /// `eot:UNIT:START` and `dpu:ID` hold it.
+    fn record_around_part(&self, p: &str) -> Result<Option<(i64, i64)>> {
+        let f: Vec<&str> = p.split(':').collect();
+        let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?));
+        Ok(match f[..] {
+            ["eot", unit, start] => {
+                let (Ok(unit), Ok(at)) = (unit.parse::<i64>(), start.parse::<i64>()) else {
+                    return Ok(None);
+                };
+                self.conn
+                    .query_row(
+                        "SELECT id, anchor_ms FROM train_records
+                         WHERE end_ms >= ?2 AND start_ms <= ?2 AND ' ' || keys LIKE '% eot:' || ?1 || ':%'
+                           AND json_extract(record, '$.eot.start_ms') <= ?2
+                           AND json_extract(record, '$.eot.end_ms') >= ?2 LIMIT 1",
+                        params![unit, at],
+                        row,
+                    )
+                    .optional()?
+            }
+            ["dpu", id] => {
+                let Ok(id) = id.parse::<i64>() else {
+                    return Ok(None);
+                };
+                self.conn
+                    .query_row(
+                        "SELECT t.id, t.anchor_ms FROM dpu_messages m JOIN train_records t
+                           ON t.end_ms >= m.ts_ms AND t.start_ms <= m.ts_ms
+                         WHERE m.id = ?1 AND ' ' || t.keys LIKE '% dpu:%'
+                           AND json_extract(t.record, '$.dpu.train_key') = m.train_key
+                           AND json_extract(t.record, '$.dpu.freq_hz') = m.freq_hz
+                           AND json_extract(t.record, '$.dpu.start_ms') <= m.ts_ms
+                           AND json_extract(t.record, '$.dpu.end_ms') >= m.ts_ms LIMIT 1",
+                        [id],
+                        row,
+                    )
+                    .optional()?
+            }
+            _ => None,
+        })
     }
 
     /// The record that holds the train of a retired id now: one that shares a part with it,
@@ -2344,10 +2396,112 @@ impl Db {
     }
 }
 
-/// Build the records anchored in [from, to) and store them. Locks the database only to read
-/// and to write.
+/// Write one record under `id`.
+fn put_record(c: &rusqlite::Connection, id: i64, keys: &[&str], r: &Value) -> Result<()> {
+    let anchor = r["anchor_ms"].as_i64().unwrap_or(0);
+    let mut rec = r.clone();
+    rec["id"] = id.into();
+    c.prepare_cached(
+        "INSERT OR REPLACE INTO train_records (id, anchor_ms, start_ms, end_ms, keys, record)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?
+    .execute(params![
+        id,
+        anchor,
+        r["span"]["start_ms"].as_i64().unwrap_or(anchor),
+        r["span"]["end_ms"].as_i64().unwrap_or(anchor),
+        keys.join(" "),
+        rec.to_string()
+    ])?;
+    Ok(())
+}
+
+/// The stored record anchored before `from` that `r` continues: `r` has all of its parts and
+/// ends later. Its id; none when the parts are in more than one record.
+fn continues(c: &rusqlite::Connection, from: i64, keys: &[&str], r: &Value) -> Result<Option<i64>> {
+    let (Some(start), Some(end)) = (r["span"]["start_ms"].as_i64(), r["span"]["end_ms"].as_i64())
+    else {
+        return Ok(None);
+    };
+    // it still goes on in the window (an older record has all it will get)
+    if end < from {
+        return Ok(None);
+    }
+    let mut st = c.prepare_cached(
+        "SELECT id, keys, end_ms FROM train_records WHERE anchor_ms < ?1 AND end_ms >= ?2 AND start_ms <= ?3",
+    )?;
+    let mut rows = st.query(params![from, start, end])?;
+    let mut found = None;
+    while let Some(row) = rows.next()? {
+        let old = row.get_ref(1)?.as_str()?;
+        if !old.split(' ').any(|k| keys.contains(&k)) {
+            continue;
+        }
+        if found.is_some()
+            || row.get::<_, i64>(2)? >= end
+            || !old.split(' ').all(|k| keys.contains(&k))
+        {
+            return Ok(None);
+        }
+        found = Some(row.get(0)?);
+    }
+    Ok(found)
+}
+
+/// How far a part can lie outside the span of the record that has it: a fragment (a visit up to
+/// [`FRAGMENT_GAP_MS`] from its train) does not widen the span. A day is more than enough.
+const PART_SLACK_MS: i64 = DAY_MS;
+
+/// The parts of the stored records that can share one with `recs`. A part has one place in time,
+/// inside the span of each record that has it (give or take [`PART_SLACK_MS`]), so a stored record
+/// with the same part overlaps the time of the new ones, however long the part is.
+fn parts_near(c: &rusqlite::Connection, recs: &[Value]) -> Result<HashSet<String>> {
+    let mut near: Option<(i64, i64)> = None;
+    for r in recs {
+        let anchor = r["anchor_ms"].as_i64().unwrap_or(0);
+        let fragments = r["fragments"].as_array().into_iter().flatten();
+        for x in std::iter::once(&r["span"]).chain(fragments) {
+            let a = x["start_ms"].as_i64().unwrap_or(anchor);
+            let b = x["end_ms"].as_i64().unwrap_or(anchor);
+            near = Some(near.map_or((a, b), |(lo, hi)| (lo.min(a), hi.max(b))));
+        }
+    }
+    let Some((lo, hi)) = near else {
+        return Ok(HashSet::new());
+    };
+    let mut st =
+        c.prepare_cached("SELECT keys FROM train_records WHERE end_ms >= ?1 AND start_ms <= ?2")?;
+    let mut rows = st.query(params![
+        lo.saturating_sub(PART_SLACK_MS),
+        hi.saturating_add(PART_SLACK_MS)
+    ])?;
+    let mut out = HashSet::new();
+    while let Some(r) = rows.next()? {
+        out.extend(r.get_ref(0)?.as_str()?.split(' ').map(str::to_owned));
+    }
+    Ok(out)
+}
+
+/// The database as the updates use it: a job on the records reads for some time, and stores
+/// for a much shorter time.
+pub trait Store {
+    fn read<T>(&self, f: impl FnOnce(&Db) -> Result<T>) -> Result<T>;
+    fn write<T>(&self, f: impl FnOnce(&mut Db) -> Result<T>) -> Result<T>;
+}
+
+#[cfg(test)]
+impl Store for std::sync::Mutex<Db> {
+    fn read<T>(&self, f: impl FnOnce(&Db) -> Result<T>) -> Result<T> {
+        f(&self.lock().unwrap())
+    }
+    fn write<T>(&self, f: impl FnOnce(&mut Db) -> Result<T>) -> Result<T> {
+        f(&mut self.lock().unwrap())
+    }
+}
+
+/// Build the records anchored in [from, to) and store them.
 pub fn rebuild(
-    db: &std::sync::Mutex<Db>,
+    db: &impl Store,
     from: i64,
     to: i64,
     gap_ms: i64,
@@ -2361,30 +2515,29 @@ pub fn rebuild(
 /// data). Records whose ITC data is no longer stored stay as they are, see
 /// [`Db::train_rebuild_from`]. Returns how many were built and how many were kept.
 pub fn rebuild_all(
-    db: &std::sync::Mutex<Db>,
+    db: &impl Store,
     now: i64,
     itc_from: i64,
     gap_ms: i64,
     track_m: Option<f64>,
     station: Option<(f64, f64)>,
 ) -> Result<(usize, usize)> {
-    let (mut from, kept) = {
-        let mut db = db.lock().unwrap();
+    let (mut from, kept) = db.write(|db| {
         let start = db.train_data_start()?.unwrap_or(now) / DAY_MS * DAY_MS;
         let keep = db.train_rebuild_from(itc_from)?;
         db.clear_train_records(keep.unwrap_or(i64::MIN))?;
         let kept: i64 = db
             .conn
             .query_row("SELECT COUNT(*) FROM train_records", [], |r| r.get(0))?;
-        (keep.map_or(start, |k| k.max(start)), kept as usize)
-    };
+        Ok((keep.map_or(start, |k| k.max(start)), kept as usize))
+    })?;
     let mut n = 0;
     while from < now + AHEAD_MS {
         let to = (from + DAY_MS).min(now + AHEAD_MS);
         n += rebuild(db, from, to, gap_ms, track_m, station)?;
         from = to;
     }
-    db.lock().unwrap().set_train_model_current()?;
+    db.write(|db| db.set_train_model_current())?;
     Ok((n, kept))
 }
 
@@ -2419,7 +2572,7 @@ impl Update {
 
 /// Run one update at `now`; returns the records stored.
 pub fn update(
-    db: &std::sync::Mutex<Db>,
+    db: &impl Store,
     how: Update,
     now: i64,
     gap_ms: i64,
@@ -2433,7 +2586,7 @@ pub fn update(
 /// As [`rebuild`], reading the data `margin` before and after the window (12 h for the full
 /// builds; the fast update of the open records reads less).
 pub fn rebuild_window(
-    db: &std::sync::Mutex<Db>,
+    db: &impl Store,
     from: i64,
     to: i64,
     margin: i64,
@@ -2441,12 +2594,9 @@ pub fn rebuild_window(
     track_m: Option<f64>,
     station: Option<(f64, f64)>,
 ) -> Result<usize> {
-    let inp = db
-        .lock()
-        .unwrap()
-        .train_inputs(from, to, margin, gap_ms, track_m, station)?;
+    let inp = db.read(|db| db.train_inputs(from, to, margin, gap_ms, track_m, station))?;
     let recs = build(&inp);
-    db.lock().unwrap().store_train_records(from, to, &recs)
+    db.write(|db| db.store_records(from, to, &recs, margin == FULL_MARGIN_MS))
 }
 
 #[cfg(test)]

@@ -400,36 +400,44 @@ impl Db {
 /// socket never ends by itself.
 pub const DRAIN: Duration = Duration::from_secs(3);
 /// How long to wait for a running database write (a train model update, a delete of old data).
-const DB_WAIT: Duration = Duration::from_secs(20);
+pub const DB_WAIT: Duration = Duration::from_secs(20);
 
 /// Close the database: the main connection last, so that SQLite writes its log file into the database.
 /// No other thread can use it after that: this keeps the locks until the process ends. After
-/// [`DB_WAIT`] the hub goes on without it, which is as safe as a loss of power (WAL).
-pub fn close_db(st: &St) {
-    let end = Instant::now() + DB_WAIT;
-    for m in st.readers.iter().chain([&st.db]) {
-        let mut db = loop {
-            match m.try_lock() {
-                Ok(g) => break g,
-                Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
-                Err(_) if Instant::now() >= end => {
-                    eprintln!("fredhub: the database is busy: not closed");
-                    return;
-                }
-                Err(_) => std::thread::sleep(Duration::from_millis(20)),
-            }
-        };
-        match rusqlite::Connection::open_in_memory() {
-            Ok(empty) => {
-                let old = std::mem::replace(&mut db.conn, empty);
-                if let Err((_, e)) = old.close() {
-                    eprintln!("fredhub: database not closed: {e}");
-                }
-            }
-            Err(e) => eprintln!("fredhub: database not closed: {e}"),
+/// `end` the hub goes on without it, which is as safe as a loss of power (WAL).
+pub fn close_db(st: &St, end: Instant) {
+    let (closed, done) = std::sync::mpsc::channel();
+    let st = st.clone();
+    // a thread of its own, because it must wait in the line for the lock: a job that takes the
+    // lock again and again (a catch-up) never leaves it free
+    std::thread::spawn(move || {
+        for m in st.readers.iter().chain(&st.model_reader) {
+            close(m.lock());
         }
-        std::mem::forget(db);
+        close(st.db.lock());
+        let _ = closed.send(());
+    });
+    if done
+        .recv_timeout(end.saturating_duration_since(Instant::now()))
+        .is_err()
+    {
+        eprintln!("fredhub: the database is busy: not closed");
     }
+}
+
+/// Close a connection and keep its lock.
+fn close<G: std::ops::DerefMut<Target = Db>>(db: std::sync::LockResult<G>) {
+    let mut db = db.unwrap_or_else(std::sync::PoisonError::into_inner);
+    match rusqlite::Connection::open_in_memory() {
+        Ok(empty) => {
+            let old = std::mem::replace(&mut db.conn, empty);
+            if let Err((_, e)) = old.close() {
+                eprintln!("fredhub: database not closed: {e}");
+            }
+        }
+        Err(e) => eprintln!("fredhub: database not closed: {e}"),
+    }
+    std::mem::forget(db);
 }
 
 /// Start the same program again in this process: same number, arguments and environment, so it works

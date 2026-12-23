@@ -35,7 +35,8 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/map` | Redirect to the Live page (old address) |
 
 The token is `FREDHUB_INGEST_TOKEN`, sent as `Authorization: Bearer TOKEN`. Without a token in the settings, these paths answer 404;
-with a wrong one, 401. `POST /api/ingest` answers 204 for a good message (also for a repeat, which is ignored) and 400 for a bad one.
+with a wrong one, 401. `POST /api/ingest` answers 204 for a good message (also for a repeat, which is ignored), 400 for a bad one
+and 503 when the queue of messages to store is full.
 
 `limit` is at most 1000 (`/api/raw`: 500). Removed in 0.20.0, answer 410: `/api/frames`, `/api/bursts`, `/api/trains/{unit}/{start_ms}`.
 
@@ -112,12 +113,15 @@ the record whose anchor is nearest `t` (ms). A record keeps its id while one of 
 track's key is its first passage, so a track heard from an earlier wayside later (or a model rebuild) gives a
 record with no part in common and a new id. The ids that go away are kept in `train_records_retired` (id, parts,
 span; pruned with the records): the lookup finds a record that shares one of the old parts, else a track on the
-same line in the same direction whose span overlaps the old one, nearest the old anchor. New ids are never ids
+same line in the same direction whose span overlaps the old one, nearest the old anchor. An `eot:` or `dpu:` part that starts
+in the middle of a presence (0.30.0 and older made these) finds the record of that presence. New ids are never ids
 handed out before (SQLite would give the id of a deleted last row again).
 
 `/api/stats` `train_model` shows the cost: `full_runs`, `fast_runs`, the running totals `full_ms`, `fast_ms`
 since the start, per-run averages `full_avg_ms`, `fast_avg_ms`, the last run's `full_last_ms`, `fast_last_ms`, and
 `full_first_ms` (the first full update after a start, slower: the page cache is cold), and `refreshes`.
+
+`/api/stats` `queue` shows the messages that wait to be stored: `messages` now, and `dropped` since the start (the queue was full).
 
 ### Active trains
 
@@ -225,7 +229,7 @@ CNTL, the base end of a unicast, a TIME packet's radio when it is a base; none f
 a counter that went down counts as a restart; floor and gate duty as sums over the reports), plus `itc_rx_last`
 (each fredd-itc's last ITC stats). A packet is counted when it is stored; a database written by an older release is
 counted at start-up from its stored packets of the last 8 days (cursor `stats_cursor` in `itc_model`, batches of
-20,000 so ingest gets the lock in between). Buckets are kept 8 days (pruned with the ITC packets). Answer: `now_ms`,
+5,000 so new messages are stored in between). Buckets are kept 8 days (pruned with the ITC packets). Answer: `now_ms`,
 `hours`, `since_ms`, `bucket_ms`, `packets`, `per_min` (over the range), `recent_per_min` (the current and the
 previous bucket), `last_ms` (the newest packet), `locos_now` (radios with a visit within the visit gap), and:
 - `series`: one row per bucket of the range, empty ones included: `ms`, `packets`, `by_type` (`"0x05": n`, ...);

@@ -833,6 +833,70 @@ fn records_keep_their_ids() {
     assert_eq!(db.train_record(id).unwrap().unwrap()["unit_addr"], 5);
 }
 
+/// Whether a stored record has one of these parts, from the text of every record (as before
+/// `parts_near`). `store_train_records` compares both for each record that any test stores.
+pub(crate) fn stored_by_scan(c: &rusqlite::Connection, keys: &[&str]) -> bool {
+    let mut st = c
+        .prepare_cached("SELECT 1 FROM train_records WHERE (' ' || keys || ' ') LIKE ?1 LIMIT 1")
+        .unwrap();
+    keys.iter()
+        .any(|k| st.exists([format!("% {k} %")]).unwrap())
+}
+
+/// The parts of the records near the window, against all records (the check is in
+/// `store_train_records`): visits of up to 60 days, records anchored at any time of their span,
+/// and fragments that lie outside it.
+#[test]
+fn a_part_stored_outside_the_window_is_found() {
+    const H: i64 = 3_600_000;
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    let mut seed = 7u64;
+    let mut rnd = |n: i64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        ((seed >> 33) as i64) % n
+    };
+    // presences by id: start and length, most of them short
+    let parts: Vec<(i64, i64)> = (0..400)
+        .map(|k| {
+            let len = match k % 10 {
+                0 => rnd(60 * 24 * H),
+                1 => rnd(40 * H),
+                _ => rnd(2 * H),
+            };
+            (T0 + rnd(60 * 24 * H), len + MIN)
+        })
+        .collect();
+    let mut kept = 0;
+    for step in 0..60 {
+        // the window moves through the time; a record's anchor moves within its span
+        let (from, to) = (T0 + step * 24 * H, T0 + (step + 1) * 24 * H);
+        let mut recs = Vec::new();
+        for (k, (a, len)) in parts.iter().enumerate() {
+            let anchor = a + rnd(*len);
+            let mut r = json!({"anchor_ms": anchor, "parts": [format!("visit:{k}")],
+                "span": {"start_ms": a, "end_ms": a + len}});
+            if k % 7 == 0 {
+                // a part of the same radio, up to an hour after the span
+                let f = a + len + rnd(FRAGMENT_GAP_MS);
+                r["parts"] = json!([format!("visit:{k}"), format!("visit:{}", 1000 + k)]);
+                r["fragments"] = json!([{"start_ms": f, "end_ms": f + H}]);
+            }
+            if anchor >= from && anchor < to {
+                kept += 1;
+                // now and then only the fragment is left of it
+                if k % 14 == 0 && step % 2 == 1 {
+                    r["parts"] = json!([format!("visit:{}", 1000 + k)]);
+                    r["span"] = r["fragments"][0].clone();
+                }
+                recs.push(r);
+            }
+        }
+        db.store_train_records(from, to, &recs).unwrap();
+    }
+    let n = db.train_records(0, 10_000).unwrap().len();
+    assert!(n < kept, "{n} of {kept}: no part was stored elsewhere");
+}
+
 #[test]
 fn record_lookup_by_part_or_time() {
     let mut db = Db::open(":memory:", 120_000).unwrap();
@@ -955,6 +1019,128 @@ fn lookup_follows_a_track_whose_first_passage_changed() {
             .map(|x| x.0),
         Some(rebuilt)
     );
+}
+
+/// The hub's updates run while two rear devices and a distributed power train are heard for
+/// longer than the updates read back (6 h fast, 36 h full).
+#[test]
+fn a_long_presence_keeps_one_id() {
+    const H: i64 = 60 * MIN;
+    let gap = 15 * MIN;
+    let mut d = Db::open(":memory:", 120_000).unwrap();
+    d.itc_model_prepare().unwrap();
+    let db = std::sync::Mutex::new(d);
+    let end = T0 + 41 * H;
+    // unit 7: heard for 8 h every minute, unit 8: for 40 h every 10 minutes (each a pass of its
+    // own); both get near the receiver, and nearer, again and again: the closest approach moves
+    let eot = |unit: i64, t: i64| {
+        let k = (t - T0) / MIN;
+        let level = -60.0
+            + if k % 90 == 0 {
+                20.0 + k as f64 / 100.0
+            } else {
+                0.0
+            };
+        json!({"schema": 1, "type": "eot", "station": "test", "rf_dbfs": level,
+               "freq_offset_hz": 10.0, "repeater": false, "freq_quality": 0.95,
+               "eot": {"unit_addr": unit, "pressure_psig": 80, "motion": true}})
+    };
+    let dpu = json!({"schema": 1, "type": "dpu", "station": "test", "freq_hz": 457_925_000,
+        "dpu": {"role": "lead", "kind": "poll", "addr": "0102", "train_key": "55", "seq": 1}});
+    let mut ids: BTreeMap<String, std::collections::BTreeSet<i64>> = BTreeMap::new();
+    let mut ends: BTreeMap<String, i64> = BTreeMap::new();
+    let (mut t, mut first_dpu) = (T0, None);
+    while t <= end {
+        let k = (t - T0) / MIN;
+        {
+            let mut d = db.lock().unwrap();
+            if t < T0 + 8 * H {
+                d.insert(t, eot(7, t)).unwrap();
+            }
+            if t < T0 + 40 * H && k % 10 == 0 {
+                for i in 0..2 {
+                    d.insert(t + i, eot(8, t)).unwrap();
+                }
+                let id = d.insert_dpu(t, &dpu).unwrap();
+                first_dpu.get_or_insert(id);
+            }
+        }
+        if k % 5 == 0 {
+            let how = if k % 30 == 0 {
+                Update::Full
+            } else {
+                Update::Fast
+            };
+            update(&db, how, t, gap, None, None).unwrap();
+            for r in db.lock().unwrap().train_records(0, 100).unwrap() {
+                let part = r["parts"][0].as_str().unwrap().to_owned();
+                ids.entry(part.clone())
+                    .or_default()
+                    .insert(r["id"].as_i64().unwrap());
+                ends.insert(part, r["span"]["end_ms"].as_i64().unwrap());
+            }
+        }
+        t += MIN;
+    }
+    let want: Vec<String> = [7, 8].iter().map(|u| format!("eot:{u}:{T0}")).collect();
+    let got: Vec<&String> = ids.keys().filter(|k| k.starts_with("eot:")).collect();
+    assert_eq!(got, want.iter().collect::<Vec<_>>(), "one start");
+    assert!(want.iter().all(|w| ids[w].len() == 1), "one id: {ids:?}");
+    // (the DPU train overlaps both, so it is a record of its own at times)
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    // and the records follow to the end, also after more than a day
+    assert_eq!(ends[&want[0]], T0 + 8 * H - MIN);
+    assert_eq!(ends[&want[1]], T0 + 40 * H - 10 * MIN + 1);
+    let d = db.lock().unwrap();
+    let all = d.train_records(0, 100).unwrap();
+    let parts: Vec<&str> = all
+        .iter()
+        .flat_map(|r| r["parts"].as_array().unwrap())
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    let dpu_part = format!("dpu:{}", first_dpu.unwrap());
+    assert_eq!(parts.len(), 3, "{parts:?}");
+    assert!(parts.contains(&dpu_part.as_str()), "{parts:?}");
+    // the parts and ids that 0.30.0 made for the same trains still lead to them
+    let find = |p: &str| d.train_record_lookup(Some(p), None, None).unwrap();
+    for (p, cut) in [
+        (want[1].as_str(), format!("eot:8:{}", T0 + 20 * H)),
+        (
+            dpu_part.as_str(),
+            format!("dpu:{}", first_dpu.unwrap() + 100),
+        ),
+    ] {
+        assert!(find(p).is_some());
+        assert_eq!(find(&cut), find(p), "{cut}");
+        d.conn
+            .execute(
+                "INSERT INTO train_records_retired (id, anchor_ms, start_ms, end_ms, keys) VALUES (999, ?1, ?1, ?1, ?2)",
+                params![T0, cut],
+            )
+            .unwrap();
+        assert_eq!(
+            d.train_record_lookup(None, Some(999), None).unwrap(),
+            find(p)
+        );
+        d.conn
+            .execute("DELETE FROM train_records_retired WHERE id = 999", [])
+            .unwrap();
+    }
+    assert_eq!(find(&format!("eot:8:{}", T0 - H)), None);
+    assert_eq!(find(&format!("eot:9:{}", T0 + 20 * H)), None);
+    drop(d);
+    // built again from the stored data, a day at a time: the same two presences, whole
+    rebuild_all(&db, end, i64::MIN, gap, None, None).unwrap();
+    let again = db.lock().unwrap().train_records(0, 100).unwrap();
+    for w in &want {
+        let r: Vec<&Value> = again
+            .iter()
+            .filter(|r| r["parts"].as_array().unwrap().contains(&json!(w)))
+            .collect();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0]["eot"]["end_ms"].as_i64().unwrap(), ends[w]);
+    }
+    assert_eq!(again.iter().filter(|r| r["eot"].is_object()).count(), 2);
 }
 
 /// The ITC history is kept for a shorter time than the records: a rebuild must not take the

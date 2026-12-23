@@ -96,7 +96,7 @@ from `FREDHUB_TRACK_DISTANCE_M` or the nearest main line in OpenStreetMap.
 One record per train passage at the station, joining what each decoder adds
 (`crates/hub/src/train_model.rs`). Stored in `train_records`, built from the stored data at start-up a day at a
 time (again when the model version changes or line data is imported), then the last day again every
-minute. A record keeps its id while one of its parts (EOT presence, wayside track, locomotive visit, DPU train)
+5 minutes. A record keeps its id while one of its parts (EOT presence, wayside track, locomotive visit, DPU train)
 is the same.
 
 The records are kept longer (`FREDHUB_RETENTION_DAYS`) than the ITC history they come from (`FREDHUB_ITC_RETENTION_DAYS`).
@@ -160,15 +160,38 @@ of 36 h, every 5 minutes; the fast update the last 3 h from 6 h of data, within 
 each wayside's last state before their data: a drop is a change from a proceed code, and a wayside quiet for
 longer than the fast update's 6 h had no state there, so its drop as the next train passed went unseen. The two
 updates then built different tracks for one train, with other record ids and locomotives (0.13.0 and 0.14.0).
+An EOT presence or a DPU train that is only partly in this data is read whole, back to its first message
+(`Db::whole_presences`, `Db::whole_dpu_since`): that message is in the key of the part, so the record keeps its id. (Up to
+0.30.0 it was cut: a rear device heard for longer than 6 h got a new start, part and record id at almost each fast update.)
+A record anchored more than a day ago whose train is still heard gets its new state from the full update.
+
+#### Receiving and storing
+
+One thread (`ingest::receive`) only takes messages from the UDP socket: it notes the receive time and puts them in a queue in memory.
+A second thread (`ingest::write`) is the only one that stores messages, in the order they came, and then sends the live update.
+`POST /api/ingest` uses the same queue. So a slow write (a train model update, a delete of old data, a catch-up after an update)
+delays the storage, but the message keeps its receive time and is not lost.
+- EOT, HOT, DPU and the other messages are stored at once. ITC packets wait up to 1 second, or until there are 200, and are stored in
+  one commit: with 10 packets per second, the disk gets about 8 KB per packet instead of 28 KB. Any other message first stores the
+  ITC packets before it, so the order of the live updates stays the same.
+- The queue holds 20,000 messages or 32 MB. When it is full, new messages are dropped, counted
+  (`fredhub_messages_dropped_total`, `/api/stats` `queue`) and written to the log.
+- A normal stop stores what is in the queue. After a crash or a loss of power, up to about 1 second of ITC packets is missing,
+  and also what waited for a long job at that moment.
+- The main connection is behind a lock that serves the requests in their order (`fair.rs`). With the lock of the standard library, a
+  catch-up that takes it again after each batch kept all others waiting until it was done.
 
 #### Read connections
 
 The GET handlers read through a pool of 3 read-only connections to the database file
-(`Db::open_reader`, `AppState::read`); the main connection does every write (ingest, the models, imports, pruning).
+(`Db::open_reader`, `AppState::read`); the main connection does every write (the message queue, the models, imports, pruning).
+The train model loop reads its data through one more read-only connection, and takes the main one only to store the records.
 With WAL, a read does not wait for a write transaction: a page never waits for a train model update, it reads the
 last committed state. An in-memory database (tests) has no readers and reads on the main connection. On a copy of a live database,
 with full train model updates running back to back (median 168 ms each), 50 `/api/units` reads took median 112 ms and
-max 250 ms through the main connection, and median 2.2 ms and max 3.8 ms through the pool.
+max 250 ms through the main connection, and median 2.2 ms and max 3.8 ms through the pool. Everything that one page reads through a
+connection is of one state of the database (a read transaction). `/api/stats` counts all stored messages, so it runs on a thread for
+slow work and does not hold up the other pages.
 
 #### Browser code
 

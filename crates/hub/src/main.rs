@@ -4,6 +4,8 @@ mod active;
 mod db;
 mod dpu;
 mod equipment;
+mod fair;
+mod ingest;
 mod itc;
 mod itc_stats;
 mod itc_store;
@@ -26,13 +28,13 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::{CommandFactory, FromArgMatches, Parser};
 use db::Db;
+use fair::{FairGuard, FairMutex};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use tokio::net::UdpSocket;
-use tokio::sync::broadcast;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::{broadcast, oneshot};
 use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
 use tower_http::compression::CompressionLayer;
 use tower_http::CompressionLevel;
@@ -159,12 +161,16 @@ fn healthcheck(http: &str) -> Result<()> {
 }
 
 struct AppState {
-    /// The connection that writes (ingest, models, imports, pruning).
-    db: Mutex<Db>,
+    /// Received messages on their way to the writer thread.
+    inbox: ingest::Inbox,
+    /// The connection that writes (ingest, models, imports, pruning), in the order of the requests.
+    db: FairMutex<Db>,
     /// Read-only connections for the GET handlers ([`AppState::read`]); empty for an in-memory
     /// database.
     readers: Vec<Mutex<Db>>,
     next_reader: std::sync::atomic::AtomicUsize,
+    /// The read-only connection of the train model loop; none for an in-memory database.
+    model_reader: Option<Mutex<Db>>,
     live: broadcast::Sender<String>,
     received: AtomicU64,
     rejected: AtomicU64,
@@ -378,19 +384,71 @@ type St = Arc<AppState>;
 
 impl AppState {
     /// A connection for reading: a free read-only one, else the next one in turn (a read waits
-    /// only for other reads, never for the train model's writes). The main connection when
-    /// there are no readers (an in-memory database).
-    fn read(&self) -> std::sync::MutexGuard<'_, Db> {
+    /// only for other reads, never for a write). The main connection when there are no readers
+    /// (an in-memory database). Everything read before it is dropped is of one state of the
+    /// database, also when the writer stores something in between.
+    fn read(&self) -> Reading<'_> {
         for r in &self.readers {
             if let Ok(g) = r.try_lock() {
-                return g;
+                return Reading::snapshot(g);
             }
         }
         if self.readers.is_empty() {
-            return self.db.lock().unwrap();
+            return Reading::Main(self.db.lock().unwrap());
         }
         let i = self.next_reader.fetch_add(1, Ordering::Relaxed) % self.readers.len();
-        self.readers[i].lock().unwrap_or_else(|e| e.into_inner())
+        Reading::snapshot(self.readers[i].lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// A database connection for reading ([`AppState::read`]).
+enum Reading<'a> {
+    /// A read-only connection, in a read transaction.
+    Snapshot(MutexGuard<'a, Db>),
+    Main(FairGuard<'a, Db>),
+}
+
+impl<'a> Reading<'a> {
+    fn snapshot(db: MutexGuard<'a, Db>) -> Self {
+        // the state is that of the first read
+        if let Err(e) = db.conn.execute_batch("BEGIN") {
+            eprintln!("fredhub: read transaction: {e}");
+        }
+        Reading::Snapshot(db)
+    }
+}
+
+impl std::ops::Deref for Reading<'_> {
+    type Target = Db;
+    fn deref(&self) -> &Db {
+        match self {
+            Reading::Snapshot(g) => g,
+            Reading::Main(g) => g,
+        }
+    }
+}
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        if let Reading::Snapshot(db) = self {
+            let _ = db.conn.execute_batch("ROLLBACK");
+        }
+    }
+}
+
+/// The train model loop reads the data through its own connection, so messages are stored
+/// meanwhile; only storing the records takes the main one.
+impl train_model::Store for AppState {
+    fn read<T>(&self, f: impl FnOnce(&Db) -> Result<T>) -> Result<T> {
+        match &self.model_reader {
+            Some(m) => f(&Reading::snapshot(
+                m.lock().unwrap_or_else(|e| e.into_inner()),
+            )),
+            None => f(&self.db.lock().unwrap()),
+        }
+    }
+    fn write<T>(&self, f: impl FnOnce(&mut Db) -> Result<T>) -> Result<T> {
+        f(&mut self.db.lock().unwrap())
     }
 }
 
@@ -462,12 +520,15 @@ async fn main() -> Result<()> {
     let cfg = Config::from_args(&args)?;
     let itc_cursor = db.itc_model_prepare()?;
     let stats_cursor = db.itc_stats_prepare()?;
-    let (live, _) = broadcast::channel(256);
+    let (live, _) = broadcast::channel(1024);
     let readers = open_readers(&args.db, args.pass_gap * 1000)
         .with_context(|| format!("open database {} for reading", args.db))?;
+    let model_reader = Db::open_reader(&args.db, args.pass_gap * 1000)?.map(Mutex::new);
     let state: St = Arc::new(AppState {
-        db: Mutex::new(db),
+        inbox: Default::default(),
+        db: FairMutex::new(db),
         readers,
+        model_reader,
         next_reader: Default::default(),
         live,
         received: AtomicU64::new(0),
@@ -522,19 +583,16 @@ async fn main() -> Result<()> {
         tokio::spawn(src.run(state.tracks.clone()));
     }
 
-    let sock = UdpSocket::bind(&args.udp)
-        .await
-        .with_context(|| format!("bind udp {}", args.udp))?;
-    tokio::spawn(ingest(sock, state.clone()));
+    let sock =
+        std::net::UdpSocket::bind(&args.udp).with_context(|| format!("bind udp {}", args.udp))?;
+    let threads = ingest::start(sock, &state).context("start to receive")?;
     if args.retention_days > 0 {
-        tokio::spawn(prune_loop(state.clone(), args.retention_days));
+        let (st, days) = (state.clone(), args.retention_days);
+        std::thread::spawn(move || prune_loop(st, days));
     }
     if args.itc_retention_days > 0 || args.itc_raw_days > 0 {
-        tokio::spawn(prune_itc_loop(
-            state.clone(),
-            args.itc_retention_days,
-            args.itc_raw_days,
-        ));
+        let (st, days, raw) = (state.clone(), args.itc_retention_days, args.itc_raw_days);
+        std::thread::spawn(move || prune_itc_loop(st, days, raw));
     }
 
     let listener = tokio::net::TcpListener::bind(&args.http)
@@ -567,7 +625,12 @@ async fn main() -> Result<()> {
     // the answers that are on their way go out; a live socket or a slow download does not hold up the end
     let _ = tokio::time::timeout(setup::DRAIN, &mut server).await;
     let st = state.clone();
-    tokio::task::spawn_blocking(move || setup::close_db(&st)).await?;
+    tokio::task::spawn_blocking(move || {
+        let end = std::time::Instant::now() + setup::DB_WAIT;
+        threads.stop(&st.inbox, end);
+        setup::close_db(&st, end);
+    })
+    .await?;
     // a stop signal that came during the restart still counts
     if restart
         && tokio::time::timeout(std::time::Duration::ZERO, &mut term)
@@ -674,94 +737,26 @@ async fn shutdown() {
     tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {} }
 }
 
-/// Accept one datagram = one JSON line (or several newline-separated lines).
-async fn ingest(sock: UdpSocket, st: St) {
-    let mut buf = vec![0u8; 65536];
-    loop {
-        let Ok(n) = sock.recv(&mut buf).await else {
-            continue;
-        };
-        for line in String::from_utf8_lossy(&buf[..n])
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-        {
-            let now = chrono::Utc::now().timestamp_millis();
-            match parse(line) {
-                Some(Incoming::Frame(msg)) => {
-                    let res = st.db.lock().unwrap().insert(now, msg);
-                    match res {
-                        Ok(frame) => {
-                            st.received.fetch_add(1, Ordering::Relaxed);
-                            st.train_dirty.store(true, Ordering::Release);
-                            publish(
-                                &st,
-                                "frame",
-                                serde_json::to_string(&frame).unwrap_or_default(),
-                            );
-                        }
-                        Err(e) => eprintln!("fredhub: db insert failed: {e}"),
-                    }
-                }
-                Some(Incoming::Probe(msg)) => {
-                    let res = st.db.lock().unwrap().insert_probe(now, &msg);
-                    match res {
-                        Ok(_) => {
-                            st.received.fetch_add(1, Ordering::Relaxed);
-                            let out =
-                                serde_json::json!({"kind": "probe", "ts_ms": now, "msg": msg});
-                            publish(&st, "probe", out.to_string());
-                        }
-                        Err(e) => eprintln!("fredhub: db insert failed: {e}"),
-                    }
-                }
-                Some(Incoming::Dpu(msg)) => {
-                    let res = st.db.lock().unwrap().insert_dpu(now, &msg);
-                    match res {
-                        Ok(_) => {
-                            st.received.fetch_add(1, Ordering::Relaxed);
-                            st.train_dirty.store(true, Ordering::Release);
-                            let out = serde_json::json!({"kind": "dpu", "ts_ms": now, "msg": msg});
-                            publish(&st, "dpu", out.to_string());
-                        }
-                        Err(e) => eprintln!("fredhub: db insert failed: {e}"),
-                    }
-                }
-                Some(Incoming::ItcPacket(mut msg)) => {
-                    if let Err(e) = itc_packet(&st, now, &mut msg) {
-                        eprintln!("fredhub: db insert failed: {e}");
-                    }
-                }
-                Some(Incoming::ItcBeacon(msg)) => {
-                    if let Err(e) = itc_beacon(&st, now, &msg) {
-                        eprintln!("fredhub: db insert failed: {e}");
-                    }
-                }
-                Some(Incoming::Stats(msg)) => {
-                    let key = decoder_key(&msg);
-                    let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
-                    let kept =
-                        st.decoders
-                            .lock()
-                            .unwrap()
-                            .accept(&key, now, msg.clone(), SOURCE_LIVE_MS);
-                    if !kept {
-                        st.rejected.fetch_add(1, Ordering::Relaxed);
-                        continue;
-                    }
-                    if msg["itc_channels"].is_array() {
-                        if let Err(e) = st.db.lock().unwrap().itc_rx_stats(&key, now, &msg) {
-                            eprintln!("fredhub: db insert failed: {e}");
-                        }
-                    }
-                    source_state(&st, now);
-                    publish(&st, "decoder", out.to_string());
-                }
-                None => {
-                    st.rejected.fetch_add(1, Ordering::Relaxed);
-                }
-            }
+/// Keep the stats of a decoder, and publish them.
+fn decoder_stats(st: &AppState, now: i64, msg: Value) {
+    let key = decoder_key(&msg);
+    let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
+    let kept = st
+        .decoders
+        .lock()
+        .unwrap()
+        .accept(&key, now, msg.clone(), SOURCE_LIVE_MS);
+    if !kept {
+        st.rejected.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    if msg["itc_channels"].is_array() {
+        if let Err(e) = st.db.lock().unwrap().itc_rx_stats(&key, now, &msg) {
+            eprintln!("fredhub: db insert failed: {e}");
         }
     }
+    source_state(st, now);
+    publish(st, "decoder", out.to_string());
 }
 
 /// A beacon heard longer ago than this is recorded but sends out no ring on the map.
@@ -773,76 +768,209 @@ fn msg_time_ms(msg: &Value) -> Option<i64> {
     Some(t.timestamp_millis())
 }
 
-/// Record one valid ITC beacon and push it to the browsers. A repeat (not newer than the last one
-/// from that base on that channel) is ignored.
-fn itc_beacon(st: &AppState, now: i64, msg: &Value) -> Result<()> {
+/// An ITC message that waits to be stored with others in one commit.
+struct ItcItem {
+    rx_ms: i64,
+    msg: ItcMessage,
+    /// Who waits for it: stored or not.
+    stored: Option<oneshot::Sender<bool>>,
+}
+
+enum ItcMessage {
+    Packet(Value),
+    Beacon(Value),
+}
+
+/// What the browsers get after the commit, in this order.
+enum Live {
+    /// `wayside`, `loco` and `itc` messages.
+    Event(Value),
+    /// The stored packet itself, with its time: the message of this number.
+    Packet(usize, i64),
+}
+
+/// The newest beacon per base and channel, and what to put back when the commit fails.
+struct Beacons<'a> {
+    last: MutexGuard<'a, BTreeMap<(String, i64), i64>>,
+    before: Vec<((String, i64), Option<i64>)>,
+}
+
+/// Store ITC messages in one commit, then publish what changed. A message that the database does
+/// not take is left out; the others are stored. When the commit fails, it is tried once more.
+fn store_itc(st: &AppState, items: &mut Vec<ItcItem>) {
+    if items.is_empty() {
+        return;
+    }
+    // a packet without `fields` (a replay of raw packets) gets them parsed here, as fredd would
+    for i in items.iter_mut() {
+        if let ItcMessage::Packet(msg) = &mut i.msg {
+            if msg["fields"].is_null() {
+                let hex = msg["payload"].as_str().unwrap_or("");
+                let bytes = itc_store::unhex(hex).unwrap_or_default();
+                msg["fields"] =
+                    itc_store::parse_fields(msg["link_type"].as_i64().unwrap_or(0), &bytes);
+            }
+        }
+    }
+    let mut beacons = Beacons {
+        last: st.itc_last.lock().unwrap(),
+        before: Vec::new(),
+    };
+    let mut tries = 0;
+    let (live, taken) = loop {
+        let (mut live, mut taken) = (Vec::new(), Vec::new());
+        let done = {
+            let mut db = st.db.lock().unwrap();
+            // read under the lock: the catch-up job sets it under the same lock
+            let ready = st.itc_ready.load(Ordering::Acquire);
+            db.in_one_commit(|db| {
+                for (k, i) in items.iter().enumerate() {
+                    let n = live.len();
+                    let r = match &i.msg {
+                        ItcMessage::Packet(m) => {
+                            // as for a beacon: a clock that runs ahead must not split a visit
+                            let sent = msg_time_ms(m).unwrap_or(i.rx_ms).min(i.rx_ms);
+                            itc_packet(
+                                db,
+                                (ready, st.itc_gap_ms),
+                                &mut beacons,
+                                i.rx_ms,
+                                sent,
+                                m,
+                                k,
+                                &mut live,
+                            )
+                        }
+                        ItcMessage::Beacon(m) => {
+                            itc_beacon(db, &mut beacons, i.rx_ms, m, &mut live)
+                        }
+                    };
+                    taken.push(match r {
+                        Ok(n) => Some(n),
+                        Err(e) => {
+                            eprintln!("fredhub: db insert failed: {e}");
+                            live.truncate(n);
+                            None
+                        }
+                    });
+                }
+                Ok(())
+            })
+        };
+        let Err(e) = done else { break (live, taken) };
+        for (k, t) in beacons.before.drain(..).rev() {
+            match t {
+                Some(t) => beacons.last.insert(k, t),
+                None => beacons.last.remove(&k),
+            };
+        }
+        tries += 1;
+        if tries == 2 {
+            eprintln!("fredhub: {} ITC messages not stored: {e}", items.len());
+            for i in items.drain(..) {
+                i.stored.map(|s| s.send(false));
+            }
+            return;
+        }
+    };
+    drop(beacons);
+    st.received
+        .fetch_add(taken.iter().flatten().sum(), Ordering::Relaxed);
+    for l in live {
+        match l {
+            Live::Event(e) => {
+                let kind = e["kind"].as_str().unwrap_or("").to_owned();
+                if kind != "itc" {
+                    st.train_dirty.store(true, Ordering::Release);
+                }
+                publish(st, &kind, e.to_string());
+            }
+            Live::Packet(k, sent) if st.packets.receiver_count() > 0 => {
+                let ItcMessage::Packet(msg) = &items[k].msg else {
+                    continue;
+                };
+                publish_packet(st, items[k].rx_ms, sent, msg);
+            }
+            Live::Packet(..) => {}
+        }
+    }
+    for (i, t) in items.drain(..).zip(taken) {
+        i.stored.map(|s| s.send(t.is_some()));
+    }
+}
+
+/// Send a stored packet to the sockets with the `itc_packet` topic.
+fn publish_packet(st: &AppState, now: i64, sent: i64, msg: &Value) {
+    let out = serde_json::json!({"kind": "itc_packet", "rx_ms": now, "ts_ms": sent, "msg": msg});
+    *st.live_counts
+        .lock()
+        .unwrap()
+        .entry("itc_packet".into())
+        .or_default() += 1;
+    let _ = st.packets.send(std::sync::Arc::new(raw::LivePacket {
+        link_type: msg["link_type"].as_i64().unwrap_or(-1),
+        channel_hz: msg["channel_hz"].as_i64().unwrap_or(0),
+        text: out.to_string(),
+    }));
+}
+
+/// Record one valid ITC beacon for the browsers. A repeat (not newer than the last one from that
+/// base on that channel) is ignored. Returns how many messages count as received.
+fn itc_beacon(
+    db: &mut Db,
+    beacons: &mut Beacons,
+    now: i64,
+    msg: &Value,
+    live: &mut Vec<Live>,
+) -> Result<u64> {
     // a sender's clock that runs ahead must not make later beacons look old
     let sent = msg_time_ms(msg).unwrap_or(now).min(now);
     let key = (
         msg["itc"]["base_id"].as_str().unwrap_or("").to_owned(),
         msg["itc"]["channel"].as_i64().unwrap_or(0),
     );
-    let mut last = st.itc_last.lock().unwrap();
-    if last.get(&key).is_some_and(|&t| t >= sent) {
-        return Ok(());
+    if beacons.last.get(&key).is_some_and(|&t| t >= sent) {
+        return Ok(0);
     }
-    let base = st.db.lock().unwrap().insert_itc_beacon(sent, msg)?;
-    last.insert(key, sent);
-    st.received.fetch_add(1, Ordering::Relaxed);
+    let base = db.insert_itc_beacon(sent, msg)?;
+    let old = beacons.last.insert(key.clone(), sent);
+    beacons.before.push((key, old));
     let ping = now - sent < ITC_PING_MAX_AGE_MS;
-    let out = serde_json::json!({"kind": "itc", "ts_ms": sent, "ping": ping, "base": base});
-    publish(st, "itc", out.to_string());
-    Ok(())
+    live.push(Live::Event(
+        serde_json::json!({"kind": "itc", "ts_ms": sent, "ping": ping, "base": base}),
+    ));
+    Ok(1)
 }
 
 /// Store one ITC packet from fredd; a beacon also updates its base station, as an `itc`
-/// message would (fredd sends both, the repeat is ignored). A packet without `fields` (a
-/// replay of raw packets) gets them parsed here, as fredd would. Model changes go out as
+/// message would (fredd sends both, the repeat is ignored). Model changes go out as
 /// `wayside` and `loco` messages; the packet itself only to sockets with the `itc_packet`
-/// topic.
-fn itc_packet(st: &AppState, now: i64, msg: &mut Value) -> Result<()> {
-    // as for a beacon: a clock that runs ahead must not split a visit
-    let sent = msg_time_ms(msg).unwrap_or(now).min(now);
-    if msg["fields"].is_null() {
-        let hex = msg["payload"].as_str().unwrap_or("");
-        let bytes: Vec<u8> = (0..hex.len() / 2)
-            .filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
-            .collect();
-        msg["fields"] = itc_store::parse_fields(msg["link_type"].as_i64().unwrap_or(0), &bytes);
-    }
+/// topic. `model`: apply it now, and the visit gap. Returns how many messages count as received.
+#[allow(clippy::too_many_arguments)]
+fn itc_packet(
+    db: &mut Db,
+    model: (bool, i64),
+    beacons: &mut Beacons,
+    now: i64,
+    sent: i64,
+    msg: &Value,
+    number: usize,
+    live: &mut Vec<Live>,
+) -> Result<u64> {
     let mut events = Vec::new();
-    {
-        let mut db = st.db.lock().unwrap();
-        // read under the lock: the catch-up job sets it under the same lock
-        let ready = st.itc_ready.load(Ordering::Acquire);
-        db.insert_itc_packet_model(now, sent, msg, ready, st.itc_gap_ms, &mut events)?;
-    }
-    st.received.fetch_add(1, Ordering::Relaxed);
-    if !events.is_empty() {
-        st.train_dirty.store(true, Ordering::Release);
-    }
-    for e in events {
-        let kind = e["kind"].as_str().unwrap_or("").to_owned();
-        publish(st, &kind, e.to_string());
-    }
-    if st.packets.receiver_count() > 0 {
-        let out =
-            serde_json::json!({"kind": "itc_packet", "rx_ms": now, "ts_ms": sent, "msg": msg});
-        *st.live_counts
-            .lock()
-            .unwrap()
-            .entry("itc_packet".into())
-            .or_default() += 1;
-        let _ = st.packets.send(std::sync::Arc::new(raw::LivePacket {
-            link_type: msg["link_type"].as_i64().unwrap_or(-1),
-            channel_hz: msg["channel_hz"].as_i64().unwrap_or(0),
-            text: out.to_string(),
-        }));
-    }
-    if let Some(b) = itc_packet_beacon(msg) {
-        itc_beacon(st, now, &b)?;
-    }
-    Ok(())
+    db.insert_itc_packet_model(now, sent, msg, model.0, model.1, &mut events)?;
+    live.extend(events.into_iter().map(Live::Event));
+    live.push(Live::Packet(number, sent));
+    let beacon = itc_packet_beacon(msg).map(|b| itc_beacon(db, beacons, now, &b, live));
+    Ok(1 + match beacon {
+        Some(Ok(n)) => n,
+        Some(Err(e)) => {
+            // the packet itself is stored
+            eprintln!("fredhub: db insert failed: {e}");
+            0
+        }
+        None => 0,
+    })
 }
 
 /// The `itc` beacon message equivalent to an `itc_packet` that holds a beacon with a position.
@@ -896,12 +1024,14 @@ async fn api_ingest(State(st): State<St>, headers: HeaderMap, body: String) -> S
         st.rejected.fetch_add(1, Ordering::Relaxed);
         return StatusCode::BAD_REQUEST;
     };
-    match itc_beacon(&st, chrono::Utc::now().timestamp_millis(), &msg) {
-        Ok(()) => StatusCode::NO_CONTENT,
-        Err(e) => {
-            eprintln!("fredhub: db insert failed: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
+    let (stored, done) = oneshot::channel();
+    let rx_ms = chrono::Utc::now().timestamp_millis();
+    if !st.inbox.push(ingest::Item::Beacon { rx_ms, msg, stored }) {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+    match done.await {
+        Ok(true) => StatusCode::NO_CONTENT,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 
@@ -1008,7 +1138,7 @@ fn parse(line: &str) -> Option<Incoming> {
     }
 }
 
-async fn prune_loop(st: St, days: i64) {
+fn prune_loop(st: St, days: i64) {
     loop {
         let cutoff = chrono::Utc::now().timestamp_millis() - days * 86_400_000;
         let r = {
@@ -1019,7 +1149,7 @@ async fn prune_loop(st: St, days: i64) {
         if let Err(e) = r {
             eprintln!("fredhub: prune failed: {e}");
         }
-        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        std::thread::sleep(std::time::Duration::from_secs(3600));
     }
 }
 
@@ -1032,11 +1162,11 @@ fn cutoff_ms(now: i64, days: i64) -> i64 {
     }
 }
 
-async fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
+fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
     // the prune keeps wayside packets that the history points to: while the model is rebuilt,
     // the history is not complete yet
     while !st.itc_ready.load(Ordering::Acquire) {
-        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        std::thread::sleep(std::time::Duration::from_secs(10));
     }
     loop {
         let now = chrono::Utc::now().timestamp_millis();
@@ -1055,7 +1185,7 @@ async fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
         if let Err(e) = r {
             eprintln!("fredhub: ITC prune failed: {e}");
         }
-        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        std::thread::sleep(std::time::Duration::from_secs(3600));
     }
 }
 
@@ -1122,10 +1252,14 @@ async fn api_unit(
 }
 
 async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
-    let (t, itc) = {
-        let db = st.read();
-        (db.totals()?, db.itc_type_counts()?)
-    };
+    // it counts every stored message, so not on a thread that serves the other pages
+    let s = st.clone();
+    let (t, itc) = tokio::task::spawn_blocking(move || {
+        let db = s.read();
+        anyhow::Ok((db.totals()?, db.itc_type_counts()?))
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
     let by_type: serde_json::Map<String, Value> = itc
         .iter()
         .map(|&(ty, n)| (format!("{ty:#04x}"), n.into()))
@@ -1135,6 +1269,7 @@ async fn api_stats(State(st): State<St>) -> ApiResult<Json<Value>> {
         "itc_packets": {"total": itc.iter().map(|x| x.1).sum::<i64>(), "by_type": by_type},
         "received": st.received.load(Ordering::Relaxed),
         "rejected": st.rejected.load(Ordering::Relaxed),
+        "queue": {"messages": st.inbox.counts().0, "dropped": st.inbox.counts().1},
         "live_messages": *st.live_counts.lock().unwrap(),
         "train_model": st.model_stats.lock().unwrap().json(),
         "started_ms": st.started_ms,
@@ -1679,10 +1814,10 @@ fn train_model_loop(st: St) {
         let (track_m, _) = track_distance(&st);
         if !st.trains_ready.load(Ordering::Acquire) {
             let t0 = std::time::Instant::now();
-            let current = st.db.lock().unwrap().train_model_current().unwrap_or(false);
+            let current = st.read().train_model_current().unwrap_or(false);
             if !current {
                 let itc_from = cutoff_ms(now, st.cfg.itc_retention_days);
-                match train_model::rebuild_all(&st.db, now, itc_from, gap, track_m, station) {
+                match train_model::rebuild_all(&*st, now, itc_from, gap, track_m, station) {
                     Ok((n, kept)) => eprintln!(
                         "fredhub: train model built from the stored data: {n} records in {:.1} s{}",
                         t0.elapsed().as_secs_f64(),
@@ -1705,14 +1840,9 @@ fn train_model_loop(st: St) {
         if now - last_full >= FULL_EVERY_MS {
             st.train_dirty.store(false, Ordering::Release);
             let t0 = std::time::Instant::now();
-            if let Err(e) = train_model::update(
-                &st.db,
-                train_model::Update::Full,
-                now,
-                gap,
-                track_m,
-                station,
-            ) {
+            if let Err(e) =
+                train_model::update(&*st, train_model::Update::Full, now, gap, track_m, station)
+            {
                 eprintln!("fredhub: train model update failed: {e}");
             }
             st.model_stats.lock().unwrap().add(
@@ -1722,14 +1852,9 @@ fn train_model_loop(st: St) {
             (last_full, last_fast, ran) = (now, now, true);
         } else if now - last_fast >= FAST_EVERY_MS && st.train_dirty.swap(false, Ordering::AcqRel) {
             let t0 = std::time::Instant::now();
-            if let Err(e) = train_model::update(
-                &st.db,
-                train_model::Update::Fast,
-                now,
-                gap,
-                track_m,
-                station,
-            ) {
+            if let Err(e) =
+                train_model::update(&*st, train_model::Update::Fast, now, gap, track_m, station)
+            {
                 eprintln!("fredhub: train model fast update failed: {e}");
             }
             st.model_stats.lock().unwrap().add(
@@ -1828,7 +1953,7 @@ fn itc_stats_catch_up(st: St, mut cursor: i64) {
             .db
             .lock()
             .unwrap()
-            .itc_stats_catch_up(cursor, 20_000, since);
+            .itc_stats_catch_up(cursor, 5_000, since);
         match r {
             Ok((_, 0)) => break,
             Ok((c, n)) => {
@@ -2073,6 +2198,16 @@ fn import_auth(st: &St, headers: &HeaderMap) -> Option<Response> {
         .then(|| StatusCode::UNAUTHORIZED.into_response())
 }
 
+/// Use the main connection in a handler. The wait for it must not hold up one of the few threads
+/// that answer the requests.
+async fn with_writer<T: Send + 'static>(
+    st: &St,
+    f: impl FnOnce(&mut Db) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let st = st.clone();
+    tokio::task::spawn_blocking(move || f(&mut st.db.lock().unwrap())).await?
+}
+
 /// Wayside names, positions and layouts from a TSV (as --import-waysides). Needs the ingest token.
 async fn api_itc_waysides_import(
     State(st): State<St>,
@@ -2082,11 +2217,8 @@ async fn api_itc_waysides_import(
     if let Some(r) = import_auth(&st, &headers) {
         return r;
     }
-    let r = st
-        .db
-        .lock()
-        .unwrap()
-        .import_waysides(&body, chrono::Utc::now().timestamp_millis());
+    let now = chrono::Utc::now().timestamp_millis();
+    let r = with_writer(&st, move |db| db.import_waysides(&body, now)).await;
     match r {
         Ok((ok, new, skip)) => {
             Json(serde_json::json!({"imported": ok, "new": new, "skipped": skip})).into_response()
@@ -2100,11 +2232,8 @@ async fn api_itc_lines_import(State(st): State<St>, headers: HeaderMap, body: St
     if let Some(r) = import_auth(&st, &headers) {
         return r;
     }
-    let r = st
-        .db
-        .lock()
-        .unwrap()
-        .import_lines(&body, chrono::Utc::now().timestamp_millis());
+    let now = chrono::Utc::now().timestamp_millis();
+    let r = with_writer(&st, move |db| db.import_lines(&body, now)).await;
     match r {
         Ok(n) => {
             // the records are built again by the model loop
@@ -2119,11 +2248,8 @@ async fn api_itc_import(State(st): State<St>, headers: HeaderMap, body: String) 
     if let Some(r) = import_auth(&st, &headers) {
         return r;
     }
-    let r = st
-        .db
-        .lock()
-        .unwrap()
-        .import_locos(&body, chrono::Utc::now().timestamp_millis());
+    let now = chrono::Utc::now().timestamp_millis();
+    let r = with_writer(&st, move |db| db.import_locos(&body, now)).await;
     match r {
         Ok((new, ext, skip)) => {
             Json(serde_json::json!({"new": new, "extended": ext, "skipped": skip})).into_response()
@@ -2207,6 +2333,7 @@ async fn live(
 
 async fn metrics(State(st): State<St>) -> ApiResult<Response> {
     let t = st.read().totals()?;
+    let (waiting, lost) = st.inbox.counts();
     let body = format!(
         "# HELP fredhub_messages_received_total Messages accepted since start.\n\
          # TYPE fredhub_messages_received_total counter\n\
@@ -2214,6 +2341,12 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
          # HELP fredhub_messages_rejected_total Datagrams that were not valid fredd messages.\n\
          # TYPE fredhub_messages_rejected_total counter\n\
          fredhub_messages_rejected_total {}\n\
+         # HELP fredhub_messages_dropped_total Messages lost because the queue to the database was full.\n\
+         # TYPE fredhub_messages_dropped_total counter\n\
+         fredhub_messages_dropped_total {}\n\
+         # HELP fredhub_queue_messages Received messages that wait for the database.\n\
+         # TYPE fredhub_queue_messages gauge\n\
+         fredhub_queue_messages {}\n\
          # HELP fredhub_frames Frames stored in the database, by protocol.\n\
          # TYPE fredhub_frames gauge\n\
          fredhub_frames{{type=\"eot\"}} {}\n\
@@ -2231,6 +2364,8 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
          fredhub_last_frame_timestamp_seconds {}\n",
         st.received.load(Ordering::Relaxed),
         st.rejected.load(Ordering::Relaxed),
+        lost,
+        waiting,
         t.frames,
         t.hot_frames,
         t.probe_frames,
@@ -2493,13 +2628,15 @@ pub(crate) mod tests {
     pub(crate) fn state(token: &str) -> super::St {
         let args = Args::parse_from(["fredhub"]);
         std::sync::Arc::new(super::AppState {
-            db: super::Mutex::new({
+            inbox: Default::default(),
+            db: super::FairMutex::new({
                 let mut db = super::Db::open(":memory:", 120_000).unwrap();
                 db.itc_model_prepare().unwrap();
                 db
             }),
             readers: Vec::new(),
             next_reader: Default::default(),
+            model_reader: None,
             live: super::broadcast::channel(16).0,
             received: Default::default(),
             rejected: Default::default(),
@@ -2523,23 +2660,65 @@ pub(crate) mod tests {
         })
     }
 
-    /// GET handlers read through the read-only pool: one answers while another thread holds
-    /// the main connection's lock inside a write transaction (a train model update).
-    #[test]
-    fn reads_do_not_wait_for_the_writer() {
-        let dir = std::env::temp_dir().join(format!("fredhub-readers-{}", std::process::id()));
+    /// A hub with its database in a file, in a folder of its own.
+    pub(crate) fn file_state(name: &str) -> (std::path::PathBuf, super::St) {
+        let dir = std::env::temp_dir().join(format!("fredhub-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hub.sqlite").to_string_lossy().into_owned();
         let mut st = std::sync::Arc::into_inner(state("")).unwrap();
-        st.db = super::Mutex::new({
+        st.db = super::FairMutex::new({
             let mut db = super::Db::open(&path, 120_000).unwrap();
             db.itc_model_prepare().unwrap();
             db
         });
         st.readers = super::open_readers(&path, 120_000).unwrap();
+        let reader = super::Db::open_reader(&path, 120_000).unwrap();
+        st.model_reader = reader.map(super::Mutex::new);
+        (dir, std::sync::Arc::new(st))
+    }
+
+    /// What a page reads is of one state of the database: a commit in between does not show.
+    #[test]
+    fn a_page_reads_one_state() {
+        let (dir, st) = file_state("snapshot");
+        let eot = |u: i64| serde_json::json!({"type": "eot", "eot": {"unit_addr": u}});
+        st.db.lock().unwrap().insert(1_000, eot(1)).unwrap();
+        let page = st.read();
+        assert_eq!(page.totals().unwrap().frames, 1);
+        st.db.lock().unwrap().insert(2_000, eot(2)).unwrap();
+        assert_eq!(page.totals().unwrap().frames, 1);
+        assert_eq!(page.recent_passes(10).unwrap().len(), 1);
+        drop(page);
+        for _ in 0..=super::db::READERS {
+            assert_eq!(st.read().totals().unwrap().frames, 2);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The train model loop reads its data while another thread has the main connection.
+    #[test]
+    fn a_train_update_reads_without_the_writer() {
+        use super::train_model::Store;
+        let (dir, st) = file_state("model-reader");
+        let held = st.db.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s = st.clone();
+        std::thread::spawn(move || {
+            let r = Store::read(&*s, |db| db.train_inputs(0, 1_000, 0, 900_000, None, None));
+            tx.send(r.is_ok()).unwrap();
+        });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// GET handlers read through the read-only pool: one answers while another thread holds
+    /// the main connection's lock inside a write transaction (a train model update).
+    #[test]
+    fn reads_do_not_wait_for_the_writer() {
+        let (dir, st) = file_state("readers");
         assert_eq!(st.readers.len(), super::db::READERS);
-        let st = std::sync::Arc::new(st);
         let (tx, rx) = std::sync::mpsc::channel();
         let w = {
             let st = st.clone();
@@ -2588,7 +2767,7 @@ pub(crate) mod tests {
             .and_then(|s| s.parse().ok())
             .unwrap_or(50);
         let mut st = std::sync::Arc::into_inner(state("")).unwrap();
-        st.db = super::Mutex::new(super::Db::open(&path, 120_000).unwrap());
+        st.db = super::FairMutex::new(super::Db::open(&path, 120_000).unwrap());
         st.readers = super::open_readers(&path, 120_000).unwrap();
         let st = std::sync::Arc::new(st);
         let now: i64 = st
@@ -2606,7 +2785,7 @@ pub(crate) mod tests {
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     let t = std::time::Instant::now();
                     super::train_model::update(
-                        &st.db,
+                        &*st,
                         super::train_model::Update::Full,
                         now,
                         900_000,
@@ -2638,7 +2817,7 @@ pub(crate) mod tests {
                 let u = if pool {
                     st.read()
                 } else {
-                    st.db.lock().unwrap()
+                    super::Reading::Main(st.db.lock().unwrap())
                 }
                 .equipment_units(200)
                 .unwrap();
@@ -2648,7 +2827,7 @@ pub(crate) mod tests {
                 let v = if pool {
                     st.read()
                 } else {
-                    st.db.lock().unwrap()
+                    super::Reading::Main(st.db.lock().unwrap())
                 }
                 .itc_stats(now, 24, station, 600_000)
                 .unwrap();
@@ -2680,6 +2859,13 @@ pub(crate) mod tests {
         }
     }
 
+    fn store_one(st: &super::St, rx_ms: i64, msg: super::ItcMessage) {
+        let (stored, mut done) = super::oneshot::channel();
+        let stored = Some(stored);
+        super::store_itc(st, &mut vec![super::ItcItem { rx_ms, msg, stored }]);
+        assert!(done.try_recv().unwrap());
+    }
+
     fn beacon(ms: i64, channel: i64) -> serde_json::Value {
         let t = chrono::DateTime::from_timestamp_millis(ms).unwrap();
         serde_json::json!({"schema":1,"type":"itc","time":t.to_rfc3339(),
@@ -2692,7 +2878,7 @@ pub(crate) mod tests {
         let mut rx = st.live.subscribe();
         let now = 1_800_000_000_000;
         let mut send = |sent: i64, ch: i64| {
-            super::itc_beacon(&st, now, &beacon(sent, ch)).unwrap();
+            store_one(&st, now, super::ItcMessage::Beacon(beacon(sent, ch)));
             rx.try_recv()
                 .ok()
                 .map(|s| serde_json::from_str::<serde_json::Value>(&s).unwrap()["ping"] == true)
@@ -2727,6 +2913,8 @@ pub(crate) mod tests {
             assert_eq!(post(&st, auth, ok()).await, StatusCode::UNAUTHORIZED);
         }
         let auth = Some("Bearer s3cret");
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let _threads = super::ingest::start(sock, &st).unwrap();
         let eot = r#"{"schema":1,"type":"eot","eot":{"unit_addr":5}}"#;
         assert_eq!(post(&st, auth, eot.into()).await, StatusCode::BAD_REQUEST);
         assert!(st.db.lock().unwrap().itc_bases().unwrap().is_empty());
@@ -2753,15 +2941,16 @@ pub(crate) mod tests {
         let t2 = now.to_rfc3339();
         // a base never seen before appears
         for l in [line("48a0b1", &t1), line("48a0b1", &t2)] {
-            let Some(super::Incoming::ItcPacket(mut m)) = super::parse(&l) else {
+            let Some(super::Incoming::ItcPacket(m)) = super::parse(&l) else {
                 panic!("rejected: {l}")
             };
-            super::itc_packet(&st, now.timestamp_millis(), &mut m).unwrap();
+            let now = now.timestamp_millis();
+            store_one(&st, now, super::ItcMessage::Packet(m));
         }
         // fredd also sends the old-style beacon for 0.9.x hubs: a repeat, ignored
         let old =
             super::itc_packet_beacon(&serde_json::from_str(&line("48a0b1", &t2)).unwrap()).unwrap();
-        super::itc_beacon(&st, now.timestamp_millis(), &old).unwrap();
+        store_one(&st, now.timestamp_millis(), super::ItcMessage::Beacon(old));
         let bases = st.db.lock().unwrap().itc_bases().unwrap();
         assert_eq!(bases.len(), 1);
         assert_eq!(bases[0].base_id, "48a0b1");
@@ -2949,10 +3138,10 @@ pub(crate) mod tests {
                     "loco": {"v": {"radio": "49aaaa", "railroad": "xx", "number": "100",
                         "address": "l.xx.xx+100"}}}
             });
-            let Some(super::Incoming::ItcPacket(mut msg)) = parse(&line.to_string()) else {
+            let Some(super::Incoming::ItcPacket(msg)) = parse(&line.to_string()) else {
                 panic!("not taken as a packet");
             };
-            super::itc_packet(&st, now, &mut msg).unwrap();
+            store_one(&st, now, super::ItcMessage::Packet(msg));
         }
         let v = st
             .db

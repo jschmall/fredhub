@@ -21,6 +21,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub API: `GET` and `POST /api/setup`.
 - fredhub and fredd images: the licence texts of their parts are in `/usr/share/doc/fredhub/` and `/usr/share/doc/fredd/`.
 - `scripts/test-fredhub-image.sh` and `scripts/test-fredd-image.sh` test an image without a radio.
+- Hub: `/api/stats` (`queue`) and `/metrics` (`fredhub_messages_dropped_total`, `fredhub_queue_messages`) show the messages that wait
+  to be stored and those lost because too many waited. `POST /api/ingest` answers 503 in that case.
 
 ### Changed
 - **Database:** Train model version 4: the train records are made again once at the first start. A rollback is possible: the older
@@ -52,6 +54,12 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd image: a stop takes less than a second (it took about three), also while fredd waits for its next start.
 - fredd image: a command after the image name (`docker compose run fredd-eot rtl_test`) runs alone. Before, fredd ran next to it and
   could hold the dongle.
+- Hub: an update of the train records no longer searches all stored records, so its time does not grow with their number.
+- Hub: ITC packets that arrive within one second are stored together, so the disk gets about 70% less data. After a crash or a loss of
+  power, up to about one second of ITC packets can be missing, or more if the hub was busy with a long job. A normal stop stores
+  everything.
+- Hub: `/api/stats` no longer holds up the other pages while it counts the stored messages. All parts of an answer are now from the same
+  moment, also when new messages are stored meanwhile.
 
 ### Removed
 - **Breaking:** fredd image: the input `soapy:driver=rtlsdr` does not work any more. Use `rtlsdr:` with the serial number.
@@ -81,6 +89,12 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub: after an internal error (a panic) the hub could continue to run without storing anything, while its health check said that all was
   well. The hub now stops with exit code 101, and Docker starts it again if the compose file has a `restart` line, as the example has. The
   reason is in the log.
+- A rear device or a distributed power train that is heard for more than about 6 hours got a new start time, part name and train ID
+  again and again, and links to it stopped working. It now keeps its real start and one ID, and its page shows the whole time. Links
+  made before still find the train. A train that stays for more than a day also keeps its end time up to date.
+- Hub: messages were lost, or got a receive time that was up to half a minute late, while the hub was busy with a long job: the first
+  minutes after an update, a rebuild of the train records or a delete of old data. The hub now takes each message at once, notes its
+  time and stores it when the database is free. All pages, also `/healthz`, stopped during such a job; they now answer.
 - Hub: one EOT or HOT message with a number in the field `raw` stopped all updates of the trains for up to 36 hours. While it was
   stored, the hub could also not make all train records again, as some updates of fredhub need. The hub now refuses such a message
   and counts it as rejected. If one is already stored, the hub does not use it for trains, and writes this to the log at most once
