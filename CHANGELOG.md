@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-23
+
+fredhub follows trains on more than one line, learns signal directions from the trains, exports line data, and keeps old locomotive visits after an update.
+
 ### Added
 - **Setting:** `FREDD_ITC_ADD_CHANNELS` (default `false`): the ITC receiver also decodes the channels that the radio towers near you
   name, not only the channels of `FREDD_ITC_CHANNELS`. The dongle must receive them without a new center frequency.
@@ -42,39 +46,40 @@ changed setting) and **Update** (something to do). Entries use the file names an
   [Network](docs/configuration.md#network).
 
 ### Changed
+- **Breaking:** fredd and Hub API: in the ITC packets, `kind` of a radio in `fields.radios` is now `locomotive`, `wayside`, `base` or `unknown`, for
+  every railroad. Before, it was `up_loco`, `amtrak_loco`, `up_wayside`, `base` or `other`. The new field `railroad` (`up` or `amtk`) is there
+  when the radio ID shows the railroad. A script that reads these names must change. An older hub works with the new fredd, and the
+  new hub with an older fredd. No change to the database.
+- **Breaking:** `/api/trains` with `hours` alone and `/api/dpu` return the newest 1,000 trains at most. `truncated` tells when there
+  are more. For all train records, use the list parameters with `offset`, or `format=csv`. Before, a month could need a lot of
+  memory and time.
+- **Database:** the hub deletes the index `frames_pass`, because another index does the same work. A rollback is possible: 0.31.0
+  makes the index again at its start.
 - Trains faster than 90 mph: the signals now give a track, speed and arrival time for trains up to 125 mph. Before, such a train was missing. A train
   at 79 or 90 mph is less often split into two. This is tested with made-up trains only: no recording has a train over 90 mph. It applies to
   trains of the last day and later; a new import of the lines applies it to all stored trains.
 - The Doppler speed (still not shown) uses the distance of the line that the train is on. When two main lines are near, the line is
   not known and the distances give different speeds, there is no speed: `speed.none` = `line_not_known`.
   `FREDHUB_TRACK_DISTANCE_M` still sets one distance for all trains.
-- **Breaking:** fredd and Hub API: in the ITC packets, `kind` of a radio in `fields.radios` is now `locomotive`, `wayside`, `base` or `unknown`, for
-  every railroad. Before, it was `up_loco`, `amtrak_loco`, `up_wayside`, `base` or `other`. The new field `railroad` (`up` or `amtk`) is there
-  when the radio ID shows the railroad. A script that reads these names must change. An older hub works with the new fredd, and the
-  new hub with an older fredd. No change to the database.
 - Hub: `/api/stats` and `/metrics` answer faster with a large database: the hub counts only the messages that are new since the last
   request, and all of them after it deletes old data.
 - Hub: a search for an ITC packet by ID or channel on the Message log page looks at one day for each page. When there are older
   messages, “Older” goes on with the day before. Before, a search by ID stopped after the last day, and a search for a quiet channel
   read all packets. The API paths `/api/raw/itc` and `/api/itc/packets` do the same: follow `next_before` until it is `null`, also
   when a page is empty.
-- **Database:** the hub deletes the index `frames_pass`, because another index does the same work. A rollback is possible: 0.31.0
-  makes the index again at its start.
-- **Breaking:** `/api/trains` with `hours` alone and `/api/dpu` return the newest 1,000 trains at most. `truncated` tells when there
-  are more. For all train records, use the list parameters with `offset`, or `format=csv`. Before, a month could need a lot of
-  memory and time.
 
 ### Fixed
+- **Database:** three new tables, `itc_radio_visits`, `itc_radio_visit_bases` and `itc_loco_radios`, and ITC model version 6: the hub makes the ITC
+  data again once from the stored packets at the first start. This takes some minutes with a large database (2 minutes for 3.7 million
+  packets on a desktop computer). The pages work and new messages are stored meanwhile. Copy the database before the update. A rollback to 0.31.0 is possible. It makes the ITC data again too, and
+  deletes locomotive visits older than `FREDHUB_ITC_RAW_DAYS`. After a rollback, trains can point to visits that are gone until you
+  import the line data again, and the packet counts of locomotives are too high. A copy of the database from before the update avoids this.
 - Live drew a train on another line at the same mile marker of the nearest line, on the map and on the track diagram. It could also say
   "Moves away" for such a train by mistake.
 - Signals showed the direction names of the nearest line for a line without rail information.
 - Hub: a locomotive of a railroad whose radio IDs fredhub does not know had no visit before the message with its number, and earlier visits were
   missing. Now its visits start at its first message. A locomotive whose number is cut off in the message also gets a visit, with the
   number unknown. A radio that gives no locomotive address stays an unknown radio, because it can be a signal.
-- **Database:** three new tables, `itc_radio_visits`, `itc_radio_visit_bases` and `itc_loco_radios`, and ITC model version 6: the hub makes the ITC
-  data again once from the stored packets at the first start. A rollback to 0.31.0 is possible. It makes the ITC data again too, and
-  deletes locomotive visits older than `FREDHUB_ITC_RAW_DAYS`. After a rollback, trains can point to visits that are gone until you
-  import the line data again, and the packet counts of locomotives are too high. A copy of the database from before the update avoids this.
 - Hub: an update with a new ITC model deleted locomotive visits, base handovers and radio sightings older than
   `FREDHUB_ITC_RAW_DAYS` (7 days by default). They now stay. Only the newer ones are made again.
 - Hub: after such an update, trains no longer point to locomotive visits that are gone, and the packets of a locomotive and the
@@ -108,11 +113,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Map: the page opens faster in a large city, where there are thousands of tracks. The name of a track is now at the pointer.
 
 ### Security
-- Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
-  sends made-up beacons could fill the database, the memory and the map.
 - **Breaking:** a page of a different web site cannot open the live socket (`/api/live`) of your hub any more. Programs that are no
   browser are not affected. If your proxy changes the header `Host` and sends no `X-Forwarded-Host`, set `FREDHUB_ALLOWED_HOSTS`, or
   the pages get no live messages.
+- Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
+  sends made-up beacons could fill the database, the memory and the map.
 - Hub: the web pages have a content policy: the browser runs only the scripts of the hub, and gets data and images only from the
   hub, the map servers and the rail map.
 - Hub: it accepts 512 connections at a time, a request must arrive in 60 seconds, and a connection without data ends after 5
@@ -1246,7 +1251,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/jschmall/fredhub/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/jschmall/fredhub/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/jschmall/fredhub/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/jschmall/fredhub/compare/v0.28.0...v0.29.0
