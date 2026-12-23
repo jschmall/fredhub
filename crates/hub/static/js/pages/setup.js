@@ -2,6 +2,7 @@
 // The receivers part follows the `decoder` messages.
 
 import { api, onLive } from "../api.js";
+import { copyFrom } from "../copy.js";
 import { esc } from "../fmt.js";
 import { config } from "../store.js";
 import { rxName } from "../words.js";
@@ -73,17 +74,6 @@ function locate(form) {
   );
 }
 
-async function copy(button) {
-  const pre = el.querySelector(`#${button.dataset.copy}`);
-  let ok = false;
-  try { await navigator.clipboard.writeText(pre.textContent); ok = true; } catch (_) {
-    // without HTTPS there is no clipboard: select the text, so that the keyboard can copy it
-    getSelection().selectAllChildren(pre);
-  }
-  button.textContent = ok ? "Copied" : "Selected";
-  setTimeout(() => { button.textContent = "Copy"; }, 2000);
-}
-
 export async function renderSetup(page) {
   unsub?.();
   el = page;
@@ -111,7 +101,7 @@ ${formHtml(settings, { geo: window.isSecureContext && "geolocation" in navigator
   };
   role.addEventListener("change", compose);
   serial.addEventListener("input", compose);
-  el.onclick = (e) => { const b = e.target.closest("[data-copy]"); if (b && onScreen()) copy(b); };
+  el.onclick = (e) => { const b = e.target.closest("[data-copy]"); if (b && onScreen()) copyFrom(el, b); };
   unsub = onLive((m) => {
     if (!onScreen()) { unsub?.(); unsub = null; return; }
     if (m.kind === "decoder") { byKey.set(m.key, { key: m.key, received_ms: m.received_ms, stats: m.stats }); draw(); }
