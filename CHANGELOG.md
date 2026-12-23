@@ -43,6 +43,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub: the CSV file of the Trains page needs little memory also for a long time range: the hub reads the records in steps while it
   sends the file. Before, 36,500 records needed about 1.5 GB. The limit of 100,000 records is gone.
 - fredd: `FREDD_GAIN=0` with an RTL-SDR (`rtlsdr:`) gives the lowest gain of the tuner. Before, it gave automatic gain.
+- fredd: a TCP output (`json:tcp:`) sends the messages that still wait at the end of a recording and when fredd stops, like the UDP
+  output. Before, they could get lost.
+- fredd: a UDP output works with a hub name that has an IPv6 address only, and tries the other addresses of a name when it cannot
+  send to the first one.
 
 ### Security
 - Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
