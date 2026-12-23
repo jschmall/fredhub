@@ -23,6 +23,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub: when the OpenStreetMap server does not finish the query for the railway lines, the hub asks again after some minutes. Before,
   it kept an answer without lines for 30 days, so the map had no lines and the speed no distance to the track. A hub that has such
   an answer asks again after the update.
+- Hub: a message with a number that is too large for the database is refused and counted as `rejected`. Before, it caused the error
+  `db insert failed` in the log, or an EOT message was stored for the device `-1`.
 
 ## [0.31.0] - 2026-12-22
 

@@ -1086,12 +1086,17 @@ fn valid_itc_beacon(b: &Value) -> bool {
         && (b["lat"].as_f64(), b["lon"].as_f64()) != (Some(0.0), Some(0.0))
 }
 
+/// A whole number from 0 that the database can hold (64 bits with a sign).
+fn whole(v: &Value) -> bool {
+    v.as_i64().is_some_and(|n| n >= 0)
+}
+
 /// An `itc_packet` worth storing: channel, mode, link type, length and payload hex.
 fn valid_itc_packet(v: &Value) -> bool {
-    v["channel_hz"].is_u64()
+    whole(&v["channel_hz"])
         && matches!(v["mode"].as_str(), Some("HR" | "FR"))
         && v["link_type"].as_u64().is_some_and(|t| t <= 255)
-        && v["len"].is_u64()
+        && whole(&v["len"])
         && v["payload"]
             .as_str()
             .is_some_and(|s| s.len() % 2 == 0 && s.bytes().all(|c| c.is_ascii_hexdigit()))
@@ -1107,16 +1112,16 @@ fn parse(line: &str) -> Option<Incoming> {
     match v["type"].as_str()? {
         // `raw` may be missing, but the train model reads it as text
         "eot" | "hot" if !v["raw"].is_null() && !v["raw"].is_string() => None,
-        "eot" if v["eot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
-        "hot" if v["hot"]["unit_addr"].is_u64() => Some(Incoming::Frame(v)),
+        "eot" if whole(&v["eot"]["unit_addr"]) => Some(Incoming::Frame(v)),
+        "hot" if whole(&v["hot"]["unit_addr"]) => Some(Incoming::Frame(v)),
         "probe"
-            if v["freq_hz"].is_u64()
-                && matches!(v["probe_as"].as_str(), Some(k @ ("eot" | "hot")) if v[k]["unit_addr"].is_u64()) =>
+            if whole(&v["freq_hz"])
+                && matches!(v["probe_as"].as_str(), Some(k @ ("eot" | "hot")) if whole(&v[k]["unit_addr"])) =>
         {
             Some(Incoming::Probe(v))
         }
         "dpu"
-            if v["freq_hz"].is_u64()
+            if whole(&v["freq_hz"])
                 && ["train_key", "addr", "role", "kind"]
                     .iter()
                     .all(|k| v["dpu"][k].is_string()) =>

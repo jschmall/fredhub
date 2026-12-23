@@ -339,3 +339,113 @@ fn a_bad_raw_field_stops_nothing() {
     drop(page);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Numbers of any size, in every field: the message is refused or stored, it never fails in the
+/// database, and what is stored can be read.
+#[test]
+fn very_large_numbers_cause_no_database_error() {
+    fn paths(v: &Value, at: String, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => m
+                .iter()
+                .for_each(|(k, v)| paths(v, format!("{at}/{k}"), out)),
+            Value::Array(a) => a
+                .iter()
+                .enumerate()
+                .for_each(|(i, v)| paths(v, format!("{at}/{i}"), out)),
+            Value::Number(_) => out.push(at),
+            _ => {}
+        }
+    }
+    let time = chrono::Utc::now().to_rfc3339();
+    let kinds = [
+        json!({"schema": 1, "type": "eot", "station": "s", "level_dbfs": -3.0, "rf_dbfs": -40.0, "bch_corrected": 0,
+            "freq_offset_hz": 1.0, "freq_quality": 0.9, "eot": {"unit_addr": 5, "pressure_psig": 80, "motion": true}}),
+        json!({"schema": 1, "type": "hot", "bch_corrected": 0, "hot": {"unit_addr": 5, "command": "status_request"}}),
+        json!({"schema": 1, "type": "probe", "freq_hz": 457_925_000, "probe_as": "eot", "level_dbfs": -3.0,
+            "freq_offset_hz": 1.0, "eot": {"unit_addr": 5}}),
+        json!({"schema": 1, "type": "dpu", "freq_hz": 457_925_000, "dpu": {"role": "remote", "kind": "status",
+            "addr": "0102", "train_key": "55", "seq": 1, "status": {"brake_pipe_psi": 90.0}}}),
+        json!({"schema": 1, "type": "itc", "time": time, "itc": {"kind": "beacon", "base_id": "48f001", "lat": 45.5,
+            "lon": -100.25, "channel": 102, "local_channel": 113, "util_raw": 5}}),
+        json!({"schema": 1, "type": "itc_packet", "time": time, "channel_hz": 220_137_500, "mode": "HR", "link_type": 1,
+            "len": 11, "station": "s", "payload": "00", "rs": [0, 1], "sync_errors": 0, "header_errors": 0,
+            "level_dbfs": -40.0, "freq_offset_hz": 1.0, "fields": {"kind": "qstat", "radios": {"c": "confirmed", "v": [
+            {"id": "48f001", "kind": "base", "offset": 0}, {"id": "49f001", "kind": "up_loco", "offset": 3}]}}}),
+        json!({"schema": 1, "type": "stats", "station": "s", "channel": "itc", "uptime_s": 5, "itc_channels": [
+            {"freq_hz": 220_137_500, "packets": 1, "crc_fail": 1, "floor_dbfs": -50.0, "gate_opens": 1, "duty": 0.1}]}),
+    ];
+    let huge = [
+        json!(u64::MAX),
+        json!(i64::MAX),
+        json!(i64::MIN),
+        json!(1e300),
+        json!(-1e300),
+        json!(-1),
+    ];
+    let st = state("");
+    let (mut failed, mut n) = (Vec::new(), 0);
+    for m in &kinds {
+        let mut at = Vec::new();
+        paths(m, String::new(), &mut at);
+        for p in at.iter().filter(|p| *p != "/schema") {
+            for x in &huge {
+                let mut m = m.clone();
+                *m.pointer_mut(p).unwrap() = x.clone();
+                let Some(msg) = parse(&m.to_string()) else {
+                    continue;
+                };
+                n += 1;
+                let what = format!("{} {p} = {x}", m["type"].as_str().unwrap());
+                let ok = match msg {
+                    Incoming::Stats(m) => {
+                        let r = st.db.lock().unwrap().itc_rx_stats("s", now(), &m);
+                        r.is_ok()
+                    }
+                    Incoming::ItcPacket(m) => {
+                        store_itc_one(&st, ItcMessage::Packet(m)) && {
+                            let db = st.db.lock().unwrap();
+                            db.itc_packets(None, None, None, None, 1).is_ok()
+                        }
+                    }
+                    Incoming::ItcBeacon(m) => store_itc_one(&st, ItcMessage::Beacon(m)),
+                    other => {
+                        let before = st.received.load(Ordering::Relaxed);
+                        store(&st, now(), other);
+                        st.received.load(Ordering::Relaxed) > before
+                    }
+                };
+                if !ok {
+                    failed.push(what);
+                }
+            }
+        }
+    }
+    assert!(n > 100);
+    assert!(failed.is_empty(), "not stored: {failed:#?}");
+    // the reads of the pages
+    let db = st.db.lock().unwrap();
+    db.totals().unwrap();
+    db.units(100).unwrap();
+    db.passes_between(0, i64::MAX).unwrap();
+    db.dpu_since(0).unwrap();
+    db.itc_bases().unwrap();
+    db.itc_stats(now(), 24, None, 600_000).unwrap();
+    assert_eq!(count_in(&db, "frames WHERE unit_addr < 0"), 0);
+    drop(db);
+    crate::train_model::rebuild_all(&*st, now(), 0, 120_000, None, None).unwrap();
+}
+
+fn count_in(db: &crate::db::Db, table: &str) -> i64 {
+    db.conn
+        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
+}
+
+fn store_itc_one(st: &St, msg: ItcMessage) -> bool {
+    let (stored, mut done) = tokio::sync::oneshot::channel();
+    let stored = Some(stored);
+    let rx_ms = now();
+    crate::store_itc(st, &mut vec![ItcItem { rx_ms, msg, stored }]);
+    done.try_recv().unwrap()
+}
