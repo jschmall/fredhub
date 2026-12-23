@@ -23,6 +23,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/itc/waysides`, `/api/itc/waysides/{wiu}` | Waysides now; one with its changes |
 | `/api/itc/waysides/history` | [All waysides of a line over time](#wayside-history) |
 | `/api/itc/line` | [The station's line](#line-geometry) |
+| `/api/itc/lines/learned` | [What the trains show about each line](#learned-lines) |
 | `/api/itc/packets` | Stored ITC packets |
 | `/api/itc/stats` | [Network stats](#itc-network-stats) |
 | `/api/raw/{kind}` | [Message log](#message-log) |
@@ -165,6 +166,22 @@ milepost in continuous milepost order: `wiu`, `name`, `group`, `milepost`, `mp_c
 `position_error_m`, `signals` (`n`, `facing` `rising` / `falling` by the line's `first_signal` rule, `code`,
 `aspect`, `c`; from the imported layout without codes while not heard), `switches`, `status`, `since_ms`,
 `last_ms`. Without a line: `line` null and `reason` (`no_line_data`, `no_station`, `no_wayside_positions`).
+
+### Learned lines
+
+`/api/itc/lines/learned`: what the trains show about each line heard, without line data
+([how](itc-railroads.md#learned-from-the-trains)). All of it is inferred. Worked out on request from the changes of the last `days`, at
+most every 10 minutes (`now_ms`: when); nothing is stored. `lines[]`, most waysides first: `railroad`, `line`, `heard`, `line_data` (an import
+exists: it is used, not this), `state` (`learned`, `too_few_trains`, `no_codes`: the railroad has no code table), and:
+
+- `parts[]`: pieces of the line in order. `waysides[]`: `wiu`, `name`, `group`, `minutes` (travel time from the first), `signals[]`
+  (`n`, `facing`, `trains` = the trains of its best link). `rising` means towards the last wayside of the part, `falling`
+  towards the first; `facing` null = not known. `group_order`: the group numbers rise along the part, so `rising` is the
+  same as in line data. Then `first_signal` is the value for the import (null when more than 10% of the signals do not fit it) and
+  `first_signal_exceptions` the number that do not.
+- `trains_rising`, `trains_falling`, and `trains[]`, the newest 20: `direction`, `start_ms`, `end_ms`, `from_wiu`, `to_wiu`, `waysides`.
+- `differs[]`: signals whose learned facing is not the imported one: `wiu`, `name`, `n`, `learned`, `imported`, `trains`.
+- `unplaced[]` (of the line): `wiu`, `name`, `group`, `reason` (`few_trains`, `not_linked`, `other_track`).
 
 ### Wayside history
 

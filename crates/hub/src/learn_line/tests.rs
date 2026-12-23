@@ -1,0 +1,628 @@
+use super::*;
+
+const HOUR: i64 = 60 * MIN;
+
+fn class(c: u8) -> Class {
+    match c {
+        3 => Class::Proceed,
+        15 => Class::Occupied,
+        _ => Class::Other,
+    }
+}
+
+/// Repeatable "random" numbers from 0 to 1.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 33) as f64 / (1u64 << 31) as f64
+    }
+}
+
+/// A train: the waysides it passes in order, with the time of each.
+type Run = Vec<(usize, i64)>;
+
+/// A run over `path`, one wayside each 2.5 to 5 minutes (the speed is the train's own).
+fn run(path: impl IntoIterator<Item = usize>, start: i64, r: &mut Rng) -> Run {
+    let pace = 2.5 + 2.5 * r.next();
+    let mut t = start as f64;
+    path.into_iter()
+        .map(|w| {
+            let at = (w, t as i64);
+            t += pace * (0.9 + 0.2 * r.next()) * MIN as f64;
+            at
+        })
+        .collect()
+}
+
+/// A line of block signals. Signal 1 of each wayside faces trains to lower places, signal 2
+/// trains to higher ones; each is at stop while a train is in the block behind it. So both drop
+/// for every train, the one that does not face it first. `groups`: the group number per place.
+fn signals(groups: &[i64], runs: &[Run]) -> Vec<Site> {
+    // per wayside and signal: the times it is at stop
+    let mut stop: BTreeMap<Node, Vec<(i64, i64)>> = BTreeMap::new();
+    for run in runs {
+        for (k, &(w, t)) in run.iter().enumerate() {
+            let next = run.get(k + 1);
+            let up = next.map_or_else(|| k > 0 && run[k - 1].0 < w, |n| n.0 > w);
+            let out = next.map_or(t + 4 * MIN, |n| n.1) + 90_000;
+            stop.entry((w, usize::from(up))).or_default().push((t, out));
+            if let Some(n) = next {
+                stop.entry((n.0, usize::from(!up)))
+                    .or_default()
+                    .push((t, out));
+            }
+        }
+    }
+    groups
+        .iter()
+        .enumerate()
+        .map(|(w, g)| {
+            let none = Vec::new();
+            let at = |t: i64| -> Vec<u8> {
+                (0..2)
+                    .map(|i| {
+                        let v = stop.get(&(w, i)).unwrap_or(&none);
+                        if v.iter().any(|(a, b)| (*a..*b).contains(&t)) {
+                            15
+                        } else {
+                            3
+                        }
+                    })
+                    .collect()
+            };
+            let mut times: Vec<i64> = (0..2)
+                .flat_map(|i| {
+                    stop.get(&(w, i))
+                        .unwrap_or(&none)
+                        .iter()
+                        .flat_map(|x| [x.0, x.1])
+                })
+                .collect();
+            times.push(0);
+            times.sort_unstable();
+            let mut changes: Vec<(i64, Vec<u8>)> = Vec::new();
+            for t in times {
+                let s = at(t);
+                if changes.last().map_or(true, |c| c.1 != s) {
+                    changes.push((t, s));
+                }
+            }
+            Site {
+                wiu: format!("7802999{g:03}03"),
+                group: *g,
+                changes,
+            }
+        })
+        .collect()
+}
+
+/// `n` trains over `len` waysides, up and down in turn, about one an hour.
+fn traffic(len: usize, n: usize, r: &mut Rng) -> Vec<Run> {
+    let mut t = HOUR;
+    (0..n)
+        .map(|k| {
+            t += ((0.6 + 0.9 * r.next()) * HOUR as f64) as i64;
+            if k % 2 == 0 {
+                run(0..len, t, r)
+            } else {
+                run((0..len).rev(), t, r)
+            }
+        })
+        .collect()
+}
+
+fn order(l: &Learned, part: usize) -> Vec<usize> {
+    l.parts[part].order.iter().map(|o| o.0).collect()
+}
+
+/// The order of the first part up or down (an order has no compass), and that every facing fits it.
+fn assert_line(l: &Learned, want: &[usize]) {
+    assert_eq!(l.parts.len(), 1, "{l:?}");
+    let got = order(l, 0);
+    let back: Vec<usize> = want.iter().rev().copied().collect();
+    assert!(got == want || got == back, "{got:?}");
+    let up = got == want;
+    for (n, f) in &l.parts[0].facing {
+        assert_eq!(f.0, (n.1 == 1) == up, "signal {n:?}");
+    }
+}
+
+#[test]
+fn order_facing_and_directions_from_the_trains() {
+    let mut r = Rng(1);
+    let runs = traffic(8, 24, &mut r);
+    // the group numbers do not follow the track: they are not used
+    let sites = signals(&[140, 20, 77, 5, 133, 64, 90, 31], &runs);
+    let l = learn(&sites, &class);
+    assert_line(&l, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(l.unplaced, vec![]);
+    let p = &l.parts[0];
+    assert!(p.facing.len() >= 14, "{:?}", p.facing);
+    assert!(p.facing.values().all(|f| f.1 >= MIN_TRAINS));
+    assert!(!in_group_order(&sites, p));
+    assert_eq!(first_signal(&sites, p), None);
+    // each train once, with its direction along the learned order
+    let up = order(&l, 0)[0] == 0;
+    let trk = trains(&sites, p, 802, 999);
+    assert_eq!(trk.len(), runs.len());
+    for (t, run) in trk.iter().zip(&runs) {
+        assert_eq!(t.rising, (run[0].0 == 0) == up);
+    }
+}
+
+#[test]
+fn the_end_with_the_higher_groups_is_last() {
+    let mut r = Rng(2);
+    let runs = traffic(6, 24, &mut r);
+    let sites = signals(&[60, 50, 40, 30, 20, 10], &runs);
+    let l = learn(&sites, &class);
+    assert_eq!(order(&l, 0), vec![5, 4, 3, 2, 1, 0]);
+    let p = &l.parts[0];
+    assert!(in_group_order(&sites, p));
+    // signal 1 is for trains to lower places = higher groups here
+    assert_eq!(first_signal(&sites, p), Some(("rising", 0)));
+    let mut line = Line {
+        railroad: 802,
+        line: 999,
+        rising: "north".into(),
+        falling: "south".into(),
+        first_signal_rising: true,
+        equations: vec![],
+        status: "inferred".into(),
+    };
+    assert_eq!(against(&sites, p, &line), vec![]);
+    line.first_signal_rising = false;
+    assert_eq!(against(&sites, p, &line).len(), p.facing.len());
+}
+
+#[test]
+fn too_few_trains_teach_nothing() {
+    let mut r = Rng(3);
+    let runs = traffic(8, 6, &mut r); // 3 each way: fewer than MIN_TRAINS
+    let l = learn(&signals(&[1, 2, 3, 4, 5, 6, 7, 8], &runs), &class);
+    assert!(l.parts.is_empty(), "{l:?}");
+    assert_eq!(l.unplaced.len(), 8);
+}
+
+#[test]
+fn one_wayside_has_no_order() {
+    let mut r = Rng(4);
+    let runs = traffic(1, 40, &mut r);
+    let l = learn(&signals(&[7], &runs), &class);
+    assert!(l.parts.is_empty());
+    assert_eq!(l.unplaced, vec![(0, "not_linked")]);
+    assert!(learn(&[], &class).parts.is_empty());
+}
+
+#[test]
+fn trains_without_a_pattern_teach_nothing() {
+    // every wayside has trains, but at times that do not belong together
+    for seed in 0..8 {
+        let mut r = Rng(50 + seed);
+        let sites: Vec<Site> = (0..8)
+            .map(|g| {
+                let runs = traffic(1, 40, &mut r);
+                let mut s = signals(&[g], &runs).remove(0);
+                s.wiu = format!("7802999{g:03}03");
+                s
+            })
+            .collect();
+        let l = learn(&sites, &class);
+        assert!(l.parts.is_empty(), "seed {seed}: {l:?}");
+    }
+}
+
+#[test]
+fn a_train_that_reverses_does_not_change_the_line() {
+    let mut r = Rng(5);
+    let mut runs = traffic(8, 24, &mut r);
+    let t = runs.last().unwrap()[0].1 + 3 * HOUR;
+    // up to the fifth wayside, a stop, and back again: two times
+    for k in 0..2 {
+        let up = run(0..5, t + k * 5 * HOUR, &mut r);
+        let back = run((0..5).rev(), up[4].1 + 40 * MIN, &mut r);
+        runs.extend([up, back]);
+    }
+    let sites = signals(&[1, 2, 3, 4, 5, 6, 7, 8], &runs);
+    let l = learn(&sites, &class);
+    assert_line(&l, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    // the reversing train is one each way
+    let trk = trains(&sites, &l.parts[0], 802, 999);
+    let last: Vec<bool> = trk[trk.len() - 4..].iter().map(|t| t.rising).collect();
+    assert_eq!(last, vec![true, false, true, false]);
+}
+
+#[test]
+fn a_signal_that_contradicts_itself_has_no_facing() {
+    let mut r = Rng(6);
+    let runs = traffic(8, 40, &mut r);
+    let mut sites = signals(&[1, 2, 3, 4, 5, 6, 7, 8], &runs);
+    // wayside 4: the two signals change places for every second pair of trains
+    let half = |t: i64| (t / (4 * HOUR)) % 2 == 0;
+    for c in &mut sites[4].changes {
+        if half(c.0) {
+            c.1.reverse();
+        }
+    }
+    let l = learn(&sites, &class);
+    let p = &l.parts[0];
+    assert!(
+        !p.facing.contains_key(&(4, 0)) || !p.facing.contains_key(&(4, 1)),
+        "{p:?}"
+    );
+    // the others are as before
+    let rest: Vec<usize> = order(&l, 0).into_iter().filter(|w| *w != 4).collect();
+    assert_eq!(rest, vec![0, 1, 2, 3, 5, 6, 7]);
+    assert!(p.facing.iter().all(|(n, f)| n.0 == 4 || f.0 == (n.1 == 1)));
+}
+
+#[test]
+fn a_branch_is_not_put_into_the_order() {
+    // 0 1 2 3 then 4 5 6 7, or the branch 8 9 with fewer trains
+    let mut r = Rng(7);
+    let mut t = HOUR;
+    let mut runs = Vec::new();
+    for k in 0..60 {
+        t += ((0.8 + 0.8 * r.next()) * HOUR as f64) as i64;
+        let mut path: Vec<usize> = if k % 6 >= 4 {
+            vec![0, 1, 2, 3, 8, 9]
+        } else {
+            (0..8).collect()
+        };
+        if k % 2 == 1 {
+            path.reverse();
+        }
+        // on the branch the wayside numbers do not run with the places: signals by position
+        runs.push(run(path, t, &mut r));
+    }
+    let sites = signals(&[1, 2, 3, 4, 5, 6, 7, 8, 21, 22], &runs);
+    let l = learn(&sites, &class);
+    assert_line(&l, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(l.unplaced, vec![(8, "other_track"), (9, "other_track")]);
+}
+
+#[test]
+fn two_lines_without_common_trains_are_two_parts() {
+    let mut r = Rng(8);
+    let a = traffic(6, 24, &mut r);
+    let b: Vec<Run> = traffic(5, 24, &mut r)
+        .into_iter()
+        .map(|run| {
+            run.into_iter()
+                .map(|(w, t)| (w + 6, t + 17 * MIN))
+                .collect()
+        })
+        .collect();
+    let runs: Vec<Run> = a.into_iter().chain(b).collect();
+    let sites = signals(&[1, 2, 3, 4, 5, 6, 11, 12, 13, 14, 15], &runs);
+    let l = learn(&sites, &class);
+    assert_eq!(l.parts.len(), 2, "{l:?}");
+    assert_eq!(order(&l, 0), vec![0, 1, 2, 3, 4, 5]);
+    assert_eq!(order(&l, 1), vec![6, 7, 8, 9, 10]);
+}
+
+#[test]
+fn repeated_messages_do_not_count_two_times() {
+    let mut r = Rng(9);
+    // 3 trains each way; each change stored three times, and a drop with a flicker
+    let runs = traffic(8, 6, &mut r);
+    let mut sites = signals(&[1, 2, 3, 4, 5, 6, 7, 8], &runs);
+    for s in &mut sites {
+        let mut before = vec![3, 3];
+        let mut out = Vec::new();
+        for (t, c) in &s.changes {
+            out.push((*t, c.clone()));
+            if (0..2).any(|i| before[i] == 3 && c[i] == 15) {
+                out.push((t + 4_000, before.clone()));
+            }
+            out.extend([(t + 8_000, c.clone()), (t + 12_000, c.clone())]);
+            before.clone_from(c);
+        }
+        s.changes = out;
+    }
+    let ev = drops(&sites, &class);
+    assert!(ev.values().all(|v| v.len() <= 6), "{ev:?}");
+    assert!(learn(&sites, &class).parts.is_empty());
+}
+
+#[test]
+fn signals_set_to_stop_together_are_not_a_train() {
+    let s = Site {
+        wiu: "780299900103".into(),
+        group: 1,
+        changes: vec![
+            (0, vec![3, 3]),
+            (HOUR, vec![15, 15]),
+            (2 * HOUR, vec![3, 15]),
+        ],
+    };
+    assert!(drops(&[s], &class).is_empty());
+}
+
+#[test]
+fn unlikely_is_the_binomial_tail() {
+    // 3 or more of 4 with p = 0.5: 5/16
+    assert!((unlikely(4, 3, 0.5) + (5.0f64 / 16.0).log10()).abs() < 1e-9);
+    // all 10 with p = 0.1: 1e-10
+    assert!((unlikely(10, 10, 0.1) - 10.0).abs() < 1e-9);
+    assert_eq!(unlikely(10, 1, 0.5), 0.0);
+}
+
+fn db_with(railroad: i64, sites: &[Site]) -> Db {
+    let mut d = Db::open(":memory:", 900_000).unwrap();
+    let tx = d.conn.transaction().unwrap();
+    for s in sites {
+        let wiu = s.wiu.replacen("802", &railroad.to_string(), 1);
+        tx.execute(
+            "INSERT INTO itc_waysides (wiu, railroad, line, grp, ss, messages, changes) VALUES (?1, ?2, 999, ?3, 3, 0, 0)",
+            params![wiu, railroad, s.group],
+        )
+        .unwrap();
+        for (t, c) in &s.changes {
+            let dev: Vec<Value> = c
+                .iter()
+                .map(|c| json!({"device": "signal", "code": c}))
+                .collect();
+            tx.execute(
+                "INSERT INTO itc_wayside_changes (wiu, ts_ms, link_type, status, devices, changed) VALUES (?1, ?2, 51, '', ?3, '[]')",
+                params![wiu, t, Value::Array(dev).to_string()],
+            )
+            .unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    d
+}
+
+#[test]
+fn the_api_answer() {
+    let mut r = Rng(10);
+    let runs = traffic(6, 24, &mut r);
+    let sites = signals(&[10, 20, 30, 40, 50, 60], &runs);
+    let now = 5 * 24 * HOUR;
+    let mut d = db_with(802, &sites);
+    let v = d.learned_lines(now).unwrap();
+    let l = &v["lines"][0];
+    assert_eq!(v["status"], "inferred");
+    assert_eq!(
+        (&l["railroad"], &l["line"], &l["state"]),
+        (&json!(802), &json!(999), &json!("learned"))
+    );
+    assert_eq!(l["line_data"], false);
+    let p = &l["parts"][0];
+    assert_eq!(p["waysides"].as_array().unwrap().len(), 6);
+    assert_eq!(p["waysides"][0]["minutes"], 0.0);
+    assert_eq!(p["group_order"], true);
+    assert_eq!(p["first_signal"], "falling");
+    assert_eq!(
+        p["trains_rising"].as_i64().unwrap() + p["trains_falling"].as_i64().unwrap(),
+        24
+    );
+    assert_eq!(p["trains"].as_array().unwrap().len(), MAX_TRAINS);
+    assert_eq!(p["differs"], json!([]));
+    // an import that says the opposite: it is not changed, the answer names the signals
+    d.import_lines(
+        "railroad\tline\trising\tfalling\tfirst_signal\n802\t999\tnorth\tsouth\trising\n",
+        1,
+    )
+    .unwrap();
+    let l = &d.learned_lines(now).unwrap()["lines"][0];
+    assert_eq!(l["line_data"], true);
+    let x = &l["parts"][0]["differs"][0];
+    assert_eq!(
+        (&x["n"], &x["learned"], &x["imported"]),
+        (&json!(1), &json!("falling"), &json!("rising"))
+    );
+    assert!(d.itc_lines().unwrap()[0].first_signal_rising);
+    // changes older than DAYS are not read
+    let v = d.learned_lines(now + (DAYS + 5) * 24 * HOUR).unwrap();
+    assert_eq!(v["lines"], json!([]));
+    // a railroad without a code table: nothing is guessed
+    let v = db_with(899, &sites).learned_lines(now).unwrap();
+    assert_eq!(v["lines"][0]["state"], "no_codes");
+    assert_eq!(v["lines"][0]["parts"], json!([]));
+}
+
+/// The learner against imported line data, on a copy of a hub's stored changes (private; the
+/// file of `prod_waysides`). The learner sees only times and codes; the import is the truth to
+/// compare with: mileposts for the order, `first_signal` for the facing, the train model's
+/// tracks for the directions. Prints counts only.
+#[test]
+#[ignore]
+fn prod_learn() {
+    let (Ok(path), Ok(wf), Ok(lf)) = (
+        std::env::var("FREDHUB_PROD_WAYSIDES"),
+        std::env::var("FREDHUB_WAYSIDES"),
+        std::env::var("FREDHUB_LINES"),
+    ) else {
+        eprintln!("SKIP: FREDHUB_PROD_WAYSIDES, FREDHUB_WAYSIDES or FREDHUB_LINES not set");
+        return;
+    };
+    let p: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut d = Db::open(":memory:", 900_000).unwrap();
+    d.import_waysides(&std::fs::read_to_string(wf).unwrap(), 1)
+        .unwrap();
+    d.import_lines(&std::fs::read_to_string(lf).unwrap(), 1)
+        .unwrap();
+    let line = d.itc_lines().unwrap().remove(0);
+    let hand = d.model_waysides().unwrap();
+    let mut sites = Vec::new();
+    for w in p["waysides"].as_array().unwrap() {
+        if w["railroad"] != line.railroad || w["line"] != line.line {
+            continue;
+        }
+        let wiu = w["wiu"].as_str().unwrap();
+        let mut changes: Vec<(i64, Vec<u8>)> = p["history"][wiu]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let s = c["devices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|d| d["device"] == "signal");
+                (
+                    c["ts_ms"].as_i64().unwrap(),
+                    s.map(|d| d["code"].as_u64().unwrap() as u8).collect(),
+                )
+            })
+            .collect();
+        changes.sort();
+        sites.push(Site {
+            wiu: wiu.into(),
+            group: w["group"].as_i64().unwrap(),
+            changes,
+        });
+    }
+    let table = codes::table(line.railroad as u16).unwrap();
+    let class = |c: u8| table.class(c).0;
+    // the import's view: mileposts (else the group number between them), tracks
+    let mp = |s: &Site| {
+        hand.iter()
+            .find(|w| w.wiu == s.wiu)
+            .and_then(|w| w.milepost)
+            .map(|m| line.cont(m))
+    };
+    let truth = |sites: &[Site]| {
+        train_model::tracks(&Inputs {
+            lines: vec![line.clone()],
+            waysides: hand.clone(),
+            changes: sites
+                .iter()
+                .flat_map(|s| {
+                    s.changes.iter().map(|(t, c)| Change {
+                        wiu: s.wiu.clone(),
+                        ts_ms: *t,
+                        signals: c.clone(),
+                        ..Default::default()
+                    })
+                })
+                .collect(),
+            ..Default::default()
+        })
+    };
+    let all = truth(&sites);
+    let mut starts: Vec<i64> = all.iter().map(|t| t.passages[0].drop_ms).collect();
+    starts.sort_unstable();
+    eprintln!(
+        "{} waysides heard, {} trains by the import",
+        sites.len(),
+        all.len()
+    );
+    eprintln!("trains | from | placed | order wrong | facing ok wrong unknown | trains ok wrong not found extra | parts");
+    let mut wrong_facing: BTreeMap<(i64, usize), usize> = BTreeMap::new();
+    for n in [5, 10, 20, 50, all.len()] {
+        for from in [0, all.len() / 4, all.len() / 2, all.len() * 3 / 4] {
+            if from + n > all.len() {
+                continue;
+            }
+            let (a, b) = (
+                starts[from] - MIN,
+                starts.get(from + n).map_or(i64::MAX, |t| t - MIN),
+            );
+            let cut: Vec<Site> = sites
+                .iter()
+                .map(|s| Site {
+                    changes: s
+                        .changes
+                        .iter()
+                        .filter(|c| (a..b).contains(&c.0))
+                        .cloned()
+                        .collect(),
+                    ..s.clone()
+                })
+                .collect();
+            let l = learn(&cut, &class);
+            let want = truth(&cut);
+            let (mut placed, mut bad, mut ok, mut wrong, mut unknown) = (0, 0, 0, 0, 0);
+            let (mut t_ok, mut t_wrong, mut extra) = (0, 0, 0);
+            let mut found = BTreeSet::new();
+            for part in &l.parts {
+                placed += part.order.len();
+                // order: neighbours that the mileposts put the other way
+                let m: Vec<f64> = part.order.iter().filter_map(|o| mp(&cut[o.0])).collect();
+                bad += m.windows(2).filter(|w| w[1] < w[0]).count();
+                for (node, f) in &part.facing {
+                    if f.0 == ((node.1 == 0) == line.first_signal_rising) {
+                        ok += 1;
+                    } else {
+                        wrong += 1;
+                        *wrong_facing
+                            .entry((cut[node.0].group, node.1 + 1))
+                            .or_default() += 1;
+                    }
+                }
+                for t in trains(&cut, part, 802, line.line) {
+                    // the same train: most of its passages are in one of the import's tracks
+                    let same = |u: &train_model::Track| {
+                        t.passages
+                            .iter()
+                            .filter(|x| {
+                                u.passages.iter().any(|y| {
+                                    x.wiu == y.wiu && (x.drop_ms - y.drop_ms).abs() < SAME_MS
+                                })
+                            })
+                            .count()
+                    };
+                    match want.iter().enumerate().max_by_key(|(_, u)| same(u)) {
+                        Some((k, u)) if 2 * same(u) >= t.passages.len() => {
+                            found.insert(k);
+                            if u.rising == t.rising {
+                                t_ok += 1
+                            } else {
+                                t_wrong += 1
+                            }
+                        }
+                        _ => {
+                            extra += 1;
+                            if n == all.len() {
+                                let g = |x: &train_model::Passage| {
+                                    cut.iter().find(|s| s.wiu == x.wiu).unwrap().group
+                                };
+                                eprintln!(
+                                    "  extra: {} {:?}",
+                                    t.rising,
+                                    t.passages
+                                        .iter()
+                                        .map(|x| (
+                                            g(x),
+                                            (x.drop_ms - t.passages[0].drop_ms) / 60_000
+                                        ))
+                                        .collect::<Vec<_>>()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            for (w, s) in cut.iter().enumerate() {
+                let n = s.changes.last().map_or(0, |c| c.1.len());
+                unknown += (0..n)
+                    .filter(|i| !l.parts.iter().any(|p| p.facing.contains_key(&(w, *i))))
+                    .count();
+            }
+            eprintln!(
+                "{n:4} | {from:3} | {placed}/{} | {bad} | {ok} {wrong} {unknown} | {t_ok} {t_wrong} {} {extra} | {:?}",
+                cut.iter().filter(|s| !s.changes.is_empty()).count(),
+                want.len() - found.len(),
+                l.parts.iter().map(|p| p.order.len()).collect::<Vec<_>>()
+            );
+        }
+    }
+    eprintln!("facing that is not the import's, (group, signal): runs {wrong_facing:?}");
+    let t = std::time::Instant::now();
+    let l = learn(&sites, &class);
+    eprintln!(
+        "{} ms for all; unplaced {:?}",
+        t.elapsed().as_millis(),
+        l.unplaced
+            .iter()
+            .map(|(w, r)| (sites[*w].group, *r))
+            .collect::<Vec<_>>()
+    );
+}

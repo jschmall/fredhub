@@ -446,8 +446,22 @@ fn change_window(c: &Change, next: Option<i64>, end: i64) -> (i64, bool) {
     )
 }
 
+/// Which way a signal (from 0) of a wayside faces: true = towards rising group numbers.
+type Facing<'a> = &'a dyn Fn(&Line, &Wayside, usize) -> Option<bool>;
+
+/// The rule of the imported line data: signal 1 faces one way, the others the other way.
+fn line_rule(line: &Line, _: &Wayside, i: usize) -> Option<bool> {
+    Some((i == 0) == line.first_signal_rising)
+}
+
 /// Signal-level passages from the wayside changes (oldest first), per line.
+#[cfg(test)]
 pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
+    passages_by(inp, &line_rule)
+}
+
+/// As [`passages`], with the facing of each signal from `facing` (None: not known, not used).
+fn passages_by(inp: &Inputs, facing: Facing) -> Vec<(usize, bool, Passage)> {
     let end = inp
         .changes
         .iter()
@@ -492,13 +506,15 @@ pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
                 .filter(|(_, (&f, &t))| {
                     table.class(f).0 == Class::Proceed && table.class(t).0 == Class::Occupied
                 })
-                .map(|(i, _)| (i == 0) == line.first_signal_rising)
+                .filter_map(|(i, _)| facing(line, w, i))
                 .collect();
             let both = drops.contains(&true) && drops.contains(&false);
             for (i, (&f, &t)) in a.signals.iter().zip(&b.signals).enumerate() {
                 let ((cf, sf), (ct, st)) = (table.class(f), table.class(t));
                 if cf == Class::Proceed && ct == Class::Occupied && !both {
-                    let rising = (i == 0) == line.first_signal_rising;
+                    let Some(rising) = facing(line, w, i) else {
+                        continue;
+                    };
                     let worst = sf.min(st);
                     out.push((
                         li,
@@ -561,8 +577,13 @@ pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
 /// nearest wayside behind it (in group order for its direction), at a plausible time and speed.
 /// Tracks of fewer than `MIN_PASSAGES` are dropped (signals also drop when a route is set).
 pub fn tracks(inp: &Inputs) -> Vec<Track> {
+    tracks_by(inp, &line_rule)
+}
+
+/// As [`tracks`], with the facing of each signal from `facing`.
+pub fn tracks_by(inp: &Inputs, facing: Facing) -> Vec<Track> {
     let mut out: Vec<Track> = Vec::new();
-    for (li, rising, p) in passages(inp) {
+    for (li, rising, p) in passages_by(inp, facing) {
         let behind = |q: &Passage| {
             let step = if rising {
                 p.group - q.group

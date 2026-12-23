@@ -15,6 +15,12 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Signals page: **Rail information** shows, for each line that fredhub hears, what is missing to find trains from the signals: mile
   markers, positions, directions, the meaning of the signal codes, or the position of the receiver. It has the first lines of the
   import files to copy. Live and Trains link to it when they have no trains for one of these reasons.
+- Signals page: **Learned from the trains**, in **Rail information**. fredhub estimates the order of the signal sites of a line, the
+  direction of each signal, and the end of the line that each train went to, from the times when signals change. No import is
+  necessary, but the meaning of the railroad's signal codes must be known (today: Union Pacific). What is not clear stays unknown. It
+  cannot find mile markers or compass directions. Imported directions are always used first, and the card shows where the trains do not agree
+  with them. Live and Trains do not use the learned data yet.
+- Hub API: `/api/itc/lines/learned` has the same data.
 
 ## [0.31.0] - 2026-12-22
 
