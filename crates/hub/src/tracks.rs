@@ -473,8 +473,24 @@ mod tests {
             let url = format!("http://{}/", server.local_addr().unwrap());
             let t = std::thread::spawn(move || {
                 let (mut s, _) = server.accept().unwrap();
-                let mut buf = [0u8; 4096];
-                let _ = s.read(&mut buf);
+                // all of the request: closing with a part unread resets the connection
+                let (mut req, mut buf) = (Vec::new(), [0u8; 4096]);
+                loop {
+                    let n = s.read(&mut buf).unwrap();
+                    req.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&req).to_ascii_lowercase();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        assert!(n > 0, "the request ended early");
+                        continue;
+                    };
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                    if n == 0 || body.len() >= len {
+                        break;
+                    }
+                }
                 let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
                 write!(s, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             });
