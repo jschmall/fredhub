@@ -50,6 +50,9 @@ pub struct Tracks {
     pub corridor: Vec<[f64; 2]>,
     #[serde(default)]
     pub corridor_m: f64,
+    /// The answer was checked to be complete. Versions before 0.32.0 did not check it.
+    #[serde(default)]
+    pub complete: bool,
     pub lines: Vec<Line>,
 }
 
@@ -124,6 +127,19 @@ pub fn distance_to(lat: f64, lon: f64, coords: &[[f64; 2]]) -> Option<(f64, [f64
         }
     }
     best
+}
+
+/// Overpass reports a query that ran out of time or memory with status 200 and a `remark`; the
+/// lines are missing then, all or in part.
+fn check_complete(v: &serde_json::Value) -> Result<()> {
+    anyhow::ensure!(v["elements"].is_array(), "the answer has no list of lines");
+    let remark = v["remark"].as_str().unwrap_or("");
+    let low = remark.to_ascii_lowercase();
+    let failed = ["error", "timed out", "out of memory"]
+        .iter()
+        .any(|w| low.contains(w));
+    anyhow::ensure!(!failed, "the answer is not complete: {remark}");
+    Ok(())
 }
 
 /// Parse an Overpass `out geom tags` answer.
@@ -207,9 +223,12 @@ pub struct Source {
     pub corridor: CorridorFn,
 }
 
-/// Whether `t` must be fetched again: too old, or fetched for another corridor.
+/// Whether `t` must be fetched again: too old, fetched for another corridor, or without lines and
+/// never checked (an older version kept the answer of a query that ran out of time).
 pub fn stale(t: &Tracks, corridor: &[[f64; 2]], now_ms: i64) -> bool {
-    now_ms - t.fetched_ms >= REFRESH_DAYS * 86_400_000 || t.corridor != corridor
+    now_ms - t.fetched_ms >= REFRESH_DAYS * 86_400_000
+        || t.corridor != corridor
+        || (t.lines.is_empty() && !t.complete)
 }
 
 impl Source {
@@ -232,6 +251,7 @@ impl Source {
             .context("overpass request")?
             .into_json()
             .context("overpass answer")?;
+        check_complete(&body)?;
         let t = Tracks {
             fetched_ms: chrono::Utc::now().timestamp_millis(),
             radius_m: self.radius_m,
@@ -239,6 +259,7 @@ impl Source {
             lon: self.lon,
             corridor_m: if corridor.len() >= 2 { CORRIDOR_M } else { 0.0 },
             corridor,
+            complete: true,
             lines: parse_overpass(&body),
         };
         let tmp = self.cache.with_extension("tmp");
@@ -350,6 +371,7 @@ mod tests {
             lon: -100.0,
             corridor: vec![],
             corridor_m: 0.0,
+            complete: true,
             lines: parse_overpass(&v),
         };
         assert_eq!(t.lines.len(), 2);
@@ -412,6 +434,7 @@ mod tests {
             lon: -100.0,
             corridor: vec![[45.0, -100.0], [45.1, -100.0]],
             corridor_m: CORRIDOR_M,
+            complete: true,
             lines: vec![],
         };
         let c = t.corridor.clone();
@@ -424,9 +447,55 @@ mod tests {
         assert!(stale(&t, &[], 11 * day), "line gone");
         // a cache from 0.22.1 or older (no corridor) is read, then fetched again once there is a line
         let old: Tracks = serde_json::from_str(
-            r#"{"fetched_ms": 0, "radius_m": 25000.0, "lat": 45.0, "lon": -100.0, "lines": []}"#,
+            r#"{"fetched_ms": 0, "radius_m": 25000.0, "lat": 45.0, "lon": -100.0,
+                "lines": [{"id": 1, "name": null, "usage": null, "service": null, "coords": [[45.0, -100.0]]}]}"#,
         )
         .unwrap();
         assert!(old.corridor.is_empty() && !stale(&old, &[], 1) && stale(&old, &c, 1));
+        // and one without lines at once: the query can have run out of time
+        let empty = Tracks { lines: vec![], ..old };
+        assert!(stale(&empty, &[], 1));
+    }
+
+    /// Overpass answers a query that ran out of time with status 200, a `remark` and no lines or only
+    /// a part of them: that is not kept.
+    #[test]
+    fn an_answer_that_is_not_complete_is_an_error() {
+        use std::io::{Read, Write};
+        let way = r#"{"type":"way","id":1,"tags":{},"geometry":[{"lat":45.0,"lon":-100.0}]}"#;
+        let dir = std::env::temp_dir().join(format!("fredhub-tracks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ask = |body: String| {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/", server.local_addr().unwrap());
+            let t = std::thread::spawn(move || {
+                let (mut s, _) = server.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+                write!(s, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let cache = dir.join("railways.json");
+            let _ = std::fs::remove_file(&cache);
+            let src = Source {
+                cache: cache.clone(),
+                url,
+                lat: 45.0,
+                lon: -100.0,
+                radius_m: 25_000.0,
+                corridor: Box::new(Vec::new),
+            };
+            let r = src.fetch(Vec::new());
+            t.join().unwrap();
+            (r.map(|t| t.lines.len()).ok(), cache.exists())
+        };
+        let late = "runtime error: Query timed out in \\\"query\\\" at line 1 after 91 seconds.";
+        assert_eq!(ask(format!(r#"{{"elements":[],"remark":"{late}"}}"#)), (None, false));
+        assert_eq!(ask(format!(r#"{{"elements":[{way}],"remark":"{late}"}}"#)), (None, false));
+        assert_eq!(ask(r#"{"error":"no"}"#.into()), (None, false));
+        // no railway near, and a complete answer
+        assert_eq!(ask(r#"{"elements":[]}"#.into()), (Some(0), true));
+        assert_eq!(ask(format!(r#"{{"elements":[{way}]}}"#)), (Some(1), true));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

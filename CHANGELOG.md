@@ -20,6 +20,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   numbers rise a little more slowly now.
 - Hub: line data that you import while the train records are built again now counts for all of them. Before, a part of the records
   could keep the old line data.
+- Hub: when the OpenStreetMap server does not finish the query for the railway lines, the hub asks again after some minutes. Before,
+  it kept an answer without lines for 30 days, so the map had no lines and the speed no distance to the track. A hub that has such
+  an answer asks again after the update.
 
 ## [0.31.0] - 2026-12-22
 
