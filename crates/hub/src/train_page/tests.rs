@@ -240,3 +240,27 @@ fn prod_records_detail() {
     }
     assert!(bad.is_empty(), "no value and no reason: {bad:?}");
 }
+
+/// A train's visit is found by its id, also when the radio had many visits after it.
+#[test]
+fn an_old_visit_is_found() {
+    let d = Db::open(":memory:", 120_000).unwrap();
+    d.conn.execute_batch("BEGIN").unwrap();
+    for i in 1..=1_500i64 {
+        for radio in ["49f001", "49f002"] {
+            d.conn
+                .execute(
+                    "INSERT INTO itc_visits (radio_id, start_ms, end_ms, sightings) VALUES (?1, ?2, ?3, 5)",
+                    rusqlite::params![radio, i * 10_000, i * 10_000 + 5_000],
+                )
+                .unwrap();
+        }
+    }
+    d.conn.execute_batch("COMMIT").unwrap();
+    let v = d.itc_visit("49f001", 1).unwrap().unwrap();
+    assert_eq!((v["id"].as_i64(), v["start_ms"].as_i64()), (Some(1), Some(10_000)));
+    assert_eq!(v["radio_id"], "49f001");
+    // the visit of another radio is not this train's
+    assert!(d.itc_visit("49f002", 1).unwrap().is_none());
+    assert!(d.itc_visit("49f001", 9_999).unwrap().is_none());
+}

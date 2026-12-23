@@ -9,10 +9,32 @@
 //! Computed when the record is read, like the list's fields, so records built by an older
 //! model version get them too and the model version does not change.
 
+use crate::db::Db;
 use crate::train_list;
 use crate::train_model::Line;
 use fredhub_core::itc::codes;
 use serde_json::{json, Value};
+
+impl Db {
+    /// One visit of a radio, by its id, as in [`Db::itc_visits`].
+    pub fn itc_visit(&self, radio: &str, id: i64) -> anyhow::Result<Option<Value>> {
+        use rusqlite::OptionalExtension;
+        let span: Option<(i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT start_ms, end_ms FROM itc_visits WHERE id = ?1 AND radio_id = ?2",
+                rusqlite::params![id, radio],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((start, end)) = span else {
+            return Ok(None);
+        };
+        // the visits of a radio do not overlap, so this is only a few rows
+        let near = self.itc_visits(Some(radio), Some(end), Some(start), 1, 1000)?;
+        Ok(near.into_iter().find(|v| v["id"].as_i64() == Some(id)))
+    }
+}
 
 /// The fields of an active train (`/api/trains/active`) that the page uses.
 const ACTIVE_FIELDS: [&str; 10] = [

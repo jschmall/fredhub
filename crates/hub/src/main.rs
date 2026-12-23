@@ -1788,13 +1788,7 @@ async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResul
     let mut visits = Vec::new();
     for l in r["locos"].as_array().cloned().unwrap_or_default() {
         if let (Some(radio), Some(vid)) = (l["radio_id"].as_str(), l["visit_id"].as_i64()) {
-            if let Some(v) = db
-                .itc_visits(Some(radio), None, None, 1, 1000)?
-                .into_iter()
-                .find(|v| v["id"].as_i64() == Some(vid))
-            {
-                visits.push(v);
-            }
+            visits.extend(db.itc_visit(radio, vid)?);
         }
     }
     r["visits"] = Value::Array(visits);

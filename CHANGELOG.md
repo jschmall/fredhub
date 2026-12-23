@@ -25,6 +25,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   an answer asks again after the update.
 - Hub: a message with a number that is too large for the database is refused and counted as `rejected`. Before, it caused the error
   `db insert failed` in the log, or an EOT message was stored for the device `-1`.
+- Hub API: `/api/trains/{id}` (page Train details) finds the visit of a locomotive that had more than 1,000 visits after it, and
+  reads less data for each train.
 
 ### Security
 - Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
