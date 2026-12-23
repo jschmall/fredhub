@@ -132,6 +132,7 @@ from the one with the fewest reports. Without a free place, the message counts a
 | `bits`, `syncs`, `frames`, `hot_frames` | Counters since the start |
 | `bch_corrected`, `bch_failed` | Frames with corrected errors, and frames that failed the check |
 | `overflows`, `reconnects` | Times that samples were lost, and times that the SDR was opened again |
+| `lost_s` | All the time of lost samples since the start, in seconds, also from losses shorter than 0.1 s, which `overflows` does not count. An estimate: it can go down a little when a loss was only a delay. RTL-SDR and `rtltcp:` inputs only, else null (since 0.32.0) |
 | `power_mean_dbfs`, `power_peak_dbfs` | Channel power in the interval (SDR inputs) |
 | `sample_rate`, `gain_db`, `ppm` | SDR settings (SDR inputs, since 0.20.0). `gain_db` null = automatic |
 | `cpu_pct` | Processor time of this fredd, in % of one core (Linux, since 0.20.0) |

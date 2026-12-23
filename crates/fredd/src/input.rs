@@ -5,6 +5,7 @@ use fredhub_core::iq::{cu8_to_c32, C32};
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpStream, UdpSocket};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 pub enum Block {
@@ -56,12 +57,35 @@ pub fn finite(v: f32) -> f32 {
     }
 }
 
+/// What the inputs of this fredd lost since its start (an input that is opened again goes on).
+#[derive(Default)]
+pub struct Losses {
+    /// Times that samples were lost.
+    pub overflows: AtomicU64,
+    /// All the lost time, ms, plus 1. 0: this input cannot tell it.
+    lost_ms: AtomicU64,
+}
+
+impl Losses {
+    fn add_ms(&self, before: u64, ms: f64) -> u64 {
+        let now = before + ms.round() as u64;
+        self.lost_ms.store(now + 1, Ordering::Relaxed);
+        now
+    }
+
+    /// All the lost time in seconds, also of losses that are too short for `overflows`.
+    pub fn lost_s(&self) -> Option<f64> {
+        let ms = self.lost_ms.load(Ordering::Relaxed).checked_sub(1)?;
+        Some(ms as f64 / 1000.0)
+    }
+}
+
 /// Parse an `--input` spec.
 pub fn open(
     spec: &str,
     tuning: &Tuning,
     udp_rate: f64,
-    overflows: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    losses: std::sync::Arc<Losses>,
 ) -> Result<Box<dyn Source>> {
     let (kind, arg) = spec.split_once(':').unwrap_or((spec, ""));
     Ok(match kind {
@@ -84,9 +108,9 @@ pub fn open(
             let f = std::fs::File::open(path).with_context(|| format!("open {path}"))?;
             Box::new(Cu8Reader { reader: Box::new(BufReader::new(f)), rate: tuning.sample_rate as f64, name: format!("iqfile {arg}"), live: false, _child: None, fmt })
         }
-        "rtltcp" => Box::new(Threaded::new(rtltcp(if arg.is_empty() { "127.0.0.1:1234" } else { arg }, tuning)?, overflows)),
-        "rtlsdr" => Box::new(Threaded::new(rtl_sdr(arg, tuning)?, overflows)),
-        "soapy" => Box::new(crate::soapy::SoapySource::open(arg, tuning, overflows)?),
+        "rtltcp" => Box::new(Threaded::new(rtltcp(if arg.is_empty() { "127.0.0.1:1234" } else { arg }, tuning)?, losses)),
+        "rtlsdr" => Box::new(Threaded::new(rtl_sdr(arg, tuning)?, losses)),
+        "soapy" => Box::new(crate::soapy::SoapySource::open(arg, tuning, losses)?),
         _ => bail!("unknown input '{spec}' (wav:PATH, stdin:RATE[:s16|f32], udp:ADDR, rtltcp:HOST:PORT, rtlsdr[:SERIAL|:index=N], soapy:ARGS, iqfile:PATH)"),
     })
 }
@@ -410,6 +434,11 @@ pub struct GapDetector {
     window_min: f64,
     base: Option<f64>,
     windows: u32,
+    /// The smallest lags of the last seconds, for `lost_s`.
+    recent: std::collections::VecDeque<f64>,
+    /// All the lost time, s: also losses under [`GAP_S`], such as one USB buffer (55 ms at
+    /// 2.4 MS/s), which are not an overflow for `on_block`.
+    pub lost_s: f64,
 }
 
 /// A lasting rise of the lag above this counts as one overflow.
@@ -418,6 +447,9 @@ const GAP_S: f64 = 0.1;
 const DRIFT_S: f64 = 1e-4;
 /// Windows to see before trusting the baseline (start-up bursts).
 const GAP_WARMUP: u32 = 2;
+/// For `lost_s`: a change of the lag from one three-second span to the next that is not jitter.
+const STEP_S: f64 = 0.02;
+const STEP_WINDOWS: usize = 3;
 
 impl GapDetector {
     pub fn new(rate: f64) -> Self {
@@ -429,6 +461,8 @@ impl GapDetector {
             window_min: f64::MAX,
             base: None,
             windows: 0,
+            recent: Default::default(),
+            lost_s: 0.0,
         }
     }
 
@@ -451,6 +485,7 @@ impl GapDetector {
             self.base = Some(self.base.map_or(m, |b: f64| b.min(m)));
             return None;
         }
+        self.measure(m);
         let b = self.base.unwrap_or(m);
         if m > b + GAP_S {
             self.base = Some(m);
@@ -458,6 +493,25 @@ impl GapDetector {
         }
         self.base = Some(if m < b { m } else { b + (m - b).min(DRIFT_S) });
         None
+    }
+
+    /// The lag of one more second, for `lost_s`. A lag that falls again was a backlog and no loss.
+    fn measure(&mut self, m: f64) {
+        self.recent.push_back(m);
+        if self.recent.len() < 2 * STEP_WINDOWS {
+            return;
+        }
+        let least = |v: &mut dyn Iterator<Item = &f64>| v.fold(f64::MAX, |a, b| a.min(*b));
+        let before = least(&mut self.recent.iter().take(STEP_WINDOWS));
+        let after = least(&mut self.recent.iter().skip(STEP_WINDOWS));
+        let step = after - before;
+        if step.abs() > STEP_S {
+            self.lost_s = (self.lost_s + step).max(0.0);
+            // the seconds after the step are the ones before the next
+            self.recent.drain(..STEP_WINDOWS);
+        } else {
+            self.recent.pop_front();
+        }
     }
 }
 
@@ -475,7 +529,7 @@ struct Threaded {
 const QUEUE_BLOCKS: usize = 64;
 
 impl Threaded {
-    fn new(mut src: Cu8Reader, overflows: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+    fn new(mut src: Cu8Reader, losses: std::sync::Arc<Losses>) -> Self {
         let (tx, rx) = std::sync::mpsc::sync_channel(QUEUE_BLOCKS);
         let rate = src.rate;
         let name = src.name.clone();
@@ -485,6 +539,8 @@ impl Threaded {
             .name("fredd-reader".into())
             .spawn(move || {
                 let mut gaps = GapDetector::new(rate);
+                let before = (losses.lost_s().unwrap_or(0.0) * 1000.0).round() as u64;
+                losses.add_ms(before, 0.0);
                 let mut buf = vec![0u8; 1 << 17];
                 // log the first loss, then at most one line a minute
                 let (mut quiet_until, mut held, mut held_s) = (None::<std::time::Instant>, 0u32, 0.0f64);
@@ -496,10 +552,11 @@ impl Threaded {
                             let mut out = Vec::with_capacity(n / 2);
                             cu8_to_c32(&buf[..n], &mut out);
                             if let Some(lost) = gaps.on_block(out.len(), now) {
-                                overflows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                losses.overflows.fetch_add(1, Ordering::Relaxed);
                                 held += 1;
                                 held_s += lost;
                             }
+                            losses.add_ms(before, gaps.lost_s * 1000.0);
                             if held > 0 && quiet_until.map_or(true, |t| now >= t) {
                                 eprintln!("fredd: samples lost before fredd read them (USB overflow): {held} time(s), about {held_s:.2} s");
                                 (held, held_s) = (0, 0.0);
@@ -571,8 +628,14 @@ mod gap_tests {
     use super::GapDetector;
     use std::time::{Duration, Instant};
 
-    /// Blocks of 65536 samples at 2.4 MS/s with jitter; `drop_at` loses blocks there.
     fn run(drop_at: &[usize], stall_at: Option<usize>) -> (usize, f64) {
+        let (n, lost, _) = run_all(drop_at, stall_at);
+        (n, lost)
+    }
+
+    /// Blocks of 65536 samples at 2.4 MS/s with jitter; `drop_at` loses blocks there. Gives the
+    /// overflows, their seconds, and all lost seconds.
+    fn run_all(drop_at: &[usize], stall_at: Option<usize>) -> (usize, f64, f64) {
         let rate = 2_400_000.0;
         let mut g = GapDetector::new(rate);
         let t0 = Instant::now();
@@ -598,7 +661,37 @@ mod gap_tests {
             }
         }
         let _ = delivered;
-        (found, lost)
+        (found, lost, g.lost_s)
+    }
+
+    #[test]
+    fn short_losses_count_in_the_lost_time() {
+        let per = 65_536.0 / 2.4e6;
+        // three single blocks (82 ms together): no overflow, but time is lost
+        let one: Vec<usize> = (300..1_500).step_by(400).collect();
+        let (n, _, all) = run_all(&one, None);
+        assert_eq!(n, 0);
+        assert!((all - 3.0 * per).abs() < 0.02, "{all}");
+        // a long and a short one
+        let mut v: Vec<usize> = (600..610).collect();
+        v.push(1_200);
+        let (n, lost, all) = run_all(&v, None);
+        assert_eq!(n, 1);
+        assert!((all - 11.0 * per).abs() < 0.02 && all > lost, "{all}");
+        // nothing lost
+        assert_eq!(run_all(&[], None).2, 0.0);
+        assert_eq!(run_all(&[], Some(500)).2, 0.0);
+    }
+
+    #[test]
+    fn lost_time_goes_on_after_the_input_opens_again() {
+        let l = super::Losses::default();
+        assert_eq!(l.lost_s(), None);
+        let n = l.add_ms(0, 0.0);
+        assert_eq!((n, l.lost_s()), (0, Some(0.0)));
+        l.add_ms(0, 54.6);
+        l.add_ms(55, 27.4);
+        assert_eq!(l.lost_s(), Some(0.082));
     }
 
     #[test]

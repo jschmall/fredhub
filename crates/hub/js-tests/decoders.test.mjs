@@ -87,6 +87,13 @@ test("fredd without the 0.20.0 fields: no CPU, gain or PPM shown", () => {
   assert.doesNotMatch(D.instanceHtml(eot, NOW), /Processor|gain|ppm/);
 });
 
+test("the lost time is shown when there is some, and nothing when the input cannot tell it", () => {
+  assert.equal(D.lostText({ overflows: 0, lost_s: null }), "0 times");
+  assert.equal(D.lostText({ overflows: 3, lost_s: 0 }), "3 times");
+  assert.equal(D.lostText({ overflows: 0, lost_s: 0.22 }), "0 times, 0.2 seconds in total");
+  assert.equal(D.lostText({ overflows: 1, lost_s: 1.24 }), "1 time, 1.2 seconds in total");
+});
+
 test("a stopped or disabled fredd says so", () => {
   const d = decoders(["eot", "itc"]);
   const hot = D.instances(d, { now: NOW }).find((i) => i.name === "fredd-hot");

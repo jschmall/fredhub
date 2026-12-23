@@ -15,6 +15,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Signals page: **Rail information** shows, for each line that fredhub hears, what is missing to find trains from the signals: mile
   markers, positions, directions, the meaning of the signal codes, or the position of the receiver. It has the first lines of the
   import files to copy. Live and Trains link to it when they have no trains for one of these reasons.
+- fredd: the statistics have `lost_s`, all the time of lost samples in seconds, also from losses too short for `overflows`. The
+  Receivers page shows it at “Lost data”, and `/metrics` has `fredhub_decoder_lost_seconds`. For RTL-SDR and `rtltcp:` inputs. The
+  meaning of `overflows` does not change.
 
 ### Changed
 - Hub: `/api/stats` and `/metrics` answer faster with a large database: the hub counts only the messages that are new since the last

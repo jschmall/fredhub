@@ -88,6 +88,8 @@ export function instances(decoders = [], { now = Date.now(), liveMs = 300_000 } 
       // up since (live), from the stats' uptime
       since_ms: s.uptime_s != null ? received - s.uptime_s * 1000 : null,
       overflows: max(g.channels, "overflows"),
+      // since 0.32.0; null: this input cannot tell it
+      lost_s: s.lost_s ?? null,
       reconnects: max(g.channels, "reconnects"),
       cpu_pct: s.cpu_pct ?? null,
       sample_rate: s.sample_rate ?? null,
@@ -108,6 +110,12 @@ const chOrder = (s = {}) => {
 };
 const srcOrder = (inst) => Math.min(...(inst.sources.length ? inst.sources.map((k) => ["eot", "hot", "dpu", "itc"].indexOf(k)) : [9]));
 const max = (chs, k) => chs.reduce((m, c) => (c.stats?.[k] != null ? Math.max(m ?? 0, c.stats[k]) : m), null);
+
+/** "3 times, 1.2 seconds in total". Short losses are in the seconds only, so "0 times, 0.2 seconds in total" is possible. */
+export function lostText(inst) {
+  const times = count(inst.overflows ?? 0, "time");
+  return inst.lost_s >= 0.05 ? `${times}, ${esc(num(inst.lost_s, 1))} seconds in total` : times;
+}
 
 /** Stored counts per source, from /api/stats. */
 export function storedOf(stats) {
@@ -228,7 +236,7 @@ export function instanceHtml(inst, now = Date.now()) {
   const set = settingsText(inst);
   if (inst.cpu_pct != null) fact("Processor use", `${esc(num(inst.cpu_pct, 0))}% of one core${inst.live ? "" : " (last report)"}`);
   if (inst.itc_offset_hz != null) fact(term("frequency-error"), signed(inst.itc_offset_hz));
-  fact(term("lost-data"), count(inst.overflows ?? 0, "time"), inst.overflows ? " warn" : "");
+  fact(term("lost-data"), lostText(inst), inst.overflows ? " warn" : "");
   if (inst.reconnects) fact("New connections", `<span class="warn">${int(inst.reconnects)}</span>`);
   const body = inst.disabled
     ? `<div class="body muted">This receiver is disabled in the configuration (FREDD_ENABLED).</div>`
