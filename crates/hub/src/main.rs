@@ -961,16 +961,14 @@ fn itc_packet(
     db.insert_itc_packet_model(now, sent, msg, model.0, model.1, &mut events)?;
     live.extend(events.into_iter().map(Live::Event));
     live.push(Live::Packet(number, sent));
-    let beacon = itc_packet_beacon(msg).map(|b| itc_beacon(db, beacons, now, &b, live));
-    Ok(1 + match beacon {
-        Some(Ok(n)) => n,
-        Some(Err(e)) => {
+    // (one message, so the beacon in it does not count again)
+    if let Some(b) = itc_packet_beacon(msg) {
+        if let Err(e) = itc_beacon(db, beacons, now, &b, live) {
             // the packet itself is stored
             eprintln!("fredhub: db insert failed: {e}");
-            0
         }
-        None => 0,
-    })
+    }
+    Ok(1)
 }
 
 /// The `itc` beacon message equivalent to an `itc_packet` that holds a beacon with a position.
@@ -2951,6 +2949,8 @@ pub(crate) mod tests {
         let old =
             super::itc_packet_beacon(&serde_json::from_str(&line("48a0b1", &t2)).unwrap()).unwrap();
         store_one(&st, now.timestamp_millis(), super::ItcMessage::Beacon(old));
+        // two messages, each counted once
+        assert_eq!(st.received.load(super::Ordering::Relaxed), 2);
         let bases = st.db.lock().unwrap().itc_bases().unwrap();
         assert_eq!(bases.len(), 1);
         assert_eq!(bases[0].base_id, "48a0b1");

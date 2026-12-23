@@ -15,6 +15,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Signals page: **Rail information** shows, for each line that fredhub hears, what is missing to find trains from the signals: mile
   markers, positions, directions, the meaning of the signal codes, or the position of the receiver. It has the first lines of the
   import files to copy. Live and Trains link to it when they have no trains for one of these reasons.
+### Fixed
+- Hub: `received` in `/api/stats` and `fredhub_messages_received_total` in `/metrics` counted a packet with an ITC beacon twice. The
+  numbers rise a little more slowly now.
 
 ## [0.31.0] - 2026-12-22
 
