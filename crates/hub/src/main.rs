@@ -8,6 +8,7 @@ mod itc;
 mod itc_stats;
 mod itc_store;
 mod raw;
+mod receivers;
 mod setup;
 mod tracks;
 mod train_list;
@@ -165,7 +166,7 @@ struct AppState {
     received: AtomicU64,
     rejected: AtomicU64,
     /// Latest stats message per decoder (keyed by station, else input), with receive time.
-    decoders: Mutex<BTreeMap<String, (i64, Value)>>,
+    decoders: Mutex<receivers::Receivers>,
     cfg: Config,
     /// The saved settings and the setup code (`/api/setup`).
     setup: setup::Setup,
@@ -402,8 +403,24 @@ fn open_readers(path: &str, pass_gap_ms: i64) -> Result<Vec<Mutex<Db>>> {
     Ok(v)
 }
 
+/// The exit code after a panic (the usual one of a Rust program).
+const PANIC_EXIT: i32 = 101;
+
+/// A panic in any thread ends the hub, after its message went to the log. Without this, only that
+/// task ends: when it held the database lock, nothing is stored from then on, while /healthz still
+/// says ok. Docker starts the hub again.
+fn exit_on_panic() {
+    let log = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log(info);
+        eprintln!("fredhub: stops because of this error");
+        std::process::exit(PANIC_EXIT);
+    }));
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    exit_on_panic();
     let matches = Args::command().get_matches();
     let args = Args::from_arg_matches(&matches)?;
     if args.healthcheck {
@@ -452,7 +469,7 @@ async fn main() -> Result<()> {
         live,
         received: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
-        decoders: Mutex::new(BTreeMap::new()),
+        decoders: Mutex::default(),
         cfg: cfg.clone(),
         setup,
         restart: Default::default(),
@@ -718,12 +735,20 @@ async fn ingest(sock: UdpSocket, st: St) {
                 Some(Incoming::Stats(msg)) => {
                     let key = decoder_key(&msg);
                     let out = serde_json::json!({"kind": "decoder", "key": key, "received_ms": now, "stats": msg});
+                    let kept =
+                        st.decoders
+                            .lock()
+                            .unwrap()
+                            .accept(&key, now, msg.clone(), SOURCE_LIVE_MS);
+                    if !kept {
+                        st.rejected.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
                     if msg["itc_channels"].is_array() {
                         if let Err(e) = st.db.lock().unwrap().itc_rx_stats(&key, now, &msg) {
                             eprintln!("fredhub: db insert failed: {e}");
                         }
                     }
-                    st.decoders.lock().unwrap().insert(key, (now, msg));
                     source_state(&st, now);
                     publish(&st, "decoder", out.to_string());
                 }
@@ -772,7 +797,8 @@ fn itc_beacon(st: &AppState, now: i64, msg: &Value) -> Result<()> {
 /// `wayside` and `loco` messages; the packet itself only to sockets with the `itc_packet`
 /// topic.
 fn itc_packet(st: &AppState, now: i64, msg: &mut Value) -> Result<()> {
-    let sent = msg_time_ms(msg).unwrap_or(now);
+    // as for a beacon: a clock that runs ahead must not split a visit
+    let sent = msg_time_ms(msg).unwrap_or(now).min(now);
     if msg["fields"].is_null() {
         let hex = msg["payload"].as_str().unwrap_or("");
         let bytes: Vec<u8> = (0..hex.len() / 2)
@@ -967,7 +993,11 @@ fn parse(line: &str) -> Option<Incoming> {
             Some(Incoming::ItcBeacon(v))
         }
         "itc_packet" if valid_itc_packet(&v) => Some(Incoming::ItcPacket(v)),
-        "stats" if v["uptime_s"].is_u64() => Some(Incoming::Stats(v)),
+        "stats" if v["uptime_s"].is_u64() && line.len() <= receivers::MAX_BYTES => {
+            let mut v = v;
+            receivers::clean(&mut v);
+            Some(Incoming::Stats(v))
+        }
         _ => None,
     }
 }
@@ -1210,7 +1240,11 @@ fn sources(decoders: &BTreeMap<String, (i64, Value)>, now: i64) -> Value {
         };
         let enabled = v["enabled"].as_bool() != Some(false);
         // DPU runs on two receivers: dpu-457925000 is the 457 MHz band, dpu-452925000 the 452
-        if let Some(band) = ch.strip_prefix("dpu-").and_then(|hz| hz.get(..3)) {
+        if let Some(band) = ch
+            .strip_prefix("dpu-")
+            .and_then(|hz| hz.get(..3))
+            .filter(|b| b.bytes().all(|c| c.is_ascii_digit()))
+        {
             let e = bands
                 .entry(band.to_owned())
                 .or_insert_with(|| serde_json::json!({"live": false, "last_ms": null}));
@@ -2370,6 +2404,36 @@ pub(crate) mod tests {
         assert!(parse("garbage").is_none());
     }
 
+    #[test]
+    fn stats_with_a_wrong_type_are_kept_without_that_field() {
+        let line = r#"{"schema":1,"type":"stats","uptime_s":5,"station":"my-station","channel":"eot","realtime":"oops","frames":3}"#;
+        let Some(super::Incoming::Stats(v)) = parse(line) else {
+            panic!("not taken as stats");
+        };
+        assert!(v.get("realtime").is_none());
+        assert_eq!(v["frames"], 3);
+        assert_eq!(super::decoder_key(&v), "my-station eot");
+        let long = line.replace("oops", &"x".repeat(super::receivers::MAX_BYTES));
+        assert!(parse(&long).is_none());
+    }
+
+    /// serde_json before 1.0.157 lost its depth limit at each `RawValue` key inside another one
+    /// (RUSTSEC-2026-0650): one datagram overflowed the stack and ended the hub.
+    #[test]
+    fn deeply_nested_datagram_is_refused() {
+        let mut json = String::from("1");
+        for _ in 0..66 {
+            let inner = json.replace('\\', "\\u005c").replace('"', "\\u0022");
+            json = format!(
+                "{}{{\"$serde_json::private::RawValue\":\"{inner}\"}}{}",
+                "[".repeat(124),
+                "]".repeat(124)
+            );
+        }
+        assert!(json.len() < 65_000, "fits in one datagram");
+        assert!(parse(&json).is_none());
+    }
+
     pub(crate) fn state(token: &str) -> super::St {
         let args = Args::parse_from(["fredhub"]);
         std::sync::Arc::new(super::AppState {
@@ -2786,6 +2850,65 @@ pub(crate) mod tests {
             .all(|r| r.get("class").is_none()));
     }
 
+    /// The other half of the next test, in a process of its own.
+    #[test]
+    #[ignore]
+    fn panic_child() {
+        super::exit_on_panic();
+        let st = state("");
+        let _ = std::thread::spawn(move || {
+            let _db = st.db.lock().unwrap();
+            panic!("made-up error");
+        })
+        .join();
+        std::process::exit(0); // the hub goes on without its database
+    }
+
+    #[test]
+    fn a_panic_ends_the_hub_with_an_error_code() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::panic_child", "--ignored", "--nocapture"])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(super::PANIC_EXIT), "{log}");
+        assert!(log.contains("made-up error"), "{log}");
+    }
+
+    /// Two receivers hear one locomotive, and the clock of one runs 30 min ahead: still one visit.
+    #[test]
+    fn a_packet_time_in_the_future_does_not_split_a_visit() {
+        let st = state("");
+        let t0 = 1_800_000_000_000i64;
+        for i in 0..8 {
+            let now = t0 + i * 60_000;
+            let sent = now + (i % 2) * 1_800_000;
+            let time = chrono::DateTime::from_timestamp_millis(sent)
+                .unwrap()
+                .to_rfc3339();
+            let line = serde_json::json!({
+                "schema": 1, "type": "itc_packet", "time": time, "channel_hz": 220_712_500, "mode": "FR",
+                "link_type": 112, "len": 20, "payload": "00",
+                "fields": {"kind": "unicast", "src": {"v": "48aa01"}, "dst": {"v": "49aaaa"},
+                    "loco": {"v": {"radio": "49aaaa", "railroad": "xx", "number": "100",
+                        "address": "l.xx.xx+100"}}}
+            });
+            let Some(super::Incoming::ItcPacket(mut msg)) = parse(&line.to_string()) else {
+                panic!("not taken as a packet");
+            };
+            super::itc_packet(&st, now, &mut msg).unwrap();
+        }
+        let v = st
+            .db
+            .lock()
+            .unwrap()
+            .itc_visits(Some("49aaaa"), None, None, 1, 100)
+            .unwrap();
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert_eq!(v[0]["start_ms"], t0);
+        assert_eq!(v[0]["end_ms"], t0 + 7 * 60_000);
+    }
+
     #[test]
     fn model_stats_have_per_run_times() {
         let mut m = super::ModelStats::default();
@@ -2983,12 +3106,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn config_has_mode_line_and_station_label() {
         let st = state("");
-        st.decoders.lock().unwrap().insert(
-            "x".into(),
-            (
-                chrono::Utc::now().timestamp_millis(),
-                serde_json::json!({"channel": "dpu-452925000"}),
-            ),
+        st.decoders.lock().unwrap().accept(
+            "x",
+            chrono::Utc::now().timestamp_millis(),
+            serde_json::json!({"channel": "dpu-452925000"}),
+            super::SOURCE_LIVE_MS,
         );
         let c = super::api_config(super::State(st)).await.0;
         assert_eq!(c["mode"], "table");

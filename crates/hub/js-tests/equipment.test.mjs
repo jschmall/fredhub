@@ -195,3 +195,13 @@ test("locomotive detail: bindings, now only while ITC is live, timeline", () => 
   assert.doesNotMatch(down, /<dt>Now<\/dt>/);
   assert.match(down, /href="#\/train\/41/); // history stays
 });
+
+test("locomotive detail: numbers and radio IDs are escaped", () => {
+  const evil = '<img src=x onerror="x()">';
+  const d = { ...detail(), radio_id: evil };
+  d.bindings = [1, 2].map((n) => ({ railroad: evil, number: evil, first_ms: NOW - n * D, last_ms: NOW, source: evil }));
+  d.number_history = [{ railroad: evil, number: evil, radio_id: evil, first_ms: NOW - D, last_ms: NOW, source: evil }];
+  const h = E.locoDetailHtml(d, E.view(src(S.ALL)), { now: NOW });
+  assert.match(h, /This radio had the number &lt;IMG/);
+  assert.doesNotMatch(h, /<img|&amp;lt;/i);
+});

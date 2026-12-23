@@ -44,6 +44,8 @@ Other documents: [protocols](protocols.md), [messages](messages.md), [HTTP API](
 - **Demodulator:** band-pass prefilter, sliding mark/space correlators, normalised difference,
   zero-crossing clock-recovery loop. Several sync captures run at once, so a false sync never hides a real frame.
 - **Outputs:** JSON lines to stdout, UDP and TCP, several at once (`-o json:udp:hub:5550,json:stdout`).
+  UDP and TCP send from threads of their own, with a queue of 1024 messages, so a slow network does not stop the decoder. UDP looks up
+  the name of the hub for each message. When a lookup takes 1 s or more, fredd uses the last known address for 30 s.
 
 ### fredhub (web hub)
 
@@ -201,7 +203,8 @@ Both images build on Debian trixie slim, fixed to one day: the image by its dige
 `tini` is their first program.
 
 The fredhub image: `start-fredhub.sh` makes the folder of the database and starts the hub. When the hub stops with an error, the
-container stops, and the restart rule of Docker starts it again.
+container stops, and the restart rule of Docker starts it again. A panic in any thread of the hub is such an error (exit code 101):
+the hub does not go on without its database.
 
 The fredd image has:
 

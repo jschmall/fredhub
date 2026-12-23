@@ -163,3 +163,57 @@ fn recorded_samples_through_the_binary() {
         "lost {lost:?}, extra {extra:?}"
     );
 }
+
+/// rtl_airband with `continuous = false` sends audio only during a transmission. A message must go
+/// out then, not with the next transmission.
+#[test]
+fn one_dpu_channel_does_not_wait_for_the_next_transmission() {
+    use std::io::BufRead;
+    use std::net::UdpSocket;
+    use std::time::Duration;
+    let m = dpu::encode(&[
+        0x43, 1, 2, 0x55, 0x25, 0xa0, 0x8e, 0, 0, 0x13, 0, 0, 0x80, 0,
+    ]);
+    let mut bits = vec![1u8; 15];
+    bits.extend(m.iter().flat_map(|&b| dpu::word_bits(b)));
+    bits.push(1);
+    let rate = 16_000.0;
+    let mut ph = 0.0f64;
+    let mut audio: Vec<f32> = (0..(bits.len() as f64 / 1200.0 * rate) as usize)
+        .map(|i| {
+            let one = bits[(i as f64 / rate * 1200.0) as usize] == 1;
+            ph += TAU * if one { 1300.0 } else { 2100.0 } / rate;
+            ph.sin() as f32 * 0.5
+        })
+        .collect();
+    audio.resize(audio.len() + 1_600, 0.0); // 0.1 s until the squelch closes
+
+    let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = probe.local_addr().unwrap();
+    drop(probe);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args(["--stats-interval", "0", "--protocols", ""])
+        .args(["--dpu", "457925000", "-i", &format!("udp:{addr}")])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let out = std::io::BufReader::new(child.stdout.take().unwrap());
+    std::thread::spawn(move || {
+        out.lines()
+            .map_while(Result::ok)
+            .for_each(|l| drop(tx.send(l)))
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+    for c in audio.chunks(320) {
+        let b: Vec<u8> = c.iter().flat_map(|x| x.to_le_bytes()).collect();
+        sock.send_to(&b, addr).unwrap();
+        std::thread::sleep(Duration::from_micros(300));
+    }
+    let line = rx.recv_timeout(Duration::from_secs(3));
+    let _ = child.kill();
+    let _ = child.wait();
+    let v: serde_json::Value = serde_json::from_str(&line.expect("no message")).unwrap();
+    assert_eq!(v["raw"], dpu::hex(&m));
+}

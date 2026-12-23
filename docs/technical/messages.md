@@ -115,6 +115,10 @@ field carries its confidence (`confirmed`, `probable`, `inferred`, `unknown`, se
 Every `FREDD_STATS_INTERVAL` seconds, fredd sends one `"type":"stats"` message for each channel to its UDP and TCP outputs, and
 writes it to its log. The hub uses them for the Receivers page and to decide which receivers are on.
 
+The hub removes a field of the wrong type (text in a number field, for example), and takes no stats message longer than 32 KB. It keeps
+the last message of 256 channels. When the table is full, a new channel gets a place only from one that sent nothing for 5 minutes: first
+from the one with the fewest reports. Without a free place, the message counts as rejected.
+
 | Field | Meaning |
 |---|---|
 | `station`, `name`, `channel`, `input` | Which fredd and channel: `eot`, `hot`, `dpu-457925000`, `probe-...`, `itc`; `eot+hot` for audio |

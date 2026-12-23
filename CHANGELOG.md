@@ -57,6 +57,28 @@ changed setting) and **Update** (something to do). Entries use the file names an
   as they are. A rollback is possible, but an older version can still remove these details when it makes the records again.
 - The length of a train was sometimes much too long or too short (such as 14 miles), when a signal site was missing next to the
   receiver or when something else kept a signal red. fredhub now does not use these signal times. Without a good time, there is no length.
+- Receivers page: one report with text in a number field stopped the page for all users for about 5 minutes. The hub and the page now leave
+  out such a field.
+- fredd: one audio or IQ sample that is not a number (NaN or infinity) stopped the EOT and HOT decoding until the next start. fredd now
+  reads such a sample as 0. This applies to float audio over UDP and stdin, to float WAV files, and to SoapySDR.
+- fredd: with one DPU channel and an input that stops between transmissions (rtl_airband with `continuous = false`), a DPU message came
+  only with the next transmission. It now comes at once. With two or more DPU channels, fredd still waits 1 s to drop copies.
+- fredd: when the name server did not answer, each message over UDP stopped the decoder for about 10 seconds, and signal was lost. fredd
+  now sends UDP separately from the decoding and uses the last known address of the hub. When more than 1024 messages wait, it drops
+  new ones and writes that to the log.
+- Hub: when the clock of an ITC receiver was ahead, one visit of a locomotive could become many. The hub now takes the time of arrival
+  for a packet that comes from the future.
+- Hub: after an internal error (a panic) the hub could continue to run without storing anything, while its health check said that all was
+  well. The hub now stops with exit code 101, and Docker starts it again if the compose file has a `restart` line, as the example has. The
+  reason is in the log.
+
+### Security
+- Hub: one large UDP message with a special content could stop fredhub. The JSON library is updated to the version that corrects this
+  (RUSTSEC-2026-0650).
+- Live page: the brake air pressure from a message went on the page as it was. A sender on the UDP port could put a script on the page.
+  The page now shows only a number.
+- Hub: receiver reports with made-up names could fill the memory. The hub now keeps the last report of at most 256 receiver channels. A
+  channel that reports always keeps its place. The hub counts the reports that it does not keep as rejected.
 
 ## [0.30.0] - 2026-12-22
 

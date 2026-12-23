@@ -77,7 +77,7 @@ export function applyLive(s, m) {
     let hit = false;
     for (const t of s.trains.values()) {
       if (t.unit_addr === e.unit_addr) {
-        if (e.pressure_psig != null) t.last_pressure = e.pressure_psig;
+        if (Number.isFinite(e.pressure_psig)) t.last_pressure = e.pressure_psig;
         t.live_motion = !!e.motion;
         t.live_eot_ms = m.ts_ms;
         hit = true;
@@ -188,6 +188,7 @@ export function roadHtml(l, cls = "") {
   return `<span class="road${cls ? ` ${cls}` : ""}"><span class="rr">${esc(String(l.railroad || "").toUpperCase())}</span>${esc(l.number)}</span>`;
 }
 
+/** As plain text: the caller escapes it. */
 const plainRoad = (l) => (l.number ? `${String(l.railroad || "").toUpperCase()} ${l.number}` : `radio ${l.radio_id}`);
 
 /** The locomotives of the train, or the device that names it: rear device, else remote locomotives. */
@@ -272,7 +273,8 @@ export function eotParts(t) {
   const conf = ["probable", "possible"].includes(t.eot.confidence) ? t.eot.confidence : "confirmed";
   const note = t.eot.join === "presence_overlap" ? "fredhub matched the device when the train came nearer." : "";
   const unit = fmtValue(esc(t.unit_addr), { confidence: conf, source: "eot", note });
-  const bp = t.last_pressure != null ? `${t.last_pressure} psi` : null;
+  // from the radio message as the sender wrote it: only a number goes on the page
+  const bp = Number.isFinite(t.last_pressure) ? `${esc(t.last_pressure)} psi` : null;
   const moving = t.live_motion ?? (t.moving_frames > 0 ? true : null);
   return { unit, bp, moving, motion: moving == null ? null : moving ? "The rear of the train moves." : "The rear of the train does not move." };
 }

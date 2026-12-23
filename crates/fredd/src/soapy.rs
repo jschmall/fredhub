@@ -234,6 +234,16 @@ impl SoapySource {
     }
 }
 
+/// The samples of one read, without values that are not numbers.
+fn iq_block(buf: &[C32]) -> Vec<C32> {
+    use crate::input::finite;
+    let clean = |s: &C32| C32 {
+        re: finite(s.re),
+        im: finite(s.im),
+    };
+    buf.iter().map(clean).collect()
+}
+
 impl Source for SoapySource {
     fn kind(&self) -> Kind {
         Kind::Iq { rate: self.rate }
@@ -286,7 +296,7 @@ impl Source for SoapySource {
             self.empty = Empty::default();
             self.reactivations = 0;
             self.last_samples = std::time::Instant::now();
-            return Ok(Some(Block::Iq(self.buf[..n as usize].to_vec())));
+            return Ok(Some(Block::Iq(iq_block(&self.buf[..n as usize]))));
         }
         match n {
             SOAPY_SDR_OVERFLOW => {
@@ -382,5 +392,22 @@ impl Drop for SoapySource {
             }
             (self.api.unmake)(self.dev);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_iq_samples_read_as_zero() {
+        let c = |re, im| C32 { re, im };
+        let got = iq_block(&[
+            c(0.5, f32::NAN),
+            c(f32::INFINITY, -0.5),
+            c(f32::NEG_INFINITY, 0.25),
+        ]);
+        let got: Vec<_> = got.iter().map(|s| (s.re, s.im)).collect();
+        assert_eq!(got, [(0.5, 0.0), (0.0, -0.5), (0.0, 0.25)]);
     }
 }
