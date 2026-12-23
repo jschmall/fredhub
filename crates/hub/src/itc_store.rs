@@ -345,7 +345,8 @@ pub fn migrate(conn: &mut Connection) -> Result<bool> {
 }
 
 impl Db {
-    /// Store one `itc_packet` message (already validated), received at `rx_ms`. Returns its id.
+    /// Store one `itc_packet` message without the model (tests that apply it later). Returns its id.
+    #[cfg(test)]
     pub fn insert_itc_packet(&mut self, rx_ms: i64, ts_ms: i64, msg: &Value) -> Result<i64> {
         let id = insert(&self.conn, None, rx_ms, ts_ms, msg)?;
         crate::itc_stats::count_new(&self.conn, id, ts_ms, msg)?;

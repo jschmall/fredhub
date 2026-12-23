@@ -10,7 +10,7 @@
 use crate::db::Db;
 use anyhow::Result;
 use fredhub_core::itc::link::{self, detect_layout, Layout};
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -217,7 +217,7 @@ pub enum Bind {
 #[allow(clippy::too_many_arguments)]
 /// Record that `radio` is `railroad number` at `ts_ms` (or over `first..last` for an import).
 pub fn bind_loco(
-    tx: &Transaction,
+    tx: &Connection,
     radio: &str,
     railroad: &str,
     number: &str,
@@ -512,7 +512,23 @@ impl Db {
         Ok((cur, rows.len()))
     }
 
-    /// Store one `itc_packet` and apply it to the model (when the model has caught up).
+    /// Do `f` in one transaction: everything it stores is written to the disk together. An error
+    /// takes all of it back.
+    pub fn in_one_commit<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let r = f(self).and_then(|x| {
+            self.conn.execute_batch("COMMIT")?;
+            Ok(x)
+        });
+        // (an error such as a full disk can have ended the transaction already)
+        if r.is_err() && !self.conn.is_autocommit() {
+            self.conn.execute_batch("ROLLBACK")?;
+        }
+        r
+    }
+
+    /// Store one `itc_packet` and apply it to the model (when the model has caught up). A packet
+    /// that the model cannot apply is stored all the same. Also inside [`Db::in_one_commit`].
     pub fn insert_itc_packet_model(
         &mut self,
         rx_ms: i64,
@@ -522,14 +538,20 @@ impl Db {
         gap_ms: i64,
         events: &mut Vec<Value>,
     ) -> Result<i64> {
-        let id = self.insert_itc_packet(rx_ms, ts_ms, msg)?;
+        let mut stored = self.conn.savepoint()?;
+        let id = crate::itc_store::insert(&stored, None, rx_ms, ts_ms, msg)?;
+        crate::itc_stats::count_new(&stored, id, ts_ms, msg)?;
+        let mut applied = Ok(());
         if apply_now {
-            let tx = self.conn.transaction()?;
-            apply(&tx, id, ts_ms, msg, gap_ms, events)?;
-            tx.execute("UPDATE itc_model SET value = ?1 WHERE key = 'cursor'", [id])?;
-            tx.commit()?;
+            let sp = stored.savepoint()?;
+            applied = apply(&sp, id, ts_ms, msg, gap_ms, events).and_then(|()| {
+                sp.prepare_cached("UPDATE itc_model SET value = ?1 WHERE key = 'cursor'")?
+                    .execute([id])?;
+                Ok(sp.commit()?)
+            });
         }
-        Ok(id)
+        stored.commit()?;
+        applied.map(|()| id)
     }
 
     /// Read a TSV of radio ID -> locomotive address (columns `radio`, `address`, and optionally
@@ -864,7 +886,7 @@ pub fn fredhub_loco_address(text: &str) -> Option<(String, String)> {
 /// (live socket messages): `wayside` on a state change, `loco` on a visit start, a base
 /// handover or a radio's first number.
 pub fn apply(
-    tx: &Transaction,
+    tx: &Connection,
     packet_id: i64,
     ts: i64,
     msg: &Value,
@@ -961,7 +983,7 @@ pub fn apply(
 /// A `loco` live message: what happened (`visit`, `handover`, `binding`), the radio, its
 /// road number when bound, the serving base and the visit.
 fn loco_event(
-    tx: &Transaction,
+    tx: &Connection,
     what: &str,
     radio: &str,
     base: Option<&str>,
@@ -993,7 +1015,7 @@ fn loco_event(
 
 /// Add one sighting of a locomotive radio to its visit and base handover.
 fn visit(
-    tx: &Transaction,
+    tx: &Connection,
     radio: &str,
     base: Option<&str>,
     ts: i64,
@@ -1098,7 +1120,7 @@ fn visit(
     Ok(None)
 }
 
-fn new_segment(tx: &Transaction, visit: i64, base: &str, ts: i64, via: i64) -> Result<()> {
+fn new_segment(tx: &Connection, visit: i64, base: &str, ts: i64, via: i64) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO itc_visit_bases (visit_id, seq, base_id, start_ms, end_ms, sightings, via)
          VALUES (?1, (SELECT COALESCE(MAX(seq), -1) + 1 FROM itc_visit_bases WHERE visit_id = ?1), ?2, ?3, ?3, 1, ?4)",
@@ -1128,7 +1150,7 @@ fn unhex(s: &str) -> Vec<u8> {
 /// from every status of the wayside still stored plus `extra` (`inferred`), else none
 /// (`unknown`).
 fn choose_layout(
-    tx: &Transaction,
+    tx: &Connection,
     wiu: &str,
     railroad: u16,
     extra: Option<&str>,
@@ -1189,7 +1211,7 @@ fn wiu_railroad(wiu: &str) -> u16 {
 /// Read a wayside's stored history again with its current layout and the code tables: every
 /// change row's devices and differences, and the current state. Used when an import changes
 /// the layout, when the detected layout changes, and when the code tables change.
-pub fn redecode_wayside(tx: &Transaction, wiu: &str) -> Result<()> {
+pub fn redecode_wayside(tx: &Connection, wiu: &str) -> Result<()> {
     let rr = wiu_railroad(wiu);
     let (layout, layout_c) = choose_layout(tx, wiu, rr, None)?;
     let rows: Vec<(i64, String)> = tx
@@ -1241,7 +1263,7 @@ type WaysideState = (
 /// reads the devices itself, with the wayside's own layout (see [`choose_layout`]).
 /// Apply a wayside status; a change returns the `wayside` live message.
 fn wayside(
-    tx: &Transaction,
+    tx: &Connection,
     packet_id: i64,
     ts: i64,
     link_type: i64,

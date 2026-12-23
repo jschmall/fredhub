@@ -2058,15 +2058,16 @@ impl Db {
         )?)
     }
 
-    /// Replace the records anchored in [from, to) with `recs` (those anchored outside are
-    /// dropped). A record keeps the id of an old one that shares a part.
+    /// [`Db::store_records`] for tests, without `follow`.
+    #[cfg(test)]
     pub fn store_train_records(&mut self, from: i64, to: i64, recs: &[Value]) -> Result<usize> {
         self.store_records(from, to, recs, false)
     }
 
-    /// [`Db::store_train_records`]; with `follow`, a record anchored before the window that a new
-    /// one continues (see [`continues`]) gets its new state too: a train that stays longer than
-    /// the window.
+    /// Replace the records anchored in [from, to) with `recs` (those anchored outside are
+    /// dropped). A record keeps the id of an old one that shares a part. With `follow`, a record
+    /// anchored before the window that a new one continues (see [`continues`]) gets its new state
+    /// too: a train that stays longer than the window.
     fn store_records(&mut self, from: i64, to: i64, recs: &[Value], follow: bool) -> Result<usize> {
         let tx = self.conn.transaction()?;
         // (id, keys, anchor, start, end) of the window's rows
@@ -2481,10 +2482,26 @@ fn parts_near(c: &rusqlite::Connection, recs: &[Value]) -> Result<HashSet<String
     Ok(out)
 }
 
-/// Build the records anchored in [from, to) and store them. Locks the database only to read
-/// and to write.
+/// The database as the updates use it: a job on the records reads for some time, and stores
+/// for a much shorter time.
+pub trait Store {
+    fn read<T>(&self, f: impl FnOnce(&Db) -> Result<T>) -> Result<T>;
+    fn write<T>(&self, f: impl FnOnce(&mut Db) -> Result<T>) -> Result<T>;
+}
+
+#[cfg(test)]
+impl Store for std::sync::Mutex<Db> {
+    fn read<T>(&self, f: impl FnOnce(&Db) -> Result<T>) -> Result<T> {
+        f(&self.lock().unwrap())
+    }
+    fn write<T>(&self, f: impl FnOnce(&mut Db) -> Result<T>) -> Result<T> {
+        f(&mut self.lock().unwrap())
+    }
+}
+
+/// Build the records anchored in [from, to) and store them.
 pub fn rebuild(
-    db: &std::sync::Mutex<Db>,
+    db: &impl Store,
     from: i64,
     to: i64,
     gap_ms: i64,
@@ -2498,30 +2515,29 @@ pub fn rebuild(
 /// data). Records whose ITC data is no longer stored stay as they are, see
 /// [`Db::train_rebuild_from`]. Returns how many were built and how many were kept.
 pub fn rebuild_all(
-    db: &std::sync::Mutex<Db>,
+    db: &impl Store,
     now: i64,
     itc_from: i64,
     gap_ms: i64,
     track_m: Option<f64>,
     station: Option<(f64, f64)>,
 ) -> Result<(usize, usize)> {
-    let (mut from, kept) = {
-        let mut db = db.lock().unwrap();
+    let (mut from, kept) = db.write(|db| {
         let start = db.train_data_start()?.unwrap_or(now) / DAY_MS * DAY_MS;
         let keep = db.train_rebuild_from(itc_from)?;
         db.clear_train_records(keep.unwrap_or(i64::MIN))?;
         let kept: i64 = db
             .conn
             .query_row("SELECT COUNT(*) FROM train_records", [], |r| r.get(0))?;
-        (keep.map_or(start, |k| k.max(start)), kept as usize)
-    };
+        Ok((keep.map_or(start, |k| k.max(start)), kept as usize))
+    })?;
     let mut n = 0;
     while from < now + AHEAD_MS {
         let to = (from + DAY_MS).min(now + AHEAD_MS);
         n += rebuild(db, from, to, gap_ms, track_m, station)?;
         from = to;
     }
-    db.lock().unwrap().set_train_model_current()?;
+    db.write(|db| db.set_train_model_current())?;
     Ok((n, kept))
 }
 
@@ -2556,7 +2572,7 @@ impl Update {
 
 /// Run one update at `now`; returns the records stored.
 pub fn update(
-    db: &std::sync::Mutex<Db>,
+    db: &impl Store,
     how: Update,
     now: i64,
     gap_ms: i64,
@@ -2570,7 +2586,7 @@ pub fn update(
 /// As [`rebuild`], reading the data `margin` before and after the window (12 h for the full
 /// builds; the fast update of the open records reads less).
 pub fn rebuild_window(
-    db: &std::sync::Mutex<Db>,
+    db: &impl Store,
     from: i64,
     to: i64,
     margin: i64,
@@ -2578,14 +2594,9 @@ pub fn rebuild_window(
     track_m: Option<f64>,
     station: Option<(f64, f64)>,
 ) -> Result<usize> {
-    let inp = db
-        .lock()
-        .unwrap()
-        .train_inputs(from, to, margin, gap_ms, track_m, station)?;
+    let inp = db.read(|db| db.train_inputs(from, to, margin, gap_ms, track_m, station))?;
     let recs = build(&inp);
-    db.lock()
-        .unwrap()
-        .store_records(from, to, &recs, margin == FULL_MARGIN_MS)
+    db.write(|db| db.store_records(from, to, &recs, margin == FULL_MARGIN_MS))
 }
 
 #[cfg(test)]

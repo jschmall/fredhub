@@ -33,7 +33,7 @@ fn st(argv: &[&str], rows: &[(&str, &str)]) -> St {
     let mut db = db_with(rows);
     s.setup = Setup::load(&mut db, a, &fixed).unwrap();
     s.cfg = Config::from_args(&s.setup.args).unwrap();
-    s.db = std::sync::Mutex::new(db);
+    s.db = crate::FairMutex::new(db);
     Arc::new(s)
 }
 
@@ -341,12 +341,23 @@ fn closing_the_database_leaves_one_file() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("hub.sqlite");
     let mut s = Arc::into_inner(state("")).unwrap();
-    s.db = std::sync::Mutex::new(Db::open(path.to_str().unwrap(), 1).unwrap());
+    s.db = crate::FairMutex::new(Db::open(path.to_str().unwrap(), 1).unwrap());
     s.readers = crate::open_readers(path.to_str().unwrap(), 1).unwrap();
     let s = Arc::new(s);
     db_label(&s);
     assert!(dir.join("hub.sqlite-wal").exists());
-    close_db(&s);
+    // a catch-up takes the lock again right after each batch
+    let (job, started) = (s.clone(), std::sync::mpsc::channel());
+    std::thread::spawn(move || loop {
+        let db = job.db.lock().unwrap();
+        let _ = started.0.send(());
+        std::thread::sleep(Duration::from_millis(5));
+        drop(db);
+    });
+    started.1.recv().unwrap();
+    let t0 = Instant::now();
+    close_db(&s, t0 + DB_WAIT);
+    assert!(t0.elapsed() < Duration::from_secs(5));
     let left: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().file_name())
