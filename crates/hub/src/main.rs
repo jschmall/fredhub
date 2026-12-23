@@ -1631,6 +1631,9 @@ struct TrainsQuery {
     format: Option<String>,
 }
 
+/// Records or trains in one answer of `/api/trains?hours=` and `/api/dpu`: the newest ones.
+const HISTORY_LIMIT: usize = 1000;
+
 impl TrainsQuery {
     /// Whether any 0.15.0 list parameter is given (else the list is as before: no class, no
     /// paging, sorted by the span's end).
@@ -1720,21 +1723,31 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
         }))));
     }
     if st.trains_ready.load(Ordering::Acquire) {
-        let list = db.train_records(now - hours * 3_600_000, 100_000)?;
+        let since = now - hours * 3_600_000;
+        let list = db.train_records(since, HISTORY_LIMIT as i64)?;
+        let total = if list.len() < HISTORY_LIMIT {
+            list.len() as i64
+        } else {
+            db.train_records_count(since)?
+        };
         return Ok(TrainsReply::Json(Json(serde_json::json!({
             "hours": hours, "track_distance_m": track_m, "model_ready": true, "trains": list,
+            "limit": HISTORY_LIMIT, "total": total, "truncated": total > list.len() as i64,
         }))));
     }
     // passes that started earlier but continue into the window are included whole
     let passes = db.passes_between(now - hours * 3_600_000, now)?;
     let mut list = trains::group(&passes, st.cfg.train_gap_ms);
     list.sort_by_key(|t| std::cmp::Reverse(t.end_ms));
+    let total = list.len();
+    list.truncate(HISTORY_LIMIT);
     let out: Vec<Value> = list
         .iter()
         .map(|t| train_json(&db, t, track_m, false))
         .collect::<Result<_>>()?;
     Ok(TrainsReply::Json(Json(
-        serde_json::json!({ "hours": hours, "track_distance_m": track_m, "model_ready": false, "trains": out }),
+        serde_json::json!({ "hours": hours, "track_distance_m": track_m, "model_ready": false, "trains": out,
+            "limit": HISTORY_LIMIT, "total": total, "truncated": total > out.len() }),
     )))
 }
 
@@ -1996,13 +2009,18 @@ async fn api_probe(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Js
 /// Distributed power trains of the last hours, newest first.
 async fn api_dpu(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiResult<Json<Value>> {
     let hours = q.hours.unwrap_or(24).clamp(1, 24 * 31);
-    let from = chrono::Utc::now().timestamp_millis() - hours * 3_600_000;
-    // a day more, so that a train already there at the start of the window is whole
-    let rows = st.read().dpu_since(from - 86_400_000)?;
-    let mut list = dpu::group(&rows, st.cfg.train_gap_ms);
-    list.retain(|t| t.end_ms >= from);
-    list.sort_by_key(|t| std::cmp::Reverse(t.end_ms));
-    Ok(Json(serde_json::json!({ "hours": hours, "trains": list })))
+    let limit = q.limit.unwrap_or(HISTORY_LIMIT).clamp(1, HISTORY_LIMIT);
+    let now = chrono::Utc::now().timestamp_millis();
+    let from = now - hours * 3_600_000;
+    // a month has many messages: not on a thread that serves the other pages
+    let (list, more) = tokio::task::spawn_blocking(move || {
+        st.read().dpu_trains(from, now, st.cfg.train_gap_ms, limit)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(serde_json::json!({
+        "hours": hours, "trains": list, "limit": limit, "truncated": more,
+    })))
 }
 
 /// One DPU train (by the id of its first message) with all its messages, oldest first.
@@ -2556,7 +2574,7 @@ fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::parse;
+    use super::{parse, Ordering};
     use crate::{Args, Config};
     use clap::Parser;
 
@@ -3625,6 +3643,49 @@ pub(crate) mod tests {
         );
         assert!(!r.headers().contains_key("content-encoding"));
         assert!(!r.headers().contains_key("vary"));
+    }
+
+    /// Long histories are cut, and the answer says so.
+    #[tokio::test]
+    async fn a_long_history_is_cut() {
+        let st = state("");
+        let (_, recs) = crate::train_list::tests::fixture();
+        let now = chrono::Utc::now().timestamp_millis();
+        let ask = |n: i64| {
+            let many: Vec<_> = (0..n)
+                .map(|i| {
+                    let mut r = recs[0].clone();
+                    let at = now - 10_000_000 + i * 1_000;
+                    r["anchor_ms"] = at.into();
+                    r["span"] = serde_json::json!({"start_ms": at, "end_ms": at + 500});
+                    r["parts"] = serde_json::json!([format!("pass:{i}")]);
+                    r
+                })
+                .collect();
+            let mut db = st.db.lock().unwrap();
+            db.store_train_records(now - 20_000_000, now, &many)
+                .unwrap();
+            st.trains_ready.store(true, Ordering::Release);
+        };
+        for (n, cut) in [(1_000, false), (1_003, true)] {
+            ask(n);
+            let q: super::TrainsQuery = serde_json::from_str("{}").unwrap();
+            let r = super::api_trains(super::State(st.clone()), super::Query(q)).await;
+            let r = super::IntoResponse::into_response(r.ok().unwrap());
+            let b = axum::body::to_bytes(r.into_body(), 1 << 26).await.unwrap();
+            let v: super::Value = serde_json::from_slice(&b).unwrap();
+            assert_eq!(
+                (v["total"].as_i64(), v["truncated"].as_bool()),
+                (Some(n), Some(cut))
+            );
+            let t = v["trains"].as_array().unwrap();
+            assert_eq!(t.len(), 1_000);
+            assert_eq!(
+                t[0]["anchor_ms"],
+                now - 10_000_000 + (n - 1) * 1_000,
+                "the newest first"
+            );
+        }
     }
 
     /// The layer over a real connection: large answers only, not twice, and not the live socket.

@@ -2226,6 +2226,12 @@ impl Db {
         Ok(lost.then_some(from))
     }
 
+    /// How many records end after `since`.
+    pub fn train_records_count(&self, since: i64) -> Result<i64> {
+        let sql = "SELECT COUNT(*) FROM train_records WHERE end_ms >= ?1";
+        Ok(self.conn.query_row(sql, [since], |r| r.get(0))?)
+    }
+
     /// Records that end after `since`, newest first.
     pub fn train_records(&self, since: i64, limit: i64) -> Result<Vec<Value>> {
         let mut st = self.conn.prepare(

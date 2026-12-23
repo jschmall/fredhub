@@ -15,7 +15,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/trains/{id}` | [One train](#one-train) |
 | `/api/passes?limit=`, `/api/passes/{id}` | Passes of EOT devices; one pass with its frames |
 | `/api/units?limit=`, `/api/units/{addr}?limit=` | EOT devices; one device with its passes and trains |
-| `/api/dpu?hours=`, `/api/dpu/{id}` | DPU trains; one of them with its messages |
+| `/api/dpu?hours=&limit=`, `/api/dpu/{id}` | DPU trains, newest first (1,000 at most; `truncated`: there are more); one of them with its messages |
 | `/api/probe?limit=` | Newest frames of the test channels |
 | `/api/itc` | Base stations (radio towers) with positions |
 | `/api/itc/locos`, `/api/itc/locos/{radio}` | [Locomotives](#locomotives-and-their-trains) |
@@ -76,8 +76,9 @@ reasons for the list's other empty cells (A5): `locos` (`no_handover_near_head`,
 (`no_hot_command`), `dpu` (`no_dpu`). Class and reasons are worked out when the list is read, so older records
 have them too. `format=csv` returns every record that passes the filters as `text/csv` (columns in
 `train_list::CSV_HEADER`; times as ms and the anchor in UTC). Without these parameters the reply is as before.
-The default `limit` of 100 belongs to the list only: `/api/trains` with `hours` alone, or without parameters, returns every record of the
-time. For one page of the last day, use `/api/trains?limit=100`.
+The default `limit` of 100 belongs to the list only. `/api/trains` with `hours` alone, or without parameters, returns the newest 1,000 records
+of the time, with `total` (all records of the time), `limit` and `truncated` (`true`: older records are left out). For all of them, use the
+list with `offset`, or `format=csv`.
 
 *Rear device*: `transmitters[]` has one entry for each sender, `via` = `direct` (the train), `repeater` or `unknown` (frames from
 fredd 0.26.0 or older), with `frames`, `bursts`, `offset_hz`, `rf_dbfs` and pressures; `main` marks the first. Each of the

@@ -182,7 +182,9 @@ async function loadNewest(keepOpen) {
   if (st.by) {
     const d = await api("api/dpu?hours=168");
     if (n !== seq || !onScreen()) return;
-    el.querySelector("#raw-table").innerHTML = d.trains?.length ? dpuTrainsHtml(d.trains) : dpuNone();
+    el.querySelector("#raw-table").innerHTML = d.trains?.length
+      ? dpuTrainsHtml(d.trains) + (d.truncated ? `<div class="body muted">These are the newest ${d.trains.length.toLocaleString("en-US")} trains. The last 7 days have more.</div>` : "")
+      : dpuNone();
     el.querySelector("#raw-older").hidden = true;
     return;
   }

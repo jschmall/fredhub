@@ -28,6 +28,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   when a page is empty.
 - **Database:** the hub deletes the index `frames_pass`, because another index does the same work. A rollback is possible: 0.31.0
   makes the index again at its start.
+- **Breaking:** `/api/trains` with `hours` alone and `/api/dpu` return the newest 1,000 trains at most. `truncated` tells when there
+  are more. For all train records, use the list parameters with `offset`, or `format=csv`. Before, a month could need a lot of
+  memory and time.
 
 ### Fixed
 - Hub: `received` in `/api/stats` and `fredhub_messages_received_total` in `/metrics` counted a packet with an ITC beacon twice. The
