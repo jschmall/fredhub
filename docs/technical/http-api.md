@@ -200,7 +200,7 @@ Endpoints: `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/visits?since=&u
 station's line: waysides in milepost order with each signal's facing, see [above](#line-geometry)), `/api/itc/stats?hours=` (packets per link type per 10 min, per channel and per base, fredd-itc's channel
 counters, the newest beacon and base timing of each base; see [below](#itc-network-stats)), `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
 `type` is a number or a name such as `cntl`; `wayside` = 0x33 and 0x34; next page: `before` = `next_before`; a search by `id` without `since`
-looks at the last day).
+looks at one day for each page, see [below](#message-log)).
 
 ### Locomotives and their trains
 
@@ -286,5 +286,7 @@ Stored frames, messages and packets: `GET /api/raw/{eot,hot,dpu,itc,probe}`, new
 500) and `before` (the previous page's `next_before`); filters `since`/`until` (ms), `unit` and `pass` (EOT, HOT),
 `train` (the id of a DPU train's first message) and `addr` (DPU), `type` (ITC link types, numbers or names such as
 `cntl`, `wayside`), `channel` (MHz such as `220.1375`, Hz, or an ITC channel number) and `id` (a radio ID, WIU or
-address in an ITC packet). The live socket sends stored ITC packets only when asked: `/api/live?topics=itc_packet`,
+address in an ITC packet). A search of ITC packets by `id` or `channel` without `since` looks at one day for each page. So a page can
+have few or no items and still have a `next_before`: go on until it is `null`. For a type with few stored packets, one page looks at all
+of them. The live socket sends stored ITC packets only when asked: `/api/live?topics=itc_packet`,
 optionally with `type=` and `channel=` (as above), so a client gets only the packets it shows.

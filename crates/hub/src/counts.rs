@@ -74,7 +74,9 @@ impl Db {
         let new = if c.last == i64::MIN {
             format!("SELECT {key}, COUNT(*) FROM {table} WHERE ?1 < ?2 GROUP BY 1")
         } else {
-            format!("SELECT {key} AS k, COUNT(*) FROM {table} WHERE id > ?1 AND id <= ?2 GROUP BY +k")
+            format!(
+                "SELECT {key} AS k, COUNT(*) FROM {table} WHERE id > ?1 AND id <= ?2 GROUP BY +k"
+            )
         };
         let mut st = self.conn.prepare(&new)?;
         let mut rows = st.query(params![c.last, last])?;
@@ -142,11 +144,21 @@ mod tests {
                 x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(11);
                 let (r, t) = ((x >> 40) as i64, step * 10_000 + i);
                 match r % 5 {
-                    0 => drop(db.insert(t, json!({"type": "eot", "eot": {"unit_addr": r % 7}})).unwrap()),
-                    1 => drop(db.insert(t, json!({"type": "hot", "hot": {"unit_addr": r % 7}})).unwrap()),
-                    2 => drop(db.insert_probe(t, &json!({"freq_hz": 1, "probe_as": "eot"})).unwrap()),
+                    0 => drop(
+                        db.insert(t, json!({"type": "eot", "eot": {"unit_addr": r % 7}}))
+                            .unwrap(),
+                    ),
+                    1 => drop(
+                        db.insert(t, json!({"type": "hot", "hot": {"unit_addr": r % 7}}))
+                            .unwrap(),
+                    ),
+                    2 => drop(
+                        db.insert_probe(t, &json!({"freq_hz": 1, "probe_as": "eot"}))
+                            .unwrap(),
+                    ),
                     3 => {
-                        let d = json!({"role": "lead", "kind": "poll", "addr": "01", "train_key": "5"});
+                        let d =
+                            json!({"role": "lead", "kind": "poll", "addr": "01", "train_key": "5"});
                         db.insert_dpu(t, &json!({"freq_hz": 1, "dpu": d})).unwrap();
                     }
                     _ => {
@@ -157,7 +169,11 @@ mod tests {
             }
             if step % 13 == 12 {
                 // (the last one deletes everything: the ids start again)
-                let to = if step > 50 { i64::MAX } else { (step - 5) * 10_000 };
+                let to = if step > 50 {
+                    i64::MAX
+                } else {
+                    (step - 5) * 10_000
+                };
                 db.prune(to).unwrap();
                 db.prune_itc(to, to).unwrap();
                 deletes += 1;
@@ -167,7 +183,11 @@ mod tests {
             }
             db.count(&mut c, deletes).unwrap();
             let all = db.totals().unwrap();
-            assert_eq!(json!(db.totals_with(&c).unwrap()), json!(all), "step {step}");
+            assert_eq!(
+                json!(db.totals_with(&c).unwrap()),
+                json!(all),
+                "step {step}"
+            );
             assert_eq!(c.itc_types(), db.itc_type_counts().unwrap());
         }
         assert!(deletes == 4 && !c.itc_types().is_empty());

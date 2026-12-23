@@ -4,7 +4,7 @@
 //! page that tails one link type or channel is not sent every packet of a busy network.
 
 use crate::db::Db;
-use crate::itc_store;
+use crate::itc_store::{self, PacketQuery};
 use anyhow::Result;
 use rusqlite::types::Value as Sql;
 use serde::Deserialize;
@@ -177,7 +177,7 @@ impl RawQuery {
 }
 
 /// One page of `kind`, newest first: `{kind, items, next_before}` (`next_before` null on the
-/// last page). The outer error is a database error, the inner one a bad request.
+/// last page; an ITC page can have no items and still have a next one, see [`PacketQuery`]). The outer error is a database error, the inner one a bad request.
 pub fn query(db: &Db, kind: &str, q: &RawQuery, dpu_gap_ms: i64) -> Result<Result<Value, String>> {
     if !KINDS.contains(&kind) {
         return Ok(Err(format!("kind: one of {}", KINDS.join(", "))));
@@ -197,6 +197,7 @@ pub fn query(db: &Db, kind: &str, q: &RawQuery, dpu_gap_ms: i64) -> Result<Resul
         },
     };
     let limit = q.limit();
+    let mut next = None;
     let items = match kind {
         "eot" | "hot" => db.raw_frames(kind, q, limit)?,
         "probe" => db.raw_probes(q, channel, limit)?,
@@ -214,12 +215,21 @@ pub fn query(db: &Db, kind: &str, q: &RawQuery, dpu_gap_ms: i64) -> Result<Resul
                 Some(u) => Some(itc_store::id_at(&db.conn, u)?.min(q.before.unwrap_or(i64::MAX))),
                 None => q.before,
             };
-            db.itc_packets_on(ty, channel, q.since, id.as_deref(), before, limit)?
+            let page = db.itc_packets(&PacketQuery {
+                link_type: ty,
+                channel_hz: channel,
+                since: q.since,
+                id: id.as_deref(),
+                before,
+                limit,
+            })?;
+            next = page.next_before;
+            page.items
         }
     };
-    let next = (items.len() as i64 == limit)
-        .then(|| items.last().and_then(|p| p["id"].as_i64()))
-        .flatten();
+    if kind != "itc" && items.len() as i64 == limit {
+        next = items.last().and_then(|p| p["id"].as_i64());
+    }
     Ok(Ok(
         json!({ "kind": kind, "items": items, "next_before": next }),
     ))
@@ -228,24 +238,24 @@ pub fn query(db: &Db, kind: &str, q: &RawQuery, dpu_gap_ms: i64) -> Result<Resul
 /// `AND`-joined conditions with their parameters, for a query built from the filters given (so
 /// SQLite can use the index of the one that is there).
 #[derive(Default)]
-struct Where {
-    conds: Vec<&'static str>,
-    params: Vec<Sql>,
+pub struct Where {
+    pub conds: Vec<&'static str>,
+    pub params: Vec<Sql>,
 }
 
 impl Where {
-    fn add(&mut self, cond: &'static str, v: impl Into<Sql>) {
+    pub fn add(&mut self, cond: &'static str, v: impl Into<Sql>) {
         self.conds.push(cond);
         self.params.push(v.into());
     }
 
-    fn opt(&mut self, cond: &'static str, v: Option<i64>) {
+    pub fn opt(&mut self, cond: &'static str, v: Option<i64>) {
         if let Some(v) = v {
             self.add(cond, v);
         }
     }
 
-    fn sql(&self) -> String {
+    pub fn sql(&self) -> String {
         if self.conds.is_empty() {
             String::new()
         } else {

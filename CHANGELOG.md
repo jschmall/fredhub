@@ -15,9 +15,14 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Signals page: **Rail information** shows, for each line that fredhub hears, what is missing to find trains from the signals: mile
   markers, positions, directions, the meaning of the signal codes, or the position of the receiver. It has the first lines of the
   import files to copy. Live and Trains link to it when they have no trains for one of these reasons.
+
 ### Changed
 - Hub: `/api/stats` and `/metrics` answer faster with a large database: the hub counts only the messages that are new since the last
   request, and all of them after it deletes old data.
+- Hub: a search for an ITC packet by ID or channel on the Message log page looks at one day for each page. When there are older
+  messages, “Older” goes on with the day before. Before, a search by ID stopped after the last day, and a search for a quiet channel
+  read all packets. The API paths `/api/raw/itc` and `/api/itc/packets` do the same: follow `next_before` until it is `null`, also
+  when a page is empty.
 
 ### Fixed
 - Hub: `received` in `/api/stats` and `fredhub_messages_received_total` in `/metrics` counted a packet with an ITC beacon twice. The
@@ -31,6 +36,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   `db insert failed` in the log, or an EOT message was stored for the device `-1`.
 - Hub API: `/api/trains/{id}` (page Train details) finds the visit of a locomotive that had more than 1,000 visits after it, and
   reads less data for each train.
+- Hub: the list of one ITC message type with few messages opens at once with a large database. Before, the hub read all stored
+  packets.
 
 ### Security
 - Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that

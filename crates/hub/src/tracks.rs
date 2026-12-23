@@ -453,7 +453,10 @@ mod tests {
         .unwrap();
         assert!(old.corridor.is_empty() && !stale(&old, &[], 1) && stale(&old, &c, 1));
         // and one without lines at once: the query can have run out of time
-        let empty = Tracks { lines: vec![], ..old };
+        let empty = Tracks {
+            lines: vec![],
+            ..old
+        };
         assert!(stale(&empty, &[], 1));
     }
 
@@ -490,8 +493,14 @@ mod tests {
             (r.map(|t| t.lines.len()).ok(), cache.exists())
         };
         let late = "runtime error: Query timed out in \\\"query\\\" at line 1 after 91 seconds.";
-        assert_eq!(ask(format!(r#"{{"elements":[],"remark":"{late}"}}"#)), (None, false));
-        assert_eq!(ask(format!(r#"{{"elements":[{way}],"remark":"{late}"}}"#)), (None, false));
+        assert_eq!(
+            ask(format!(r#"{{"elements":[],"remark":"{late}"}}"#)),
+            (None, false)
+        );
+        assert_eq!(
+            ask(format!(r#"{{"elements":[{way}],"remark":"{late}"}}"#)),
+            (None, false)
+        );
         assert_eq!(ask(r#"{"error":"no"}"#.into()), (None, false));
         // no railway near, and a complete answer
         assert_eq!(ask(r#"{"elements":[]}"#.into()), (Some(0), true));

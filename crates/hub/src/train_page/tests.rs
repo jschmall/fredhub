@@ -258,7 +258,10 @@ fn an_old_visit_is_found() {
     }
     d.conn.execute_batch("COMMIT").unwrap();
     let v = d.itc_visit("49f001", 1).unwrap().unwrap();
-    assert_eq!((v["id"].as_i64(), v["start_ms"].as_i64()), (Some(1), Some(10_000)));
+    assert_eq!(
+        (v["id"].as_i64(), v["start_ms"].as_i64()),
+        (Some(1), Some(10_000))
+    );
     assert_eq!(v["radio_id"], "49f001");
     // the visit of another radio is not this train's
     assert!(d.itc_visit("49f002", 1).unwrap().is_none());

@@ -4,6 +4,7 @@
 //! `stream_offset_s`, which only means something inside one fredd run).
 
 use crate::db::Db;
+use crate::raw::Where;
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -54,6 +55,12 @@ pub const SHORT_TYPES: &str = "1, 3, 5";
 /// `link_type` filter value for both wayside types (0x33 half rate, 0x34 full rate).
 pub const ANY_WAYSIDE: i64 = -1;
 
+/// A link type with fewer stored packets than this is read with its index.
+const FEW: i64 = 20_000;
+
+/// A search for an ID or a channel looks at this much time for one page.
+const SEARCH_MS: i64 = 86_400_000;
+
 const CH0: i64 = 217_587_500;
 
 fn channel_of(hz: i64) -> i64 {
@@ -93,6 +100,29 @@ fn tenths(v: Option<f64>) -> Option<i64> {
 pub fn parse_fields(link_type: i64, payload: &[u8]) -> Value {
     serde_json::to_value(fredhub_core::itc::link::parse(link_type as u8, payload))
         .unwrap_or(Value::Null)
+}
+
+/// Which stored packets to read. Without `since`, a search for an ID or a channel looks at one day
+/// for each page, except in a link type with few packets.
+#[derive(Debug, Default, Clone)]
+pub struct PacketQuery<'a> {
+    pub link_type: Option<i64>,
+    pub channel_hz: Option<i64>,
+    pub since: Option<i64>,
+    /// An ID in the packet: searched in the payload, then checked in the parsed fields.
+    pub id: Option<&'a str>,
+    /// Only packets with a lower id.
+    pub before: Option<i64>,
+    pub limit: i64,
+}
+
+/// One page of stored packets, newest first.
+#[derive(Debug, Default)]
+pub struct PacketPage {
+    pub items: Vec<Value>,
+    /// `before` of the next page (none: this is the last one). A page can have no packets and
+    /// still have a next one.
+    pub next_before: Option<i64>,
 }
 
 /// One stored packet, as read back.
@@ -372,81 +402,97 @@ impl Db {
         Ok(n)
     }
 
-    /// Stored packets, newest first, paged by id (`before`): of one link type, after `since`,
-    /// naming one ID (searched in the payload, then checked in the parsed fields). A search by
-    /// ID without `since` looks at the last day before the newest packet.
-    pub fn itc_packets(
-        &self,
-        link_type: Option<i64>,
-        since: Option<i64>,
-        id: Option<&str>,
-        before: Option<i64>,
-        limit: i64,
-    ) -> Result<Vec<Value>> {
-        self.itc_packets_on(link_type, None, since, id, before, limit)
-    }
-
-    /// As [`Db::itc_packets`], on one channel (Hz) only when `channel_hz` is given.
-    pub fn itc_packets_on(
-        &self,
-        link_type: Option<i64>,
-        channel_hz: Option<i64>,
-        since: Option<i64>,
-        id: Option<&str>,
-        before: Option<i64>,
-        limit: i64,
-    ) -> Result<Vec<Value>> {
-        let since = match (since, id) {
-            (Some(s), _) => s,
-            (None, Some(_)) => {
+    /// Stored packets, newest first.
+    pub fn itc_packets(&self, q: &PacketQuery) -> Result<PacketPage> {
+        let types = match q.link_type {
+            Some(ANY_WAYSIDE) => "p.link_type IN (51, 52)",
+            _ => "p.link_type = ?",
+        };
+        let ty = q.link_type.filter(|t| *t != ANY_WAYSIDE);
+        // the type index gives the packets of a type by time and not by id, so they must be sorted:
+        // good for a type with few packets, too much work for one with a million
+        let few = q.link_type.is_some()
+            && {
+                let mut w = Where::default();
+                match ty {
+                    Some(t) => w.add(types, t),
+                    None => w.conds.push(types),
+                }
+                w.opt("p.ts_ms >= ?", q.since);
+                let n: i64 = self.conn.query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM itc_packets p INDEXED BY itc_packets_type {} LIMIT {FEW})",
+                    w.sql()
+                ),
+                rusqlite::params_from_iter(&w.params),
+                |r| r.get(0),
+            )?;
+                n < FEW
+            };
+        let mut w = Where::default();
+        match ty {
+            Some(t) => w.add(types, t),
+            None if q.link_type.is_some() => w.conds.push(types),
+            None => (),
+        }
+        w.opt("p.ts_ms >= ?", q.since);
+        w.opt("p.id < ?", q.before);
+        w.opt("p.channel = ?", q.channel_hz.map(channel_of));
+        if let Some(id) = q.id {
+            w.add("instr(p.payload, ?) > 0", id_bytes(id));
+        }
+        // where this page stops looking, when older packets are left
+        let mut stop = None;
+        let from = if few {
+            RAW_FROM.replacen(" p ", " p INDEXED BY itc_packets_type ", 1)
+        } else {
+            if let Some(s) = q.since {
+                w.add("p.id >= ?", id_at(&self.conn, s)?);
+            } else if q.id.is_some() || q.channel_hz.is_some() {
                 let newest: Option<i64> = self
                     .conn
                     .query_row(
-                        "SELECT ts_ms FROM itc_packets ORDER BY id DESC LIMIT 1",
-                        [],
+                        "SELECT ts_ms FROM itc_packets WHERE id < ?1 ORDER BY id DESC LIMIT 1",
+                        [q.before.unwrap_or(i64::MAX)],
                         |r| r.get(0),
                     )
                     .optional()?;
-                newest.map_or(0, |t| t - 86_400_000)
+                let first = newest.map_or(Ok(0), |t| id_at(&self.conn, t - SEARCH_MS))?;
+                w.add("p.id >= ?", first);
+                stop = Some(first).filter(|f| {
+                    self.conn
+                        .prepare_cached("SELECT 1 FROM itc_packets WHERE id < ?1")
+                        .and_then(|mut st| st.exists([f]))
+                        .unwrap_or(false)
+                });
             }
-            (None, None) => 0,
+            RAW_FROM.replacen(" p ", " p NOT INDEXED ", 1)
         };
-        // with a link type the type index finds the rows; the id bound only helps without one
-        let first = if link_type.is_some() && since == 0 {
-            0
-        } else {
-            id_at(&self.conn, since)?
-        };
-        let pat = id.map(id_bytes);
         let mut st = self.conn.prepare(&format!(
-            "SELECT {RAW_COLS} FROM {RAW_FROM}
-             WHERE (?1 IS NULL OR p.link_type = ?1 OR (?1 = -1 AND p.link_type IN (51, 52))) AND p.ts_ms >= ?2 AND p.id >= ?3 AND p.id < ?4
-               AND (?5 IS NULL OR instr(p.payload, ?5) > 0)
-               AND (?6 IS NULL OR p.channel = ?6)
-             ORDER BY p.id DESC"
+            "SELECT {RAW_COLS} FROM {from} {} ORDER BY p.id DESC",
+            w.sql()
         ))?;
-        let mut rows = st.query(params![
-            link_type,
-            since,
-            first,
-            before.unwrap_or(i64::MAX),
-            pat,
-            channel_hz.map(channel_of)
-        ])?;
-        let mut out = Vec::new();
+        let mut rows = st.query(rusqlite::params_from_iter(&w.params))?;
+        let mut items = Vec::new();
         while let Some(r) = rows.next()? {
-            let m = raw_row(r)?.message();
-            if let Some(id) = id {
+            let raw = raw_row(r)?;
+            let row = raw.id;
+            let m = raw.message();
+            if let Some(id) = q.id {
                 if !crate::db::itc_ids(&m).iter().any(|x| x == id) {
                     continue;
                 }
             }
-            out.push(m);
-            if out.len() as i64 >= limit {
+            items.push(m);
+            if items.len() as i64 >= q.limit {
+                stop = Some(row);
                 break;
             }
         }
-        Ok(out)
+        Ok(PacketPage {
+            items,
+            next_before: stop,
+        })
     }
 }
 
@@ -464,9 +510,17 @@ mod tests {
             "header_errors":1,"level_dbfs":-42.3,"freq_offset_hz":-54.1,"fields":fields});
         let ts = 1_796_944_675_479;
         let id = db.insert_itc_packet(ts + 30, ts, &msg).unwrap();
-        let mut back = db
-            .itc_packets(None, None, Some("49aaaa"), None, 10)
-            .unwrap();
+        let find = |link_type, id| {
+            db.itc_packets(&PacketQuery {
+                link_type,
+                id,
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap()
+            .items
+        };
+        let mut back = find(None, Some("49aaaa"));
         assert_eq!(back.len(), 1);
         let b = back[0].as_object_mut().unwrap();
         assert_eq!(b.remove("id"), Some(json!(id)));
@@ -474,14 +528,8 @@ mod tests {
         assert_eq!(b.remove("rx_ms"), Some(json!(ts + 30)));
         assert_eq!(Value::Object(b.clone()), msg);
         // the ID is searched in the payload, then checked in the fields
-        assert!(db
-            .itc_packets(None, None, Some("aaaa04"), None, 10)
-            .unwrap()
-            .is_empty());
-        assert!(db
-            .itc_packets(Some(1), None, None, None, 10)
-            .unwrap()
-            .is_empty());
+        assert!(find(None, Some("aaaa04")).is_empty());
+        assert!(find(Some(1), None).is_empty());
         assert_eq!(id_bytes("780299901203"), 780299901203u64.to_be_bytes()[3..]);
         // an off-grid frequency keeps its Hz
         assert_eq!(hz_of(channel_of(220_700_000)), 220_700_000);
@@ -502,7 +550,12 @@ mod tests {
         for (t, m) in [(1, &old), (2, &new), (3, &odd)] {
             db.insert_itc_packet(t, t, m).unwrap();
         }
-        let back = db.itc_packets(Some(7), None, None, None, 10).unwrap();
+        let q = PacketQuery {
+            link_type: Some(7),
+            limit: 10,
+            ..Default::default()
+        };
+        let back = db.itc_packets(&q).unwrap().items;
         let f = |i: usize| &back[i]["fields"];
         // newest first
         assert_eq!(f(2)["kind"], "base_timing");
@@ -595,7 +648,12 @@ mod tests {
             "import"
         );
         assert_eq!(db.itc_model_prepare().unwrap(), 0);
-        let p = db.itc_packets(None, Some(0), None, None, 10).unwrap();
+        let q = PacketQuery {
+            since: Some(0),
+            limit: 10,
+            ..Default::default()
+        };
+        let p = db.itc_packets(&q).unwrap().items;
         assert_eq!(
             (p.len(), p[0]["id"].as_i64(), p[0]["rx_ms"].as_i64()),
             (1, Some(9), Some(1100))
@@ -605,5 +663,75 @@ mod tests {
         assert_eq!(v[0]["loco"]["number"], "100");
         drop(db);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// 30,000 packets in 10 days: type 5 on two channels, a type 6 packet each 1,000, and a radio
+    /// that is heard on the first and the last day only.
+    fn ten_days() -> Db {
+        let d = Db::open(":memory:", 120_000).unwrap();
+        d.conn.execute_batch("BEGIN").unwrap();
+        for i in 0..30_000i64 {
+            let radio = if i % 100 == 7 && !(3_000..27_000).contains(&i) {
+                "49bbbb"
+            } else {
+                "49aaaa"
+            };
+            let t = i * 28_800;
+            let m = json!({"channel_hz": if i % 3_000 == 5 { 220_712_500 } else { 220_137_500 }, "mode": "FR",
+                "link_type": if i % 1_000 == 9 { 6 } else { 5 }, "len": 18,
+                "payload": format!("48aa01fd00040000c1000000{radio}04")});
+            insert(&d.conn, None, t, t, &m).unwrap();
+        }
+        d.conn.execute_batch("COMMIT").unwrap();
+        d
+    }
+
+    #[test]
+    fn a_search_goes_back_one_day_for_each_page() {
+        let d = ten_days();
+        let all = |q: PacketQuery| {
+            let (mut q, mut n, mut pages, mut last) = (q, 0, 0, i64::MAX);
+            loop {
+                let p = d.itc_packets(&q).unwrap();
+                for m in &p.items {
+                    let id = m["id"].as_i64().unwrap();
+                    assert!(id < last, "newest first, each one once");
+                    last = id;
+                }
+                (n, pages) = (n + p.items.len(), pages + 1);
+                match p.next_before {
+                    Some(b) => q.before = Some(b),
+                    None => return (n, pages),
+                }
+            }
+        };
+        let q = |link_type, channel_hz, id, since| PacketQuery {
+            link_type,
+            channel_hz,
+            since,
+            id,
+            before: None,
+            limit: 50,
+        };
+        // 30 packets on the first day and 30 on the last: pages without packets lie between
+        assert_eq!(all(q(None, None, Some("49bbbb"), None)).0, 60);
+        let first = d.itc_packets(&q(None, None, Some("49bbbb"), None)).unwrap();
+        assert_eq!(first.items.len(), 30);
+        let day2 = PacketQuery {
+            before: first.next_before,
+            ..q(None, None, Some("49bbbb"), None)
+        };
+        let day2 = d.itc_packets(&day2).unwrap();
+        assert!(day2.items.is_empty() && day2.next_before.is_some());
+        assert_eq!(all(q(None, Some(220_712_500), None, None)).0, 10);
+        assert_eq!(all(q(Some(5), Some(220_712_500), None, None)).0, 10);
+        // with a start time, one page has all of it
+        assert_eq!(all(q(None, Some(220_712_500), None, Some(0))), (10, 1));
+        // a type with few packets: all of it at once
+        assert_eq!(all(q(Some(6), None, None, None)), (30, 1));
+        assert_eq!(all(q(Some(6), Some(220_137_500), None, None)), (30, 1));
+        assert_eq!(all(q(Some(6), None, None, Some(15_000 * 28_800))), (15, 1));
+        assert_eq!(all(q(Some(5), None, None, None)).0, 29_970);
+        assert_eq!(all(q(None, None, None, None)), (30_000, 601));
     }
 }

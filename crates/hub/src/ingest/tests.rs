@@ -405,7 +405,11 @@ fn very_large_numbers_cause_no_database_error() {
                     Incoming::ItcPacket(m) => {
                         store_itc_one(&st, ItcMessage::Packet(m)) && {
                             let db = st.db.lock().unwrap();
-                            db.itc_packets(None, None, None, None, 1).is_ok()
+                            db.itc_packets(&crate::itc_store::PacketQuery {
+                                limit: 1,
+                                ..Default::default()
+                            })
+                            .is_ok()
                         }
                     }
                     Incoming::ItcBeacon(m) => store_itc_one(&st, ItcMessage::Beacon(m)),

@@ -1175,15 +1175,14 @@ mod tests {
     #[test]
     fn made_up_bases_do_not_fill_the_table() {
         let mut db = Db::open(":memory:", 120_000).unwrap();
-        let m = |base: String| {
-            json!({"schema":1,"type":"itc","itc":{"kind":"beacon","base_id":base,"lat":45.5,"lon":-100.25,"channel":102}})
-        };
+        let m = |base: String| json!({"schema":1,"type":"itc","itc":{"kind":"beacon","base_id":base,"lat":45.5,"lon":-100.25,"channel":102}});
         for t in 1..=2 {
             db.insert_itc_beacon(t, &m("48f001".into())).unwrap();
         }
         db.conn.execute_batch("BEGIN").unwrap();
         for i in 0..MAX_ITC_BASES + 50 {
-            db.insert_itc_beacon(10 + i, &m(format!("{i:06x}"))).unwrap();
+            db.insert_itc_beacon(10 + i, &m(format!("{i:06x}")))
+                .unwrap();
         }
         db.conn.execute_batch("COMMIT").unwrap();
         let all = db.itc_bases().unwrap();
@@ -1201,7 +1200,9 @@ mod tests {
         let mut x = 1u64;
         let mut t = 0;
         for _ in 0..600 {
-            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
             let r = (x >> 33) as i64;
             t += r % 700;
             let m = json!({"schema":1,"type":"dpu","freq_hz":457_925_000 + r / 7 % 2,

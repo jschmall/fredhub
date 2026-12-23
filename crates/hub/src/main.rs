@@ -2162,7 +2162,7 @@ async fn api_itc_wayside(
     })
 }
 
-/// Stored packets, newest first. Next page: `before` = the last `id` of this one.
+/// Stored packets, newest first. Next page: `before` = `next_before` of this one.
 async fn api_itc_packets(State(st): State<St>, Query(q): Query<ItcQuery>) -> ApiResult<Response> {
     let ty = match q.link_type.as_deref().filter(|s| !s.is_empty()) {
         Some(s) => match raw::parse_link_type(s) {
@@ -2173,13 +2173,18 @@ async fn api_itc_packets(State(st): State<St>, Query(q): Query<ItcQuery>) -> Api
     };
     let limit = q.limit(100);
     let id = q.id.as_deref().map(str::to_ascii_lowercase);
-    let packets = st
-        .read()
-        .itc_packets(ty, q.since, id.as_deref(), q.before, limit)?;
-    let next = (packets.len() as i64 == limit)
-        .then(|| packets.last().and_then(|p| p["id"].as_i64()))
-        .flatten();
-    Ok(Json(serde_json::json!({ "packets": packets, "next_before": next })).into_response())
+    let p = st.read().itc_packets(&itc_store::PacketQuery {
+        link_type: ty,
+        channel_hz: None,
+        since: q.since,
+        id: id.as_deref(),
+        before: q.before,
+        limit,
+    })?;
+    Ok(
+        Json(serde_json::json!({ "packets": p.items, "next_before": p.next_before }))
+            .into_response(),
+    )
 }
 
 /// Raw data page: stored frames, messages or packets of one kind, newest first, paged by id.
