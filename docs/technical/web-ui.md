@@ -259,6 +259,9 @@ the fields in the [matrix](#field--source-matrix). Links to a mockup show the la
 - **Rail information** (closed at first; `#/waysides?info=1` opens it): for each line with a heard signal site, how many sites have a
   mile marker and a position, if the directions are imported, and if the signal codes have a known meaning. The title names what is
   missing. For the gaps it has the first lines of the import files to copy. File: `js/rail-info.js`; no API of its own.
+  **Learned from the trains** is below it: per line the signal sites in order, the direction of each signal with its number of trains, the
+  newest trains, the sites without a place, and signals that do not agree with the import. File: `js/learned-line.js`, from
+  `/api/itc/lines/learned` (`inferred`), loaded only while the card is open.
 - ITC off: the last known states, faint, with the time.
 
 ### Train-control radio

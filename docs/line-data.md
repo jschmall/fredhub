@@ -115,7 +115,8 @@ railroad	line	rising	falling	first_signal	equations	status
 | `status` | Optional: `confirmed` or `inferred` (default) |
 | `evidence` | Optional: a note |
 
-To find `first_signal`, look at one train whose direction you know. The signal that changes to 14 or 15 (restricting or stop) when the
+fredhub can estimate `first_signal`: open **Signals**, select **Rail information**, and look at **Learned from the trains**. If the
+estimate is good enough, the first lines of the file have it. To find it yourself, look at one train whose direction you know. The signal that changes to 14 or 15 (restricting or stop) when the
 front of the train passes is a signal for that direction.
 
 ## Import

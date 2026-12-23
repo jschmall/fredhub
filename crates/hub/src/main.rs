@@ -10,6 +10,7 @@ mod ingest;
 mod itc;
 mod itc_stats;
 mod itc_store;
+mod learn_line;
 mod raw;
 mod receivers;
 mod setup;
@@ -209,7 +210,12 @@ struct AppState {
     /// Live messages sent, by kind; train model update counts and time (`/api/stats`).
     live_counts: Mutex<BTreeMap<String, u64>>,
     model_stats: Mutex<ModelStats>,
+    /// The last answer of `/api/itc/lines/learned`; none after a wayside or line import.
+    learned: Mutex<Option<Value>>,
 }
+
+/// `/api/itc/lines/learned` is worked out again when its last answer is older than this.
+const LEARN_EVERY_MS: i64 = 10 * 60_000;
 
 /// Train model update counts and times: running totals since the start (`*_ms`), the last
 /// run's time (`*_last_ms`) and the first full update's (slower: a cold page cache).
@@ -557,6 +563,7 @@ async fn main() -> Result<()> {
         packets: broadcast::channel(1024).0,
         live_counts: Mutex::default(),
         model_stats: Mutex::default(),
+        learned: Mutex::default(),
     });
     {
         let st = state.clone();
@@ -709,6 +716,7 @@ fn app(state: St) -> Router {
         .route("/api/itc/locos/{radio}", get(api_itc_loco))
         .route("/api/itc/visits", get(api_itc_visits))
         .route("/api/itc/line", get(api_itc_line))
+        .route("/api/itc/lines/learned", get(api_itc_lines_learned))
         .route("/api/itc/waysides", get(api_itc_waysides))
         .route("/api/itc/waysides/history", get(api_itc_wayside_history))
         .route("/api/itc/waysides/{wiu}", get(api_itc_wayside))
@@ -2171,6 +2179,27 @@ async fn api_itc_line(State(st): State<St>) -> ApiResult<Json<Value>> {
     Ok(Json(v))
 }
 
+/// What the trains show about each line heard (`learn_line`). Worked out again at most every
+/// [`LEARN_EVERY_MS`]; a request during that time gets the last answer.
+async fn api_itc_lines_learned(State(st): State<St>) -> ApiResult<Json<Value>> {
+    let v = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut last = st.learned.lock().unwrap();
+        if let Some(v) = last
+            .as_ref()
+            .filter(|v| now - v["now_ms"].as_i64().unwrap_or(0) < LEARN_EVERY_MS)
+        {
+            return Ok(v.clone());
+        }
+        let v = st.read().learned_lines(now)?;
+        *last = Some(v.clone());
+        Ok(v)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(v))
+}
+
 async fn api_itc_waysides(State(st): State<St>) -> ApiResult<Json<Value>> {
     let w = st.read().itc_waysides()?;
     Ok(Json(serde_json::json!({ "waysides": w })))
@@ -2322,6 +2351,7 @@ async fn api_itc_waysides_import(
     let r = with_writer(&st, move |db| db.import_waysides(&body, now)).await;
     match r {
         Ok((ok, new, skip)) => {
+            *st.learned.lock().unwrap() = None;
             Json(serde_json::json!({"imported": ok, "new": new, "skipped": skip})).into_response()
         }
         Err(e) => bad_request(&e.to_string()),
@@ -2339,6 +2369,7 @@ async fn api_itc_lines_import(State(st): State<St>, headers: HeaderMap, body: St
         Ok(n) => {
             // the records are built again by the model loop
             st.trains_ready.store(false, Ordering::Release);
+            *st.learned.lock().unwrap() = None;
             Json(serde_json::json!({"imported": n})).into_response()
         }
         Err(e) => bad_request(&e.to_string()),
@@ -2760,6 +2791,7 @@ pub(crate) mod tests {
             packets: super::broadcast::channel(16).0,
             live_counts: Default::default(),
             model_stats: Default::default(),
+            learned: Default::default(),
         })
     }
 

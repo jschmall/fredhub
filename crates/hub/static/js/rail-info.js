@@ -38,8 +38,8 @@ export function railRows(waysides, lines) {
 const cell = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 /** The start of waysides-in.tsv (docs/line-data.md): the sites without a mile marker or position, with what fredhub has. */
 export const sitesTsv = (rows) => ["wiu\tname\tmilepost", ...rows.flatMap((r) => r.missing).map((w) => [w.wiu, cell(w.name), w.milepost ?? ""].join("\t"))].join("\n");
-/** The start of lines.tsv: the import refuses a row without `first_signal`. */
-export const linesTsv = (rows) => ["railroad\tline\trising\tfalling\tfirst_signal", ...rows.filter((r) => !r.directions).map((r) => `${r.railroad}\t${r.line}\t\t\t`)].join("\n");
+/** The start of lines.tsv: the import refuses a row without `first_signal`. `first`: the learned ones (`firstSignals`). */
+export const linesTsv = (rows, first = {}) => ["railroad\tline\trising\tfalling\tfirst_signal", ...rows.filter((r) => !r.directions).map((r) => `${r.railroad}\t${r.line}\t\t\t${first[`${r.railroad}:${r.line}`] || ""}`)].join("\n");
 
 const CODES = { known: "Known", part: "Some are unknown", unknown: "Unknown", none: "No code heard" };
 
@@ -61,8 +61,8 @@ export function railSummary(rows, station) {
   return rows.length ? "Complete" : "No signal site heard";
 }
 
-/** The body of the card. */
-export function railHtml(rows, station) {
+/** The body of the card. `first`: see `linesTsv`. */
+export function railHtml(rows, station, first = {}) {
   const part = (n, of) => `<span class="${n < of ? "bad" : "ok"}">${n} of ${of}</span>`;
   const table = rows.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Line</th><th>Signal sites heard</th><th>With mile marker</th><th>With position</th><th>Directions</th><th>Signal codes</th></tr></thead><tbody>${rows.map((r) => `<tr class="row">`
     + `<td class="c1"><b>${esc(cap(r.label))}</b> <span class="muted">Railroad ${esc(r.railroad)}, line ${esc(r.line)}</span></td>`
@@ -78,7 +78,7 @@ export function railHtml(rows, station) {
     todo.push(`<h3>Mile markers and positions</h3><p>${count(sites, "signal site")} without a mile marker or a position. These are the first lines of the file for signal sites. Add the mile markers that you know. Write ~ before a number that is not exact.</p>${copyHtml("ri-sites", sitesTsv(rows))}`);
   }
   if (noDir) {
-    todo.push(`<h3>Directions</h3><p>${count(noDir, "line")} without directions. These are the first lines of the file for lines. Fill in the empty columns.</p>${copyHtml("ri-lines", linesTsv(rows))}`);
+    todo.push(`<h3>Directions</h3><p>${count(noDir, "line")} without directions. These are the first lines of the file for lines. Fill in the empty columns.${rows.some((r) => !r.directions && first[`${r.railroad}:${r.line}`]) ? " fredhub estimated <code>first_signal</code> from the trains." : ""}</p>${copyHtml("ri-lines", linesTsv(rows, first))}`);
   }
   if (sites || noDir) todo.push(`<p>The guide tells you where to find this information, how to calculate the positions, and how to import the files. ${docLink("line-data.md", "Open the guide")}</p>`);
   if (rows.some((r) => r.codes === "unknown" || r.codes === "part")) {

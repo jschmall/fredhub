@@ -53,8 +53,51 @@ A railroad is **done** when every common code has a name backed by the evidence 
 - [x] Stop codes per railroad (for train detection), in the same file: column `class` (occupied, proceed, `-`),
   with the status of the row. UP: 14 and 15 occupied, inferred.
 - [ ] Read ITCMon's wayside files (`wius/rrr/rrrddd.json`), so people can use what they already have. Check its licence first.
-- [ ] Learn wayside order and direction from train movements. For now the direction of rising group numbers and
-  which way signal 1 faces are line data (`fredhub --import-lines`), set from observed trains.
+- [x] Learn wayside order, signal facing and train direction from train movements (next section).
+- [ ] Use what is learned in the train model. For now the trains on Live and Trains need line data (`fredhub --import-lines`):
+  the direction of rising group numbers and which way signal 1 faces.
+- [ ] Facing per signal in the line data. The import has one rule for a line (signal 1 one way, the others the other way). On the
+  confirmed line one signal of a site with four signals does not follow it.
+
+## Learned from the trains
+
+Code: `crates/hub/src/learn_line.rs`. API: [`/api/itc/lines/learned`](http-api.md#learned-lines). Everything it says is **inferred**.
+
+It reads the wayside changes of the last 30 days and the class of each code (proceed or occupied). It does not read the group
+numbers, mileposts or line data, except to choose which end of the finished order to write first.
+
+1. **Drops.** A change from proceed to occupied. When a train comes from behind a signal, this signal drops first, because the block is
+   taken, and the signal that faces the train drops after it. So a drop is not counted when another signal of the same wayside
+   drops within 20 minutes while the first is still occupied. Two signals that drop in one message are not a train.
+2. **Links.** Signal B drops again and again about the same time after signal A (20 s to 30 min, within a factor of 1.6 of the middle).
+   A link needs 4 trains or more, half of the drops of the signal with fewer, and a chance of less than 1 in a million to be random.
+3. **Chains.** Linked signals face the same way. Each gets a place in minutes of travel, from the strongest link to the weakest. A link
+   that puts one wayside in two places is refused. The chains of the two directions are mirror images: they are laid over each other.
+4. **Checks.** A signal whose links do not agree has no facing. Of two waysides near each other that share less than 20% of their trains,
+   the one with fewer trains gets no place (a branch, or another track). A part of a line needs 4 waysides.
+5. **Trains.** The chaining of the [train model](architecture.md#train-model), with the learned order and facing. A train must pass half of
+   the waysides on its way, and need at least half of the usual time.
+
+What it cannot do:
+
+- **Railroads without a code table.** The same method on changes of any code, without their classes, gave a wrong order on the confirmed line.
+- **Compass directions.** Handovers between base stations during the trains went 53% one way and 47% the other: no evidence.
+  A direction is "towards wayside X".
+- **Mileposts and positions.** The minutes between waysides are travel times, not distances.
+
+Test on the one confirmed line (4 days, 59 waysides heard, 111 trains by the imported data). The learner did not see the import:
+
+| Trains | Tests | Waysides with a place | In the wrong order | Signals: same as the import, different, unknown | Trains: right direction, wrong, not found |
+|---|---|---|---|---|---|
+| 5 | 4 | 0 of 44-54 | 0 | 0, 0, all | 0, 0, all |
+| 10 | 4 | 0 to 30 of 50-55 | 0 | 0-30, 0, 107-145 | 0-14, 0, 2-12 |
+| 20 | 4 | 15 to 43 of 50-56 | 0 | 17-81, 0, 56-115 | 8-30, 0, 1-12 |
+| 50 | 3 | 44 to 49 of 56 | 0 | 86-94, 0-1, 52-62 | 43-50, 0, 4-6 |
+| All (111) | 1 | 51 of 59 | 0 | 100, 1, 55 | 103, 0, 13 |
+
+- With all trains it also found 6 that the import does not give. They are short and probably not real.
+- The one different signal is the one of the four-signal site above. 21 of its 22 drops fit the learned direction.
+- The limits were chosen on the same 4 days, and one line cannot show that this works on other lines or railroads.
 
 ## How to help
 

@@ -26,6 +26,12 @@ changed setting) and **Update** (something to do). Entries use the file names an
   to all stored trains.
 - Hub API: `/api/itc/line` has `more` (the other lines near the receiver) and `line.name`. In `/api/config`, each of the `lines` near the receiver has
   `station_milepost` and `station_off_m`.
+- Signals page: **Learned from the trains**, in **Rail information**. fredhub estimates the order of the signal sites of a line, the
+  direction of each signal, and the end of the line that each train went to, from the times when signals change. No import is
+  necessary, but the meaning of the railroad's signal codes must be known (today: Union Pacific). What is not clear stays unknown. It
+  cannot find mile markers or compass directions. Imported directions are always used first, and the card shows where the trains do not agree
+  with them. Live and Trains do not use the learned data yet.
+- Hub API: `/api/itc/lines/learned` has the same data.
 
 ### Changed
 - The Doppler speed (still not shown) uses the distance of the line that the train is on. When two main lines are near, the line is

@@ -38,7 +38,9 @@ Code: `by_prefix`, `radio_kind`, `packet_radios` and `loco_end` in `crates/core/
 
 ## Step 3: line and railroad data
 
-- [ ] Learn wayside order, direction and signal facing from train movements (also in [itc-railroads.md](technical/itc-railroads.md))
+- [x] Learn wayside order, direction and signal facing from train movements ([itc-railroads.md](technical/itc-railroads.md#learned-from-the-trains)).
+  Signals shows them. Tested on one line only
+- [ ] Use a learned line on Live and Trains when no line data is imported
 - [ ] Data pack, separate from the program: code tables, lines, wayside positions; each value with evidence and confidence
 - [ ] Load a pack by location; local corrections always win
 - [ ] Export a line, so that users can contribute

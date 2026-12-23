@@ -16,6 +16,7 @@ import { CODES_UNKNOWN, codesUnknown, emptyHtml, emptyList, signalReason } from 
 import { emptyFacts } from "../empty-data.js";
 import { copyFrom } from "../copy.js";
 import { railHtml, railRows, railSummary } from "../rail-info.js";
+import { firstSignals, learnedHtml } from "../learned-line.js";
 import {
   RANGES, FILTERS, rangeOf, view, notLiveText, lanesModel, lanesSvg, lanesLegend, tableRows, filterRows,
   filterCounts, tableHtml, detailHtml,
@@ -36,14 +37,26 @@ let seq = 0;
 let moreOpen = false;
 const folds = new Set(); // open folds of the detail, kept when the page draws again
 
+let learned = null; // /api/itc/lines/learned
+let learnedErr = null;
+let learnedShown = "";
 let railShown = ""; // the HTML on screen: drawn again only after a change, so that a selected text stays selected
 
 function drawRail() {
   const rows = railRows(list, hist.lines);
   const station = config.current?.lat != null;
-  const html = railHtml(rows, station);
+  const html = railHtml(rows, station, firstSignals(learned));
   el.querySelector("#ws-rail .right").textContent = railSummary(rows, station);
   if (html !== railShown) el.querySelector("#ws-rail-body").innerHTML = railShown = html;
+  const lh = learnedErr ? errorHtml(learnedErr) : learnedHtml(learned, rows);
+  if (lh !== learnedShown) el.querySelector("#ws-learned-body").innerHTML = learnedShown = lh;
+}
+
+/** What fredhub learned from the trains: only while its part of the card is open (the hub works it out on request). */
+async function loadLearned() {
+  if (!el?.querySelector("#ws-rail")?.open) return;
+  try { learned = await api("api/itc/lines/learned"); learnedErr = null; } catch (e) { learnedErr = e; }
+  if (onScreen()) drawRail();
 }
 
 /** Put the detail in a box; its open folds stay open. */
@@ -232,12 +245,14 @@ export async function renderWaysides(page, q = {}) {
       <p class="card-intro" id="ws-sub"></p>
       <div class="body scroll" id="ws-lanes"><p class="muted">Please wait…</p></div>
       <div class="body" id="ws-legend" style="padding-top:0"></div></section>
-    <details class="card fold" id="ws-rail"><summary>Rail information <span class="right"></span></summary><div id="ws-rail-body"></div></details>
+    <details class="card fold" id="ws-rail"><summary>Rail information <span class="right"></span></summary><div id="ws-rail-body"></div>
+      <div class="body su-help rail-todo learned"><h3>Learned from the trains</h3><div id="ws-learned-body"></div></div></details>
     <p class="trains-hidden muted" id="ws-hidden"></p>
     <p class="muted" style="font-size:12px">The railroad does not publish its signal codes. fredhub estimated their meaning from train movements. A meaning can be incorrect.</p>
   </div>`;
-  railShown = "";
+  railShown = learnedShown = "";
   bind();
+  el.querySelector("#ws-rail").addEventListener("toggle", loadLearned);
   draw1 = () => draw();
   await load();
   if (!page.isConnected) return; // another page is open now
@@ -245,7 +260,7 @@ export async function renderWaysides(page, q = {}) {
   // the link "See what is missing" of an empty page
   const rail = el.querySelector("#ws-rail");
   if (q.info && rail) { rail.open = true; rail.scrollIntoView(); }
-  follow("waysides", () => load().then(draw));
+  follow("waysides", () => { loadLearned(); return load().then(draw); });
 }
 
 /** A wayside's own page (#/wayside/{wiu}): its lane and detail over the last 24 h, for a phone or a link. */
