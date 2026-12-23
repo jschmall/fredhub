@@ -40,7 +40,7 @@ function decoders(on = ["eot", "hot", "dpu", "itc"]) {
     dec("fredd-hot", "dpu-452925000", a("hot"), { freq_hz: 452_925_000 }),
     dec("fredd-itc", "itc", a("itc"), {
       freq_hz: null, input: "rtlsdr:serial=TEST3", sample_rate: 2_400_000, ppm: 6, cpu_pct: 33,
-      itc_offset_hz: -42, itc_gate_duty: 0.41, itc_crc_fail: 12,
+      itc_offset_hz: -42, itc_gate_duty: 0.41, itc_crc_fail: 12, itc_added_channels: [], itc_missing_channels: [],
       itc_channels: [220_137_500, 220_962_500, 221_337_500].map((f, i) => ({ freq_hz: f, packets: 1000 * (i + 1), crc_fail: i, floor_dbfs: -80, gate_opens: 3, duty: 0.4 })),
     }),
   ];
@@ -191,6 +191,16 @@ test("a source that is down but has stored data keeps its tile and its counts", 
   assert.match(html, /data-src="dpu"/);
   assert.match(html, /data-stored="dpu"/);
   assert.match(html, /No report after fredhub started/);
+});
+
+test("channels that radio towers name", () => {
+  const list = (extra) => decoders().map((d) => (d.stats.channel === "itc" ? { ...d, stats: { ...d.stats, ...extra } } : d));
+  const html = (extra) => D.pageHtml({ ...DATA, decoders: list(extra) }, src(S.ALL, S.ALL, BANDS), { now: NOW });
+  for (const none of [{}, { itc_added_channels: [], itc_missing_channels: [] }]) assert.doesNotMatch(html(none), /Radio towers here|radio towers name/);
+  assert.match(html({ itc_missing_channels: [221_437_500, 221_712_500] }), /does not decode: 221\.4375, 221\.7125 MHz/);
+  const h = html({ itc_added_channels: [221_437_500, "<img>"], itc_missing_channels: [] });
+  assert.match(h, /name them: 221\.4375 MHz/);
+  assert.doesNotMatch(h, /<img|does not decode/);
 });
 
 test("a report with fields of the wrong type does not stop the page", () => {

@@ -163,6 +163,8 @@ An ITC fredd adds:
 | `itc_offset_hz`, `itc_offset_beacons` | Mean carrier offset of the last beacons (at most 64), and their number. The base stations are GPS-locked, so this is the frequency error of the SDR that is left after `FREDD_PPM` |
 | `itc_gate_duty` | Part of the time that the channels were decoded |
 | `itc_channels` | For each channel: `freq_hz`, `packets`, `crc_fail`, `floor_dbfs`, `gate_opens`, `duty` |
+| `itc_added_channels` | Channels (Hz) added because beacons name them (`FREDD_ITC_ADD_CHANNELS`). They are in `itc_channels` too |
+| `itc_missing_channels` | Channels (Hz) that at least two beacons name and this fredd does not decode |
 
 ## Probe channels
 

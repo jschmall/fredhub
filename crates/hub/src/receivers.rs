@@ -70,6 +70,14 @@ pub fn clean(msg: &mut Value) {
     if bad(m.get("itc_channels"), Value::is_array) {
         m.remove("itc_channels");
     }
+    for k in ["itc_added_channels", "itc_missing_channels"] {
+        if bad(m.get(k), Value::is_array) {
+            m.remove(k);
+        }
+        if let Some(a) = m.get_mut(k).and_then(Value::as_array_mut) {
+            a.retain(Value::is_number);
+        }
+    }
     if let Some(a) = m.get_mut("itc_channels").and_then(Value::as_array_mut) {
         a.retain(Value::is_object);
         for c in a.iter_mut().filter_map(Value::as_object_mut) {
@@ -148,9 +156,10 @@ mod tests {
             "gain_db": null, "frames": 7, "new_field": "kept",
             "itc_channels": [{"freq_hz": 220112500, "duty": 0.5}]})
         );
-        let mut v = json!({"itc_channels": "many"});
+        let mut v = json!({"itc_channels": "many", "itc_added_channels": 3,
+            "itc_missing_channels": [221437500, "<b>", null]});
         clean(&mut v);
-        assert_eq!(v, json!({}));
+        assert_eq!(v, json!({"itc_missing_channels": [221437500]}));
     }
 
     #[test]

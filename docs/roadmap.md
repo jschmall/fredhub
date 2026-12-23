@@ -33,7 +33,8 @@ Code: `by_prefix`, `radio_kind`, `packet_radios` and `loco_end` in `crates/core/
 - [x] Empty pages give the reason, for example "signals heard, but the meaning of this railroad's codes is not known"
 - [x] Show which rail information is missing
 - [x] Documentation: [how to import signal sites and lines](line-data.md)
-- [ ] ITC channels: use the channels that beacons announce, not only the nine defaults
+- [x] ITC channels: use the channels that beacons announce, not only the nine defaults (`FREDD_ITC_ADD_CHANNELS`, off by default)
+- [ ] Test the added channels on the air in an area that uses other channels than the nine defaults
 
 ## Step 3: line and railroad data
 

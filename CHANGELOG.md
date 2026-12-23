@@ -12,6 +12,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ## [Unreleased]
 
 ### Added
+- **Setting:** `FREDD_ITC_ADD_CHANNELS` (default `false`): the ITC receiver also decodes the channels that the radio towers near you
+  name, not only the channels of `FREDD_ITC_CHANNELS`. The dongle must receive them without a new center frequency.
+- Receivers page, fredd log and stats (`itc_missing_channels`, `itc_added_channels`): the channels that radio towers name and the
+  receiver does not decode, and the channels that it added.
 - Signals page: **Rail information** shows, for each line that fredhub hears, what is missing to find trains from the signals: mile
   markers, positions, directions, the meaning of the signal codes, or the position of the receiver. It has the first lines of the
   import files to copy. Live and Trains link to it when they have no trains for one of these reasons.

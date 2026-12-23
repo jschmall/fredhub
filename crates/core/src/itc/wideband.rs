@@ -177,24 +177,10 @@ impl FftBank {
                 hf[k.rem_euclid(n as i64) as usize]
             })
             .collect();
-        let bin_hz = input_rate / n as f64;
-        let chans = offsets_hz
-            .iter()
-            .map(|&off| {
-                let bin = (off / bin_hz).round() as i64;
-                let r = off - bin as f64 * bin_hz;
-                let w = -std::f64::consts::TAU * r * decim as f64 / input_rate;
-                FftChan {
-                    bin,
-                    resid: (r != 0.0).then_some(((1.0, 0.0), (w.cos(), w.sin()))),
-                    fold: vec![Cf::default(); m],
-                }
-            })
-            .collect();
         let scratch_len = fwd
             .get_inplace_scratch_len()
             .max(inv.get_inplace_scratch_len());
-        Ok(FftBank {
+        let mut bank = FftBank {
             n,
             m,
             decim,
@@ -206,9 +192,32 @@ impl FftBank {
             start: -(overlap as i64),
             work: vec![Cf::default(); n],
             scratch: vec![Cf::default(); scratch_len],
-            chans,
+            chans: Vec::new(),
             taps: taps.len(),
-        })
+        };
+        for &off in offsets_hz {
+            bank.add(off, input_rate);
+        }
+        Ok(bank)
+    }
+
+    /// Add a channel, `offset_hz` from the capture's centre. Its first output sample is
+    /// [`FftBank::next_output`].
+    fn add(&mut self, offset_hz: f64, input_rate: f64) {
+        let bin_hz = input_rate / self.n as f64;
+        let bin = (offset_hz / bin_hz).round() as i64;
+        let r = offset_hz - bin as f64 * bin_hz;
+        let w = -std::f64::consts::TAU * r * self.decim as f64 / input_rate;
+        self.chans.push(FftChan {
+            bin,
+            resid: (r != 0.0).then_some(((1.0, 0.0), (w.cos(), w.sin()))),
+            fold: vec![Cf::default(); self.m],
+        });
+    }
+
+    /// Index of the next output sample of every channel, counted from the start of the input.
+    fn next_output(&self) -> u64 {
+        ((self.start + self.overlap as i64) / self.decim as i64) as u64
     }
 
     /// Input samples per output sample.
@@ -444,6 +453,8 @@ struct Segment {
 
 struct Channel {
     freq_hz: u64,
+    /// 48 kS/s index of the channel's first sample (0, or later for an added channel).
+    first: u64,
     gate: Option<GateConfig>,
     seg: Option<Segment>,
     /// Samples of the frame being collected.
@@ -464,6 +475,27 @@ struct Channel {
 }
 
 impl Channel {
+    fn new(freq_hz: u64, gate: Option<GateConfig>, first: u64) -> Self {
+        Channel {
+            freq_hz,
+            first,
+            gate,
+            seg: None,
+            frame: Vec::with_capacity(FRAME),
+            pre: VecDeque::new(),
+            frames_seen: 0,
+            floor_db: None,
+            quiet: 0,
+            open_frames: 0,
+            open_min_db: 0.0,
+            levels: VecDeque::new(),
+            stats: ChannelStats::default(),
+            done: Default::default(),
+            out48: Vec::new(),
+            found: Vec::new(),
+        }
+    }
+
     fn level(&self, start: u64, mode: Mode, len: u16) -> f32 {
         let bits = 64 + 48 + 8 * frame::air_bytes(len as usize) as u64;
         let dur = (bits as f64 / 2.0 / mode.symbol_rate() * CHANNEL_RATE) as u64;
@@ -624,6 +656,8 @@ pub struct ItcBank {
     /// The FFT bank's output per channel (reused).
     out48: Vec<Vec<C32>>,
     input_rate: f64,
+    center_hz: f64,
+    gate: Option<GateConfig>,
 }
 
 impl ItcBank {
@@ -635,42 +669,41 @@ impl ItcBank {
         channels_hz: &[u64],
         gate: Option<GateConfig>,
     ) -> Result<Self, String> {
-        FftBank::new(input_rate, &[])?; // the rate first: a clearer error than a channel range
-        let mut chans = Vec::new();
-        let mut offsets = Vec::new();
-        for &f in channels_hz {
-            let offset = f as f64 - center_hz;
-            if offset.abs() > input_rate / 2.0 - 12_500.0 {
-                return Err(format!(
-                    "ITC channel {f} Hz is outside the capture ({center_hz} Hz +- {} Hz)",
-                    input_rate / 2.0
-                ));
-            }
-            offsets.push(offset);
-            chans.push(Channel {
-                freq_hz: f,
-                gate,
-                seg: None,
-                frame: Vec::with_capacity(FRAME),
-                pre: VecDeque::new(),
-                frames_seen: 0,
-                floor_db: None,
-                quiet: 0,
-                open_frames: 0,
-                open_min_db: 0.0,
-                levels: VecDeque::new(),
-                stats: ChannelStats::default(),
-                done: Default::default(),
-                out48: Vec::new(),
-                found: Vec::new(),
-            });
-        }
-        Ok(ItcBank {
-            out48: vec![Vec::new(); chans.len()],
-            chans,
-            fft: FftBank::new(input_rate, &offsets)?,
+        let mut bank = ItcBank {
+            out48: Vec::new(),
+            chans: Vec::new(),
+            fft: FftBank::new(input_rate, &[])?,
             input_rate,
-        })
+            center_hz,
+            gate,
+        };
+        for &f in channels_hz {
+            bank.add_channel(f)?;
+        }
+        Ok(bank)
+    }
+
+    /// Decode one more channel from the next block of samples on. An error if it is outside the
+    /// capture. Call it between two calls of [`ItcBank::process`]; the other channels do not change.
+    pub fn add_channel(&mut self, freq_hz: u64) -> Result<(), String> {
+        if !self.reaches(freq_hz) {
+            return Err(format!(
+                "ITC channel {freq_hz} Hz is outside the capture ({} Hz +- {} Hz)",
+                self.center_hz,
+                self.input_rate / 2.0
+            ));
+        }
+        let first = self.fft.next_output();
+        self.fft
+            .add(freq_hz as f64 - self.center_hz, self.input_rate);
+        self.chans.push(Channel::new(freq_hz, self.gate, first));
+        self.out48.push(Vec::new());
+        Ok(())
+    }
+
+    /// The whole channel is inside the capture.
+    pub fn reaches(&self, freq_hz: u64) -> bool {
+        (freq_hz as f64 - self.center_hz).abs() <= self.input_rate / 2.0 - 12_500.0
     }
 
     pub fn input_rate(&self) -> f64 {
@@ -682,7 +715,7 @@ impl ItcBank {
     }
 
     fn convert(fft: &FftBank, c: &Channel, ci: usize, p: ItcPacket, out: &mut Vec<WidePacket>) {
-        let input = (p.sample as f64 * fft.decim() as f64 - fft.delay()).max(0.0);
+        let input = ((c.first + p.sample) as f64 * fft.decim() as f64 - fft.delay()).max(0.0);
         out.push(WidePacket {
             channel: ci,
             channel_hz: c.freq_hz,
@@ -948,6 +981,72 @@ mod tests {
                 assert!(st.iter().all(|s| s.decoded_samples == s.samples));
             }
         }
+    }
+
+    #[test]
+    fn a_channel_added_later_gives_the_same_packets_and_times() {
+        let center = 221_056_250.0;
+        let (old, new) = (220_137_500u64, 221_437_500u64);
+        let payload: Vec<u8> = (0..43u8).map(|i| i.wrapping_mul(29)).collect();
+        let mut wide = vec![C32::default(); (5.0 * RATE) as usize];
+        for (f, mode, at_s) in [
+            (old, Mode::HR, 0.5),
+            (new, Mode::FR, 0.5), // before the channel is added
+            (old, Mode::HR, 3.0),
+            (new, Mode::FR, 3.2),
+        ] {
+            let mut w = up(&modulate(&packet_bits(0x70, &payload), mode, 0.0), RATE);
+            let start = (at_s * RATE) as usize;
+            shift(&mut w, f as f64 - center, RATE, start as u64);
+            for (o, s) in wide[start..].iter_mut().zip(&w) {
+                o.re += 0.3 * s.re;
+                o.im += 0.3 * s.im;
+            }
+        }
+        let mut x: u32 = 12345;
+        let mut rnd = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            (x as f32 / u32::MAX as f32 - 0.5) * 0.02
+        };
+        for s in &mut wide {
+            s.re += rnd();
+            s.im += rnd();
+        }
+        for gate in [None, Some(GateConfig::default())] {
+            let run = |first: &[u64], add_at: Option<usize>| {
+                let mut b = ItcBank::new(RATE, center, first, gate).unwrap();
+                let mut out = Vec::new();
+                for (i, c) in wide.chunks(65_536).enumerate() {
+                    if add_at == Some(i) {
+                        b.add_channel(new).unwrap();
+                    }
+                    b.process(c, &mut out);
+                }
+                b.finish(&mut out);
+                out.retain(|p| p.packet.ok);
+                out.sort_by_key(|p| p.sample);
+                out.iter()
+                    .map(|p| (p.channel_hz, p.sample, p.packet.payload().to_vec()))
+                    .collect::<Vec<_>>()
+            };
+            let all = run(&[old, new], None);
+            assert_eq!(all.len(), 4);
+            let later = run(&[old], Some(50)); // at 1.4 s
+            assert_eq!(later.len(), 3);
+            for p in &later {
+                // the 10 ms frames start at another sample: allow one 48 kS/s sample
+                assert!(
+                    all.iter()
+                        .any(|a| a.0 == p.0 && a.2 == p.2 && a.1.abs_diff(p.1) <= 50),
+                    "{p:?}"
+                );
+            }
+        }
+        let mut b = ItcBank::new(RATE, center, &[old], None).unwrap();
+        assert!(b.add_channel(217_612_500).is_err());
+        assert_eq!(b.channels_hz(), [old]);
     }
 
     #[test]

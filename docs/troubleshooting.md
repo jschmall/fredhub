@@ -56,7 +56,8 @@ To hear what is there, record the transmissions: set `FREDD_RECORD_DIR: "/rec"` 
 - Use an antenna for 220 MHz, not one for 450 MHz only.
 - Set the [frequency error](install.md#frequency-error-itc). ITC does not work if it is more than a few hundred Hz.
 - Your area can use other channels. Test the common channel 220.1375 MHz first: towers send their position there.
-  If a tower names channels that are not in the list, add them to `FREDD_ITC_CHANNELS`.
+  If the towers name channels that fredd does not decode, the page Receivers and the fredd log show them. Set
+  `FREDD_ITC_ADD_CHANNELS: "true"` to decode them too, or add them to `FREDD_ITC_CHANNELS`.
 - Not each railroad line has ITC.
 
 ## The Live page is empty, or has no map

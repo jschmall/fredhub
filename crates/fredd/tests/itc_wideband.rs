@@ -43,6 +43,10 @@ const NOISE_DBFS_25K_CU8: f64 = -70.0;
 const DITHER_RMS: f32 = 1.5 / 127.5;
 const DITHER_HZ: f64 = 400_000.0;
 const MATCH_S: f64 = 0.005;
+/// The common channel, where every base sends its beacon.
+const COMMON: u64 = 220_137_500;
+/// After fredd adds a channel: the end of a recording that was already on the air.
+const ADD_MARGIN_S: f64 = 5.0;
 
 fn read_ci16(path: &Path) -> Vec<C32> {
     let raw = std::fs::read(path).unwrap();
@@ -220,11 +224,47 @@ fn cpu_children_s() -> f64 {
     (f[13].parse::<f64>().unwrap() + f[14].parse::<f64>().unwrap()) / tick
 }
 
+/// The capture to make, and what the receiver finds in it.
+struct Capture {
+    gens: Vec<ChanGen>,
+    chans: Vec<u64>,
+    reference: Vec<Pkt>,
+    total48: usize,
+}
+
+impl Capture {
+    fn stream_s(&self) -> f64 {
+        self.total48 as f64 / 48_000.0
+    }
+
+    fn gens(&self) -> Vec<ChanGen> {
+        self.gens
+            .iter()
+            .map(|g| ChanGen::new(g.offset_hz, g.bursts.clone()))
+            .collect()
+    }
+}
+
 #[test]
 fn fredd_decodes_itc_from_a_wideband_capture() {
+    let Some(cap) = capture() else { return };
+    let gates = std::env::var("FREDHUB_ITC_GATES").unwrap_or_else(|_| "true".into());
+    for gate in gates.split(',').map(str::trim) {
+        run_fredd(gate, &cap, None);
+    }
+}
+
+/// fredd starts with the common channel alone and finds the others from the beacons.
+#[test]
+fn fredd_adds_the_channels_that_beacons_name() {
+    let Some(cap) = capture() else { return };
+    run_fredd("true", &cap, Some(COMMON));
+}
+
+fn capture() -> Option<Capture> {
     let Ok(dir) = std::env::var("FREDHUB_ITC_FIXTURES") else {
         eprintln!("SKIP: FREDHUB_ITC_FIXTURES not set");
-        return;
+        return None;
     };
     let dir = PathBuf::from(dir);
     let mut files: HashMap<u64, Vec<String>> = HashMap::new();
@@ -312,25 +352,61 @@ fn fredd_decodes_itc_from_a_wideband_capture() {
         reference.len()
     );
 
-    let gates = std::env::var("FREDHUB_ITC_GATES").unwrap_or_else(|_| "true".into());
-    for gate in gates.split(',').map(str::trim) {
-        let gens: Vec<ChanGen> = gens
-            .iter()
-            .map(|g| ChanGen::new(g.offset_hz, g.bursts.clone()))
-            .collect();
-        run_fredd(gate, gens, total48, &chans, &reference, stream_s);
+    Some(Capture {
+        gens,
+        chans,
+        reference,
+        total48,
+    })
+}
+
+/// The channels that fredd can find from `start`: named by two beacons on channels it decodes.
+/// (The recordings of the common channel do not have a beacon of every base.)
+fn reachable(start: u64, reference: &[Pkt]) -> Vec<u64> {
+    let mut have = vec![start];
+    loop {
+        let mut named: HashMap<u64, u32> = HashMap::new();
+        for r in reference {
+            if r.ty != 2 || !r.payload.starts_with("88") || !have.contains(&r.ch) {
+                continue;
+            }
+            let b: Vec<u64> = (0..r.payload.len() / 2)
+                .map(|i| u64::from_str_radix(&r.payload[2 * i..2 * i + 2], 16).unwrap())
+                .collect();
+            let mut n = b[16..16 + (b[15] >> 3) as usize].to_vec();
+            n.push(b[12]);
+            n.sort();
+            n.dedup();
+            for c in n {
+                *named.entry(217_587_500 + 25_000 * c).or_default() += 1;
+            }
+        }
+        let before = have.len();
+        for (c, n) in named {
+            if n >= 2 && !have.contains(&c) {
+                have.push(c);
+            }
+        }
+        if have.len() == before {
+            have.sort();
+            return have;
+        }
     }
 }
 
-fn run_fredd(
-    gate: &str,
-    mut gens: Vec<ChanGen>,
-    total48: usize,
-    chans: &[u64],
-    reference: &[Pkt],
-    stream_s: f64,
-) {
-    let fifo = std::env::temp_dir().join(format!("fredd-itc-{}-{gate}.cu8", std::process::id()));
+/// `only`: start fredd with this channel alone and `--itc-add-channels true`; every other channel
+/// is then compared from the time that fredd says it added it.
+fn run_fredd(gate: &str, cap: &Capture, only: Option<u64>) {
+    // one fredd at a time: the CPU time below is that of all child processes
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut gens, total48, stream_s) = (cap.gens(), cap.total48, cap.stream_s());
+    let chans = only.map_or(cap.chans.clone(), |c| vec![c]);
+    let fifo = std::env::temp_dir().join(format!(
+        "fredd-itc-{}-{gate}-{}.cu8",
+        std::process::id(),
+        chans.len()
+    ));
     let _ = std::fs::remove_file(&fifo);
     assert!(Command::new("mkfifo")
         .arg(&fifo)
@@ -350,6 +426,7 @@ fn run_fredd(
         .args(["--protocols", "itc", "--sample-rate", "2400000"])
         .args(["--center", &CENTER.to_string()])
         .args(["--itc-channels", &list.join(",")])
+        .args(["--itc-add-channels", &only.is_some().to_string()])
         .args([
             "--itc-gate",
             gate,
@@ -494,6 +571,35 @@ fn run_fredd(
     let errs = err_reader.join().unwrap();
     assert!(status.success(), "fredd failed: {:?}", errs);
 
+    // when each channel was added: "... name channel 221.7625 MHz, decoded from now on (12.3 s)"
+    let mut from: HashMap<u64, f64> = chans.iter().map(|&c| (c, 0.0)).collect();
+    for l in errs.iter().filter(|l| l.contains("decoded from now on")) {
+        eprintln!("  {l}");
+        let word = |w: &str| {
+            let rest = &l[l.find(w).unwrap() + w.len()..];
+            rest.split(' ').next().unwrap().parse::<f64>().unwrap()
+        };
+        let hz = (word("name channel ") * 1e6).round() as u64;
+        from.insert(hz, word("now on (") + ADD_MARGIN_S);
+    }
+    let mut found: Vec<u64> = from.keys().copied().collect();
+    found.sort();
+    let want = match only {
+        Some(c) => reachable(c, &cap.reference),
+        None => cap.chans.clone(),
+    };
+    eprintln!("{} of {} channels decoded", found.len(), cap.chans.len());
+    assert_eq!(found, want, "channels decoded at the end");
+    // a base's own channel that no list holds, and channels known only from the lists
+    assert!(found.contains(&221_762_500) && found.contains(&220_762_500));
+    let reference: Vec<Pkt> = cap
+        .reference
+        .iter()
+        .filter(|r| from.get(&r.ch).is_some_and(|&t| r.t >= t))
+        .cloned()
+        .collect();
+    assert!(reference.len() * 2 > cap.reference.len());
+
     let mut got: Vec<Pkt> = Vec::new();
     let mut beacons_old = 0;
     let mut offsets = Vec::new();
@@ -516,13 +622,14 @@ fn run_fredd(
             _ => {}
         }
     }
+    got.retain(|g| g.t >= from[&g.ch]);
     let matches = |a: &Pkt, b: &Pkt| {
         a.ch == b.ch && a.ty == b.ty && a.payload == b.payload && (a.t - b.t).abs() <= MATCH_S
     };
     let mut used = vec![false; got.len()];
     let mut missed = Vec::new();
     let mut dts = Vec::new();
-    for r in reference {
+    for r in &reference {
         match got
             .iter()
             .enumerate()
