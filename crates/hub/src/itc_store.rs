@@ -426,6 +426,10 @@ impl Db {
     /// One step of [`ItcPrune`]: delete some packets. False: nothing is left to delete.
     pub fn prune_itc_step(&mut self, p: &mut ItcPrune) -> Result<bool> {
         let tx = self.conn.transaction()?;
+        if p.stage == 0 {
+            // a new model version reads the packets from here on, also when this delete does not end
+            crate::itc::raise(&tx, "packets_from", p.raw_cutoff_ms)?;
+        }
         match p.stage {
             // these types are deleted from the start of their index
             s if s < ItcPrune::SHORT.len() => {

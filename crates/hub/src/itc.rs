@@ -495,7 +495,7 @@ fn device_changes(old: &[Value], new: &[Value]) -> Value {
 }
 
 /// Set a value of `itc_model`, never to a lower one.
-fn raise(tx: &rusqlite::Connection, key: &str, value: i64) -> Result<()> {
+pub(crate) fn raise(tx: &rusqlite::Connection, key: &str, value: i64) -> Result<()> {
     tx.execute(
         "INSERT INTO itc_model (key, value) VALUES (?1, ?2)
          ON CONFLICT (key) DO UPDATE SET value = MAX(value, excluded.value)",
@@ -528,8 +528,21 @@ impl Again {
 }
 
 /// The time from which every packet is still stored. Most kinds are kept for a shorter time than
-/// the others (see [`Db::prune_itc`]): the first packet of those that is left. i64::MAX: none is.
+/// the others: the first packet of those that is left, but not before the time up to which a delete
+/// has started. It goes in steps, one kind after the other ([`Db::prune_itc_step`]), and the hub can
+/// stop between them. i64::MAX: none is.
 fn packets_from(tx: &Connection) -> Result<i64> {
+    let deleted: Option<i64> = tx
+        .query_row(
+            "SELECT value FROM itc_model WHERE key = 'packets_from'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(first_packet(tx)?.max(deleted.unwrap_or(i64::MIN)))
+}
+
+fn first_packet(tx: &Connection) -> Result<i64> {
     let first = |which: &str| -> Result<Option<i64>> {
         Ok(tx
             .query_row(

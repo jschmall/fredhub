@@ -327,6 +327,32 @@ fn nothing_is_lost_when_raw_packets_are_gone() {
 }
 
 /// A hub that reads all the packets at once has the same as one that heard them one by one.
+/// Old packets are deleted in steps, one kind after the other. The hub stops between two steps, and
+/// the next start has a new model version: of one kind the old packets are gone, of the others not.
+#[test]
+fn nothing_is_lost_when_a_delete_did_not_end() {
+    let mut all_packets = packets(20);
+    // the locomotive also sends, not only its bases
+    for day in 0..20 {
+        for k in -10..=20 {
+            let at = T0 + day * DAY + DAY / 2 + k * MIN + 8;
+            let base = if k < 3 { BASE } else { BASE2 };
+            all_packets.push((at, (1, [u24(DAILY), u24(base), vec![0; 4]].concat())));
+        }
+    }
+    all_packets.sort_by_key(|p| p.0);
+    let mut d = super::tests::db();
+    for (ts, p) in all_packets {
+        put(&mut d, ts, p, true);
+    }
+    let want = all(&d);
+    let mut p = crate::itc_store::ItcPrune::new(T0 - 70 * DAY, CUT, i64::MIN);
+    assert!(d.prune_itc_step(&mut p).unwrap());
+    assert!(p.deleted > 0);
+    rebuild(&mut d);
+    same(&d, &want, "after one step of the delete");
+}
+
 #[test]
 fn the_stored_packets_make_the_same_model() {
     let live = hub();
