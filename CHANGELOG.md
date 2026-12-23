@@ -11,6 +11,13 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Fixed
+- Hub: an update with a new ITC model deleted locomotive visits, base handovers and radio sightings older than
+  `FREDHUB_ITC_RAW_DAYS` (7 days by default). They now stay. Only the newer ones are made again.
+- Hub: after such an update, trains no longer point to locomotive visits that are gone, and the packets of a locomotive and the
+  messages of a wayside are not counted twice or lost. **Database:** no new tables or columns, and no conversion now. A rollback to 0.31.0 is
+  possible. But 0.31.0 still deletes the older visits when it opens a database that a later ITC model made.
+
 ## [0.31.0] - 2026-12-22
 
 Ready images replace the build at the installation, a new page saves the settings of the place, and the hub also takes messages during long jobs.
