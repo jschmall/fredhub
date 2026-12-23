@@ -104,16 +104,16 @@ The images have software of other people. Three things go with them:
 
 ### Published images
 
-No version is published yet. `.github/workflows/images.yml` publishes both images on `ghcr.io/jschmall`, for amd64 and arm64. It starts
-with each version tag, or by hand (Actions > images > Run workflow). It tests the code, then builds and tests each image on both
-kinds of computer. Nothing gets a name before both images and both source images passed and are uploaded.
+No version is published yet, only the images `test` and `test-source`. `.github/workflows/images.yml` publishes both images on
+`ghcr.io/jschmall`, for amd64 and arm64. It starts with each version tag, or by hand (Actions > images > Run workflow). It tests
+the code, then builds and tests each image on both kinds of computer. Nothing gets a name before both images and both source
+images passed and are uploaded.
 
 - Each version tag publishes `X.Y.Z-source`, then `X.Y.Z` (fredd before fredhub), then `latest`. By hand, it publishes only
   `test-source` and `test`.
 - Only the newest version becomes `latest`.
 - A published version is never replaced.
 - Before a release that changes an image, start the workflow by hand and try the images `test` with a real dongle.
-- After the first run, make both packages public in their settings on GitHub: a new package is private.
 
 If a run fails, use **Re-run failed jobs** on its page, in the first 7 days. It uses the images that the run already made, keeps the
 names that are right, and makes the missing ones. "Re-run all jobs" builds again: if a name of this version exists by then, the run

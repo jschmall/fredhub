@@ -20,6 +20,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - **Database:** a new table, `settings`. A rollback is possible: the older version ignores the table and the saved settings.
 - Hub API: `GET` and `POST /api/setup`.
 - fredhub and fredd images: the licence texts of their parts are in `/usr/share/doc/fredhub/` and `/usr/share/doc/fredd/`.
+  The licence label of the fredd image now also names the GPL of rtl-sdr.
 - `scripts/test-fredhub-image.sh` and `scripts/test-fredd-image.sh` test an image without a radio.
 - Hub: `/api/stats` (`queue`) and `/metrics` (`fredhub_messages_dropped_total`, `fredhub_queue_messages`) show the messages that wait
   to be stored and those lost because too many waited. `POST /api/ingest` answers 503 in that case.
@@ -30,7 +31,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - The compose example no longer sets `FREDHUB_SPEED_UNITS`, so the page Setup can change it. The default is the same.
 - Hub: `docker stop` ends the hub in some seconds, also while a page is open or while it gets the rail lines.
 - fredhub image: it now builds on a plain Debian 13 system and is much smaller. The compose file, the settings, the data folder and
-  the ports stay the same. A rollback is possible. Tested on amd64, and on arm64 only in emulation.
+  the ports stay the same. A rollback is possible. Tested on amd64 and arm64.
 - fredhub image: the log lines no longer start with a time and `[fredhub]`, and the start messages of `s6` are gone. For the time of
   each line, use `docker compose logs -t fredhub`.
 - fredhub image: when the hub stops with an error, the container stops too, and Docker starts it again if the compose file has a
@@ -50,7 +51,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd image: it now builds on a plain Debian 13 system and is less than half the size. It needs no change in the compose file or
   the settings. The rtl-sdr version (2.0.2) and the way it reads USB stay the same. Tested with a real RTL-SDR dongle on amd64: 72
   minutes of ITC with no samples lost, and it comes back after a crash and after the dongle is disconnected (done in software).
-  Tested on arm64 only in emulation. Not tested on a real Raspberry Pi, with an Airspy or with SoapyRemote.
+  Tested on arm64 without a dongle. Not tested on a real Raspberry Pi, with an Airspy or with SoapyRemote.
 - fredd image: a stop takes less than a second (it took about three), also while fredd waits for its next start.
 - fredd image: a command after the image name (`docker compose run fredd-eot rtl_test`) runs alone. Before, fredd ran next to it and
   could hold the dongle.
