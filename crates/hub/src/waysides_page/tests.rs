@@ -320,7 +320,7 @@ fn replay_history() {
         crate::train_model::Update::Full,
         end,
         900_000,
-        Some(720.0),
+        &[720.0],
         station,
     )
     .unwrap();

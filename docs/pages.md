@@ -44,6 +44,8 @@ Write a position and select the button. You do not need a receiver, so you can u
   hidden. Old trains keep what was recorded.
 - **The map on Live** shows only while the EOT, HOT *and* ITC receivers are all on, and it needs your position. Otherwise Live shows
   a table. The track diagram needs only ITC, your position and rail information for your line.
+- **More than one line:** Live and Trains show when a train passes you on the nearest line, and on each other line that passes you at most
+  3 miles away. Live has a track diagram for each. fredhub needs the rail information of each line. A train on a line farther away has no arrival time.
 - **Rail information** (where each signal is) exists for one line today. For other lines and railroads it is a work in progress:
   see the [roadmap](roadmap.md). Until then, expect no positions, arrival times or track diagram in your area.
 - An empty page or list gives the reason, for example a receiver that sends no report.
@@ -63,7 +65,8 @@ Write a position and select the button. You do not need a receiver, so you can u
 
 The frequency of the EOT signal is a little high while the train comes nearer, and a little low when it moves away. The change is
 about 1.4 Hz for each mph. fredhub calculates the speed from this step and the distance to the track. It needs an SDR input,
-and your position or `FREDHUB_TRACK_DISTANCE_M`.
+and your position or `FREDHUB_TRACK_DISTANCE_M`. With two main lines near you, fredhub must know which one the train used: from the
+signals, or because both distances give about the same speed. Otherwise there is no speed.
 
 **This speed is not shown now.** A repeater on the ground can send the EOT messages again, and it does not move. Up to 0.26.0,
 fredhub measured mostly these copies, so the speeds were wrong. fredhub now measures only the messages that come directly from

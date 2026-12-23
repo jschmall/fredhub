@@ -126,8 +126,10 @@ const miles = (v, d = 1) => `${num(v, d)} ${num(v, d) === "1" ? "mile" : "miles"
 
 // ---------------------------------------------------------------- state of a train
 
-let place = {}; // where the station is on its line: { mp: signed milepost, cont: continuous }
+let place = {}; // where the station is on its line: { mp: signed milepost, cont: continuous }; `lines`: on each of its lines
 export function setPlace(p) { place = p || {}; }
+/** The place on the line of the train; empty when the station is not on that line. */
+const placeOn = (t) => (t.line && place.lines?.length ? place.lines.find((l) => l.railroad === t.line.railroad && l.line === t.line.line) || {} : place);
 
 /**
  * Moves away: the hub counts a train as passing when its position is past the station, also when
@@ -135,10 +137,11 @@ export function setPlace(p) { place = p || {}; }
  * no time at the station to show.
  */
 export function movesAway(t) {
-  if (t.at_station || t.eot?.closest || place.mp == null || t.position?.rising_mileposts == null) return false;
+  const { mp } = placeOn(t);
+  if (t.at_station || t.eot?.closest || mp == null || t.position?.rising_mileposts == null) return false;
   if (t.state !== "passing" && t.state !== "leaving") return false;
   const first = (t.waysides || []).filter((w) => w.milepost != null).sort((a, b) => a.head_ms - b.head_ms)[0];
-  return !!first && (first.milepost - place.mp) * (t.position.rising_mileposts ? 1 : -1) > 0;
+  return !!first && (first.milepost - mp) * (t.position.rising_mileposts ? 1 : -1) > 0;
 }
 
 /** The state that the page shows: approaching, passing, leaving, nearby, away or heard. */
@@ -229,7 +232,7 @@ export function stateParts(t, src) {
     if (t.distance_mi != null) out.push(`${miles(t.distance_mi)} from ${at}.`);
     if (t.eta_s != null) out.push(`The front arrives ${etaText(t.eta_s, t.eta_error_s)}.`);
   } else if (k === "away") {
-    const c = place.cont ?? place.mp, d = t.position?.mp_cont != null ? Math.abs(t.position.mp_cont - c) : null;
+    const p = placeOn(t), c = p.cont ?? p.mp, d = t.position?.mp_cont != null ? Math.abs(t.position.mp_cont - c) : null;
     out.push(d != null ? `It is ${miles(d)} from ${at}.` : "", "fredhub did not hear it pass.");
   } else if (k === "leaving" && t.clear_ms != null && t.eot?.closest && src.visible("eot")) {
     out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}.`);

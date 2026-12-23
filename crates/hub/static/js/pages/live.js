@@ -21,7 +21,7 @@ import {
 } from "../live-model.js";
 import { RAIL_LINK, emptyHtml, trainReasons } from "../empty.js";
 import { emptyFacts } from "../empty-data.js";
-import { layout, diagramSvg, diagramSub, diagramSides, signalKey, applyWayside } from "../line-view.js";
+import { layout, diagramSvg, diagramSub, diagramSides, signalKey, applyWayside, linesOf, lineName, stationPlace } from "../line-view.js";
 
 let el = null; // the page element while Live is on screen
 let unsub = [];
@@ -47,7 +47,7 @@ function stop() {
 async function loadLine() {
   line = await api("api/itc/line").catch((e) => ({ line: null, reason: "error", error: String(e?.message || e), waysides: [] }));
   setLine(line);
-  setPlace({ mp: config.current?.line?.station_milepost ?? line?.station?.milepost, cont: line?.station?.mp_cont });
+  setPlace(stationPlace(config.current, line));
 }
 
 async function load() {
@@ -148,11 +148,12 @@ function showLayout(lay, trains) {
   const card = $("ln-diagram-card");
   card.hidden = !lay.diagram;
   if (lay.diagram) {
-    $("ln-diagram-sub").innerHTML = esc(diagramSub(line, { flip }));
-    $("ln-diagram-sides").textContent = diagramSides(line);
-    $("ln-diagram").innerHTML = diagramSvg(line, trains, {
-      label: (t) => diagramLabel(t, sources), flip, stationLabel: stationName(),
-    });
+    // more than one line near the receiver: a diagram for each, with its name
+    const lines = linesOf(line), one = lines.length < 2;
+    $("ln-diagram-sub").innerHTML = one ? esc(diagramSub(line, { flip })) : "";
+    $("ln-diagram").innerHTML = lines.map((l) => (one ? "" : `<p class="ld-line"><b>${esc(lineName(l))}</b> <span class="muted">${esc(diagramSub(l, { flip }))}</span></p>`)
+      + diagramSvg(l, trains, { label: (t) => diagramLabel(t, sources), flip, stationLabel: stationName() })
+      + `<p class="muted ld-sides">${esc(diagramSides(l))}</p>`).join("");
   }
 }
 
@@ -197,7 +198,7 @@ export async function renderLive(page) {
     </div>
     <section class="card strip-card" id="ln-diagram-card" hidden><header>Track diagram <span class="muted sub" id="ln-diagram-sub"></span>
       <span class="right"><button type="button" class="ld-flip"${tip("Change the left end and the right end of the diagram.", { link: true })}>⇄ Reverse</button></span></header>
-      <div class="body"><div id="ln-diagram"></div><p class="muted ld-sides" id="ln-diagram-sides"></p>${signalKey()}</div></section>
+      <div class="body"><div id="ln-diagram"></div>${signalKey()}</div></section>
     <section class="card" id="ln-locos-card" hidden><header>Other locomotives</header><p class="card-intro">fredhub hears these locomotives, but it cannot match them to a train.</p><div id="ln-locos"></div></section>
     <section class="card"><header>Earlier today <span class="right"><a href="#/trains">All trains →</a></span></header><div id="ln-earlier"></div></section>
     ${LEGEND}`;
@@ -216,7 +217,7 @@ export async function renderLive(page) {
   draw();
   unsub.push(onLive((m) => {
     if (!onScreen()) return stop();
-    if (m.kind === "wayside") { if (applyWayside(line, m)) waysideSoon(); return; }
+    if (m.kind === "wayside") { if (linesOf(line).some((l) => applyWayside(l, m))) waysideSoon(); return; }
     const st = live.get();
     if (applyLive(st, m)) {
       if (m.kind === "train" && m.event === "leave" && m.record && !onlyVisits(m.record)) {

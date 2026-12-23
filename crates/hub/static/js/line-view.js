@@ -13,6 +13,35 @@ export const STUB_MI = 0.3;
 /** Whether the response has a line to draw. */
 export const hasLine = (line) => !!(line && line.line && Array.isArray(line.waysides) && line.waysides.length >= 2);
 
+/** The lines that the station is on, the nearest first: a /api/itc/line response and its `more`. */
+export const linesOf = (r) => [r, ...(r?.more || [])].filter(hasLine);
+
+const sameLine = (a, b) => a?.railroad === b?.railroad && a?.line === b?.line;
+/** The trains on this line: a mile marker of one line is another place on the next. */
+export const trainsOn = (line, trains) => (trains || []).filter((t) => !t.line || sameLine(t.line, line?.line));
+
+/** The name of a line: the subdivision of its signal sites, else its number. */
+export const lineName = (line) => line?.line?.name || `Line ${line?.line?.line}`;
+
+/** Where the station is on each of its lines, for setPlace: from /api/config and a /api/itc/line response. */
+export function stationPlace(cfg, resp) {
+  const near = linesOf(resp);
+  const cont = (l) => near.find((n) => sameLine(n.line, l))?.station?.mp_cont;
+  return {
+    mp: cfg?.line?.station_milepost ?? resp?.station?.milepost,
+    cont: resp?.station?.mp_cont,
+    lines: (cfg?.lines || []).filter((l) => l.station_milepost != null)
+      .map((l) => ({ railroad: l.railroad, line: l.line, mp: l.station_milepost, cont: cont(l) })),
+  };
+}
+
+/** The direction names of the station's lines (/api/config), the nearest line first; else south and north. */
+export function directionNames(cfg) {
+  const near = [cfg?.line, ...(cfg?.lines || []).filter((l) => l.station_milepost != null)].filter(Boolean);
+  const names = near.flatMap((l) => [l.falling, l.rising]).filter(Boolean);
+  return names.length ? [...new Set(names)] : ["south", "north"];
+}
+
 /** Why there is no line, in words for the page (the Receivers page tells what to configure). */
 export function noLineWhy(line) {
   return {
@@ -397,7 +426,8 @@ export function diagramSvg(line, trains, { label = () => "", flip = false, stati
     }
     out.push(`<g class="ld-wayside" data-wiu="${esc(v.wiu)}">${parts.join("")}</g>`);
   }
-  for (const t of trains || []) {
+  const here = trainsOn(line, trains);
+  for (const t of here) {
     const s = trainSpan(t);
     if (!s) continue;
     const lo = Math.max(range.from, Math.min(s.head, s.rear)), hi = Math.min(range.to, Math.max(s.head, s.rear));
@@ -419,7 +449,7 @@ export function diagramSvg(line, trains, { label = () => "", flip = false, stati
       + `</g>`);
   }
   const lr = flip ? [names.rising, names.falling] : [names.falling, names.rising];
-  const aria = `Track diagram, mile ${num(signedMp(line, range.from), 0)} to mile ${num(signedMp(line, range.to), 0)}. ${count(ws.length, "signal site")} and ${count((trains || []).length, "train")}.`;
+  const aria = `Track diagram, mile ${num(signedMp(line, range.from), 0)} to mile ${num(signedMp(line, range.to), 0)}. ${count(ws.length, "signal site")} and ${count(here.length, "train")}.`;
   return `<svg class="ld" viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="${esc(aria)}">`
     + `<text class="ld-dir" x="${pad}" y="12">◀ ${esc(cap(lr[0]))}</text><text class="ld-dir" x="${w - pad}" y="12" text-anchor="end">${esc(cap(lr[1]))} ▶</text>`
     + out.join("") + `</svg>`;

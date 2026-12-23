@@ -1399,6 +1399,16 @@ fn track_distance(st: &AppState) -> (Option<f64>, &'static str) {
     }
 }
 
+/// The distances of the lines that a train can be on, for the speed estimate: the configured one
+/// alone, else those of the railway lines near the station, the one of [`track_distance`] first.
+fn track_distances(st: &AppState) -> Vec<f64> {
+    if let Some(d) = st.cfg.track_distance_m {
+        return vec![d];
+    }
+    let t = st.tracks.lock().unwrap();
+    t.as_ref().map(|t| t.distances()).unwrap_or_default()
+}
+
 /// A decoder counts as live while its stats arrive at least this often.
 const SOURCE_LIVE_MS: i64 = 5 * 60_000;
 
@@ -1602,17 +1612,12 @@ impl TrainsQuery {
     }
 }
 
-fn train_json(
-    db: &Db,
-    t: &trains::Train,
-    track_m: Option<f64>,
-    with_bursts: bool,
-) -> Result<Value> {
+fn train_json(db: &Db, t: &trains::Train, tracks_m: &[f64], with_bursts: bool) -> Result<Value> {
     let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
-    let a = trains::analyse(&pts, t.kind, track_m);
+    let a = trains::analyse(&pts, t.kind, tracks_m);
     let mut v = serde_json::to_value(t)?;
     v["transmitters"] = serde_json::to_value(&a.transmitters)?;
-    v["speed"] = a.speed_json();
+    v["speed"] = a.doppler().json;
     if with_bursts {
         v["bursts"] = Value::Array(
             a.bursts
@@ -1637,6 +1642,7 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
     let hours = q.hours.unwrap_or(24).clamp(1, 24 * 31);
     let now = chrono::Utc::now().timestamp_millis();
     let (track_m, _) = track_distance(&st);
+    let tracks_m = track_distances(&st);
     let db = st.read();
     if st.trains_ready.load(Ordering::Acquire) && q.is_list() {
         let csv = q.format.as_deref() == Some("csv");
@@ -1689,7 +1695,7 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
     list.sort_by_key(|t| std::cmp::Reverse(t.end_ms));
     let out: Vec<Value> = list
         .iter()
-        .map(|t| train_json(&db, t, track_m, false))
+        .map(|t| train_json(&db, t, &tracks_m, false))
         .collect::<Result<_>>()?;
     Ok(TrainsReply::Json(Json(
         serde_json::json!({ "hours": hours, "track_distance_m": track_m, "model_ready": false, "trains": out }),
@@ -1749,7 +1755,7 @@ async fn api_train_lookup(
 /// One joined train, with the bursts and HOT frames of its EOT part and the base handovers of
 /// its locomotives' visits, as the Train page reads it ([`train_page::detail`]).
 async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResult<Response> {
-    let (track_m, _) = track_distance(&st);
+    let tracks_m = track_distances(&st);
     let db = st.read();
     let Some(mut r) = db.train_record(id)? else {
         return Ok(StatusCode::NOT_FOUND.into_response());
@@ -1768,7 +1774,7 @@ async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResul
             .into_iter()
             .find(|t| t.start_ms == start)
         {
-            let d = train_json(&db, &t, track_m, true)?;
+            let d = train_json(&db, &t, &tracks_m, true)?;
             r["bursts"] = d["bursts"].clone();
             r["hot"] = d["hot"].clone();
         }
@@ -1811,13 +1817,13 @@ fn train_model_loop(st: St) {
     let (mut last_full, mut last_fast, mut last_refresh) = (0i64, 0i64, 0i64);
     loop {
         let now = chrono::Utc::now().timestamp_millis();
-        let (track_m, _) = track_distance(&st);
+        let tracks_m = track_distances(&st);
         if !st.trains_ready.load(Ordering::Acquire) {
             let t0 = std::time::Instant::now();
             let current = st.read().train_model_current().unwrap_or(false);
             if !current {
                 let itc_from = cutoff_ms(now, st.cfg.itc_retention_days);
-                match train_model::rebuild_all(&*st, now, itc_from, gap, track_m, station) {
+                match train_model::rebuild_all(&*st, now, itc_from, gap, &tracks_m, station) {
                     Ok((n, kept)) => eprintln!(
                         "fredhub: train model built from the stored data: {n} records in {:.1} s{}",
                         t0.elapsed().as_secs_f64(),
@@ -1840,9 +1846,14 @@ fn train_model_loop(st: St) {
         if now - last_full >= FULL_EVERY_MS {
             st.train_dirty.store(false, Ordering::Release);
             let t0 = std::time::Instant::now();
-            if let Err(e) =
-                train_model::update(&*st, train_model::Update::Full, now, gap, track_m, station)
-            {
+            if let Err(e) = train_model::update(
+                &*st,
+                train_model::Update::Full,
+                now,
+                gap,
+                &tracks_m,
+                station,
+            ) {
                 eprintln!("fredhub: train model update failed: {e}");
             }
             st.model_stats.lock().unwrap().add(
@@ -1852,9 +1863,14 @@ fn train_model_loop(st: St) {
             (last_full, last_fast, ran) = (now, now, true);
         } else if now - last_fast >= FAST_EVERY_MS && st.train_dirty.swap(false, Ordering::AcqRel) {
             let t0 = std::time::Instant::now();
-            if let Err(e) =
-                train_model::update(&*st, train_model::Update::Fast, now, gap, track_m, station)
-            {
+            if let Err(e) = train_model::update(
+                &*st,
+                train_model::Update::Fast,
+                now,
+                gap,
+                &tracks_m,
+                station,
+            ) {
                 eprintln!("fredhub: train model fast update failed: {e}");
             }
             st.model_stats.lock().unwrap().add(
@@ -2705,7 +2721,7 @@ pub(crate) mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let s = st.clone();
         std::thread::spawn(move || {
-            let r = Store::read(&*s, |db| db.train_inputs(0, 1_000, 0, 900_000, None, None));
+            let r = Store::read(&*s, |db| db.train_inputs(0, 1_000, 0, 900_000, &[], None));
             tx.send(r.is_ok()).unwrap();
         });
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
@@ -2789,7 +2805,7 @@ pub(crate) mod tests {
                         super::train_model::Update::Full,
                         now,
                         900_000,
-                        Some(720.0),
+                        &[720.0],
                         station,
                     )
                     .unwrap();

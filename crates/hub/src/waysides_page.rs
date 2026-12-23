@@ -13,7 +13,7 @@
 
 use crate::db::Db;
 use crate::itc::CHANGE_COLS;
-use crate::train_model::{station_on_line, Inputs, Line};
+use crate::train_model::{station_on_line, station_on_lines, Inputs, Line};
 use anyhow::Result;
 use fredhub_core::itc::codes;
 use rusqlite::{params, OptionalExtension};
@@ -503,8 +503,9 @@ impl Db {
                 station,
                 ..Default::default()
             };
-            station_on_line(&inp)
-                .filter(|s| {
+            station_on_lines(&inp)
+                .into_iter()
+                .find(|s| {
                     let l = &model_lines[s.line];
                     Some(l.railroad) == key.0 && Some(l.line) == key.1
                 })

@@ -13,7 +13,7 @@ import { SIGNALS, count, signalLabel } from "./words.js";
 
 /** The hub settings (/api/config), as the shell last read them. */
 const cfg = new Proxy({}, { get: (_, k) => config.current?.[k] });
-import { linePoints, railPoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine, siteName, trainsFor, MAP_KEY, MAP_KEY_BASE } from "./line-view.js";
+import { linePoints, railPoints, bandPoints, trainSpan, headBearing, sideAspect, hasLine, linesOf, trainsOn, siteName, trainsFor, MAP_KEY, MAP_KEY_BASE } from "./line-view.js";
 
 // ---- map ----
 export const TILES = {
@@ -211,12 +211,11 @@ export function wsState(w) {
 }
 /** Switch position in words. */
 const SWITCH = { normal: "Main route", reverse: "Other route", in_transit: "Moves now", transit: "Moves now" };
-export function wsPopup(w) {
+export function wsPopup(w, line = M.line?.line) {
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   // the line response has signals and switches with their direction; the list of sites has devices
   const sw = w.switches || (w.devices || []).filter((d) => d.device === "switch");
   const sig = w.signals || (w.devices || []).filter((d) => d.device === "signal");
-  const line = M.line?.line;
   const devs = [
     ...sig.map((d, i) => row(`Signal ${d.n ?? i + 1}`, `<b>${d.code == null && !d.aspect ? SIGNALS.none.label : signalLabel(d.aspect)}</b>${d.facing && line ? ` <span class="muted">for ${esc(trainsFor(line, d.facing))}</span>` : ""}`)),
     ...sw.map((d, i) => row(`Switch ${d.n ?? i + 1}`, `<b>${SWITCH[d.state] || SIGNALS.unknown.label}</b>`)),
@@ -297,23 +296,27 @@ export function wsIcon(w) {
 }
 function drawLineWaysides() {
   M.waysides.clearLayers();
-  const sides = `Upper half: signals for ${trainsFor(M.line.line, "rising")}. Lower half: signals for ${trainsFor(M.line.line, "falling")}.`;
-  for (const w of M.line.waysides) {
-    if (w.lat == null || w.lon == null) continue;
-    L.marker([w.lat, w.lon], { icon: wsIcon(w), alt: siteName(w), keyboard: false })
-      .bindTooltip(`<b>${esc(siteName(w))}</b><br>${esc(sides)}`, { className: "ws-lbl" }).bindPopup(() => wsPopup(w)).addTo(M.waysides);
+  for (const { line, waysides } of linesOf(M.line)) {
+    const sides = `Upper half: signals for ${trainsFor(line, "rising")}. Lower half: signals for ${trainsFor(line, "falling")}.`;
+    for (const w of waysides) {
+      if (w.lat == null || w.lon == null) continue;
+      L.marker([w.lat, w.lon], { icon: wsIcon(w), alt: siteName(w), keyboard: false })
+        .bindTooltip(`<b>${esc(siteName(w))}</b><br>${esc(sides)}`, { className: "ws-lbl" }).bindPopup(() => wsPopup(w, line)).addTo(M.waysides);
+    }
   }
 }
-/** The station's line (a /api/itc/line response): drawn now, or when the map is made. */
+/** The station's lines (a /api/itc/line response, with `more`): drawn now, or when the map is made. */
 export function setLine(line) {
   M.line = line;
   if (!M.map) return;
   M.monitored.clearLayers();
   if (!hasLine(line)) { M.pts = null; loadWaysides(); return; }
   // along the OSM rail once /api/tracks is in (#5), else straight between the waysides
-  M.pts = railPoints(linePoints(line), M.railLines);
-  const pts = M.pts.map((p) => [p.lat, p.lon]);
-  if (pts.length >= 2) L.polyline(pts, { className: "mon-line", weight: 4, pane: "rail", interactive: false }).addTo(M.monitored);
+  M.pts = linesOf(line).map((l) => railPoints(linePoints(l), M.railLines));
+  for (const line of M.pts) {
+    const pts = line.map((p) => [p.lat, p.lon]);
+    if (pts.length >= 2) L.polyline(pts, { className: "mon-line", weight: 4, pane: "rail", interactive: false }).addTo(M.monitored);
+  }
   if (sources.isLive("itc")) drawLineWaysides(); else M.waysides.clearLayers();
 }
 /** A wayside changed (already applied to M.line): redraw its symbol. */
@@ -325,7 +328,9 @@ export function setTrains(trains, label = () => "") {
   M.trainLabel = label || M.trainLabel || (() => "");
   if (!M.map || !hasLine(M.line)) return;
   M.trains.clearLayers();
-  const pts = M.pts || linePoints(M.line);
+  linesOf(M.line).forEach((l, i) => drawBands(trainsOn(l, trains), M.pts?.[i] || linePoints(l)));
+}
+function drawBands(trains, pts) {
   for (const t of trains) {
     const s = trainSpan(t);
     if (!s) continue;

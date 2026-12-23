@@ -72,7 +72,7 @@ adds `class`: `train` (a wayside track, or a moving train's EOT), `locos_only` (
 `polling` (HOT commands to an EOT not heard), `idle` (an EOT that never moved), `dpu_only`. Its `none` adds
 reasons for the list's other empty cells (A5): `locos` (`no_handover_near_head`, `ambiguous`), `direction`,
 `doppler` (`speed.none`: `not_proven` while the method is under test, `no_direct_frames`, `too_few_bursts`, `no_clear_pass`,
-`no_track_distance`; `eot_joined_early`, `not_moving`, `no_eot_frames`), `brake_pipe`, `hot`
+`line_not_known`, `no_track_distance`; `eot_joined_early`, `not_moving`, `no_eot_frames`), `brake_pipe`, `hot`
 (`no_hot_command`), `dpu` (`no_dpu`). Class and reasons are worked out when the list is read, so older records
 have them too. `format=csv` returns every record that passes the filters as `text/csv` (columns in
 `train_list::CSV_HEADER`; times as ms and the anchor in UTC). Without these parameters the reply is as before.
@@ -164,7 +164,9 @@ only. `line` (`railroad`, `line`, `rising`, `falling`, `first_signal`, `equation
 milepost in continuous milepost order: `wiu`, `name`, `group`, `milepost`, `mp_cont`, `lat`, `lon`,
 `position_error_m`, `signals` (`n`, `facing` `rising` / `falling` by the line's `first_signal` rule, `code`,
 `aspect`, `c`; from the imported layout without codes while not heard), `switches`, `status`, `since_ms`,
-`last_ms`. Without a line: `line` null and `reason` (`no_line_data`, `no_station`, `no_wayside_positions`).
+`last_ms`. `line.name` is the most common subdivision of its waysides, or null. `more`: the same objects (`line`, `station`,
+`approach_max_mi`, `waysides`) for each other line that the station is on, the nearest first
+([which ones](architecture.md#train-model)). Without a line: `line` null and `reason` (`no_line_data`, `no_station`, `no_wayside_positions`).
 
 ### Wayside history
 
@@ -255,7 +257,7 @@ Cost on a copy of live stored packets (805,992 packets, 23 h, 13 base IDs, 9 cha
 younger than `source_live_ms`, 5 min), `mode` (`full` while ITC, EOT and HOT are all live, else `table`),
 `dpu_bands` (`457`, `452`: the DPU receivers, each `live`, `last_ms`, `since_ms`), `line` (the line the station
 projects onto: `railroad`, `line`, `rising` / `falling` direction names, `station_milepost`, `station_off_m`,
-`status`; null without line data), `lines` (every imported line), `station_label` (`FREDHUB_STATION_LABEL`),
+`status`; null without line data), `lines` (every imported line; those that the station is on also have `station_milepost` and `station_off_m`), `station_label` (`FREDHUB_STATION_LABEL`),
 `timezone` (`FREDHUB_TIMEZONE`, empty = the browser's zone), `map` (map on, and a position is set), `map_off` (`FREDHUB_MAP=off`), `version`, `now_ms` (the hub's clock).
 
 ## Saved settings

@@ -10,6 +10,7 @@ import { sources, config } from "../store.js";
 import { burstChart } from "../charts.js";
 import { fmtDateTime } from "../fmt.js";
 import { setPlace } from "../live-model.js";
+import { stationPlace } from "../line-view.js";
 import { pageHtml } from "../train-model.js";
 
 let el = null;
@@ -40,7 +41,7 @@ function draw() {
   document.getElementById("page-sub").textContent = fmtDateTime(rec.anchor_ms, { seconds: false });
   document.getElementById("page-right").innerHTML = `<a class="btn" href="#/trains">← Trains</a>`;
   el.querySelectorAll("[data-fold]").forEach((d) => (d.open ? open.add(d.dataset.fold) : open.delete(d.dataset.fold)));
-  setPlace({ mp: config.current?.line?.station_milepost });
+  setPlace(stationPlace(config.current));
   el.innerHTML = pageHtml(rec, sources);
   el.querySelectorAll("[data-fold]").forEach((d) => { d.open = open.has(d.dataset.fold); });
 }

@@ -167,7 +167,7 @@ fn live_list_keeps_a_stopped_train() {
     let db = std::sync::Mutex::new(db);
     let now = T + 31 * MIN;
     let full = crate::train_model::Update::Full;
-    crate::train_model::update(&db, full, now, 15 * MIN, None, None).unwrap();
+    crate::train_model::update(&db, full, now, 15 * MIN, &[], None).unwrap();
     let live = |now| db.lock().unwrap().live_now(now, None).unwrap().0;
     let a = live(now);
     assert_eq!(a.len(), 1, "{a:#?}");
@@ -429,4 +429,38 @@ fn eta_of_a_slowing_train_is_within_its_error() {
     assert_eq!(a["state"], "passing");
     assert_eq!(a["head_method"], "extrapolated");
     assert!((a["head_ms"].as_i64().unwrap() - head).abs() < 45_000);
+}
+
+/// The station is on two lines: a train on the farther one gets a distance and an ETA too.
+#[test]
+fn a_train_on_the_second_line_approaches() {
+    let mut inp = tm::inputs(vec![]);
+    tm::run(&mut inp, true, 40.0, T, 150);
+    // the line of the train, 1.5 km east, and a line without trains at its old place
+    let old = inp.waysides.clone();
+    for w in &mut inp.waysides {
+        w.lon = Some(w.lon.unwrap() + 0.0176);
+    }
+    let mut l = inp.lines[0].clone();
+    l.line = 888;
+    inp.lines.push(l);
+    inp.waysides.extend(old.into_iter().map(|w| Wayside {
+        wiu: format!("x{}", w.wiu),
+        line: 888,
+        ..w
+    }));
+    let at = |t: i64| {
+        let i = inp.until(t);
+        let g = Geo::new(i.lines.clone(), i.waysides.clone(), i.station);
+        assert_eq!(g.stations.len(), 2);
+        assert_eq!(g.lines[g.stations[0].line].line, 888);
+        let a = active(&build(&i), &g, t);
+        assert_eq!(a.len(), 1);
+        a[0].clone()
+    };
+    let a = at(T - 4 * MIN);
+    assert_eq!(a["state"], "approaching", "{a:#}");
+    assert!((a["distance_mi"].as_f64().unwrap() - 2.7).abs() < 0.5);
+    assert!(a["eta_s"].is_number());
+    assert_eq!(at(T + MIN)["state"], "passing");
 }

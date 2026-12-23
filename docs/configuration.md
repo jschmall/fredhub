@@ -100,7 +100,7 @@ You can also save these settings on the page **Setup** (`#/setup`), without a ch
 |---|---|---|
 | `FREDHUB_PASS_GAP` | `120` | Seconds without a message that end a pass (a group of messages from one EOT device) |
 | `FREDHUB_TRAIN_GAP` | `15` | Minutes: passes of one device that are closer together are the same train |
-| `FREDHUB_TRACK_DISTANCE_M` | | Distance from the antenna to the track, meters, for the Doppler speed. Empty: the nearest main line of OpenStreetMap |
+| `FREDHUB_TRACK_DISTANCE_M` | | Distance from the antenna to the track, meters, for the Doppler speed. Empty: the main lines of OpenStreetMap near you. Leave it empty when trains use more than one line near you: one distance is wrong for the others |
 | `FREDHUB_ITC_VISIT_GAP` | `10` | Minutes: ITC messages of one locomotive that are closer together are one visit |
 
 ### Map

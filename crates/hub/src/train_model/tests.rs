@@ -147,10 +147,12 @@ pub(crate) fn eot(unit: i64, closest: i64) -> Eot {
             last_pressure: Some(88),
         },
         transmitters: json!([]),
-        speed: json!({"none": "no_clear_pass"}),
+        doppler: trains::Doppler {
+            json: json!({"none": "no_clear_pass"}),
+            ..Default::default()
+        },
+        fits: vec![],
         closest: Some((closest, "rf_peak", 35.0)),
-        speed_ms: None,
-        trial: None,
     }
 }
 
@@ -770,7 +772,7 @@ fn doppler_far_from_the_wayside_speed_is_flagged() {
     let mut inp = inputs(vec![]);
     run(&mut inp, true, 34.0, T0, 150);
     let mut e = eot(9, T0 + 90_000);
-    e.speed_ms = Some(45.0); // 100.7 mph
+    e.doppler.speed_ms = Some(45.0); // 100.7 mph
     e.closest = Some((T0 + 90_000, "doppler", 30.0));
     inp.eot.push(e);
     let recs = build(&inp);
@@ -1071,7 +1073,7 @@ fn a_long_presence_keeps_one_id() {
             } else {
                 Update::Fast
             };
-            update(&db, how, t, gap, None, None).unwrap();
+            update(&db, how, t, gap, &[], None).unwrap();
             for r in db.lock().unwrap().train_records(0, 100).unwrap() {
                 let part = r["parts"][0].as_str().unwrap().to_owned();
                 ids.entry(part.clone())
@@ -1130,7 +1132,7 @@ fn a_long_presence_keeps_one_id() {
     assert_eq!(find(&format!("eot:9:{}", T0 + 20 * H)), None);
     drop(d);
     // built again from the stored data, a day at a time: the same two presences, whole
-    rebuild_all(&db, end, i64::MIN, gap, None, None).unwrap();
+    rebuild_all(&db, end, i64::MIN, gap, &[], None).unwrap();
     let again = db.lock().unwrap().train_records(0, 100).unwrap();
     for w in &want {
         let r: Vec<&Value> = again
@@ -1177,7 +1179,7 @@ fn a_rebuild_keeps_records_whose_itc_data_is_gone() {
         std::sync::Mutex::new(d)
     };
     let rebuild = |d: &std::sync::Mutex<Db>, itc_from: i64| {
-        let (_, kept) = rebuild_all(d, T0 + 60 * MIN, itc_from, 900_000, None, None).unwrap();
+        let (_, kept) = rebuild_all(d, T0 + 60 * MIN, itc_from, 900_000, &[], None).unwrap();
         let mut a: Vec<i64> = d
             .lock()
             .unwrap()
@@ -1329,7 +1331,7 @@ fn replay_train() {
             mid + 3_600_000,
             0,
             900_000,
-            Some(720.0),
+            &[720.0],
             Some(station),
         )
         .unwrap();
@@ -1339,7 +1341,7 @@ fn replay_train() {
     let mut eot = eot(e["unit_addr"].as_i64().unwrap(), closest);
     eot.train.start_ms = ms(&e["start"]);
     eot.train.end_ms = ms(&e["end"]);
-    eot.speed_ms = e["doppler_ms"].as_f64();
+    eot.doppler.speed_ms = e["doppler_ms"].as_f64();
     inp.eot.push(eot);
     let st = station_on_line(&inp);
     eprintln!("station on line: {st:?}");
@@ -1748,7 +1750,7 @@ fn prod_copy() {
             + 3_600_000,
     );
     let t0 = std::time::Instant::now();
-    let n = rebuild(&db, lo, hi, 900_000, Some(720.0), Some((st[0], st[1]))).unwrap();
+    let n = rebuild(&db, lo, hi, 900_000, &[720.0], Some((st[0], st[1]))).unwrap();
     eprintln!(
         "prod copy: {n} records in {:.2} s",
         t0.elapsed().as_secs_f64()
@@ -1774,7 +1776,7 @@ fn prod_copy() {
             now - 86_400_000,
             now + 3_600_000,
             900_000,
-            Some(720.0),
+            &[720.0],
             st2,
         )
         .unwrap();
@@ -1786,7 +1788,7 @@ fn prod_copy() {
             now + 3_600_000,
             3 * 3_600_000,
             900_000,
-            Some(720.0),
+            &[720.0],
             st2,
         )
         .unwrap();
@@ -1805,7 +1807,7 @@ fn prod_copy() {
     let all = db
         .lock()
         .unwrap()
-        .train_inputs(lo, end, 0, 900_000, Some(720.0), st2)
+        .train_inputs(lo, end, 0, 900_000, &[720.0], st2)
         .unwrap();
     let geo = crate::active::Geo::new(all.lines.clone(), all.waysides.clone(), st2);
     let mut t = lo + 6 * 3_600_000;
@@ -2062,7 +2064,7 @@ fn prod_copy_metrics() {
         lo - 6 * 3_600_000,
         hi + 3_600_000,
         900_000,
-        Some(720.0),
+        &[720.0],
         Some((st[0], st[1])),
     )
     .unwrap();
@@ -2201,6 +2203,235 @@ fn line_geometry_from_a_made_up_line() {
     assert_eq!(sig[2]["facing"], "rising");
     assert!(sig[0]["code"].is_null());
     assert_eq!(g["approach_max_mi"], crate::active::APPROACH_MAX_MI);
+}
+
+/// Another made-up line, `ln`, with its waysides where `place` puts their continuous mileposts,
+/// and the station of [`inputs`].
+fn other_line(ln: i64, place: impl Fn(f64) -> (f64, f64)) -> Inputs {
+    let mut o = inputs(vec![]);
+    o.lines[0].line = ln;
+    for (w, c) in o.waysides.iter_mut().zip(&mut o.changes) {
+        let (lat, lon) = place(w.milepost.unwrap());
+        (w.lat, w.lon, w.line) = (Some(lat), Some(lon), ln);
+        w.wiu = format!("7{RR}{ln}{:03}03", w.group);
+        c.wiu = w.wiu.clone();
+    }
+    o
+}
+
+/// Both lines at one station.
+fn both(mut a: Inputs, b: Inputs) -> Inputs {
+    a.lines.extend(b.lines);
+    a.waysides.extend(b.waysides);
+    a.changes.extend(b.changes);
+    a
+}
+
+/// `m` metres east of the first line.
+fn east(m: f64) -> impl Fn(f64) -> (f64, f64) {
+    move |c| (lat_of(c), LON + m / 85_276.0)
+}
+
+/// East to west, across the first line at milepost 106.5 (1/2 mile south of the station).
+fn across(c: f64) -> (f64, f64) {
+    (lat_of(106.5), LON + (c - 107.0) * M_PER_MILE / 85_276.0)
+}
+
+/// (line, milepost to 0.1) of each line the station is on.
+fn places(i: &Inputs) -> Vec<(i64, f64)> {
+    station_on_lines(i)
+        .iter()
+        .map(|s| (i.lines[s.line].line, (s.mp * 10.0).round() / 10.0))
+        .collect()
+}
+
+#[test]
+fn the_lines_that_the_station_is_on() {
+    let one = inputs(vec![]);
+    assert_eq!(places(&one), [(LN, 107.0)]);
+    // the nearest line counts at any distance, and past its end
+    let mut far = inputs(vec![]);
+    far.station = Some((lat_of(150.0), LON + 0.3));
+    assert_eq!(places(&far), [(LN, 120.0)]);
+    // a second line beside the station, in any order of the import
+    let near = other_line(888, east(1500.0));
+    assert_eq!(
+        places(&both(one.clone(), near.clone())),
+        [(LN, 107.0), (888, 107.0)]
+    );
+    assert_eq!(
+        places(&both(near, one.clone())),
+        [(LN, 107.0), (888, 107.0)]
+    );
+    let x = places(&both(one.clone(), other_line(888, across)));
+    assert_eq!((x.len(), x[0].0, x[1].0), (2, LN, 888));
+    assert!((x[1].1 - 107.0).abs() < 0.3, "{x:?}");
+    // too far away, or it ends before the station
+    let far = other_line(888, east(6000.0));
+    assert_eq!(places(&both(one.clone(), far)), [(LN, 107.0)]);
+    let ends = other_line(888, |c| (lat_of(c - 14.0), LON));
+    assert_eq!(places(&both(one.clone(), ends)), [(LN, 107.0)]);
+    // no line, no positions, no station
+    let mut none = one.clone();
+    none.lines.clear();
+    assert!(places(&none).is_empty());
+    let mut none = one.clone();
+    none.waysides.iter_mut().for_each(|w| w.lat = None);
+    assert!(places(&none).is_empty());
+    let mut none = both(one, other_line(888, east(1500.0)));
+    none.station = None;
+    assert!(places(&none).is_empty());
+}
+
+#[test]
+fn a_train_on_the_second_line_passes_the_station() {
+    for (name, place) in [
+        ("beside", Box::new(east(1500.0)) as Box<dyn Fn(f64) -> _>),
+        ("across", Box::new(across)),
+    ] {
+        let mut b = other_line(888, place);
+        run(&mut b, true, 34.0, T0, 150);
+        let mut inp = both(inputs(vec![]), b);
+        inp.eot.push(eot(5, T0 + 90_000));
+        let recs = build(&inp);
+        assert_eq!(recs.len(), 1, "{name}: {recs:#?}");
+        let r = &recs[0];
+        assert_eq!(r["line"]["line"], 888, "{name}");
+        let head = r["at_station"]["head_ms"].as_i64().unwrap();
+        assert!((head - T0).abs() < 40_000, "{name}: {}", head - T0);
+        assert_eq!(r["unit_addr"], 5, "{name}");
+        assert_eq!(r["eot"]["join"], "closest_approach", "{name}");
+        assert!(r["speeds"]["wayside"]["mph"].is_number(), "{name}");
+        assert!(r["length"]["block"]["miles"].is_number(), "{name}");
+        assert!(r["none"]["at_station"].is_null(), "{name}");
+    }
+    // on a line that the station is not on: no time at the station, as before
+    let mut b = other_line(888, east(6000.0));
+    run(&mut b, true, 34.0, T0, 150);
+    let recs = build(&both(inputs(vec![]), b));
+    assert_eq!(recs[0]["none"]["at_station"], "no_station_on_line");
+}
+
+#[test]
+fn trains_on_two_lines_at_once() {
+    let on_both = |t2: i64| {
+        let mut a = inputs(vec![]);
+        run(&mut a, true, 34.0, T0, 150);
+        let mut b = other_line(888, east(1500.0));
+        run(&mut b, true, 34.0, t2, 150);
+        both(a, b)
+    };
+    let line_of_eot = |i: &Inputs| {
+        let recs = build(i);
+        assert_eq!(with_track(&recs).len(), 2, "{recs:#?}");
+        let r = recs.iter().find(|r| r["unit_addr"] == 5).unwrap();
+        r["line"]["line"].as_i64()
+    };
+    // 7 minutes apart: the rear device is the one of the train that passed just before it
+    let mut i = on_both(T0 + 7 * MIN);
+    i.eot.push(eot(5, T0 + 7 * MIN + 90_000));
+    assert_eq!(line_of_eot(&i), Some(888));
+    i.eot[0] = eot(5, T0 + 90_000);
+    assert_eq!(line_of_eot(&i), Some(LN));
+    // at the same time: no guess, and both trains say so
+    let mut i = on_both(T0 + 20_000);
+    i.eot.push(eot(5, T0 + 90_000));
+    assert_eq!(line_of_eot(&i), None);
+    let recs = build(&i);
+    for r in with_track(&recs) {
+        assert_eq!(r["none"]["eot"], "ambiguous");
+        assert!(r["at_station"]["head_ms"].is_number());
+    }
+    // while both are on their way: also no guess
+    i.eot[0].train.start_ms = T0 - 8 * MIN;
+    let early = i.until(T0 - 4 * MIN);
+    assert_eq!(line_of_eot(&early), None);
+}
+
+#[test]
+fn the_doppler_speed_uses_the_line_of_the_train() {
+    let fit = |track_m, mph: f64| trains::Fit {
+        track_m,
+        result: Ok(trains::Speed {
+            speed_ms: mph / 2.236_936,
+            speed_mph: mph,
+            speed_kmh: mph * 1.609_344,
+            closest_ms: T0 + 90_000,
+            bursts: 20,
+            rms_hz: 1.0,
+            ratio: 0.1,
+        }),
+    };
+    let mut e = eot(5, T0 + 90_000);
+    e.doppler.json = json!({"none": "line_not_known"});
+    e.fits = vec![fit(320.0, 45.0), fit(1100.0, 33.0)];
+    let trial = |ln: i64, e: &Eot| {
+        let (mut a, mut b) = (inputs(vec![]), other_line(888, east(1500.0)));
+        run(if ln == LN { &mut a } else { &mut b }, true, 34.0, T0, 150);
+        let mut i = both(a, b);
+        i.eot.push(e.clone());
+        let r = build(&i).remove(0);
+        assert_eq!(r["line"]["line"], ln);
+        (r["doppler_trial"]["speed_mph"].as_f64(), r["speed"].clone())
+    };
+    let not_proven = json!({"none": "not_proven"});
+    assert_eq!(trial(LN, &e), (Some(45.0), not_proven.clone()));
+    assert_eq!(trial(888, &e), (Some(33.0), not_proven));
+    // no track at about the distance of the line: still not known
+    e.fits[0].track_m = 2300.0;
+    assert_eq!(trial(888, &e).0, Some(33.0));
+    e.fits[1].track_m = 100.0;
+    assert_eq!(trial(888, &e), (None, json!({"none": "line_not_known"})));
+    // alone, its line is not known
+    let mut i = both(inputs(vec![]), other_line(888, east(1500.0)));
+    i.eot.push(e);
+    assert_eq!(build(&i)[0]["speed"]["none"], "line_not_known");
+}
+
+/// The API with two lines: the nearest one as before, the other one beside it.
+#[test]
+fn line_api_with_two_lines() {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    db.itc_model_prepare().unwrap();
+    let i = both(inputs(vec![]), other_line(888, east(1500.0)));
+    let mut tsv = "wiu\tmilepost\tlat\tlon\tswitches\tsignals\n".to_string();
+    for w in &i.waysides {
+        tsv += &format!(
+            "{}\t{}\t{}\t{}\t0\t2\n",
+            w.wiu,
+            w.milepost.unwrap(),
+            w.lat.unwrap(),
+            w.lon.unwrap()
+        );
+    }
+    db.import_waysides(&tsv, 1).unwrap();
+    let head = "railroad\tline\trising\tfalling\tfirst_signal\n";
+    db.import_lines(&format!("{head}802\t999\tnorth\tsouth\tfalling\n"), 1)
+        .unwrap();
+    let g = db.line_geometry(i.station).unwrap();
+    assert_eq!(g["more"], json!([]));
+    db.import_lines(&format!("{head}802\t888\teast\twest\tfalling\n"), 1)
+        .unwrap();
+    let g2 = db.line_geometry(i.station).unwrap();
+    assert_eq!(g2["line"], g["line"]);
+    assert_eq!(g2["waysides"], g["waysides"]);
+    assert_eq!(g2["more"][0]["line"]["line"], 888);
+    assert_eq!(g2["more"][0]["waysides"].as_array().unwrap().len(), 11);
+    assert_eq!(g2["more"][0]["station"]["milepost"], 107.0);
+    let (line, lines) = db.line_info(i.station).unwrap();
+    assert_eq!(line["line"], 999);
+    for l in lines.as_array().unwrap() {
+        assert_eq!(l["station_milepost"], 107.0, "{l}");
+    }
+    // the Signals page marks the station on either line
+    for l in ["802:999", "802:888"] {
+        let h = db
+            .wayside_history(Some(l), None, i.station, 0, 1, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(h.line["station_mp_cont"], 107.0, "{l}");
+        assert_eq!(h.lines[0]["key"], "802:999");
+    }
 }
 
 /// Cost of `build` on a busy synthetic day: 48 trains, every 30 min, alternating directions,
@@ -2366,7 +2597,7 @@ fn replay_full_and_fast_agree() {
         .ok()
         .and_then(|s| s.parse::<i64>().ok())
         .map_or(60_000, |s| s * 1000);
-    let (gap, track_m) = (900_000, Some(720.0));
+    let (gap, track_m) = (900_000, [720.0]);
     let db = std::sync::Mutex::new(d);
     let mut next = 0;
     let mut t = first + 60_000;
@@ -2395,7 +2626,7 @@ fn replay_full_and_fast_agree() {
             Update::Fast
         };
         let t0 = std::time::Instant::now();
-        update(&db, how, t, gap, track_m, station).unwrap();
+        update(&db, how, t, gap, &track_m, station).unwrap();
         let e = timing.entry(format!("{how:?}")).or_insert((0u32, 0f64));
         (e.0, e.1) = (e.0 + 1, e.1 + t0.elapsed().as_secs_f64() * 1000.0);
         let d = db.lock().unwrap();
@@ -2404,7 +2635,7 @@ fn replay_full_and_fast_agree() {
         let (from, to, _) = Update::Fast.window(t);
         let (ffrom, fto, fmargin) = Update::Full.window(t);
         let full_now = build(
-            &d.train_inputs(ffrom, fto, fmargin, gap, track_m, station)
+            &d.train_inputs(ffrom, fto, fmargin, gap, &track_m, station)
                 .unwrap(),
         );
         let want = locos_by_record(&full_now, from, to);

@@ -9,6 +9,7 @@ import { api, onLive, onReconnect } from "../api.js";
 import { reloader, whenShown } from "../hidden.js";
 import { esc, LEGEND, fmtDateTime, stationName } from "../fmt.js";
 import { setPlace } from "../live-model.js";
+import { directionNames, stationPlace } from "../line-view.js";
 import { RECEIVERS, bound, count } from "../words.js";
 import { sources, config } from "../store.js";
 import { emptyHtml, trainReasons } from "../empty.js";
@@ -102,12 +103,9 @@ function draw() {
   el.querySelector("#tr-chips").innerHTML = chipsHtml(st, resp.counts || {}, src);
   el.querySelector("#tr-sort").innerHTML = [["anchor", `Time at ${stationName()}`], ["end", "Last heard"]]
     .map(([k, l]) => `<button data-sort="${k}"${st.sort === k ? ` class="on"` : ""}>${esc(l)}</button>`).join("");
-  const dirs = ["", "falling", "rising"];
-  const names = dirNames();
-  el.querySelector("#tr-dir").innerHTML = dirs
-    .map((d) => {
-      const label = d === "" ? "All directions" : bound(names[d]);
-      const v = d === "" ? "" : names[d];
+  el.querySelector("#tr-dir").innerHTML = ["", ...directionNames(config.current)]
+    .map((v) => {
+      const label = v === "" ? "All directions" : bound(v);
       return `<button data-dir="${esc(v)}"${(st.dir || "") === v ? ` class="on"` : ""}>${esc(label)}</button>`;
     })
     .join("");
@@ -123,12 +121,6 @@ function draw() {
   if (st.range === "custom" && resp.since_ms != null) {
     document.getElementById("page-sub").textContent = `From ${fmtDateTime(resp.since_ms, { seconds: false })}${resp.until_ms != null ? ` to ${fmtDateTime(resp.until_ms, { seconds: false })}` : ""}`;
   }
-}
-
-/** Direction names of the station's line (/api/config `line`), else north / south. */
-function dirNames() {
-  const l = config.current?.line;
-  return { rising: l?.rising || "north", falling: l?.falling || "south" };
 }
 
 function bind() {
@@ -188,10 +180,10 @@ export async function renderTrains(page, q) {
   el.dataset.page = "trains";
   st = stateFromQuery(q);
   other = false;
-  setPlace({ mp: config.current?.line?.station_milepost });
+  setPlace(stationPlace(config.current));
   el.innerHTML = `<section class="card">
     <div class="filters"><input class="input" id="tr-q" type="search" placeholder="Locomotive number or device number" value="${esc(st.q)}" aria-label="Search">
-      <span class="seg" id="tr-dir"></span>
+      <span class="seg seg-wrap" id="tr-dir"></span>
       <span class="right"><button type="button" class="btn" id="tr-other" aria-expanded="false" aria-controls="tr-more">Other records</button><button type="button" class="btn" id="tr-tech"></button></span></div>
     <div class="filters" id="tr-more" hidden><span id="tr-chips"></span><span class="right muted">Order: <span class="seg" id="tr-sort"></span></span></div>
     <div id="tr-table"><div class="body"><p class="muted">Please wait…</p></div></div>

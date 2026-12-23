@@ -89,7 +89,16 @@ the variance (residual < 35% of a drift-only line), the RMS residual is under 8 
 10 mph. Until then the closest approach comes from the strongest direct burst only. On 38 trains in the recordings (27 with direct frames) the fit gives a speed
 for 5; it gave 1 with the mean of the audio and with the disturbed frames. Those days have no wayside speeds to compare. Trains that
 stop or start near the receiver do not fit the curve. Slow trains (under ~5 mph) are not measurable. d comes
-from `FREDHUB_TRACK_DISTANCE_M` or the nearest main line in OpenStreetMap.
+from `FREDHUB_TRACK_DISTANCE_M` or the main lines in OpenStreetMap (`Tracks::distances`): the nearest one, and each other one that comes nearest to the
+station within 3 miles. Ways that meet are one line, and tracks less than 30 m (or 10%) apart are one distance.
+
+The speed depends on d. In a simulation (tracks at 300/900, 500/1500, 700/3000 and 700/4500 m, 9-27 m/s, 2 Hz noise), the wrong distance gave a median
+error of 6 to 45 mph and often passed all the checks above, while the right one gave 1 to 2.4 mph in most cases. So with more than one distance:
+- a train whose head passed the station on a line, by its signals, uses the distance that is clearly the nearest to that line
+  (less than half as far off as the next one);
+- another train gets a speed only when every distance gives one and they are within 5 mph. Otherwise `speed.none` = `line_not_known`.
+
+Lines that OpenStreetMap does not mark as main lines are not in this check.
 
 #### Train model
 
@@ -120,7 +129,10 @@ starts (plus one day) stays as it is, made by the older model version. The rest 
   faces (the others face the other way), milepost equations (`back=ahead`; distances subtract the jump) and a
   status. Nothing of this is in code.
 - *Station*: projected onto the segments between waysides with a position and milepost (from
-  `FREDHUB_LAT`/`LON`). Head at the station = interpolated between the passages on either side, or extrapolated
+  `FREDHUB_LAT`/`LON`), for each line (`station_on_lines`). The nearest line always counts. Another line counts when it is at most 3 miles
+  away (`NEAR_LINE_M`) and has waysides on both sides of the station: a line that ends before it has no place where its trains
+  pass, and a train that goes on under another line number would count two times. The tracks of all these lines are candidates in the joins below.
+  A train that changes from one of these lines to another near the station still gives two records. Head at the station = interpolated between the passages on either side, or extrapolated
   up to 3 miles past the end of a track when no wayside of the line lies between that end and the station (it
   would have dropped: the train started or stopped in between, `none.at_station` = `not_at_station`).
 - *Wayside speed*: between the passages around the station, widened to at least 3 miles; error from the
