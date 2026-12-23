@@ -62,7 +62,7 @@ fn qstat(radio: usize) -> Value {
         "channel_hz": 220_137_500, "mode": "HR", "link_type": 1, "len": 11, "station": "my-station",
         "payload": "00", "fields": {"kind": "qstat", "radios": {"c": "confirmed", "v": [
             {"id": "48f001", "kind": "base", "offset": 0},
-            {"id": format!("49{radio:04x}"), "kind": "up_loco", "offset": 3}]}}})
+            {"id": format!("49{radio:04x}"), "kind": "locomotive", "railroad": "up", "offset": 3}]}}})
 }
 
 fn count(st: &St, table: &str) -> i64 {

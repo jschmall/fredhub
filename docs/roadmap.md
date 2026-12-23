@@ -14,14 +14,16 @@ fredhub names the owner of a radio only for these ID prefixes: `48` = base (radi
 `4c21` = Union Pacific wayside. Other prefixes probably exist: one example, `38282d`, is in the README of OpenITC (not confirmed on
 the air). Bases and locomotives are now found without the prefix; the open points are below.
 
-Code: `radio_kind`, `packet_radios` and `loco_end` in `crates/core/src/itc/link.rs`, `known_base` and `is_loco_prefix` in
+Code: `by_prefix`, `radio_kind`, `packet_radios` and `loco_end` in `crates/core/src/itc/link.rs`, `known_base` and `is_loco_prefix` in
 `crates/hub/src/itc.rs`.
 
 - [x] Learn bases from beacons, and locomotives from the `l.<rr>.<rr>+<number>` addresses, not from prefixes
 - [x] When it is not clear which end is the locomotive, bind nothing
 - [x] Find IDs in QSTAT, ACK, ACQ and CNTL by their position in the packet
-- [ ] A locomotive with an unknown prefix that has not named itself yet gets no visit
-- [ ] Decide what replaces the `up_loco`, `amtrak_loco` and `up_wayside` kinds in the JSON
+- [x] A locomotive with an unknown prefix gets its whole visit, from its first packet, when it gives a locomotive address. Until then it stays
+  an unknown radio: nothing else in the packets shows that it is not a wayside
+- [x] The JSON names the kind of a radio (`base`, `locomotive`, `wayside`, `unknown`) and its railroad in two fields, not `up_loco`,
+  `amtrak_loco` and `up_wayside`
 - [x] Tests with made-up IDs outside the known prefixes, in both unicast directions
 - [x] Replay stored packets: locomotives, visits and handovers on the known line do not get worse
 

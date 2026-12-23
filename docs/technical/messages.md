@@ -112,7 +112,26 @@ waysides with their state history: see [itc.md](itc.md#hub-locomotives-visits-an
 
 `time` is the start of the sync word. `mode` is `HR` (16 kbps) or `FR` (32 kbps). `payload` and `tail` are hex (the
 tail is the 4 bytes before the CRC for types other than 0x01-0x05, 0x70, and 0x07 with length 10). `fields` is the parsed payload; every
-field carries its confidence (`confirmed`, `probable`, `inferred`, `unknown`, see [itc.md](itc.md)). 
+field carries its confidence (`confirmed`, `probable`, `inferred`, `unknown`, see [itc.md](itc.md)).
+
+A QSTAT, ACK, ACQ or CNTL packet has `radios`, the radios that it names, in the order of the payload:
+
+```json
+"radios":{"c":"confirmed","v":[{"id":"48aa01","kind":"base","offset":0},
+  {"id":"49f0aa","kind":"locomotive","railroad":"up","offset":12},{"id":"21bb02","kind":"unknown","offset":16}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Radio ID, 6 hex digits |
+| `kind` | `base`, `locomotive`, `wayside` or `unknown`. A base is known by its place in the packet or its ID prefix, the others by the prefix only. `unknown` means that fredd does not know the prefix: the radio can be a locomotive or a wayside of any railroad. The hub learns more from other packets |
+| `railroad` | `up` or `amtk`, as in the locomotive addresses. Only there when the ID prefix belongs to one railroad |
+| `offset` | Its first byte in the payload |
+
+Until 0.31.0, `kind` was `up_loco`, `amtrak_loco`, `up_wayside` or `other`, and there was no `railroad`. `base` is the same. The hub
+uses only `base`, so an older hub works with a newer fredd, and a newer hub with an older fredd. The hub stores the payload and
+not these names: its API gives the new names for old packets too.
+
 ## Stats
 
 Every `FREDD_STATS_INTERVAL` seconds, fredd sends one `"type":"stats"` message for each channel to its UDP and TCP outputs, and

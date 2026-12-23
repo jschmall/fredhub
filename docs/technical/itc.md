@@ -146,8 +146,16 @@ version) is built from the stored packets at start-up, and live packets are appl
   with the base the packet names (the base end of a unicast), channel and link type. Packets name one base. A run of
   sightings of one radio by one base, link type and channel, no more than 5 minutes apart, is one row with its count
   (`n`), first and last time and first packet.
-- **Visits** (`itc_visits`, `itc_visit_bases`): the sightings of one locomotive radio (prefix 49 or 83, or one with a
-  binding), no more than `FREDHUB_ITC_VISIT_GAP` minutes apart (default 10). The base handover is the sequence of
+- **Which radio is a locomotive**: one with prefix 49 or 83, one with a road number, or one that gives an address of its own that
+  starts with `l.` when the rest is cut off or not readable (`itc_loco_radios`; confirmed by the address format, not by the number). The hub
+  does not make up a number: the page shows the radio ID and "number unknown". These things are no proof, and the hub does not use them:
+  that a radio moves between bases (in 4 days of data on one line, 26 of 31 radios with a wayside prefix registered at two bases or more), or that it has the same
+  first byte as a known locomotive (one prefix can have several kinds of radio; not known for other railroads).
+- **Visits of other radios** (`itc_radio_visits`, `itc_radio_visit_bases`): the hub keeps the visits of each radio that is not a base and not a
+  known locomotive apart. No page and no route shows them: most are waysides. When the radio turns out to be a locomotive, they move to
+  the locomotive visits, so its visit starts at its first packet, not at the one with the number. A number that comes later goes to the
+  same visit. Train records of the last day get the locomotive at once, older ones at the next start of the hub.
+- **Visits** (`itc_visits`, `itc_visit_bases`): the sightings of one locomotive radio, no more than `FREDHUB_ITC_VISIT_GAP` minutes apart (default 10). The base handover is the sequence of
   serving bases. An ACQ, ACK or unicast packet (registration traffic) moves the serving base at once. CNTL and QSTAT
   move it only after 3 in a row from the new base, because a base still names a locomotive for a while after it left.
   Radio IDs are found by prefix, so a few are false (seen once or twice): the API hides visits with fewer than 3
@@ -200,9 +208,14 @@ version) is built from the stored packets at start-up, and live packets are appl
   `FREDHUB_ITC_RAW_DAYS` (default 7): they are most of the traffic, and what they say lives on in the sightings,
   visits and wayside history. Every other packet (beacons, TIME, ACQ, unicast, unknown types, the wayside packets that
   the history points to), the sightings, visits and wayside history follow `FREDHUB_ITC_RETENTION_DAYS` (default 90).
-  The locomotive and wayside tables are kept. A new model version rebuilds the derived tables only from the raw
-  packets still stored: visits from before `FREDHUB_ITC_RAW_DAYS` are lost then. New visits get new ids, and
-  `itc_model.visits_from` holds the time from which there are visits, so that the train records from before it stay.
+  The locomotive and wayside tables are kept.
+- **New model version**: the hub reads the stored packets again, from the first raw CNTL, QSTAT or ACK packet that is left:
+  from there on, every packet is still stored. Visits, handovers, sightings and wayside changes from before that time stay as
+  the older version made them, with their ids; so do a visit and a run of sightings that cross it. The newer ones are made
+  again, and new visits get new ids. Packets that were counted for a locomotive or a wayside are not counted again. Bases
+  that are known stay known. If no such packet is left, everything stays. The hub keeps the time and the last packet of the
+  older version in `itc_model` (`again_from`, `again_upto`) until it has read all packets, so a restart in between is safe.
+  The train records are then built again from at least one day before that time (`train_model.rebuild_from`).
 - **Storage**, measured with 2 hours of decoded traffic (73,516 packets): 74 bytes a packet in all, so about 90 MB a
   day at 1.2 million packets a day, kept for the raw days; 3.6% of the packets are kept longer, which with the derived
   tables is about 7 MB a day. With the defaults that is about 0.6 GB for the raw days and 0.6 GB for 90 days.

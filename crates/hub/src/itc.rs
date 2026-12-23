@@ -15,8 +15,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 /// Bump to rebuild the derived tables (sightings, visits, wayside state and history) from the
-/// stored packets. Locomotive bindings and wayside registry rows are kept.
-pub const MODEL_VERSION: i64 = 5;
+/// stored packets. What is older than those stays (see [`Db::itc_model_prepare`]), as do locomotive
+/// bindings, known bases and wayside registry rows.
+pub const MODEL_VERSION: i64 = 6;
 
 /// A wayside repeats its status every 4 s for 120 s after a change (then about every 15 min):
 /// the transmissions of the new state within this time of its first packet are counted
@@ -80,6 +81,32 @@ CREATE TABLE IF NOT EXISTS itc_visit_bases (
     via INTEGER NOT NULL,
     PRIMARY KEY (visit_id, seq)
 );
+-- The same for the radios that nothing shows to be locomotives (yet): waysides, and locomotives with
+-- an unknown prefix that did not give an address. No page or route reads these two tables. When such a
+-- radio turns out to be a locomotive, its rows move to `itc_visits` (`prove_loco`).
+CREATE TABLE IF NOT EXISTS itc_radio_visits (
+    id INTEGER PRIMARY KEY,
+    radio_id TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    sightings INTEGER NOT NULL,
+    base_id TEXT,
+    cand_base TEXT,
+    cand_n INTEGER NOT NULL DEFAULT 0,
+    cand_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS itc_radio_visit_bases (
+    visit_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    base_id TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    sightings INTEGER NOT NULL,
+    via INTEGER NOT NULL,
+    PRIMARY KEY (visit_id, seq)
+);
+-- Radios that gave a locomotive address without a readable number (cut off, for example).
+CREATE TABLE IF NOT EXISTS itc_loco_radios (radio_id TEXT PRIMARY KEY) WITHOUT ROWID;
 -- Waysides by WIU address. Name, subdivision, milepost, position and a layout override come from
 -- an import (`--import-waysides`); the state from the packets.
 CREATE TABLE IF NOT EXISTS itc_waysides (
@@ -130,6 +157,8 @@ CREATE INDEX IF NOT EXISTS itc_locos_radio ON itc_locos(radio_id, last_ms);
 CREATE INDEX IF NOT EXISTS itc_locos_number ON itc_locos(railroad, number);
 CREATE INDEX IF NOT EXISTS itc_visits_radio ON itc_visits(radio_id, end_ms);
 CREATE INDEX IF NOT EXISTS itc_visits_end ON itc_visits(end_ms);
+CREATE INDEX IF NOT EXISTS itc_radio_visits_radio ON itc_radio_visits(radio_id, end_ms);
+CREATE INDEX IF NOT EXISTS itc_radio_visits_end ON itc_radio_visits(end_ms);
 CREATE INDEX IF NOT EXISTS itc_wayside_changes_wiu ON itc_wayside_changes(wiu, ts_ms);
 CREATE INDEX IF NOT EXISTS itc_wayside_changes_ts ON itc_wayside_changes(ts_ms);
 CREATE INDEX IF NOT EXISTS itc_sightings_radio ON itc_sightings(radio_id, last_ms);
@@ -171,6 +200,80 @@ fn sending_base(f: &Value) -> Option<&str> {
 /// Radio prefixes of locomotives (49 UP, 83 Amtrak, see docs/technical/itc.md).
 fn is_loco_prefix(id: &str) -> bool {
     id.len() == 6 && (id.starts_with("49") || id.starts_with("83"))
+}
+
+/// Whether a radio is a locomotive: by its prefix, by a road number, or by an address of its own
+/// that starts with `l.`.
+fn known_loco(c: &Connection, id: &str) -> Result<bool> {
+    Ok(is_loco_prefix(id)
+        || c.prepare_cached(
+            "SELECT 1 FROM itc_locos WHERE radio_id = ?1
+             UNION ALL SELECT 1 FROM itc_loco_radios WHERE radio_id = ?1",
+        )?
+        .exists([id])?)
+}
+
+/// The radio of the one end of a unicast whose own address is a locomotive's (`l.`), also when
+/// the number is cut off or not readable. Only when the message is not relayed: the network
+/// header names the same two radios as the packet.
+fn loco_by_address(f: &Value) -> Option<&str> {
+    let (src, dst) = (f["src"]["v"].as_str()?, f["dst"]["v"].as_str()?);
+    let net = &f["network"];
+    if net["src"]["v"] != src || net["dst"]["v"] != dst {
+        return None;
+    }
+    let form = &net["form"];
+    let is_loco = |k: &str| form[k]["v"].as_str().is_some_and(|a| a.starts_with("l."));
+    let id = match form["form"].as_str()? {
+        "handshake" if form["radio"]["v"] == src && is_loco("address") => src,
+        "addressed" => match (is_loco("src"), is_loco("dst")) {
+            (true, false) => src,
+            (false, true) => dst,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (id.len() == 6).then_some(id)
+}
+
+/// `radio` is a locomotive. When that was not known before, the visits it made until now move to the
+/// locomotive visits. Returns the last of them: (id, end).
+fn prove_loco(tx: &Connection, radio: &str) -> Result<Option<(i64, i64)>> {
+    if known_loco(tx, radio)? {
+        return Ok(None);
+    }
+    let old: Vec<(i64, i64, i64)> = tx
+        .prepare_cached(
+            "SELECT id, start_ms, end_ms FROM itc_radio_visits WHERE radio_id = ?1 ORDER BY start_ms, id",
+        )?
+        .query_map([radio], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut last = None;
+    for (id, _, end) in &old {
+        tx.prepare_cached(&format!(
+            "INSERT INTO itc_visits (id, radio_id, start_ms, end_ms, sightings, base_id, cand_base, cand_n, cand_ms)
+             SELECT {NEXT_VISIT_ID}, radio_id, start_ms, end_ms, sightings, base_id, cand_base, cand_n, cand_ms
+             FROM itc_radio_visits WHERE id = ?1"
+        ))?
+        .execute([id])?;
+        let new = tx.last_insert_rowid();
+        tx.prepare_cached(
+            "INSERT INTO itc_visit_bases (visit_id, seq, base_id, start_ms, end_ms, sightings, via)
+             SELECT ?2, seq, base_id, start_ms, end_ms, sightings, via FROM itc_radio_visit_bases WHERE visit_id = ?1",
+        )?
+        .execute([*id, new])?;
+        tx.prepare_cached("DELETE FROM itc_radio_visit_bases WHERE visit_id = ?1")?
+            .execute([id])?;
+        tx.prepare_cached("DELETE FROM itc_radio_visits WHERE id = ?1")?
+            .execute([id])?;
+        last = Some((new, *end));
+    }
+    // the train records of the last day are made again all the time, older ones at the next start
+    let day_ago = chrono::Utc::now().timestamp_millis() - crate::train_model::FULL_WINDOW_MS;
+    if let Some((_, start, _)) = old.first().filter(|v| v.1 < day_ago) {
+        crate::train_model::rebuild_later(tx, *start)?;
+    }
+    Ok(last)
 }
 
 /// A locomotive binding.
@@ -226,6 +329,7 @@ pub fn bind_loco(
     packets: i64,
     source: &str,
 ) -> Result<Bind> {
+    prove_loco(tx, radio)?;
     let address = format!("l.{railroad}.{railroad}+{number}");
     // the binding in force at that time: the latest that started before it, else the first
     let cur: Option<LocoBinding> = tx
@@ -330,7 +434,7 @@ fn packet_sightings(c: &Connection, f: &Value) -> Result<Vec<Sighting>> {
                 let Some(me) = me.filter(|id| id.len() == 6 && !my_base) else {
                     continue;
                 };
-                if unclear && f["loco"]["v"]["radio"] != me {
+                if unclear && f["loco"]["v"]["radio"] != me && loco_by_address(f) != Some(me) {
                     continue;
                 }
                 let base = other.filter(|_| other_base).map(str::to_owned);
@@ -400,40 +504,118 @@ fn raise(tx: &rusqlite::Connection, key: &str, value: i64) -> Result<()> {
     Ok(())
 }
 
-/// Before the visits are made again from the stored packets: note from when on that is possible
-/// (the packets that tell most of them are kept for a shorter time), and the highest id, so that
-/// a new visit does not get the id that an older train record knows another one by.
-fn note_lost_visits(tx: &rusqlite::Connection) -> Result<()> {
-    let (first, last, id): (Option<i64>, Option<i64>, Option<i64>) = tx.query_row(
-        "SELECT MIN(start_ms), MAX(end_ms), MAX(id) FROM itc_visits",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    let (Some(first), Some(last), Some(id)) = (first, last, id) else {
-        return Ok(());
+/// The stored packets are read again for a new model version. An earlier version applied those up
+/// to the id `upto` already, and what it made from packets before the time `from` is kept.
+#[derive(Debug, Clone, Copy)]
+pub struct Again {
+    from: i64,
+    upto: i64,
+}
+
+impl Again {
+    fn load(c: &Connection) -> Result<Option<Self>> {
+        let get = |k: &str| {
+            c.query_row("SELECT value FROM itc_model WHERE key = ?1", [k], |r| {
+                r.get(0)
+            })
+            .optional()
+        };
+        Ok(match (get("again_from")?, get("again_upto")?) {
+            (Some(from), Some(upto)) => Some(Self { from, upto }),
+            _ => None,
+        })
+    }
+}
+
+/// The time from which every packet is still stored. Most kinds are kept for a shorter time than
+/// the others (see [`Db::prune_itc`]): the first packet of those that is left. i64::MAX: none is.
+fn packets_from(tx: &Connection) -> Result<i64> {
+    let first = |which: &str| -> Result<Option<i64>> {
+        Ok(tx
+            .query_row(
+                &format!("SELECT ts_ms FROM itc_packets WHERE {which} ORDER BY id LIMIT 1"),
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
     };
-    raise(tx, "visit_id", id)?;
-    let packets: Option<i64> = tx
-        .query_row(
-            &format!(
-                "SELECT ts_ms FROM itc_packets WHERE link_type IN ({}) ORDER BY id LIMIT 1",
-                crate::itc_store::SHORT_TYPES
-            ),
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let from = packets.unwrap_or(last + 1);
-    // (a kept packet, such as an ACQ, can start a visit a little before the first of the others)
-    if first < from - 3_600_000 {
-        raise(tx, "visits_from", from)?;
+    if let Some(t) = first(&format!("link_type IN ({})", crate::itc_store::SHORT_TYPES))? {
+        return Ok(t);
+    }
+    let unchanged = first(
+        "link_type IN (51, 52)
+         AND id NOT IN (SELECT packet_id FROM itc_wayside_changes WHERE packet_id IS NOT NULL)",
+    )?;
+    Ok(unchanged.unwrap_or(i64::MAX))
+}
+
+/// Take the wayside history from `from` on away, and set each wayside back to its state before it.
+fn rewind_waysides(tx: &Connection, from: i64) -> Result<()> {
+    let changed: Vec<String> = tx
+        .prepare("SELECT DISTINCT wiu FROM itc_wayside_changes WHERE ts_ms >= ?1")?
+        .query_map([from], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for wiu in &changed {
+        // the last change that stays. When the retention took the older ones, the first one left
+        // stays too: only it still tells what the signal showed before it
+        let last: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM itc_wayside_changes WHERE wiu = ?1 AND ts_ms < ?2 ORDER BY ts_ms DESC, id DESC LIMIT 1",
+                params![wiu, from],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let (first, before): (i64, Option<i64>) = tx.query_row(
+            "SELECT id, prev_ms FROM itc_wayside_changes WHERE wiu = ?1 ORDER BY ts_ms, id LIMIT 1",
+            [wiu],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let last = last.or(before.map(|_| first)).unwrap_or(-1);
+        let away = "wiu = ?1 AND ts_ms >= ?2 AND id <> ?3";
+        // last heard: as it was at the first change that goes away
+        let heard: Option<Option<i64>> = tx
+            .query_row(
+                &format!("SELECT prev_ms FROM itc_wayside_changes WHERE {away} ORDER BY ts_ms, id LIMIT 1"),
+                params![wiu, from, last],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(heard) = heard else { continue };
+        let n = tx.execute(
+            &format!("DELETE FROM itc_wayside_changes WHERE {away}"),
+            params![wiu, from, last],
+        )?;
+        // (the first state ever heard did not count as a change)
+        tx.execute(
+            "UPDATE itc_waysides SET last_ms = ?3, changes = MAX(changes - ?4, 0),
+               (status, devices, link_type, since_ms) =
+               (SELECT status, devices, link_type, ts_ms FROM itc_wayside_changes WHERE id = ?2)
+             WHERE wiu = ?1",
+            params![wiu, last, heard, n as i64],
+        )?;
     }
     Ok(())
 }
 
+/// Take away what the packets from `from` on made, for a new model version that reads them again.
+/// A visit or a run of sightings that crosses that time is kept whole.
+fn rewind(tx: &Connection, from: i64) -> Result<()> {
+    // a new visit must not get the id that an older train record knows another one by
+    let id: Option<i64> = tx.query_row("SELECT MAX(id) FROM itc_visits", [], |r| r.get(0))?;
+    raise(tx, "visit_id", id.unwrap_or(0))?;
+    tx.execute("DELETE FROM itc_sightings WHERE first_ms >= ?1", [from])?;
+    for t in [LOCO_VISITS, RADIO_VISITS] {
+        t.delete(tx, "start_ms >= ?1", from)?;
+    }
+    // a base heard once is counted again, one that is known stays
+    tx.execute("DELETE FROM itc_known_bases WHERE n < 2", [])?;
+    rewind_waysides(tx, from)
+}
+
 impl Db {
-    /// The last packet id the model has applied, and whether the model's tables were made by
-    /// this version (if not, they are cleared and rebuilt from the stored packets).
+    /// The last packet id the model has applied. When the model's tables were made by another
+    /// version, they are rebuilt from the stored packets, from the time on when all of them are still
+    /// there. What is older stays as that version made it, with its ids.
     pub fn itc_model_prepare(&mut self) -> Result<i64> {
         let get = |c: &rusqlite::Connection, k: &str| -> Result<Option<i64>> {
             Ok(
@@ -446,13 +628,15 @@ impl Db {
         let ver = get(&self.conn, "version")?;
         if ver != Some(MODEL_VERSION) {
             let tx = self.conn.transaction()?;
-            note_lost_visits(&tx)?;
-            tx.execute_batch(
-                "DELETE FROM itc_sightings; DELETE FROM itc_visits; DELETE FROM itc_visit_bases;
-                 DELETE FROM itc_known_bases; DELETE FROM itc_wayside_changes;
-                 UPDATE itc_waysides SET first_ms = NULL, last_ms = NULL, messages = 0, link_type = NULL,
-                   status = NULL, devices = NULL, layout_c = NULL, since_ms = NULL, changes = 0, layout = NULL;",
+            let from = packets_from(&tx)?;
+            // (higher than the cursor when a rebuild for another version did not end)
+            raise(&tx, "again_upto", get(&tx, "cursor")?.unwrap_or(0))?;
+            tx.execute(
+                "INSERT OR REPLACE INTO itc_model (key, value) VALUES ('again_from', ?1)",
+                [from],
             )?;
+            crate::train_model::rebuild_later(&tx, from)?;
+            rewind(&tx, from)?;
             tx.execute(
                 "INSERT OR REPLACE INTO itc_model (key, value) VALUES ('version', ?1), ('cursor', 0)",
                 [MODEL_VERSION],
@@ -491,6 +675,7 @@ impl Db {
             let r = st.query_map(params![cursor, limit], raw_row)?;
             r.collect::<rusqlite::Result<_>>()?
         };
+        let again = Again::load(&tx)?;
         let mut cur = cursor;
         for raw in &rows {
             // the fields are parsed again from the payload, as fredd made them
@@ -500,9 +685,16 @@ impl Db {
                 raw.ts_ms,
                 &raw.message(),
                 gap_ms,
+                again.filter(|a| raw.id <= a.upto),
                 &mut Vec::new(),
             )?;
             cur = raw.id;
+        }
+        if rows.is_empty() && again.is_some() {
+            tx.execute(
+                "DELETE FROM itc_model WHERE key IN ('again_from', 'again_upto')",
+                [],
+            )?;
         }
         tx.execute(
             "UPDATE itc_model SET value = ?1 WHERE key = 'cursor'",
@@ -544,7 +736,7 @@ impl Db {
         let mut applied = Ok(());
         if apply_now {
             let sp = stored.savepoint()?;
-            applied = apply(&sp, id, ts_ms, msg, gap_ms, events).and_then(|()| {
+            applied = apply(&sp, id, ts_ms, msg, gap_ms, None, events).and_then(|()| {
                 sp.prepare_cached("UPDATE itc_model SET value = ?1 WHERE key = 'cursor'")?
                     .execute([id])?;
                 Ok(sp.commit()?)
@@ -612,11 +804,9 @@ impl Db {
     pub fn prune_itc_model(&mut self, cutoff_ms: i64) -> Result<usize> {
         let tx = self.conn.transaction()?;
         let mut n = tx.execute("DELETE FROM itc_sightings WHERE last_ms < ?1", [cutoff_ms])?;
-        n += tx.execute(
-            "DELETE FROM itc_visit_bases WHERE visit_id IN (SELECT id FROM itc_visits WHERE end_ms < ?1)",
-            [cutoff_ms],
-        )?;
-        n += tx.execute("DELETE FROM itc_visits WHERE end_ms < ?1", [cutoff_ms])?;
+        for t in [LOCO_VISITS, RADIO_VISITS] {
+            n += t.delete(&tx, "end_ms < ?1", cutoff_ms)?;
+        }
         n += tx.execute(
             "DELETE FROM itc_wayside_changes WHERE ts_ms < ?1",
             [cutoff_ms],
@@ -629,7 +819,8 @@ impl Db {
     }
 
     /// The visits and the wayside history from before this time were deleted, all or in part
-    /// (i64::MIN: nothing was deleted).
+    /// (i64::MIN: nothing was deleted). 0.31.0 noted `visits_from`: a new model version deleted the
+    /// visits from before it.
     pub fn itc_history_from(&self) -> Result<i64> {
         Ok(self
             .conn
@@ -884,13 +1075,15 @@ pub fn fredhub_loco_address(text: &str) -> Option<(String, String)> {
 
 /// Apply one stored packet to the model. What changed for the Live page goes to `events`
 /// (live socket messages): `wayside` on a state change, `loco` on a visit start, a base
-/// handover or a radio's first number.
+/// handover or a radio's first number. `again`: an earlier model version applied this packet
+/// already; what it added to is not counted twice.
 pub fn apply(
     tx: &Connection,
     packet_id: i64,
     ts: i64,
     msg: &Value,
     gap_ms: i64,
+    again: Option<Again>,
     events: &mut Vec<Value>,
 ) -> Result<()> {
     let f = &msg["fields"];
@@ -904,6 +1097,7 @@ pub fn apply(
         .execute([b])?;
     }
     if f["kind"] == "unicast" {
+        let mut proved = None;
         if let Some(l) = f["loco"]["v"].as_object() {
             let s = |k: &str| l.get(k).and_then(Value::as_str).unwrap_or("");
             if s("radio").len() == 6
@@ -911,6 +1105,14 @@ pub fn apply(
                 && !s("number").is_empty()
                 && !known_base(tx, s("radio"))?
             {
+                let counted = again.is_some()
+                    && tx
+                        .prepare_cached(
+                            "SELECT 1 FROM itc_locos WHERE radio_id = ?1 AND railroad = ?2 AND number = ?3
+                             AND first_ms <= ?4 AND last_ms >= ?4",
+                        )?
+                        .exists(params![s("radio"), s("railroad"), s("number"), ts])?;
+                proved = prove_loco(tx, s("radio"))?.map(|v| (s("radio"), v));
                 let b = bind_loco(
                     tx,
                     s("radio"),
@@ -918,7 +1120,7 @@ pub fn apply(
                     s("number"),
                     ts,
                     ts,
-                    1,
+                    !counted as i64,
                     "live",
                 )?;
                 if !matches!(b, Bind::Extended) {
@@ -926,8 +1128,46 @@ pub fn apply(
                 }
             }
         }
+        if let Some(radio) = loco_by_address(f) {
+            if !known_loco(tx, radio)? && !known_base(tx, radio)? {
+                proved = prove_loco(tx, radio)?.map(|v| (radio, v));
+                tx.prepare_cached("INSERT INTO itc_loco_radios (radio_id) VALUES (?1)")?
+                    .execute([radio])?;
+            }
+        }
+        // a visit that goes on is new to the pages (else the sighting below starts one)
+        if let Some((radio, (id, _))) = proved.filter(|(_, (_, end))| ts <= end + gap_ms) {
+            let base: Option<String> = tx
+                .prepare_cached("SELECT base_id FROM itc_visits WHERE id = ?1")?
+                .query_row([id], |r| r.get(0))?;
+            events.push(loco_event(
+                tx,
+                "visit",
+                radio,
+                base.as_deref(),
+                Some(id),
+                ts,
+            )?);
+        }
     }
-    for (radio, base) in packet_sightings(tx, f)? {
+    // what the sightings of before `from` made is still there, and so is a run or a visit that
+    // started before it and goes on
+    let kept = again.map(|a| a.from);
+    let sightings = if kept.is_some_and(|from| ts < from) {
+        Vec::new()
+    } else {
+        packet_sightings(tx, f)?
+    };
+    for (radio, base) in sightings {
+        let in_kept_run = match kept {
+            Some(from) => tx
+                .prepare_cached(
+                    "SELECT 1 FROM itc_sightings WHERE radio_id = ?1 AND last_ms >= ?2 AND first_ms < ?3
+                     AND base_id IS ?4 AND link_type = ?5 AND channel_hz = ?6",
+                )?
+                .exists(params![radio, ts, from, base, link_type, hz])?,
+            None => false,
+        };
         // extend the run this sighting continues, else start one
         let run: Option<i64> = tx
             .prepare_cached(
@@ -940,6 +1180,7 @@ pub fn apply(
             )
             .optional()?;
         match run {
+            _ if in_kept_run => {}
             Some(rowid) => {
                 tx.prepare_cached(
                     "UPDATE itc_sightings SET n = n + 1, first_ms = MIN(first_ms, ?2), last_ms = MAX(last_ms, ?2)
@@ -955,12 +1196,20 @@ pub fn apply(
                 .execute(params![radio, base, hz, link_type, ts, packet_id])?;
             }
         }
-        let bound = is_loco_prefix(&radio)
-            || tx
-                .prepare_cached("SELECT 1 FROM itc_locos WHERE radio_id = ?1")?
-                .exists([&radio])?;
-        if bound {
-            if let Some((what, vid)) = visit(tx, &radio, base.as_deref(), ts, link_type, gap_ms)? {
+        let is_loco = known_loco(tx, &radio)?;
+        let table = if is_loco { LOCO_VISITS } else { RADIO_VISITS };
+        let in_kept_visit = match kept {
+            Some(from) => tx
+                .prepare_cached(&format!(
+                    "SELECT 1 FROM {} WHERE radio_id = ?1 AND end_ms >= ?2 AND start_ms < ?3",
+                    table.visits
+                ))?
+                .exists(params![radio, ts, from])?,
+            None => false,
+        };
+        if !in_kept_visit {
+            let new = visit(tx, table, &radio, base.as_deref(), ts, link_type, gap_ms)?;
+            if let Some((what, vid)) = new.filter(|_| is_loco) {
                 events.push(loco_event(
                     tx,
                     what,
@@ -973,7 +1222,7 @@ pub fn apply(
         }
     }
     if f["kind"] == "wayside" {
-        if let Some(e) = wayside(tx, packet_id, ts, link_type, f)? {
+        if let Some(e) = wayside(tx, packet_id, ts, link_type, again, f)? {
             events.push(e);
         }
     }
@@ -1013,9 +1262,45 @@ fn loco_event(
     )
 }
 
-/// Add one sighting of a locomotive radio to its visit and base handover.
+/// Where the visits of a radio and their base handovers are.
+#[derive(Clone, Copy)]
+struct VisitTables {
+    visits: &'static str,
+    bases: &'static str,
+}
+
+const LOCO_VISITS: VisitTables = VisitTables {
+    visits: "itc_visits",
+    bases: "itc_visit_bases",
+};
+/// Of the radios that are not known to be locomotives.
+const RADIO_VISITS: VisitTables = VisitTables {
+    visits: "itc_radio_visits",
+    bases: "itc_radio_visit_bases",
+};
+
+/// A locomotive visit gets an id that no visit had (also none that a new model version took away).
+const NEXT_VISIT_ID: &str = "1 + MAX(COALESCE((SELECT MAX(id) FROM itc_visits), 0),
+    COALESCE((SELECT value FROM itc_model WHERE key = 'visit_id'), 0))";
+
+impl VisitTables {
+    /// Delete the visits `which` (with the time as ?1) and their handovers. Returns the rows deleted.
+    fn delete(self, tx: &Connection, which: &str, ms: i64) -> Result<usize> {
+        let Self { visits, bases } = self;
+        let n = tx.execute(
+            &format!(
+                "DELETE FROM {bases} WHERE visit_id IN (SELECT id FROM {visits} WHERE {which})"
+            ),
+            [ms],
+        )?;
+        Ok(n + tx.execute(&format!("DELETE FROM {visits} WHERE {which}"), [ms])?)
+    }
+}
+
+/// Add one sighting of a radio to its visit and base handover.
 fn visit(
     tx: &Connection,
+    t: VisitTables,
     radio: &str,
     base: Option<&str>,
     ts: i64,
@@ -1031,11 +1316,12 @@ fn visit(
         i64,
         Option<i64>,
     );
+    let VisitTables { visits, bases } = t;
     let v: Option<V> = tx
-        .prepare_cached(
-            "SELECT id, start_ms, end_ms, base_id, cand_base, cand_n, cand_ms FROM itc_visits
-             WHERE radio_id = ?1 ORDER BY end_ms DESC LIMIT 1",
-        )?
+        .prepare_cached(&format!(
+            "SELECT id, start_ms, end_ms, base_id, cand_base, cand_n, cand_ms FROM {visits}
+             WHERE radio_id = ?1 ORDER BY end_ms DESC LIMIT 1"
+        ))?
         .query_row([radio], |r| {
             Ok((
                 r.get(0)?,
@@ -1050,50 +1336,53 @@ fn visit(
         .optional()?;
     let open = v.filter(|v| ts <= v.2 + gap_ms && ts >= v.1 - gap_ms);
     let Some((id, _, _, serving, cand, cand_n, cand_ms)) = open else {
-        tx.prepare_cached(
-            "INSERT INTO itc_visits (id, radio_id, start_ms, end_ms, sightings, base_id) VALUES (
-               1 + MAX(COALESCE((SELECT MAX(id) FROM itc_visits), 0),
-                       COALESCE((SELECT value FROM itc_model WHERE key = 'visit_id'), 0)),
-               ?1, ?2, ?2, 1, ?3)",
-        )?
+        let id = if visits == LOCO_VISITS.visits {
+            NEXT_VISIT_ID
+        } else {
+            "NULL"
+        };
+        tx.prepare_cached(&format!(
+            "INSERT INTO {visits} (id, radio_id, start_ms, end_ms, sightings, base_id)
+             VALUES ({id}, ?1, ?2, ?2, 1, ?3)"
+        ))?
         .execute(params![radio, ts, base])?;
         let id = tx.last_insert_rowid();
         if let Some(b) = base {
-            new_segment(tx, id, b, ts, link_type)?;
+            new_segment(tx, t, id, b, ts, link_type)?;
         }
         return Ok(Some(("visit", id)));
     };
-    tx.prepare_cached(
-        "UPDATE itc_visits SET start_ms = MIN(start_ms, ?2), end_ms = MAX(end_ms, ?2), sightings = sightings + 1
-         WHERE id = ?1",
-    )?
+    tx.prepare_cached(&format!(
+        "UPDATE {visits} SET start_ms = MIN(start_ms, ?2), end_ms = MAX(end_ms, ?2), sightings = sightings + 1
+         WHERE id = ?1"
+    ))?
     .execute(params![id, ts])?;
     let Some(b) = base else { return Ok(None) };
     let set = |serving: Option<&str>, cand: Option<&str>, n: i64, at: Option<i64>| -> Result<()> {
-        tx.prepare_cached(
-            "UPDATE itc_visits SET base_id = ?2, cand_base = ?3, cand_n = ?4, cand_ms = ?5 WHERE id = ?1",
-        )?
+        tx.prepare_cached(&format!(
+            "UPDATE {visits} SET base_id = ?2, cand_base = ?3, cand_n = ?4, cand_ms = ?5 WHERE id = ?1"
+        ))?
         .execute(params![id, serving, cand, n, at])?;
         Ok(())
     };
     match serving.as_deref() {
         Some(s) if s == b => {
-            tx.prepare_cached(
-                "UPDATE itc_visit_bases SET end_ms = MAX(end_ms, ?2), sightings = sightings + 1
-                 WHERE visit_id = ?1 AND seq = (SELECT MAX(seq) FROM itc_visit_bases WHERE visit_id = ?1)",
-            )?
+            tx.prepare_cached(&format!(
+                "UPDATE {bases} SET end_ms = MAX(end_ms, ?2), sightings = sightings + 1
+                 WHERE visit_id = ?1 AND seq = (SELECT MAX(seq) FROM {bases} WHERE visit_id = ?1)"
+            ))?
             .execute(params![id, ts])?;
             if cand.is_some() {
                 set(Some(b), None, 0, None)?;
             }
         }
         None => {
-            new_segment(tx, id, b, ts, link_type)?;
+            new_segment(tx, t, id, b, ts, link_type)?;
             set(Some(b), None, 0, None)?;
             return Ok(Some(("handover", id)));
         }
         Some(_) if is_strong(link_type) => {
-            new_segment(tx, id, b, ts, link_type)?;
+            new_segment(tx, t, id, b, ts, link_type)?;
             set(Some(b), None, 0, None)?;
             return Ok(Some(("handover", id)));
         }
@@ -1104,11 +1393,11 @@ fn visit(
                 (1, ts)
             };
             if n >= HANDOVER_WEAK {
-                new_segment(tx, id, b, at, link_type)?;
-                tx.prepare_cached(
-                    "UPDATE itc_visit_bases SET end_ms = MAX(end_ms, ?2), sightings = ?3
-                     WHERE visit_id = ?1 AND seq = (SELECT MAX(seq) FROM itc_visit_bases WHERE visit_id = ?1)",
-                )?
+                new_segment(tx, t, id, b, at, link_type)?;
+                tx.prepare_cached(&format!(
+                    "UPDATE {bases} SET end_ms = MAX(end_ms, ?2), sightings = ?3
+                     WHERE visit_id = ?1 AND seq = (SELECT MAX(seq) FROM {bases} WHERE visit_id = ?1)"
+                ))?
                 .execute(params![id, ts, n])?;
                 set(Some(b), None, 0, None)?;
                 return Ok(Some(("handover", id)));
@@ -1120,11 +1409,19 @@ fn visit(
     Ok(None)
 }
 
-fn new_segment(tx: &Connection, visit: i64, base: &str, ts: i64, via: i64) -> Result<()> {
-    tx.prepare_cached(
-        "INSERT INTO itc_visit_bases (visit_id, seq, base_id, start_ms, end_ms, sightings, via)
-         VALUES (?1, (SELECT COALESCE(MAX(seq), -1) + 1 FROM itc_visit_bases WHERE visit_id = ?1), ?2, ?3, ?3, 1, ?4)",
-    )?
+fn new_segment(
+    tx: &Connection,
+    t: VisitTables,
+    visit: i64,
+    base: &str,
+    ts: i64,
+    via: i64,
+) -> Result<()> {
+    let bases = t.bases;
+    tx.prepare_cached(&format!(
+        "INSERT INTO {bases} (visit_id, seq, base_id, start_ms, end_ms, sightings, via)
+         VALUES (?1, (SELECT COALESCE(MAX(seq), -1) + 1 FROM {bases} WHERE visit_id = ?1), ?2, ?3, ?3, 1, ?4)"
+    ))?
     .execute(params![visit, base, ts, via])?;
     Ok(())
 }
@@ -1267,6 +1564,7 @@ fn wayside(
     packet_id: i64,
     ts: i64,
     link_type: i64,
+    again: Option<Again>,
     f: &Value,
 ) -> Result<Option<Value>> {
     let Some(wiu) = f["address"]["v"].as_str() else {
@@ -1281,6 +1579,9 @@ fn wayside(
            grp = COALESCE(grp, ?4), ss = COALESCE(ss, ?5)",
     )?
     .execute(params![wiu, n("railroad"), n("line"), n("group"), n("ss")])?;
+    if again.is_some_and(|a| ts < a.from) {
+        return Ok(None);
+    }
     let (old_status, old_devices, since, old_layout, last): WaysideState = tx
         .prepare_cached(
             "SELECT status, devices, since_ms, layout, last_ms FROM itc_waysides WHERE wiu = ?1",
@@ -1290,9 +1591,9 @@ fn wayside(
         })?;
     tx.prepare_cached(
         "UPDATE itc_waysides SET first_ms = MIN(COALESCE(first_ms, ?2), ?2),
-         last_ms = MAX(COALESCE(last_ms, ?2), ?2), messages = messages + 1 WHERE wiu = ?1",
+         last_ms = MAX(COALESCE(last_ms, ?2), ?2), messages = messages + ?3 WHERE wiu = ?1",
     )?
-    .execute(params![wiu, ts])?;
+    .execute(params![wiu, ts, again.is_none() as i64])?;
     // an older message than the state we hold (a late relay) does not change it
     if since.is_some_and(|s| ts < s) {
         return Ok(None);
@@ -1517,6 +1818,9 @@ impl Db {
 }
 
 #[cfg(test)]
+mod rebuild_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
@@ -1531,7 +1835,7 @@ pub(crate) mod tests {
     fn radios(kind: &str, base: &str, loco: &str) -> Value {
         json!({"kind": kind, "radios": {"v": [
             {"id": base, "kind": "base", "offset": 0},
-            {"id": loco, "kind": "up_loco", "offset": 12}], "c": "confirmed"}})
+            {"id": loco, "kind": "locomotive", "railroad": "up", "offset": 12}], "c": "confirmed"}})
     }
 
     fn pkt(ts: i64, link_type: i64, fields: Value) -> Value {
@@ -1703,36 +2007,144 @@ pub(crate) mod tests {
         assert!(known_base(&d.conn, "38aa01").unwrap());
     }
 
-    /// A new model version makes the visits again from the packets still stored: the time from
-    /// which that is possible is noted, and the new visits get new ids.
+    /// Radios with an unknown prefix: a visit only for one whose own address is a locomotive's.
     #[test]
-    fn a_new_version_notes_the_visits_it_cannot_make_again() {
-        let day = 86_400_000;
-        // the packets of the tests have no payload to read again: a new one makes the visit
-        let again = |d: &mut Db, t: i64| {
-            d.conn
-                .execute("UPDATE itc_model SET value = 0 WHERE key = 'version'", [])
-                .unwrap();
-            d.itc_model_prepare().unwrap();
-            assert!(d.itc_visits(None, None, None, 1, 10).unwrap().is_empty());
-            feed(d, t, 5, radios("cntl", "48aa01", "49aaaa"));
-            let v = d.itc_visits(None, None, None, 1, 10).unwrap();
-            (v.len(), v[0]["id"].as_i64().unwrap())
+    fn unknown_prefix_visits_need_a_locomotive_address() {
+        let m = 60_000;
+        let form = |src: &str, dst: &str, form: Value| {
+            let mut f = unicast(src, dst, None);
+            f["network"] = json!({"src": {"v": src}, "dst": {"v": dst}, "form": form});
+            f
         };
-        let mut d = db();
-        for t in [day, 5 * day, 9 * day] {
-            feed(&mut d, t, 5, radios("cntl", "48aa01", "49aaaa"));
+        let hs = |radio: &str, a: &str| {
+            json!({"form": "handshake", "radio": {"v": radio},
+            "address": {"v": a}, "truncated": true})
+        };
+        let ad = |from: &str, to: &str| {
+            json!({"form": "addressed", "src": {"v": from},
+            "dst": {"v": to}, "truncated": true})
+        };
+        let (base, me) = ("48aa01", "21bb01");
+        // (the message, whether it shows that `me` is a locomotive)
+        let cases = [
+            (form(me, base, hs(me, "l.xx.xx+1")), true),
+            (form(me, base, ad("l.xx", "b.xx")), true),
+            (form(base, me, ad("b.xx", "l.xx.xx+17")), true),
+            // the base gives its own address, or an empty one
+            (form(base, me, hs(base, "b.xx")), false),
+            (form(base, me, hs(base, "")), false),
+            // a wayside, a cut that leaves nothing sure, a file name
+            (form(me, base, hs(me, "w.xx.999100")), false),
+            (form(me, base, ad("l", "b.xx")), false),
+            (form(me, base, ad("c.l.xx", "b.xx")), false),
+            // a message to a locomotive says nothing about the radio that sends it
+            (form(me, base, ad("w.xx.999100", "l.xx.xx+17")), false),
+            (form(me, base, ad("l.xx.xx+18", "l.xx.xx+17")), false),
+            // another radio's handshake
+            (form(me, base, hs("21bb09", "l.xx.xx+1")), false),
+            (unicast(me, base, None), false),
+        ];
+        for (f, loco) in cases {
+            let mut d = db();
+            for i in 0..3 {
+                feed(&mut d, i * m, 5, radios("cntl", base, me));
+            }
+            assert!(d.itc_visits(None, None, None, 1, 10).unwrap().is_empty());
+            let mut events = Vec::new();
+            d.insert_itc_packet_model(
+                3 * m,
+                3 * m,
+                &pkt(3 * m, 0x70, f.clone()),
+                true,
+                GAP,
+                &mut events,
+            )
+            .unwrap();
+            let v = d.itc_visits(None, None, None, 1, 10).unwrap();
+            assert_eq!(v.len(), loco as usize, "{f}");
+            assert_eq!(events.len(), loco as usize, "{f}");
+            if !loco {
+                continue;
+            }
+            // from its first packet on, and nothing is made up for the number
+            assert_eq!(
+                (&v[0]["radio_id"], &v[0]["start_ms"], &v[0]["sightings"]),
+                (&json!(me), &json!(0), &json!(4))
+            );
+            assert!(v[0]["loco"].is_null(), "{v:?}");
+            assert_eq!(events[0]["event"], "visit");
+            assert_eq!(events[0]["visit_id"], v[0]["id"]);
+            assert!(events[0]["number"].is_null());
+            // the same visit takes the number later
+            feed(&mut d, 4 * m, 0x70, unicast(me, base, Some((me, "17"))));
+            let w = d.itc_visits(None, None, None, 1, 10).unwrap();
+            assert_eq!(w.len(), 1);
+            assert_eq!(w[0]["id"], v[0]["id"]);
+            assert_eq!(w[0]["loco"]["number"], "17");
+            assert_eq!(w[0]["sightings"], 5);
         }
-        // every packet is still there: nothing is lost, and the ids 1 to 3 are not used again
-        assert_eq!(again(&mut d, 2 * day), (1, 4));
-        assert_eq!(d.itc_history_from().unwrap(), i64::MIN);
-        // the packets of the first days are gone
-        d.prune_itc(0, 4 * day).unwrap();
-        assert_eq!(again(&mut d, 3 * day), (1, 5));
-        assert_eq!(d.itc_history_from().unwrap(), 5 * day);
-        // the time does not go back
-        assert_eq!(again(&mut d, 9 * day), (1, 6));
-        assert_eq!(d.itc_history_from().unwrap(), 5 * day);
+        // a base with an unknown prefix never becomes a locomotive
+        let mut d = db();
+        let cntl0 = json!({"kind": "cntl", "grants": {"v": []}, "radios": {"v": [
+            {"id": "38aa01", "kind": "base", "offset": 0}]}});
+        feed(&mut d, 0, 5, cntl0.clone());
+        feed(&mut d, 1, 5, cntl0);
+        feed(&mut d, 2, 0x70, form("38aa01", me, ad("l.xx.xx+1", "b.xx")));
+        assert!(d.itc_visits(None, None, None, 1, 10).unwrap().is_empty());
+        // an import names a radio that is here now
+        let mut d = db();
+        feed(&mut d, 0, 5, radios("cntl", base, me));
+        d.import_locos("radio\taddress\n21bb01\tl.xx.xx+5\n", 0)
+            .unwrap();
+        feed(&mut d, m, 5, radios("cntl", base, me));
+        let v = d.itc_visits(None, None, None, 1, 10).unwrap();
+        assert_eq!((v.len(), &v[0]["sightings"]), (1, &json!(2)));
+        // retention
+        assert!(d.prune_itc_model(m + 1).unwrap() > 0);
+        assert!(d.itc_visits(None, None, None, 1, 10).unwrap().is_empty());
+    }
+
+    /// The hub reads the radios of a fredd before and after the change of the names of the kinds.
+    #[test]
+    fn radio_kinds_of_an_older_fredd() {
+        let model = |loco: Value, wayside: Value, other: Value| {
+            let mut d = db();
+            for (i, base) in ["48aa01", "38aa01"].iter().enumerate() {
+                let mut v = vec![json!({"id": base, "kind": "base", "offset": 0})];
+                for (k, (id, more)) in [("49aaaa", &loco), ("4c21aa", &wayside), ("21bb02", &other)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let mut r = more.clone();
+                    r["id"] = json!(id);
+                    r["offset"] = json!(12 + 4 * k);
+                    v.push(r);
+                }
+                let f = json!({"kind": "cntl", "radios": {"v": v, "c": "confirmed"}});
+                feed(&mut d, i as i64, 5, f);
+            }
+            let sightings: Vec<(String, Option<String>, i64)> = d
+                .conn
+                .prepare("SELECT radio_id, base_id, n FROM itc_sightings ORDER BY 1, 2")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            (sightings, d.itc_visits(None, None, None, 1, 10).unwrap())
+        };
+        let old = model(
+            json!({"kind": "up_loco"}),
+            json!({"kind": "up_wayside"}),
+            json!({"kind": "other"}),
+        );
+        let new = model(
+            json!({"kind": "locomotive", "railroad": "up"}),
+            json!({"kind": "wayside", "railroad": "up"}),
+            json!({"kind": "unknown"}),
+        );
+        assert_eq!((old.0.len(), old.1.len()), (6, 1));
+        assert_eq!(old, new);
     }
 
     #[test]

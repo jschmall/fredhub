@@ -2034,17 +2034,20 @@ impl Db {
         })
     }
 
-    /// Whether the stored records were made by this model version (else build them all again).
+    /// Whether the stored records were made by this model version from the visits that are there
+    /// now (else [`rebuild_all`] has work to do).
     pub fn train_model_current(&self) -> Result<bool> {
-        let v: Option<i64> = self
+        Ok(self.train_model_value("version")? == Some(MODEL_VERSION)
+            && self.train_model_value("rebuild_from")?.is_none())
+    }
+
+    fn train_model_value(&self, key: &str) -> Result<Option<i64>> {
+        Ok(self
             .conn
-            .query_row(
-                "SELECT value FROM train_model WHERE key = 'version'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(v == Some(MODEL_VERSION))
+            .query_row("SELECT value FROM train_model WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
     }
 
     /// The earliest time with stored data the model reads.
@@ -2168,6 +2171,8 @@ impl Db {
             "INSERT OR REPLACE INTO train_model (key, value) VALUES ('version', ?1)",
             [MODEL_VERSION],
         )?;
+        self.conn
+            .execute("DELETE FROM train_model WHERE key = 'rebuild_from'", [])?;
         Ok(())
     }
 
@@ -2396,6 +2401,22 @@ impl Db {
     }
 }
 
+/// The ITC visits from `itc_from` on get new ids: note from which anchor on the records must be
+/// built again. Everything from before it is still stored, so this is a day earlier, or more: a
+/// record that comes near that time, however long it is, is built again too.
+/// In whole days, as [`rebuild_all`] builds them: the same data then makes the same records.
+pub fn rebuild_later(tx: &rusqlite::Connection, itc_from: i64) -> Result<()> {
+    let near = itc_from.saturating_sub(PART_SLACK_MS);
+    tx.execute(
+        "INSERT INTO train_model (key, value)
+         SELECT 'rebuild_from', MIN(anchor_ms, ?1) / ?2 * ?2 FROM
+           (SELECT MIN(anchor_ms) AS anchor_ms FROM train_records WHERE end_ms >= ?1) WHERE anchor_ms IS NOT NULL
+         ON CONFLICT (key) DO UPDATE SET value = MIN(value, excluded.value)",
+        [near, DAY_MS],
+    )?;
+    Ok(())
+}
+
 /// Write one record under `id`.
 fn put_record(c: &rusqlite::Connection, id: i64, keys: &[&str], r: &Value) -> Result<()> {
     let anchor = r["anchor_ms"].as_i64().unwrap_or(0);
@@ -2513,7 +2534,7 @@ pub fn rebuild(
 
 /// Build every record again from the stored data, a day at a time (a new model version, new line
 /// data). Records whose ITC data is no longer stored stay as they are, see
-/// [`Db::train_rebuild_from`]. Returns how many were built and how many were kept.
+/// [`Db::train_rebuild_from`], and after a new ITC model alone those before [`rebuild_later`]. Returns how many were built and how many were kept.
 pub fn rebuild_all(
     db: &impl Store,
     now: i64,
@@ -2524,7 +2545,10 @@ pub fn rebuild_all(
 ) -> Result<(usize, usize)> {
     let (mut from, kept) = db.write(|db| {
         let start = db.train_data_start()?.unwrap_or(now) / DAY_MS * DAY_MS;
-        let keep = db.train_rebuild_from(itc_from)?;
+        let mut keep = db.train_rebuild_from(itc_from)?;
+        if db.train_model_value("version")? == Some(MODEL_VERSION) {
+            keep = keep.max(db.train_model_value("rebuild_from")?);
+        }
         db.clear_train_records(keep.unwrap_or(i64::MIN))?;
         let kept: i64 = db
             .conn

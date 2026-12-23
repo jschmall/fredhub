@@ -1798,7 +1798,7 @@ const FULL_EVERY_MS: i64 = 5 * 60_000;
 const FAST_EVERY_MS: i64 = 5_000;
 
 /// Build the train model from the stored data (all of it when the model version changed or
-/// the line data was imported), then keep it current: the open records within seconds of new
+/// the line data was imported, the newer part when the ITC model version changed), then keep it current: the open records within seconds of new
 /// evidence (A4), the last day every [`FULL_EVERY_MS`]. Each update sends the `train` live
 /// messages for the active trains that changed.
 fn train_model_loop(st: St) {
@@ -1822,7 +1822,7 @@ fn train_model_loop(st: St) {
                         "fredhub: train model built from the stored data: {n} records in {:.1} s{}",
                         t0.elapsed().as_secs_f64(),
                         if kept > 0 {
-                            format!(" ({kept} older records kept as they were: their ITC data is no longer stored)")
+                            format!(" ({kept} older records kept as they were)")
                         } else {
                             String::new()
                         }

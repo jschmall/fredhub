@@ -56,26 +56,36 @@ fn u24(b: &[u8]) -> u32 {
     (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32
 }
 
-/// Radio class by ID prefix (DETAILED §6): 48 base, 49 UP locomotive, 83 Amtrak locomotive,
-/// 4c21 UP wayside radio.
+/// What a radio is. `Unknown` when neither its ID nor its place in the packet says so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RadioKind {
     Base,
-    UpLoco,
-    AmtrakLoco,
-    UpWayside,
-    Other,
+    Locomotive,
+    Wayside,
+    Unknown,
+}
+
+/// The known ID prefixes (DETAILED §6): the first bytes, what the radio is, and the railroad as in
+/// the locomotive and wayside addresses (none: the prefix does not say it).
+const PREFIXES: [(&[u8], RadioKind, Option<&str>); 4] = [
+    (&[0x48], RadioKind::Base, None),
+    (&[0x49], RadioKind::Locomotive, Some("up")),
+    (&[0x83], RadioKind::Locomotive, Some("amtk")),
+    (&[0x4c, 0x21], RadioKind::Wayside, Some("up")),
+];
+
+/// What the prefix of a radio ID says: the kind of radio and its railroad.
+pub fn by_prefix(id: u32) -> (RadioKind, Option<&'static str>) {
+    let b = &id.to_be_bytes()[1..];
+    PREFIXES
+        .iter()
+        .find(|(p, ..)| b.starts_with(p))
+        .map_or((RadioKind::Unknown, None), |(_, k, rr)| (*k, *rr))
 }
 
 pub fn radio_kind(id: u32) -> RadioKind {
-    match id >> 16 {
-        0x48 => RadioKind::Base,
-        0x49 => RadioKind::UpLoco,
-        0x83 => RadioKind::AmtrakLoco,
-        0x4c if id >> 8 == 0x4c21 => RadioKind::UpWayside,
-        _ => RadioKind::Other,
-    }
+    by_prefix(id).0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -83,14 +93,19 @@ pub struct Radio {
     /// 24-bit radio ID, as 6 hex digits.
     pub id: String,
     pub kind: RadioKind,
+    /// The railroad, when the ID prefix is one that is known to be its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub railroad: Option<&'static str>,
     /// Byte offset in the payload.
     pub offset: usize,
 }
 
 fn radio(id: u32, offset: usize) -> Radio {
+    let (kind, railroad) = by_prefix(id);
     Radio {
         id: format!("{id:06x}"),
-        kind: radio_kind(id),
+        kind,
+        railroad,
         offset,
     }
 }
@@ -102,7 +117,7 @@ pub fn scan_radios(p: &[u8]) -> Vec<Radio> {
     let mut i = 0;
     while i + 3 <= p.len() {
         let id = u24(&p[i..]);
-        if radio_kind(id) != RadioKind::Other {
+        if radio_kind(id) != RadioKind::Unknown {
             out.push(radio(id, i));
             i += 3;
         } else {
@@ -125,6 +140,7 @@ pub fn is_sender_field(ty: u8, offset: usize) -> bool {
 fn base_radio(id: u32, offset: usize) -> Radio {
     Radio {
         kind: RadioKind::Base,
+        railroad: None,
         ..radio(id, offset)
     }
 }
@@ -1175,8 +1191,8 @@ mod tests {
             r,
             [
                 ("38aa01", RadioKind::Base, 0),
-                ("21bb02", RadioKind::Other, 12),
-                ("4c77cc", RadioKind::Other, 16)
+                ("21bb02", RadioKind::Unknown, 12),
+                ("4c77cc", RadioKind::Unknown, 16)
             ]
         );
         let s = c.slots.unwrap();
@@ -1200,6 +1216,41 @@ mod tests {
         assert_eq!(v["radios"]["v"][1]["id"], "21bb02");
     }
 
+    /// The names in the JSON fit every railroad; the railroad has its own field, only when known.
+    #[test]
+    fn radio_kinds_in_the_json() {
+        let p = cntl(
+            0x48aa01,
+            &[
+                (0x49f0aa, 1),
+                (0x83f0aa, 1),
+                (0x4c21aa, 1),
+                (0x4c22aa, 1),
+                (0x21bb02, 1),
+            ],
+        );
+        let v = serde_json::to_value(parse(5, &p)).unwrap();
+        let r = |id: &str, kind: &str, offset: i32| serde_json::json!({"id": id, "kind": kind, "offset": offset});
+        let of = |rr: &str, mut v: serde_json::Value| {
+            v["railroad"] = rr.into();
+            v
+        };
+        assert_eq!(
+            v["radios"]["v"],
+            serde_json::json!([
+                r("48aa01", "base", 0),
+                of("up", r("49f0aa", "locomotive", 12)),
+                of("amtk", r("83f0aa", "locomotive", 16)),
+                of("up", r("4c21aa", "wayside", 20)),
+                r("4c22aa", "unknown", 24),
+                r("21bb02", "unknown", 28),
+            ])
+        );
+        // a base by its place in the packet, whatever its ID looks like
+        let b = &packet_radios(1, &unhex("21bb0249aa01000000"))[1];
+        assert_eq!((b.kind, b.railroad), (RadioKind::Base, None));
+    }
+
     #[test]
     fn remote_then_base_by_position() {
         let got = |ty, h: &str| -> Vec<(String, RadioKind)> {
@@ -1209,7 +1260,7 @@ mod tests {
                 .collect()
         };
         let want = [
-            ("21bb02".to_string(), RadioKind::Other),
+            ("21bb02".to_string(), RadioKind::Unknown),
             ("38aa01".to_string(), RadioKind::Base),
         ];
         assert_eq!(got(0x01, "21bb0238aa01000000"), want);

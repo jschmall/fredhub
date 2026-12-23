@@ -103,6 +103,9 @@ The records are kept longer (`FREDHUB_RETENTION_DAYS`) than the ITC history they
 So when all records are built again and one with ITC parts is older than that history, every record from before the history
 starts (plus one day) stays as it is, made by the older model version. The rest is built again.
 
+A new version of the ITC model gives the visits of the last days (`FREDHUB_ITC_RAW_DAYS`) new ids. Only the records from about
+one day before those are built again then.
+
 - *Wayside track* (ITC): a signal that changes from a proceed code to an occupied code (`class` column of the
   railroad's code table: UP 14 restricting and 15 stop, inferred) is a head passing it, in the direction the
   signal faces. Unknown codes are neither. A change that drops signals facing both ways is not a passage.
