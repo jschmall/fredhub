@@ -283,3 +283,59 @@ fn one_refused_packet_does_not_take_the_others() {
     assert_eq!(std::iter::from_fn(|| live.try_recv().ok()).count(), 4);
     assert_eq!(st.received.load(Ordering::Relaxed), 4);
 }
+
+/// A message with a `raw` of the wrong type is refused before it is stored, and the messages with it
+/// are kept: in the same datagram, and the ITC packets that wait. One that an older version stored
+/// does not stop the train updates, which read through their own connection.
+#[test]
+fn a_bad_raw_field_stops_nothing() {
+    use crate::train_model::{rebuild_all, update, Update};
+    let h = hub("bad-raw", |_| ());
+    assert!(h.st.model_reader.is_some());
+    let raw = |unit: usize, raw: Value| {
+        let mut m = eot(unit);
+        m["raw"] = raw;
+        m
+    };
+    h.st.db
+        .lock()
+        .unwrap()
+        .insert(now(), raw(9, json!(12)))
+        .unwrap();
+    h.send(&qstat(1));
+    let lines = [
+        raw(7, json!("01ab")),
+        raw(8, json!(12)),
+        json!({"schema": 1, "type": "hot", "raw": {}, "hot": {"unit_addr": 8}}),
+        qstat(2),
+        raw(8, json!([1])),
+        raw(7, json!("01ac")),
+    ];
+    h.out
+        .send(lines.map(|l| l.to_string()).join("\n").as_bytes())
+        .unwrap();
+    h.send(&raw(8, json!(true)));
+    h.send(&qstat(3));
+    h.send(&dpu(1));
+    let (st, dir) = (h.st.clone(), h.dir.clone());
+    h.threads
+        .stop(&st.inbox, Instant::now() + Duration::from_secs(20));
+    assert_eq!(st.rejected.load(Ordering::Relaxed), 4);
+    assert_eq!(st.received.load(Ordering::Relaxed), 6);
+    assert_eq!(count(&st, "frames"), 3);
+    assert_eq!(count(&st, "frames WHERE unit_addr = 8"), 0);
+    assert_eq!(count(&st, "itc_packets"), 3);
+    assert_eq!(count(&st, "dpu_messages"), 1);
+
+    rebuild_all(&*st, now(), 0, 120_000, None, None).unwrap();
+    for how in [Update::Fast, Update::Full] {
+        update(&*st, how, now(), 120_000, None, None).unwrap();
+    }
+    let page = st.read();
+    let trains = page.train_records(0, 100).unwrap();
+    assert!(trains.iter().any(|t| t["unit_addr"] == 7), "{trains:?}");
+    assert_eq!(page.unit_points(7, 0, now()).unwrap().len(), 2);
+    assert_eq!(page.unit_points(9, 0, now()).unwrap().len(), 0);
+    drop(page);
+    let _ = std::fs::remove_dir_all(&dir);
+}
