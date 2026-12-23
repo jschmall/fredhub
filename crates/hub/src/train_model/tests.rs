@@ -767,6 +767,74 @@ fn wayside_speed_across_the_milepost_equation() {
     assert!((mp14 - mp13 - 8.95).abs() < 0.01, "{mp13} {mp14}");
 }
 
+/// Made-up fast trains (no recording has one): a passenger train at 110 or 125 mph, with
+/// milepost errors that make some of its legs look much faster, is one track.
+#[test]
+fn a_fast_train_is_one_track() {
+    for (mph, off_mi) in [(79.0, 0.15), (90.0, 0.15), (110.0, 0.15), (125.0, 0.15)] {
+        for rising in [true, false] {
+            let mut inp = inputs(vec![]);
+            run(&mut inp, rising, mph, T0, 30);
+            // every other wayside stands `off_mi` from its milepost
+            for w in inp.waysides.iter_mut().step_by(2) {
+                w.milepost = w.milepost.map(|m| m + off_mi);
+            }
+            let t = tracks(&inp);
+            assert_eq!(t.len(), 1, "{mph} {rising}");
+            assert_eq!(t[0].passages.len(), 11, "{mph} {rising}");
+            let recs = build(&inp);
+            let v = with_track(&recs)[0]["speeds"]["wayside"]["mph"].as_f64();
+            assert!((v.unwrap() - mph).abs() < 0.1 * mph, "{mph}: {v:?}");
+        }
+    }
+}
+
+/// Signal 1 of the wayside of group `g` drops to stop at `t`.
+fn drop_at(inp: &mut Inputs, g: i64, t: i64) {
+    let w = inp.waysides.iter().find(|w| w.group == g).unwrap();
+    inp.changes.push(Change {
+        wiu: w.wiu.clone(),
+        ts_ms: t,
+        signals: vec![3, 15],
+        ..Default::default()
+    });
+}
+
+#[test]
+fn one_fast_leg_is_no_train() {
+    let groups = |t: &Track| t.passages.iter().map(|p| p.group).collect::<Vec<_>>();
+    let min = |m: f64| T0 + (m * MIN as f64) as i64;
+    // 2 miles in 3 minutes (40 mph), then a signal ahead drops 1 minute later (120 mph)
+    let mut inp = inputs(vec![]);
+    for (g, m) in [(10, 0.0), (11, 3.0), (12, 6.0), (13, 7.0)] {
+        drop_at(&mut inp, g, min(m));
+    }
+    let t = tracks(&inp);
+    assert_eq!(t.len(), 1);
+    assert_eq!(groups(&t[0]), [10, 11, 12]);
+    // a later passage makes 12 to 13 likely (13 to 15 at 120 mph), but the train of 13 is at 14 first,
+    // slowly: 12 to 13 is alone after all, and the track is cut there
+    let mut inp = inputs(vec![]);
+    for (g, m) in [
+        (10, 0.0),
+        (11, 3.0),
+        (12, 6.0),
+        (13, 7.0),
+        (14, 8.9),
+        (15, 9.0),
+    ] {
+        drop_at(&mut inp, g, min(m));
+    }
+    let t = tracks(&inp);
+    assert_eq!(t.iter().map(groups).collect::<Vec<_>>(), [[10, 11, 12]]);
+    // too fast for any train, also when it goes on
+    let mut inp = inputs(vec![]);
+    for (g, s) in [(10, 0.0), (11, 0.6), (12, 1.2), (13, 1.8)] {
+        drop_at(&mut inp, g, min(s));
+    }
+    assert!(tracks(&inp).is_empty());
+}
+
 #[test]
 fn doppler_far_from_the_wayside_speed_is_flagged() {
     let mut inp = inputs(vec![]);

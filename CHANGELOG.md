@@ -24,6 +24,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   `station_milepost` and `station_off_m`.
 
 ### Changed
+- Trains faster than 90 mph: the signals now give a track, speed and arrival time for trains up to 125 mph. Before, such a train was missing. A train
+  at 79 or 90 mph is less often split into two. This is tested with made-up trains only: no recording has a train over 90 mph. It applies to
+  trains of the last day and later; a new import of the lines applies it to all stored trains.
 - The Doppler speed (still not shown) uses the distance of the line that the train is on. When two main lines are near, the line is
   not known and the distances give different speeds, there is no speed: `speed.none` = `line_not_known`.
   `FREDHUB_TRACK_DISTANCE_M` still sets one distance for all trains.

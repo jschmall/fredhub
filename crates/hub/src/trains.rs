@@ -455,6 +455,9 @@ pub enum NoSpeed {
 const FIT_WINDOW_MS: i64 = 15 * 60_000;
 const MIN_SIDE: usize = 3;
 /// Fastest speed searched, m/s (about 100 mph). A best fit at this limit is no estimate.
+/// Trains with an EOT are freight trains, at most 80 mph (49 CFR 213.9, class 5 track); most passenger
+/// trains need no EOT (49 CFR 232.407(e)). A higher limit takes bigger steps of the carrier for a
+/// speed: 150 Hz, which is no train, gives about 110 mph.
 const V_MAX: f64 = 45.0;
 /// Longest gap between bursts across closest approach, s. The unit is nearest and loudest
 /// there; a longer silence means its bursts were lost or taken for another transmitter, and
@@ -893,6 +896,21 @@ mod tests {
             })
             .collect();
         assert_eq!(speed(&b, 720.0).unwrap_err(), NoSpeed::NoClearPass);
+    }
+
+    /// A train at the limit for freight (80 mph, 35.8 m/s) gets its speed. A step of the carrier
+    /// that is too big for such a train is no speed.
+    #[test]
+    fn the_fastest_speed() {
+        let s = speed(&direct(&passing(36.0, 600.0, 3.0, 8)), 600.0).unwrap();
+        assert!((s.speed_ms - 36.0).abs() <= 1.5, "{s:?}");
+        let mut b = direct(&passing(0.0, 600.0, 3.0, 9));
+        for x in &mut b {
+            let t = x.ts_ms as f64 / 1000.0 - 3600.0;
+            x.offset_hz -= 75.0 * t.signum();
+            x.rf_dbfs = Some(-40.0 - t.abs() / 300.0);
+        }
+        assert_eq!(speed(&b, 600.0).unwrap_err(), NoSpeed::NoClearPass);
     }
 
     #[test]

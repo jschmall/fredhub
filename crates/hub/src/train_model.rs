@@ -83,8 +83,14 @@ const LEG_MIN_MS: i64 = 10_000;
 const LEG_MAX_MS: i64 = 30 * MIN;
 /// ... group steps between them (waysides without a drop in between are allowed).
 const LEG_MAX_GROUPS: i64 = 6;
-/// ... and speed limits when both have mileposts (faster = signals dropping for a route, not a train).
+/// ... and the speed when both have mileposts. A faster leg is mostly signals that drop for a route,
+/// or two trains: it counts only when the leg before or after it is fast too (see [`tracks`]).
 const LEG_MAX_MPH: f64 = 90.0;
+/// No leg is faster than this: a passenger train at 125 mph, and room for milepost errors (0.2 miles
+/// at each end of a 2 mile leg make it look 15% faster or slower, often more).
+const LEG_FAST_MPH: f64 = 180.0;
+/// The leg beside a fast one has at least this part of its speed.
+const LEG_FAST_RATIO: f64 = 2.0 / 3.0;
 /// Shortest span for the wayside speed at the station (intermediate mileposts are rough).
 const SPEED_SPAN_MI: f64 = 3.0;
 /// A station beyond the end of a track by up to this is reached by extrapolation.
@@ -583,16 +589,27 @@ pub fn passages(inp: &Inputs) -> Vec<(usize, bool, Passage)> {
 
 /// Chain passages into tracks: each passage extends the open track whose last passage is the
 /// nearest wayside behind it (in group order for its direction), at a plausible time and speed.
+/// A real train keeps its speed for more than one leg: a leg over `LEG_MAX_MPH` needs the leg before
+/// it, or one to a later passage, at a similar speed. In 4 days of data of one line, a higher limit
+/// alone joined wrong passages: the legs between 90 and 150 mph had slow legs beside them.
 /// Tracks of fewer than `MIN_PASSAGES` are dropped (signals also drop when a route is set).
 pub fn tracks(inp: &Inputs) -> Vec<Track> {
     let mut out: Vec<Track> = Vec::new();
-    for (li, rising, p) in passages(inp) {
-        let behind = |q: &Passage| {
-            let step = if rising {
-                p.group - q.group
-            } else {
-                q.group - p.group
-            };
+    let all = passages(inp);
+    for (n, (li, rising, p)) in all.iter().enumerate() {
+        let (li, rising) = (*li, *rising);
+        // a fast leg to `p` at `mph`: is a later passage reached at a similar speed?
+        let goes_on = |mph: f64| {
+            all[n + 1..]
+                .iter()
+                .take_while(|r| r.2.drop_ms - p.drop_ms <= LEG_MAX_MS)
+                .filter(|r| r.0 == li && r.1 == rising)
+                .filter(|r| (1..=LEG_MAX_GROUPS).contains(&ahead(rising, p, &r.2)))
+                .any(|r| similar(mph, p, &r.2))
+        };
+        let behind = |t: &Track| {
+            let q = t.passages.last().unwrap();
+            let step = ahead(rising, q, p);
             // as heard; a drop first heard late (see `change_window`) may have come earlier,
             // so the leg may be shorter (p) or longer (q) by its window
             let dt = p.drop_ms - q.drop_ms;
@@ -600,9 +617,13 @@ pub fn tracks(inp: &Inputs) -> Vec<Track> {
             if step <= 0 || step > LEG_MAX_GROUPS || dt_hi < LEG_MIN_MS || dt_lo > LEG_MAX_MS {
                 return None;
             }
-            if let (Some(a), Some(b)) = (p.mp, q.mp) {
-                let mph = (a - b).abs() / (dt_hi as f64 / MS_PER_MPH_MILE);
-                if mph > LEG_MAX_MPH {
+            if let Some(mph) = slowest(q, p) {
+                if mph > LEG_FAST_MPH {
+                    return None;
+                }
+                let before = t.passages.iter().nth_back(1);
+                if mph > LEG_MAX_MPH && !before.is_some_and(|o| similar(mph, o, q)) && !goes_on(mph)
+                {
                     return None;
                 }
             }
@@ -612,23 +633,72 @@ pub fn tracks(inp: &Inputs) -> Vec<Track> {
             .iter()
             .enumerate()
             .filter(|(_, t)| t.line == li && t.rising == rising)
-            .filter_map(|(i, t)| behind(t.passages.last().unwrap()).map(|s| (s, i)))
+            .filter_map(|(i, t)| behind(t).map(|s| (s, i)))
             .min();
         match best {
-            Some((_, i)) => out[i].passages.push(p),
+            Some((_, i)) => out[i].passages.push(p.clone()),
             None => out.push(Track {
                 line: li,
                 rising,
-                passages: vec![p],
+                passages: vec![p.clone()],
             }),
         }
     }
+    let mut out: Vec<Track> = out.into_iter().flat_map(split_lone_fast_legs).collect();
     out.retain(|t| t.passages.len() >= MIN_PASSAGES);
     for t in &mut out {
         retime_heads(t);
         rear_clears(t);
     }
     out
+}
+
+/// Group steps from `a` to `b` in the direction of travel.
+fn ahead(rising: bool, a: &Passage, b: &Passage) -> i64 {
+    if rising {
+        b.group - a.group
+    } else {
+        a.group - b.group
+    }
+}
+
+/// The lowest speed that takes a train from `a` to `b`, mph: the time between them is longer when
+/// `a` was first heard late.
+fn slowest(a: &Passage, b: &Passage) -> Option<f64> {
+    let ms = b.drop_ms - a.drop_ms + a.window_ms;
+    Some((a.mp? - b.mp?).abs() / (ms as f64 / MS_PER_MPH_MILE))
+}
+
+/// The passage that made a fast leg likely can go to another track. Such a leg is no train: the
+/// track is cut there.
+fn split_lone_fast_legs(mut t: Track) -> Vec<Track> {
+    let ps = &t.passages;
+    let lone = |i: &usize| {
+        let i = *i;
+        slowest(&ps[i - 1], &ps[i]).is_some_and(|v| {
+            v > LEG_MAX_MPH
+                && !(i >= 2 && similar(v, &ps[i - 2], &ps[i - 1]))
+                && !(i + 1 < ps.len() && similar(v, &ps[i], &ps[i + 1]))
+        })
+    };
+    let cuts: Vec<usize> = (1..ps.len()).filter(lone).collect();
+    let mut out = Vec::new();
+    for i in cuts.into_iter().rev() {
+        out.push(Track {
+            passages: t.passages.split_off(i),
+            ..t
+        });
+    }
+    out.push(t);
+    out.reverse();
+    out
+}
+
+/// The leg from `a` to `b` (both with a milepost and a sure time) supports a fast leg at `mph`.
+fn similar(mph: f64, a: &Passage, b: &Passage) -> bool {
+    a.window_ms <= RETIME_MS
+        && b.window_ms <= RETIME_MS
+        && leg(a, b).is_some_and(|(v, ..)| v >= LEG_FAST_RATIO * mph && v <= LEG_FAST_MPH)
 }
 
 /// Head times that may have come earlier than heard (a drop first heard in a keepalive, or a
