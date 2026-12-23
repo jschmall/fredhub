@@ -72,7 +72,7 @@ scripts/demo-feed.py --hub 127.0.0.1:5550                  # made-up live messag
 
 ## Images
 
-`docker compose build fredd-eot fredhub` makes images for your own computer. For amd64 and arm64:
+[Install](install.md#build-the-images-yourself) has the build for your own computer. For amd64 and arm64:
 
 ```sh
 docker buildx build -f docker/Dockerfile --target fredd   --platform linux/amd64,linux/arm64 -t REGISTRY/fredd:X.Y.Z --push .
@@ -82,8 +82,8 @@ docker buildx build -f docker/Dockerfile --target fredhub --platform linux/amd64
 Test the images. This needs no radio, and takes about one minute for fredd:
 
 ```sh
-scripts/test-fredd-image.sh fredd:latest
-scripts/test-fredhub-image.sh fredhub:latest
+scripts/test-fredd-image.sh fredd:local
+scripts/test-fredhub-image.sh fredhub:local
 ```
 
 Both images are a small Debian with `tini` and the program. The Debian is fixed to one day, so two builds give the same packages. `DEBIAN` (the image, with its digest) and
@@ -104,10 +104,9 @@ The images have software of other people. Three things go with them:
 
 ### Published images
 
-No version is published yet, only the images `test` and `test-source`. `.github/workflows/images.yml` publishes both images on
-`ghcr.io/jschmall`, for amd64 and arm64. It starts with each version tag, or by hand (Actions > images > Run workflow). It tests
-the code, then builds and tests each image on both kinds of computer. Nothing gets a name before both images and both source
-images passed and are uploaded.
+`.github/workflows/images.yml` publishes both images on `ghcr.io/jschmall`, for amd64 and arm64. It starts with each version tag,
+or by hand (Actions > images > Run workflow). It tests the code, then builds and tests each image on both kinds of computer.
+Nothing gets a name before both images and both source images passed and are uploaded.
 
 - Each version tag publishes `X.Y.Z-source`, then `X.Y.Z` (fredd before fredhub), then `latest`. By hand, it publishes only
   `test-source` and `test`.
@@ -178,7 +177,8 @@ If you are not sure, ask: must a person who updates know this, or can that perso
 2. In `CHANGELOG.md`, put `## [X.Y.Z] - YYYY-MM-DD` below `## [Unreleased]`, so that the entries belong to the version. Below the
    new heading, write one plain sentence that says what the version brings.
 3. At the end of the file, add the compare link of the version, and let the `[Unreleased]` link start at `vX.Y.Z`.
-4. Set the version in `Cargo.toml` and `Cargo.lock`.
+4. Set the version in `Cargo.toml` and `Cargo.lock`, and in the `image:` lines of `docker-compose.example.yml`. People who take
+   the new example file can start it only after the workflow has published the images.
 5. Renew the Debian date of the images ([Images](#images)), build both and run `scripts/test-fredd-image.sh` and
    `scripts/test-fredhub-image.sh`.
 6. Run the [tests](#build-and-test), with `scripts/check-changelog.py`.

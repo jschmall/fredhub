@@ -6,8 +6,7 @@ Settings are in [configuration.md](configuration.md).
 ## What you need
 
 - Linux on amd64 or arm64, with Docker and the Compose plugin. USB dongles need Linux.
-- Internet access for the first build. The build compiles Rust code: on a small computer it is slow, and it needs some
-  gigabytes of disk space. You can [build on a different computer](development.md#images).
+- Internet access to get the images. You can also [build them yourself](#build-the-images-yourself).
 - One dongle for each receiver, or one wideband SDR.
 
 ## How the parts connect
@@ -123,17 +122,34 @@ file. It is for the map, the distance to the track and the Doppler speed. The pa
 
 ```sh
 docker compose stop fredhub && docker compose cp fredhub:/data ./fredhub-backup   # see below
-git pull
-docker compose build fredd-eot fredhub
+echo "FREDHUB_VERSION=X.Y.Z" > .env      # the new version; if you have a .env file, change the line there
+docker compose pull
 docker compose up -d
 ```
 
-Do not use `docker compose up -d --build` with the example file. Three services share the image `fredd:latest`, and the build
-can stop with `image "docker.io/library/fredd:latest": already exists`.
+The versions are on the [releases page](https://github.com/jschmall/fredhub/releases). fredd and fredhub use the same version.
 
 Read [CHANGELOG.md](../CHANGELOG.md) first. The hub converts its database at the start when that is necessary. An older version
 cannot always open a converted database, so keep the backup until the new version works. The example compose file can
-have new settings: compare it with yours (`diff docker-compose.example.yml docker-compose.yml`).
+have new settings: compare [the new one](../docker-compose.example.yml) with yours.
+
+If your compose file is from version 0.30.0 or older, it builds the images. It still works in the folder of the repository: run
+`git pull` and `docker compose build fredd-eot fredhub` in place of `docker compose pull`. To use the ready images, take the `image:`
+lines of the new example file and delete the `build:` lines.
+
+## Build the images yourself
+
+The build compiles Rust code: on a small computer it is slow, and it needs some gigabytes of disk space. You can also
+[build on a different computer](development.md#images).
+
+```sh
+git clone https://github.com/jschmall/fredhub.git && cd fredhub      # for an update: git pull
+cp docker-compose.example.yml docker-compose.yml                     # only the first time
+docker build -f docker/Dockerfile --target fredd -t fredd:local .
+docker build -f docker/Dockerfile --target fredhub -t fredhub:local .
+```
+
+In `docker-compose.yml`, set `image: fredd:local` and `image: fredhub:local`. Then run `docker compose up -d`.
 
 ## Back up and restore
 

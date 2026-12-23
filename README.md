@@ -93,12 +93,11 @@ A passenger train without an EOT device sends nothing on the EOT channel.
 
 ## Quick start
 
-This installs the hub and one EOT receiver. It needs Docker with the Compose plugin. There are no ready images yet, so
-your computer builds them.
+This installs the hub and one EOT receiver. It needs Docker with the Compose plugin.
 
 ```sh
-git clone https://github.com/jschmall/fredhub.git && cd fredhub
-cp docker-compose.example.yml docker-compose.yml
+mkdir fredhub && cd fredhub
+curl -fLo docker-compose.yml https://raw.githubusercontent.com/jschmall/fredhub/main/docker-compose.example.yml
 ```
 
 The example file starts three receivers. In `docker-compose.yml`:
@@ -107,7 +106,6 @@ The example file starts three receivers. In `docker-compose.yml`:
 2. At `fredd-hot` and `fredd-itc`, set `FREDD_ENABLED: "false"`.
 
 ```sh
-docker compose build fredd-eot fredhub   # makes the two images
 docker compose up -d
 ```
 

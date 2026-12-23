@@ -1,5 +1,7 @@
 # Configuration
 
+The version of the images is `FREDHUB_VERSION` in the file `.env` next to `docker-compose.yml`: see [update](install.md#update).
+
 Set these as environment variables in `docker-compose.yml`, then run `docker compose up -d`. Each one is also a
 command-line option: `FREDD_GAIN` is `--gain`, `FREDHUB_DB` is `--db`. `fredd --help` and `fredhub --help` list them.
 An empty default means "not set". For on/off settings of fredd, `true`, `1`, `on` and `yes` are the same, and so are

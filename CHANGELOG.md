@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-22
+
+Ready images replace the build at the installation, a new page saves the settings of the place, and the hub also takes messages during long jobs.
+
 ### Added
 - New page **Setup**: saves the position, the name of the place, the time zone, the map choice and the speed units, without a change to
   the compose file. It asks for a code that fredhub writes to its log at each start, then fredhub restarts itself. The page also shows
@@ -19,6 +23,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   not set.
 - **Database:** a new table, `settings`. A rollback is possible: the older version ignores the table and the saved settings.
 - Hub API: `GET` and `POST /api/setup`.
+- Ready images for amd64 and arm64: `ghcr.io/jschmall/fredhub` and `ghcr.io/jschmall/fredd`. A build on your own computer is no
+  longer necessary. The source of the Debian packages in them, and of rtl-sdr, is in the images with `-source` after the version.
 - fredhub and fredd images: the licence texts of their parts are in `/usr/share/doc/fredhub/` and `/usr/share/doc/fredd/`.
   The licence label of the fredd image now also names the GPL of rtl-sdr.
 - `scripts/test-fredhub-image.sh` and `scripts/test-fredd-image.sh` test an image without a radio.
@@ -29,6 +35,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - **Database:** Train model version 4: the train records are made again once at the first start. A rollback is possible: the older
   version makes them again too.
 - The compose example no longer sets `FREDHUB_SPEED_UNITS`, so the page Setup can change it. The default is the same.
+- The compose example uses the ready images instead of a build. An existing compose file with `build:` still works.
+- **Setting:** `FREDHUB_VERSION` in the file `.env` selects the version of both images in the compose example.
 - Hub: `docker stop` ends the hub in some seconds, also while a page is open or while it gets the rail lines.
 - fredhub image: it now builds on a plain Debian 13 system and is much smaller. The compose file, the settings, the data folder and
   the ports stay the same. A rollback is possible. Tested on amd64 and arm64.
@@ -107,7 +115,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Live page: the brake air pressure from a message went on the page as it was. A sender on the UDP port could put a script on the page.
   The page now shows only a number.
 - Hub: receiver reports with made-up names could fill the memory. The hub now keeps the last report of at most 256 receiver channels. A
-  channel that reports always keeps its place. The hub counts the reports that it does not keep as rejected.
+  channel that reports always keeps its place. The hub refuses a report longer than 32 KB. It counts the reports that it does not keep
+  as rejected.
 
 ## [0.30.0] - 2026-12-22
 
@@ -1128,7 +1137,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/jschmall/fredhub/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/jschmall/fredhub/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/jschmall/fredhub/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/jschmall/fredhub/compare/v0.27.0...v0.28.0

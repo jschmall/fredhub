@@ -1,8 +1,8 @@
 # fredhub example stack: RTL-SDR decoders (one per dongle) feeding the web hub.
-# Copy to docker-compose.yml in the repository root, adjust, then:
-#   docker compose build fredd-eot fredhub    (builds both images)
-#   docker compose up -d                      (web UI on http://<host>:8080)
-# Do not use `up --build`: three services share the image fredd:latest, and building it for all of them at once can fail.
+# Copy to docker-compose.yml in a folder of its own, adjust, then:
+#   docker compose up -d                      (gets the images; web UI on http://<host>:8080)
+# Another version: put FREDHUB_VERSION=X.Y.Z in the file .env next to it. fredd and fredhub always use the same version.
+# To build the images yourself: docs/install.md, "Build the images yourself".
 
 # Choosing decoders: each fredd-... service below is one decoder with one RTL-SDR dongle of its own.
 #   fredd-eot  EOT (end of train)   457.9375 MHz   + DPU (distributed power) 457.925 and 457.950 MHz
@@ -17,8 +17,7 @@
 # There is no frequency to work out: fredd tunes each dongle by itself. The commented FREDD_CENTER and
 # FREDD_SAMPLE_RATE lines only show the values it uses.
 x-fredd: &fredd
-  image: fredd:latest
-  build: { context: ., dockerfile: docker/Dockerfile, target: fredd }
+  image: ghcr.io/jschmall/fredd:${FREDHUB_VERSION:-0.31.0}
   restart: unless-stopped
   device_cgroup_rules:
     - "c 189:* rwm"              # USB devices, so a dongle can be replugged
@@ -99,7 +98,7 @@ services:
   # Alternative input: an existing rtlsdr-airband channel on 457.9375 MHz with
   #   outputs: ({ type = "udp_stream"; dest_address = "<fredd host>"; dest_port = 5555; continuous = false; });
   # fredd-airband:
-  #   image: fredd:latest
+  #   image: ghcr.io/jschmall/fredd:${FREDHUB_VERSION:-0.31.0}
   #   restart: unless-stopped
   #   ports: ["5555:5555/udp"]
   #   environment:
@@ -108,8 +107,7 @@ services:
   #     FREDD_OUTPUT: "json:udp:fredhub:5550"
 
   fredhub:
-    image: fredhub:latest
-    build: { context: ., dockerfile: docker/Dockerfile, target: fredhub }
+    image: ghcr.io/jschmall/fredhub:${FREDHUB_VERSION:-0.31.0}
     container_name: fredhub
     restart: unless-stopped
     ports:
