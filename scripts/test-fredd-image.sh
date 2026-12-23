@@ -121,6 +121,9 @@ check "SoapySDR: Airspy and remote" grep -qE 'factories.*airspy.*remote' <(tool 
 
 check "license and source version of rtl-sdr" tool --entrypoint sh "$image" -c 'cd /usr/share/doc/rtl-sdr && test -s COPYING && grep commit SOURCE'
 check "license texts of fredd and its Rust libraries" tool --entrypoint sh "$image" -c 'cd /usr/share/doc/fredd && test -s LICENSE && test -s LICENSES.md && test -s NOTICE.md && test -s rust-libraries.txt'
+# shellcheck disable=SC2016 # the shell in the container fills in $p
+check "license texts of the Debian packages" tool --entrypoint sh "$image" -c 'for p in $(dpkg-query -W -f "\${Package} "); do
+  test -s "/usr/share/doc/$p/copyright" || { echo "$p"; exit 1; }; done'
 
 if [ -f "$wav" ]; then
   # The recording ends, so fredd ends with code 0 and starts again after about 1 s

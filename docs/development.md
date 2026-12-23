@@ -7,7 +7,7 @@ How the program works: [architecture.md](technical/architecture.md). Rules for t
 | `crates/core` | Signal processing and the EOT, HOT, DPU and ITC protocols. No input or output |
 | `crates/fredd` | The decoder program |
 | `crates/hub` | The hub program `fredhub`; its web pages are in `crates/hub/static` |
-| `docker/` | Dockerfile of both images, start script (fredd) and service files (fredhub) |
+| `docker/` | Dockerfile and start scripts of both images, and their licence list |
 | `scripts/` | Development and line data tools |
 | `fixtures/` | Test data |
 
@@ -104,17 +104,22 @@ The images have software of other people. Three things go with them:
 
 ### Published images
 
-No images are published yet. `.github/workflows/images.yml` is ready for the hub; fredd is not in its list yet. It starts with each
-version tag, or by hand (Actions > images > Run workflow). It tests the code, then builds and tests each image on amd64 and on
-arm64. It publishes nothing while `IMAGES` in that file does not have both `fredd` and `fredhub`, because a hub needs a decoder of the
-same version.
+No version is published yet. `.github/workflows/images.yml` publishes both images on `ghcr.io/jschmall`, for amd64 and arm64. It starts
+with each version tag, or by hand (Actions > images > Run workflow). It tests the code, then builds and tests each image on both
+kinds of computer. Nothing gets a name before both images and both source images passed and are uploaded.
 
-To add fredd, first test its image with a real dongle, then set `IMAGES: "fredd fredhub"`. After that:
-
-- Each version tag publishes `X.Y.Z-source`, `X.Y.Z` and `latest`, in this order. By hand, it publishes only `test-source` and `test`.
-- A published version is never replaced. If a run stops halfway, make a new version.
+- Each version tag publishes `X.Y.Z-source`, then `X.Y.Z` (fredd before fredhub), then `latest`. By hand, it publishes only
+  `test-source` and `test`.
+- Only the newest version becomes `latest`.
+- A published version is never replaced.
 - Before a release that changes an image, start the workflow by hand and try the images `test` with a real dongle.
 - After the first run, make both packages public in their settings on GitHub: a new package is private.
+
+If a run fails, use **Re-run failed jobs** on its page, in the first 7 days. It uses the images that the run already made, keeps the
+names that are right, and makes the missing ones. "Re-run all jobs" builds again: if a name of this version exists by then, the run
+stops. Then make a new version.
+
+`scripts/publish-images.sh` gives the names. `scripts/test_publish_images.py` tests it without a registry.
 
 ## Changelog
 

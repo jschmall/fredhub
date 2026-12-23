@@ -13,7 +13,9 @@ node_run() {
     docker run --rm -v "$here:/src:ro" -w /src node:20-slim node "$@"
   fi
 }
-node_run --test crates/hub/js-tests/
+cd "$here"
+# the files, not the folder: Node 22 takes a folder as one test file, and fails
+node_run --test crates/hub/js-tests/*.test.mjs
 if [ "${1:-}" = "--smoke" ]; then
   shift
   # Chromium is not in node:20-slim: the smoke test needs the host's node and a Chromium
