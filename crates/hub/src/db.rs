@@ -754,16 +754,35 @@ impl Db {
         Ok(out)
     }
 
-    /// DPU messages since `from_ms`, oldest first, with the earlier ones of the trains that were
-    /// already heard then (gaps up to `gap_ms`): the first message of each train is its real first.
-    pub fn whole_dpu_since(&self, from_ms: i64, gap_ms: i64) -> Result<Vec<DpuRow>> {
-        let mut out = self.dpu_since(from_ms)?;
-        let mut first: std::collections::BTreeMap<(Option<String>, i64, String), i64> =
-            Default::default();
+    /// DPU messages in [from_ms, to_ms], oldest first, with the earlier and later ones of the
+    /// trains heard at its ends (gaps up to `gap_ms`): each train is whole.
+    pub fn whole_dpu_between(&self, from_ms: i64, to_ms: i64, gap_ms: i64) -> Result<Vec<DpuRow>> {
+        // a train can have messages before and after the range, and none in it
+        let from_ms = from_ms - gap_ms;
+        let mut out =
+            self.dpu_where("WHERE ts_ms >= ?1 AND ts_ms <= ?2", params![from_ms, to_ms])?;
+        type Train = (Option<String>, i64, String);
+        let key = |r: &DpuRow| (r.station.clone(), r.freq_hz, r.train_key.clone());
+        let mut first: std::collections::BTreeMap<Train, i64> = Default::default();
         for r in out.iter().take_while(|r| r.ts_ms - gap_ms < from_ms) {
-            first
-                .entry((r.station.clone(), r.freq_hz, r.train_key.clone()))
-                .or_insert(r.ts_ms);
+            first.entry(key(r)).or_insert(r.ts_ms);
+        }
+        let mut last: std::collections::BTreeMap<Train, i64> = Default::default();
+        let near = |r: &&DpuRow| r.ts_ms.saturating_add(gap_ms) > to_ms;
+        for r in out.iter().rev().take_while(near) {
+            last.entry(key(r)).or_insert(r.ts_ms);
+        }
+        for ((station, freq, key), mut end) in last {
+            let mut read_to = to_ms;
+            while end.saturating_add(gap_ms) > read_to {
+                let rows = self.dpu_where(
+                    "WHERE ts_ms > ?1 AND ts_ms <= ?2 AND station IS ?3 AND freq_hz = ?4 AND train_key = ?5",
+                    params![read_to, end + gap_ms, station, freq, key],
+                )?;
+                read_to = end + gap_ms;
+                end = rows.last().map_or(end, |r| r.ts_ms);
+                out.extend(rows);
+            }
         }
         for ((station, freq, key), mut start) in first {
             let mut read_from = from_ms;
@@ -1183,6 +1202,43 @@ mod tests {
         assert!(all.iter().any(|b| b.base_id == "48f001" && b.beacons == 2));
         let newest = format!("{:06x}", MAX_ITC_BASES + 49);
         assert!(all.iter().any(|b| b.base_id == newest));
+    }
+
+    /// The messages of a time range, with the whole trains at its ends: the same trains as from all
+    /// messages, without a read of all of them.
+    #[test]
+    fn dpu_trains_of_a_time_range_are_whole() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let mut x = 1u64;
+        let mut t = 0;
+        for _ in 0..600 {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let r = (x >> 33) as i64;
+            t += r % 700;
+            let m = json!({"schema":1,"type":"dpu","freq_hz":457_925_000 + r / 7 % 2,
+                "dpu":{"role":"lead","kind":"poll","addr":"0102","train_key":format!("{}", r / 50 % 3)}});
+            db.insert_dpu(t, &m).unwrap();
+        }
+        let gap = 1_500;
+        let trains = |rows: &[DpuRow], lo: i64, hi: i64| {
+            let mut v: Vec<(i64, i64, usize)> = crate::dpu::group(rows, gap)
+                .iter()
+                .filter(|d| d.end_ms >= lo && d.start_ms <= hi)
+                .map(|d| (d.start_ms, d.end_ms, d.messages))
+                .collect();
+            v.sort();
+            v
+        };
+        let all = db.dpu_since(0).unwrap();
+        let mut some = 0;
+        for lo in (0..t).step_by(7_919) {
+            for hi in [lo, lo + 900, lo + 20_000] {
+                let part = db.whole_dpu_between(lo, hi, gap).unwrap();
+                assert_eq!(trains(&part, lo, hi), trains(&all, lo, hi), "{lo} {hi}");
+                some += usize::from(part.len() < all.len() / 2);
+            }
+        }
+        assert!(some > 20, "most ranges read a small part only");
     }
 
     #[test]

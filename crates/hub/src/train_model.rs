@@ -1941,7 +1941,7 @@ impl Db {
                 trial,
             });
         }
-        let rows = self.whole_dpu_since(lo, gap_ms)?;
+        let rows = self.whole_dpu_between(lo, hi, gap_ms)?;
         let mut dpu = dpu::group(&rows, gap_ms);
         dpu.retain(|d| d.start_ms <= hi);
         // visits with their handovers

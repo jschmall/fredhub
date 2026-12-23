@@ -161,7 +161,7 @@ each wayside's last state before their data: a drop is a change from a proceed c
 longer than the fast update's 6 h had no state there, so its drop as the next train passed went unseen. The two
 updates then built different tracks for one train, with other record ids and locomotives (0.13.0 and 0.14.0).
 An EOT presence or a DPU train that is only partly in this data is read whole, back to its first message
-(`Db::whole_presences`, `Db::whole_dpu_since`): that message is in the key of the part, so the record keeps its id. (Up to
+(`Db::whole_presences`, `Db::whole_dpu_between`): that message is in the key of the part, so the record keeps its id. (Up to
 0.30.0 it was cut: a rear device heard for longer than 6 h got a new start, part and record id at almost each fast update.)
 A record anchored more than a day ago whose train is still heard gets its new state from the full update.
 
