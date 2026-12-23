@@ -162,7 +162,8 @@ database. It cannot change other settings.
 - **Which value applies:** first the value of the compose file (or the command line), then the saved value, then the default. The page
   shows a value of the compose file, but cannot change it. An empty value in the compose file (`FREDHUB_LAT: ""`) counts as not set.
 - **The setup code:** the page asks for it before it saves. fredhub makes the code at its first start and writes it to the log at each
-  start: `docker compose logs fredhub | grep "setup code"`. Each person who can read this log can save settings.
+  start: `docker compose logs fredhub | grep "setup code"`. Each person who can read this log can save settings. A code works for one
+  save. Then fredhub makes a new one: use the newest line of the log.
 - **After a save**, fredhub restarts itself. The container continues to run. Messages that arrive in these seconds are lost.
 - **A new position** applies to new trains and to the trains of the last 24 hours. Older trains keep the values that they have.
   fredhub does not calculate them again: a part of their signal data can be deleted already, and the old position can be correct for them.

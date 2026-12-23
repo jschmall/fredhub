@@ -57,7 +57,8 @@ export function changesOf(form, s) {
 
 /** What the page says when the hub refuses to save. */
 export function refusal(status, text = "") {
-  if (status === 401) return "The setup code is not correct. fredhub did not save the settings.";
+  if (status === 401) return "The setup code is not correct. fredhub did not save the settings. A code works for one save: use the newest line of the log.";
+  if (status === 429) return "Too many requests with a setup code. Try again in one minute.";
   if (status === 409) return "The compose file sets one of these values. fredhub did not save the settings.";
   return `fredhub did not save the settings.${text ? ` Its answer: ${text}` : ""}`;
 }
@@ -84,7 +85,7 @@ ${field("timezone", "Time zone", `${text("timezone", ` list="su-zones" placehold
 ${field("speed_units", "Speed", `<select class="input" id="su-speed_units" name="speed_units"${off("speed_units")}>${Object.entries(units).map(([v, t]) => `<option value="${esc(v)}"${v === f.speed_units ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`,
     "The unit of speed on the pages.", s.speed_units.fixed)}
 ${field("code", "Setup code", `<input class="input mono" id="su-code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE-FGHJK">`,
-    `The code is in the log of fredhub. It shows that you operate this computer.</p>${copyHtml("su-cmd-code", 'docker compose logs fredhub | grep "setup code"')}<p class="muted">fredhub writes the code to the log at each start.`, false)}
+    `The code is in the log of fredhub. It shows that you operate this computer.</p>${copyHtml("su-cmd-code", 'docker compose logs fredhub | grep "setup code"')}<p class="muted">fredhub writes the code to the log at each start. A code works for one save. Then fredhub makes a new one: use the newest line.`, false)}
 <div class="su-end"><button class="btn su-save">Save and restart fredhub</button><span id="su-msg" role="status"></span></div>
 </form></section>`;
 }

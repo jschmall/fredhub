@@ -70,6 +70,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   hub, the map servers and the rail map.
 - Hub: it accepts 512 connections at a time, a request must arrive in 60 seconds, and a connection without data ends after 5
   minutes. Before, a program that opens connections and sends nothing could stop the pages.
+- Hub: only one setup code is checked at a time, for all clients together, so a wrong code costs one second for all. A setup code
+  works for one save. The hub writes a new one to the log at the restart after the save.
 
 ## [0.31.0] - 2026-12-22
 

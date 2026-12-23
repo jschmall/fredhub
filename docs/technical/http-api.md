@@ -272,7 +272,7 @@ projects onto: `railroad`, `line`, `rising` / `falling` direction names, `statio
 `fixed` (true for `env`: it cannot be saved).
 
 `POST /api/setup` takes a JSON object (4 KiB or less) with the settings to change, in the form of `value`. `null` gives the default again.
-It needs the [setup code](../configuration.md#the-page-setup) in the header `X-Fredhub-Setup-Code`. All changes are saved, or none.
+It needs the [setup code](../configuration.md#the-page-setup) in the header `X-Fredhub-Setup-Code`. A code works until one save changes a value. All changes are saved, or none.
 
 ```json
 {"position": {"lat": 40.0, "lon": -100.0}, "map": "off"}
@@ -283,6 +283,7 @@ It needs the [setup code](../configuration.md#the-page-setup) in the header `X-F
 | 200 | `restart`: true when a value changed. The hub then restarts: `started_ms` of `GET /api/setup` changes when it is ready |
 | 400 | A value is not valid, or a position without a choice for `map` |
 | 401 | No setup code, or a wrong one (after one second) |
+| 429 | More than 10 requests with a code at the same time |
 | 409 | The environment or the command line sets one of the settings |
 
 There are no CORS headers, so a page of a different site cannot use this path.

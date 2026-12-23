@@ -365,3 +365,43 @@ fn closing_the_database_leaves_one_file() {
     assert_eq!(left, ["hub.sqlite"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Guesses from many connections do not get more tries than one a second.
+#[tokio::test]
+async fn guesses_wait_for_each_other() {
+    let g = std::sync::Arc::new(Guesses::new(Duration::from_millis(50)));
+    let t0 = std::time::Instant::now();
+    let tries: Vec<_> = (0..WAITING + 5)
+        .map(|_| {
+            let g = g.clone();
+            tokio::spawn(async move { g.check("ABCDE", "FGHJK").await })
+        })
+        .collect();
+    let mut refused = 0;
+    for t in tries {
+        match t.await.unwrap() {
+            Some(ok) => assert!(!ok),
+            None => refused += 1,
+        }
+    }
+    assert_eq!(refused, 5);
+    assert!(t0.elapsed() >= Duration::from_millis(50 * WAITING as u64));
+    assert_eq!(g.check("FGHJK", "FGHJK").await, Some(true));
+}
+
+#[tokio::test]
+async fn a_save_ends_the_setup_code() {
+    let s = st(&[], &[(CODE_KEY, "ABCDEFGHJK")]);
+    let code = s.setup.shown_code();
+    assert_eq!(code, "ABCDE-FGHJK");
+    let body = || json!({"station_label": "Hilltop"});
+    let (status, _) = post(&s, Some(&code), body()).await;
+    assert_eq!(status, StatusCode::OK);
+    // the next start makes another one
+    let mut db = s.db.lock().unwrap();
+    assert!(!db.settings().unwrap().contains_key(CODE_KEY));
+    let (a, fixed) = parse(&[]);
+    let next = Setup::load(&mut db, a, &fixed).unwrap();
+    assert_ne!(next.shown_code(), code);
+    assert_eq!(next.args.station_label, "Hilltop");
+}
