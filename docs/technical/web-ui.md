@@ -262,6 +262,7 @@ the fields in the [matrix](#field--source-matrix). Links to a mockup show the la
   **Learned from the trains** is below it: per line the signal sites in order, the direction of each signal with its number of trains, the
   newest trains, the sites without a place, and signals that do not agree with the import. File: `js/learned-line.js`, from
   `/api/itc/lines/learned` (`inferred`), loaded only while the card is open.
+  **Export a line** downloads the imported data of a line (`js/line-export.js`, `/api/itc/waysides/export`, `/api/itc/lines/export`).
 - ITC off: the last known states, faint, with the time.
 
 ### Train-control radio

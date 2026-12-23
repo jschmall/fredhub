@@ -32,6 +32,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   cannot find mile markers or compass directions. Imported directions are always used first, and the card shows where the trains do not agree
   with them. Live and Trains do not use the learned data yet.
 - Hub API: `/api/itc/lines/learned` has the same data.
+- Signals page: **Export a line**, in **Rail information**, downloads the signal sites and the directions that you imported for a line, as
+  files that the import reads. They do not have your position, trains, times, or sites that you only heard.
+- Hub API: `GET /api/itc/waysides/export` and `GET /api/itc/lines/export` give the same files. No token is necessary, as for the other reads.
 
 ### Changed
 - The Doppler speed (still not shown) uses the distance of the line that the train is on. When two main lines are near, the line is

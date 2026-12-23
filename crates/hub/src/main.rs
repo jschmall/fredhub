@@ -11,6 +11,7 @@ mod itc;
 mod itc_stats;
 mod itc_store;
 mod learn_line;
+mod line_export;
 mod raw;
 mod receivers;
 mod setup;
@@ -709,6 +710,8 @@ fn app(state: St) -> Router {
             "/api/itc/lines/import",
             post(api_itc_lines_import).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
+        .route("/api/itc/lines/export", get(api_itc_lines_export))
+        .route("/api/itc/waysides/export", get(api_itc_waysides_export))
         .route(
             "/api/itc/waysides/import",
             post(api_itc_waysides_import).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
@@ -2376,6 +2379,67 @@ async fn api_itc_lines_import(State(st): State<St>, headers: HeaderMap, body: St
     }
 }
 
+#[derive(Deserialize)]
+struct LineExportQuery {
+    /// "railroad:line", as in the wayside history.
+    line: String,
+    /// 1: with the `evidence` note of the line.
+    notes: Option<u8>,
+}
+
+impl LineExportQuery {
+    fn line(&self) -> Option<(i64, i64)> {
+        let (railroad, line) = waysides_page::parse_line(&self.line)?;
+        Some((railroad?, line))
+    }
+}
+
+/// The answer of an export: a file to download, or why there is none.
+fn tsv_file(name: String, tsv: Option<String>) -> Response {
+    let Some(tsv) = tsv else {
+        return (StatusCode::NOT_FOUND, "nothing imported for this line").into_response();
+    };
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/tab-separated-values; charset=utf-8".to_owned(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}\""),
+            ),
+        ],
+        tsv,
+    )
+        .into_response()
+}
+
+/// The imported signal sites of one line, as the import reads them (`line_export`). Like the
+/// other reads it needs no token: `/api/itc/waysides` has the same values.
+async fn api_itc_waysides_export(
+    State(st): State<St>,
+    Query(q): Query<LineExportQuery>,
+) -> ApiResult<Response> {
+    let Some((rr, l)) = q.line() else {
+        return Ok(bad_request("line: railroad:line"));
+    };
+    let tsv = st.read().export_waysides(rr, l)?;
+    Ok(tsv_file(format!("waysides-{rr}-{l}.tsv"), tsv))
+}
+
+/// The directions of one line, as the import reads them.
+async fn api_itc_lines_export(
+    State(st): State<St>,
+    Query(q): Query<LineExportQuery>,
+) -> ApiResult<Response> {
+    let Some((rr, l)) = q.line() else {
+        return Ok(bad_request("line: railroad:line"));
+    };
+    let tsv = st.read().export_line(rr, l, q.notes == Some(1))?;
+    Ok(tsv_file(format!("lines-{rr}-{l}.tsv"), tsv))
+}
+
 async fn api_itc_import(State(st): State<St>, headers: HeaderMap, body: String) -> Response {
     if let Some(r) = import_auth(&st, &headers) {
         return r;
@@ -3341,6 +3405,59 @@ pub(crate) mod tests {
 
     /// `/api/trains/{id}`: the list's class and reasons and the page's (A5) on the fixture day,
     /// 404 for an unknown id, and `/api/trains/lookup?id=` for an id that went away.
+    #[tokio::test]
+    async fn line_export_routes() {
+        use super::{Query, State, StatusCode};
+        let st = state("");
+        {
+            let mut db = st.db.lock().unwrap();
+            db.import_waysides("wiu\tname\n780299901203\tCP Test\n", 1)
+                .unwrap();
+            db.import_lines(
+                "railroad\tline\trising\tfalling\tfirst_signal\tevidence\n802\t999\tnorth\tsouth\trising\tmy note\n",
+                1,
+            )
+            .unwrap();
+        }
+        let get = |sites: bool, line: &str, notes: Option<u8>| {
+            let q = Query(super::LineExportQuery {
+                line: line.into(),
+                notes,
+            });
+            let st = State(st.clone());
+            async move {
+                let r = if sites {
+                    super::api_itc_waysides_export(st, q).await
+                } else {
+                    super::api_itc_lines_export(st, q).await
+                };
+                let r = r.ok().unwrap();
+                let name = r.headers().get("content-disposition");
+                let name = name.map(|v| v.to_str().unwrap().to_owned());
+                let s = r.status();
+                let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+                (s, name, String::from_utf8(b.to_vec()).unwrap())
+            }
+        };
+        let (s, name, text) = get(true, "802:999", None).await;
+        assert_eq!(s, StatusCode::OK);
+        let file = |n: &str| Some(format!("attachment; filename=\"{n}\""));
+        assert_eq!(name, file("waysides-802-999.tsv"));
+        assert!(text.contains("780299901203\tCP Test\n"));
+        let (_, name, text) = get(false, "802:999", None).await;
+        assert_eq!(name, file("lines-802-999.tsv"));
+        assert!(!text.contains("my note"));
+        assert!(get(false, "802:999", Some(1)).await.2.contains("my note"));
+        for (line, want) in [
+            ("802:998", StatusCode::NOT_FOUND),
+            ("999", StatusCode::BAD_REQUEST),
+            ("x", StatusCode::BAD_REQUEST),
+        ] {
+            assert_eq!(get(true, line, None).await.0, want, "{line}");
+            assert_eq!(get(false, line, None).await.0, want, "{line}");
+        }
+    }
+
     #[tokio::test]
     async fn wayside_history_route() {
         use super::{api_itc_wayside_history, Query, State, StatusCode, WaysideHistoryQuery};
