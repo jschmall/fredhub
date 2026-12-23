@@ -318,13 +318,11 @@ impl Source {
         Ok(t)
     }
 
-    /// Keep `slot` filled: use the cache; fetch when missing, older than `REFRESH_DAYS`, or
-    /// fetched for another corridor (line data imported or changed: checked every `CHECK_S`).
+    /// Keep `slot` filled (the caller put the cached copy in it): fetch when missing, older than
+    /// `REFRESH_DAYS`, or fetched for another corridor (line data imported or changed: checked
+    /// every `CHECK_S`).
     pub async fn run(self, slot: std::sync::Arc<std::sync::Mutex<Option<Tracks>>>) {
         let src = std::sync::Arc::new(self);
-        if let Some(t) = src.load_cache() {
-            *slot.lock().unwrap() = Some(t);
-        }
         let mut failures = 0usize;
         let mut retry_at: Option<std::time::Instant> = None;
         loop {

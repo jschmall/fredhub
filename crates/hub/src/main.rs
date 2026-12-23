@@ -584,10 +584,6 @@ async fn main() -> Result<()> {
         let st = state.clone();
         std::thread::spawn(move || itc_stats_catch_up(st, stats_cursor));
     }
-    {
-        let st = state.clone();
-        std::thread::spawn(move || train_model_loop(st));
-    }
     if let (true, Some(lat), Some(lon)) = (cfg.map, cfg.lat, cfg.lon) {
         let cache = std::path::Path::new(&args.db)
             .parent()
@@ -605,7 +601,13 @@ async fn main() -> Result<()> {
                 Box::new(move || line_corridor(&st, lat, lon))
             },
         };
+        // before the train records are built: they need the distance to the track
+        *state.tracks.lock().unwrap() = src.load_cache();
         tokio::spawn(src.run(state.tracks.clone()));
+    }
+    {
+        let st = state.clone();
+        std::thread::spawn(move || train_model_loop(st));
     }
 
     let sock =

@@ -80,6 +80,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   messages of a wayside are not counted twice or lost.
 - Hub: `received` in `/api/stats` and `fredhub_messages_received_total` in `/metrics` counted a packet with an ITC beacon twice. The
   numbers rise a little more slowly now.
+- Hub: when it built the train records again at the start, it could begin before the saved railway lines were loaded. Those records then had
+  no distance to the track, so no Doppler speed (`speed.none` = `no_track_distance`), until the next time they were built.
 - Hub: line data that you import while the train records are built again now counts for all of them. Before, a part of the records
   could keep the old line data.
 - Hub: when the OpenStreetMap server does not finish the query for the railway lines, the hub keeps the map that it has, writes the
