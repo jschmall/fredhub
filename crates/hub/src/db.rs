@@ -171,6 +171,9 @@ pub struct DpuRow {
     pub msg: Value,
 }
 
+/// ITC base stations kept. A receiver hears some dozens; more are made-up messages.
+pub const MAX_ITC_BASES: i64 = 1_000;
+
 /// An ITC base station: its position and latest beacon.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ItcBase {
@@ -527,10 +530,12 @@ impl Db {
     }
 
     /// Record one ITC beacon (already validated), sent at `ts_ms`: the base station as it now
-    /// stands. A beacon older than the latest one counts but changes nothing else.
+    /// stands. A beacon older than the latest one counts but changes nothing else. A new base takes
+    /// the place of another one when there are [`MAX_ITC_BASES`]: the one with the fewest beacons,
+    /// so one-time names go before a real base.
     pub fn insert_itc_beacon(&mut self, ts_ms: i64, msg: &Value) -> Result<ItcBase> {
         let b = &msg["itc"];
-        Ok(self.conn.query_row(
+        let base = self.conn.query_row(
             &format!(
                 "INSERT INTO itc_bases ({ITC_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1)
                  ON CONFLICT(base_id) DO UPDATE SET
@@ -553,7 +558,15 @@ impl Db {
                 ts_ms
             ],
             itc_row,
-        )?)
+        )?;
+        if base.beacons == 1 {
+            self.conn.execute(
+                "DELETE FROM itc_bases WHERE base_id IN (SELECT base_id FROM itc_bases WHERE base_id <> ?1
+                   ORDER BY beacons, last_ms LIMIT MAX(0, (SELECT COUNT(*) FROM itc_bases) - ?2))",
+                params![base.base_id, MAX_ITC_BASES],
+            )?;
+        }
+        Ok(base)
     }
 
     /// Every ITC base station heard.
@@ -1149,6 +1162,27 @@ mod tests {
         assert_eq!(all[0], b);
         db.prune(1_800).unwrap();
         assert_eq!(db.itc_bases().unwrap(), [b]);
+    }
+
+    #[test]
+    fn made_up_bases_do_not_fill_the_table() {
+        let mut db = Db::open(":memory:", 120_000).unwrap();
+        let m = |base: String| {
+            json!({"schema":1,"type":"itc","itc":{"kind":"beacon","base_id":base,"lat":45.5,"lon":-100.25,"channel":102}})
+        };
+        for t in 1..=2 {
+            db.insert_itc_beacon(t, &m("48f001".into())).unwrap();
+        }
+        db.conn.execute_batch("BEGIN").unwrap();
+        for i in 0..MAX_ITC_BASES + 50 {
+            db.insert_itc_beacon(10 + i, &m(format!("{i:06x}"))).unwrap();
+        }
+        db.conn.execute_batch("COMMIT").unwrap();
+        let all = db.itc_bases().unwrap();
+        assert_eq!(all.len() as i64, MAX_ITC_BASES);
+        assert!(all.iter().any(|b| b.base_id == "48f001" && b.beacons == 2));
+        let newest = format!("{:06x}", MAX_ITC_BASES + 49);
+        assert!(all.iter().any(|b| b.base_id == newest));
     }
 
     #[test]

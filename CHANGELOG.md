@@ -26,6 +26,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub: a message with a number that is too large for the database is refused and counted as `rejected`. Before, it caused the error
   `db insert failed` in the log, or an EOT message was stored for the device `-1`.
 
+### Security
+- Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
+  sends made-up beacons could fill the database, the memory and the map.
+
 ## [0.31.0] - 2026-12-22
 
 Ready images replace the build at the installation, a new page saves the settings of the place, and the hub also takes messages during long jobs.

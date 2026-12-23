@@ -759,6 +759,9 @@ fn decoder_stats(st: &AppState, now: i64, msg: Value) {
     publish(st, "decoder", out.to_string());
 }
 
+/// Bases with their channels whose newest beacon is kept in memory, to spot repeats.
+const ITC_LAST_MAX: usize = 4 * db::MAX_ITC_BASES as usize;
+
 /// A beacon heard longer ago than this is recorded but sends out no ring on the map.
 const ITC_PING_MAX_AGE_MS: i64 = 60_000;
 
@@ -933,6 +936,12 @@ fn itc_beacon(
         return Ok(0);
     }
     let base = db.insert_itc_beacon(sent, msg)?;
+    if beacons.last.len() >= ITC_LAST_MAX && !beacons.last.contains_key(&key) {
+        let oldest = beacons.last.iter().min_by_key(|x| *x.1);
+        if let Some(k) = oldest.map(|x| x.0.clone()) {
+            beacons.last.remove(&k);
+        }
+    }
     let old = beacons.last.insert(key.clone(), sent);
     beacons.before.push((key, old));
     let ping = now - sent < ITC_PING_MAX_AGE_MS;
