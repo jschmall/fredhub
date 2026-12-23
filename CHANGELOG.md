@@ -18,6 +18,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Fixed
 - Hub: `received` in `/api/stats` and `fredhub_messages_received_total` in `/metrics` counted a packet with an ITC beacon twice. The
   numbers rise a little more slowly now.
+- Hub: line data that you import while the train records are built again now counts for all of them. Before, a part of the records
+  could keep the old line data.
 
 ## [0.31.0] - 2026-12-22
 

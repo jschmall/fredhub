@@ -1833,6 +1833,12 @@ fn train_model_loop(st: St) {
                 }
             }
             st.trains_ready.store(true, Ordering::Release);
+            // line data imported since the check or during the rebuild: build them again. (An
+            // import after this check sets `trains_ready` back by itself.)
+            if !st.read().train_model_current().unwrap_or(true) {
+                st.trains_ready.store(false, Ordering::Release);
+                continue;
+            }
         }
         let mut ran = false;
         if now - last_full >= FULL_EVERY_MS {

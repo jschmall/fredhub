@@ -1722,6 +1722,12 @@ impl Db {
         }
         // the records depend on the line data: build them all again
         tx.execute("DELETE FROM train_model WHERE key = 'version'", [])?;
+        // a rebuild that is running now has read the old line data (see `line_imports`)
+        tx.execute(
+            "INSERT INTO train_model (key, value) VALUES ('line_imports', 1)
+             ON CONFLICT (key) DO UPDATE SET value = value + 1",
+            [],
+        )?;
         tx.commit()?;
         Ok(rows.len())
     }
@@ -2163,11 +2169,25 @@ impl Db {
         Ok(n)
     }
 
-    pub fn set_train_model_current(&mut self) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO train_model (key, value) VALUES ('version', ?1)",
-            [MODEL_VERSION],
+    /// How often line data was imported, ever.
+    pub fn line_imports(&self) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE((SELECT value FROM train_model WHERE key = 'line_imports'), 0)",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The records are of this model version, and of the line data as it was after `imports`
+    /// imports ([`Db::line_imports`]). After a newer import they are not: nothing changes.
+    pub fn set_train_model_current(&mut self, imports: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO train_model (key, value) SELECT 'version', ?1
+             WHERE COALESCE((SELECT value FROM train_model WHERE key = 'line_imports'), 0) = ?2",
+            [MODEL_VERSION, imports],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -2513,7 +2533,8 @@ pub fn rebuild(
 
 /// Build every record again from the stored data, a day at a time (a new model version, new line
 /// data). Records whose ITC data is no longer stored stay as they are, see
-/// [`Db::train_rebuild_from`]. Returns how many were built and how many were kept.
+/// [`Db::train_rebuild_from`]. Returns how many were built and how many were kept. Line data
+/// imported meanwhile is not in all of them: then they are not marked as current.
 pub fn rebuild_all(
     db: &impl Store,
     now: i64,
@@ -2522,14 +2543,15 @@ pub fn rebuild_all(
     track_m: Option<f64>,
     station: Option<(f64, f64)>,
 ) -> Result<(usize, usize)> {
-    let (mut from, kept) = db.write(|db| {
+    let (mut from, kept, imports) = db.write(|db| {
         let start = db.train_data_start()?.unwrap_or(now) / DAY_MS * DAY_MS;
         let keep = db.train_rebuild_from(itc_from)?;
         db.clear_train_records(keep.unwrap_or(i64::MIN))?;
         let kept: i64 = db
             .conn
             .query_row("SELECT COUNT(*) FROM train_records", [], |r| r.get(0))?;
-        Ok((keep.map_or(start, |k| k.max(start)), kept as usize))
+        let from = keep.map_or(start, |k| k.max(start));
+        Ok((from, kept as usize, db.line_imports()?))
     })?;
     let mut n = 0;
     while from < now + AHEAD_MS {
@@ -2537,7 +2559,7 @@ pub fn rebuild_all(
         n += rebuild(db, from, to, gap_ms, track_m, station)?;
         from = to;
     }
-    db.write(|db| db.set_train_model_current())?;
+    db.write(|db| db.set_train_model_current(imports))?;
     Ok((n, kept))
 }
 

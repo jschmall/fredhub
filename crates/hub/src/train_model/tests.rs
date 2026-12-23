@@ -2458,3 +2458,28 @@ fn replay_full_and_fast_agree() {
     );
     assert!(bad.is_empty(), "{} problems", bad.len());
 }
+
+/// Line data imported while the records are built again: some of them have the old line data, so
+/// they are not marked as current, and the next check builds them once more.
+#[test]
+fn a_line_import_during_a_rebuild_counts() {
+    struct Importing(std::sync::Mutex<Db>, std::cell::Cell<bool>);
+    impl Store for Importing {
+        fn read<T>(&self, f: impl FnOnce(&Db) -> anyhow::Result<T>) -> anyhow::Result<T> {
+            if self.1.replace(false) {
+                let tsv = "railroad\tline\trising\tfalling\tfirst_signal\n802\t999\tnorth\tsouth\trising\n";
+                self.0.lock().unwrap().import_lines(tsv, 1)?;
+            }
+            f(&self.0.lock().unwrap())
+        }
+        fn write<T>(&self, f: impl FnOnce(&mut Db) -> anyhow::Result<T>) -> anyhow::Result<T> {
+            f(&mut self.0.lock().unwrap())
+        }
+    }
+    let db = Importing(Db::open(":memory:", 120_000).unwrap().into(), true.into());
+    let current = || db.0.lock().unwrap().train_model_current().unwrap();
+    rebuild_all(&db, T0, 0, 900_000, None, None).unwrap();
+    assert!(!current(), "the import is ignored");
+    rebuild_all(&db, T0, 0, 900_000, None, None).unwrap();
+    assert!(current());
+}

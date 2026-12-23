@@ -498,5 +498,5 @@ fn demo_db() {
             .unwrap();
         d.store_train_records(a, b + 1, &rs).unwrap();
     }
-    d.set_train_model_current().unwrap();
+    d.set_train_model_current(d.line_imports().unwrap()).unwrap();
 }
