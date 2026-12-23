@@ -73,7 +73,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   number unknown. A radio that gives no locomotive address stays an unknown radio, because it can be a signal.
 - **Database:** three new tables, `itc_radio_visits`, `itc_radio_visit_bases` and `itc_loco_radios`, and ITC model version 6: the hub makes the ITC
   data again once from the stored packets at the first start. A rollback to 0.31.0 is possible. It makes the ITC data again too, and
-  deletes locomotive visits older than `FREDHUB_ITC_RAW_DAYS`.
+  deletes locomotive visits older than `FREDHUB_ITC_RAW_DAYS`. After a rollback, trains can point to visits that are gone until you
+  import the line data again, and the packet counts of locomotives are too high. A copy of the database from before the update avoids this.
 - Hub: an update with a new ITC model deleted locomotive visits, base handovers and radio sightings older than
   `FREDHUB_ITC_RAW_DAYS` (7 days by default). They now stay. Only the newer ones are made again.
 - Hub: after such an update, trains no longer point to locomotive visits that are gone, and the packets of a locomotive and the
