@@ -23,6 +23,9 @@ marker) is the distance along the line, as the railroad counts it. A **subdivisi
 Both files are tab-separated text (TSV) with a header row. Lines that start with `#` are skipped. Do not put these files
 in a public place: they show where you live.
 
+**What is missing on your lines:** open **Signals** and select **Rail information**. It lists each line that fredhub hears, what is
+missing, and the first lines of both files to copy.
+
 ## 1. Find your waysides
 
 Run the ITC receiver for some days. The **Signals** page lists each wayside that fredhub hears, with its number:
