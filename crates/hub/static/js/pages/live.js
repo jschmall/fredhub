@@ -187,6 +187,7 @@ export async function renderLive(page) {
   el.dataset.page = "live";
   el.className = "stack";
   await load();
+  if (!page.isConnected) return; // another page is open now
   const s = live.get();
   s.skew = s.now_ms ? s.now_ms - Date.now() : 0;
   mapShown = mapVisible = false;

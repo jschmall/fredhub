@@ -80,6 +80,7 @@ export async function renderSetup(page) {
   el.dataset.page = "setup";
   el.className = "stack";
   const [{ settings }, decoders] = await Promise.all([api("api/setup"), api("api/decoders").catch(() => [])]);
+  if (!page.isConnected) return; // another page is open now
   let saved = false;
   try { saved = sessionStorage.getItem(SAVED) === "1"; sessionStorage.removeItem(SAVED); } catch (_) { /* no storage */ }
   const zones = Intl.supportedValuesOf?.("timeZone") ?? [];

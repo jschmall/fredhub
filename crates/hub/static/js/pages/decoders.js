@@ -51,6 +51,7 @@ export async function renderDecoders(page) {
   try {
     data.decoders = await api("api/decoders");
     await loadSlow();
+    if (!page.isConnected) return; // another page is open now
   } catch (e) {
     if (onScreen()) el.querySelector("#dec-body").innerHTML = `<section class="card">${errorHtml(e)}</section>`;
     return;

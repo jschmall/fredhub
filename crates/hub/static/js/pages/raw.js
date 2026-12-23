@@ -225,6 +225,7 @@ export async function renderRaw(page, kind, q = {}) {
   paused = false;
   st = stateFromQuery(kind, q);
   const [stats, decs] = await Promise.all([api("api/stats").catch(() => null), api("api/decoders").catch(() => [])]);
+  if (!page.isConnected) return; // another page is open now
   const probing = decs.some((d) => String(d.stats?.channel || "").startsWith("probe-"));
   const tabs = tabsShown(sources, storedOf(stats), { probing, current: st.kind });
   const right = document.getElementById("page-right");

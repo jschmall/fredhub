@@ -14,7 +14,7 @@ import { PAGES } from "./pages.js";
 import { every, whenShown } from "./hidden.js";
 import { onLiveBeacon, parkMap } from "./map.js";
 
-const $page = document.getElementById("page");
+let $page = document.getElementById("page");
 let current = null; // resolved route on screen
 let seq = 0;
 const errDetails = (e) => `<details><summary>Technical details</summary><p class="mono faint">${esc(e.message)}</p></details>`;
@@ -30,11 +30,16 @@ async function render() {
   setActive(r.nav);
   setTitle(P.title);
   setIntro(withStation(P.intro || ""));
+  // A new element for each page: the handlers of the last page go with the old one, and an answer that
+  // comes late finds that its element is not in the document any more (`isConnected`).
+  const old = $page;
+  $page = old.cloneNode(true); // the old content stays in view until the new page draws
   $page.className = "";
-  delete $page.dataset.page;
+  for (const k of Object.keys($page.dataset)) delete $page.dataset[k];
+  old.replaceWith($page);
   const right = document.getElementById("page-right");
   right.innerHTML = "";
-  right.onclick = null;
+  right.onclick = right.onchange = null;
   try {
     await P.render(r.params, r.query, $page);
   } catch (e) {

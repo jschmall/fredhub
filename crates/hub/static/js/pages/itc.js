@@ -84,6 +84,7 @@ export async function renderItc(page, q = {}) {
   } catch (e) {
     return showError(e);
   }
+  if (!page.isConnected) return; // another page is open now
   draw();
   follow();
 }

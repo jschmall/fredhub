@@ -47,6 +47,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   output. Before, they could get lost.
 - fredd: a UDP output works with a hub name that has an IPv6 address only, and tries the other addresses of a name when it cannot
   send to the first one.
+- Trains page: “Show technical columns” and “Other records” also work after you leave the page and come back.
+- Web pages: when a page loads slowly and you go to another page, the late answer does not change the new page any more.
 
 ### Security
 - Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
