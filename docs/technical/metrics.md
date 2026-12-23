@@ -39,7 +39,8 @@ fredd starts.
 | `fredhub_decoder_frames` | Decoded frames |
 | `fredhub_decoder_syncs` | Start words seen (also from noise) |
 | `fredhub_decoder_bch_failed` | Frames that failed the check |
-| `fredhub_decoder_overflows` | Times that samples were lost |
+| `fredhub_decoder_overflows` | Times that samples were lost, 0.1 s or more at a time |
+| `fredhub_decoder_lost_seconds` | All the lost time, also from losses shorter than 0.1 s. An estimate. Not for SoapySDR inputs |
 | `fredhub_decoder_reconnects` | Times that the SDR was closed and opened again |
 | `fredhub_decoder_uptime_seconds` | Time since fredd started |
 

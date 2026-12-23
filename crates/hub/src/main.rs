@@ -6,6 +6,7 @@ mod db;
 mod dpu;
 mod equipment;
 mod fair;
+mod guard;
 mod ingest;
 mod itc;
 mod itc_stats;
@@ -14,6 +15,7 @@ mod learn_line;
 mod line_export;
 mod raw;
 mod receivers;
+mod serve;
 mod setup;
 mod tracks;
 mod train_list;
@@ -107,6 +109,10 @@ struct Args {
         hide_env_values = true
     )]
     carto_key: String,
+    /// Host names that the hub answers to, comma-separated (e.g. fredhub.example.com). Empty: all.
+    /// IP addresses and localhost always work.
+    #[arg(long, env = "FREDHUB_ALLOWED_HOSTS", default_value = "")]
+    allowed_hosts: String,
     /// Overpass API endpoint.
     #[arg(
         long,
@@ -298,6 +304,9 @@ struct Config {
     station_label: String,
     /// Empty: the browser's own zone.
     timezone: String,
+    /// Host names that the hub answers to (empty: all). Not for the pages.
+    #[serde(skip)]
+    allowed_hosts: Vec<String>,
 }
 
 fn opt_f64(name: &str, s: &str) -> Result<Option<f64>> {
@@ -388,6 +397,7 @@ impl Config {
             itc_retention_days: a.itc_retention_days,
             station_label,
             timezone,
+            allowed_hosts: guard::parse_hosts(&a.allowed_hosts)?,
         })
     }
 }
@@ -625,14 +635,19 @@ async fn main() -> Result<()> {
         state.setup.shown_code()
     );
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
-    let server = axum::serve(listener, app(state.clone())).with_graceful_shutdown(async move {
-        let _ = stopped.wait_for(|s| *s).await;
-    });
-    let mut server = tokio::spawn(async move { server.await });
+    let app = app(state.clone());
+    let mut server = tokio::spawn(serve::serve(
+        listener,
+        app,
+        serve::Limits::default(),
+        async move {
+            let _ = stopped.wait_for(|s| *s).await;
+        },
+    ));
     let term = shutdown();
     tokio::pin!(term);
     let restart = tokio::select! {
-        r = &mut server => return Ok(r??),
+        r = &mut server => return Ok(r?),
         _ = &mut term => false,
         _ = state.restart.notified() => true,
     };
@@ -736,6 +751,10 @@ fn app(state: St) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .fallback(static_fallback)
         .layer(compression())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            guard::layer,
+        ))
         .with_state(state)
 }
 
@@ -1652,6 +1671,9 @@ struct TrainsQuery {
     format: Option<String>,
 }
 
+/// Records or trains in one answer of `/api/trains?hours=` and `/api/dpu`: the newest ones.
+const HISTORY_LIMIT: usize = 1000;
+
 impl TrainsQuery {
     /// Whether any 0.15.0 list parameter is given (else the list is as before: no class, no
     /// paging, sorted by the span's end).
@@ -1737,21 +1759,31 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
         }))));
     }
     if st.trains_ready.load(Ordering::Acquire) {
-        let list = db.train_records(now - hours * 3_600_000, 100_000)?;
+        let since = now - hours * 3_600_000;
+        let list = db.train_records(since, HISTORY_LIMIT as i64)?;
+        let total = if list.len() < HISTORY_LIMIT {
+            list.len() as i64
+        } else {
+            db.train_records_count(since)?
+        };
         return Ok(TrainsReply::Json(Json(serde_json::json!({
             "hours": hours, "track_distance_m": track_m, "model_ready": true, "trains": list,
+            "limit": HISTORY_LIMIT, "total": total, "truncated": total > list.len() as i64,
         }))));
     }
     // passes that started earlier but continue into the window are included whole
     let passes = db.passes_between(now - hours * 3_600_000, now)?;
     let mut list = trains::group(&passes, st.cfg.train_gap_ms);
     list.sort_by_key(|t| std::cmp::Reverse(t.end_ms));
+    let total = list.len();
+    list.truncate(HISTORY_LIMIT);
     let out: Vec<Value> = list
         .iter()
         .map(|t| train_json(&db, t, &tracks_m, false))
         .collect::<Result<_>>()?;
     Ok(TrainsReply::Json(Json(
-        serde_json::json!({ "hours": hours, "track_distance_m": track_m, "model_ready": false, "trains": out }),
+        serde_json::json!({ "hours": hours, "track_distance_m": track_m, "model_ready": false, "trains": out,
+            "limit": HISTORY_LIMIT, "total": total, "truncated": total > out.len() }),
     )))
 }
 
@@ -2023,13 +2055,18 @@ async fn api_probe(State(st): State<St>, Query(q): Query<Limit>) -> ApiResult<Js
 /// Distributed power trains of the last hours, newest first.
 async fn api_dpu(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiResult<Json<Value>> {
     let hours = q.hours.unwrap_or(24).clamp(1, 24 * 31);
-    let from = chrono::Utc::now().timestamp_millis() - hours * 3_600_000;
-    // a day more, so that a train already there at the start of the window is whole
-    let rows = st.read().dpu_since(from - 86_400_000)?;
-    let mut list = dpu::group(&rows, st.cfg.train_gap_ms);
-    list.retain(|t| t.end_ms >= from);
-    list.sort_by_key(|t| std::cmp::Reverse(t.end_ms));
-    Ok(Json(serde_json::json!({ "hours": hours, "trains": list })))
+    let limit = q.limit.unwrap_or(HISTORY_LIMIT).clamp(1, HISTORY_LIMIT);
+    let now = chrono::Utc::now().timestamp_millis();
+    let from = now - hours * 3_600_000;
+    // a month has many messages: not on a thread that serves the other pages
+    let (list, more) = tokio::task::spawn_blocking(move || {
+        st.read().dpu_trains(from, now, st.cfg.train_gap_ms, limit)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(serde_json::json!({
+        "hours": hours, "trains": list, "limit": limit, "truncated": more,
+    })))
 }
 
 /// One DPU train (by the id of its first message) with all its messages, oldest first.
@@ -2477,8 +2514,24 @@ struct LiveQuery {
 async fn api_live(
     State(st): State<St>,
     Query(q): Query<LiveQuery>,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
+    if !guard::origin_allowed(&headers, &st.cfg.allowed_hosts) {
+        guard::log_refused(|| {
+            format!(
+                "live socket refused: the page is from {:?}, but the request is for {:?}. Behind a proxy: let it keep the header \
+                 Host, or set FREDHUB_ALLOWED_HOSTS",
+                guard::shown(headers.get(header::ORIGIN)),
+                guard::shown(headers.get(header::HOST)),
+            )
+        });
+        return (
+            StatusCode::FORBIDDEN,
+            "a page of a different site cannot open the live socket\n",
+        )
+            .into_response();
+    }
     let topics = match raw::Topics::parse(
         q.topics.as_deref(),
         q.link_type.as_deref(),
@@ -2492,12 +2545,18 @@ async fn api_live(
     ws.on_upgrade(move |socket| live(socket, rx, packets, topics))
 }
 
+/// How often the live socket asks its client for a sign of life, and how long it waits for one.
+const LIVE_PING: std::time::Duration = std::time::Duration::from_secs(30);
+const LIVE_SILENT: std::time::Duration = std::time::Duration::from_secs(100);
+
 async fn live(
     mut socket: WebSocket,
     mut rx: broadcast::Receiver<String>,
     mut packets: Option<broadcast::Receiver<std::sync::Arc<raw::LivePacket>>>,
     topics: raw::Topics,
 ) {
+    let mut ping = tokio::time::interval(LIVE_PING);
+    let mut heard = tokio::time::Instant::now();
     loop {
         let pk = async {
             match packets.as_mut() {
@@ -2520,9 +2579,16 @@ async fn live(
                 Err(_) => break,
             },
             incoming = socket.recv() => match incoming {
-                Some(Ok(_)) => continue,
+                Some(Ok(_)) => heard = tokio::time::Instant::now(),
                 _ => break,
             },
+            _ = ping.tick() => {
+                if heard.elapsed() > LIVE_SILENT
+                    || socket.send(WsMessage::Ping(Default::default())).await.is_err()
+                {
+                    break;
+                }
+            }
         }
     }
 }
@@ -2576,7 +2642,7 @@ async fn metrics(State(st): State<St>) -> ApiResult<Response> {
 
 /// Per-decoder gauges from the latest stats message of each fredd.
 fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
-    const FIELDS: [(&str, &str, &str); 9] = [
+    const FIELDS: [(&str, &str, &str); 10] = [
         (
             "realtime",
             "fredhub_decoder_realtime_ratio",
@@ -2611,6 +2677,11 @@ fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
             "overflows",
             "fredhub_decoder_overflows",
             "SDR overflows (lost samples) since the decoder started.",
+        ),
+        (
+            "lost_s",
+            "fredhub_decoder_lost_seconds",
+            "Seconds of samples lost since the decoder started, also in losses too short to count as an overflow.",
         ),
         (
             "reconnects",
@@ -2662,7 +2733,7 @@ fn decoder_metrics(decoders: &BTreeMap<String, (i64, Value)>) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::parse;
+    use super::{parse, Ordering};
     use crate::{Args, Config};
     use clap::Parser;
 
@@ -3785,6 +3856,97 @@ pub(crate) mod tests {
         );
         assert!(!r.headers().contains_key("content-encoding"));
         assert!(!r.headers().contains_key("vary"));
+    }
+
+    /// The security headers, the check of the host name, and who may open a live socket.
+    #[tokio::test]
+    async fn hosts_origins_and_headers() {
+        let args = Args::parse_from(["fredhub", "--allowed-hosts", "fredhub.example.com"]);
+        let mut st = std::sync::Arc::into_inner(state("")).unwrap();
+        let open = super::app(state(""));
+        st.cfg = Config::from_args(&args).unwrap();
+        let listed = super::app(std::sync::Arc::new(st));
+        let mut at = Vec::new();
+        for app in [open, listed] {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            at.push(l.local_addr().unwrap());
+            let never = std::future::pending::<()>();
+            tokio::spawn(super::serve::serve(l, app, Default::default(), never));
+        }
+        tokio::task::spawn_blocking(move || {
+            let ask = |i: usize, head: &str| {
+                use std::io::{Read, Write};
+                let mut c = std::net::TcpStream::connect(at[i]).unwrap();
+                write!(c, "GET {head}\r\n\r\n").unwrap();
+                let (mut b, mut one) = (Vec::new(), [0u8]);
+                while !b.ends_with(b"\r\n\r\n") && c.read(&mut one).unwrap() == 1 {
+                    b.push(one[0]);
+                }
+                String::from_utf8(b).unwrap().to_lowercase()
+            };
+            let page = ask(0, "/ HTTP/1.1\r\nhost: any.example");
+            assert!(page.starts_with("http/1.1 200"));
+            assert!(page.contains("content-security-policy: default-src 'self'; script-src 'self';"));
+            assert!(page.contains("x-content-type-options: nosniff"));
+            let api = ask(0, "/api/itc HTTP/1.1\r\nhost: any.example");
+            assert!(api.contains("nosniff") && !api.contains("content-security-policy"));
+            for (host, ok) in [("fredhub.example.com", true), ("127.0.0.1", true), ("any.example", false)] {
+                let r = ask(1, &format!("/api/itc HTTP/1.1\r\nhost: {host}"));
+                assert!(r.starts_with(if ok { "http/1.1 200" } else { "http/1.1 421" }), "{r}");
+            }
+            let live = |origin: &str| {
+                ask(0, &format!("/api/live HTTP/1.1\r\nhost: hub:8083\r\nconnection: upgrade\r\nupgrade: websocket\r\n\
+                                 sec-websocket-version: 13\r\nsec-websocket-key: AAAAAAAAAAAAAAAAAAAAAA=={origin}"))
+            };
+            assert!(live("").starts_with("http/1.1 101"));
+            assert!(live("\r\norigin: http://hub:8083").starts_with("http/1.1 101"));
+            assert!(live("\r\norigin: https://evil.example").starts_with("http/1.1 403"));
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Long histories are cut, and the answer says so.
+    #[tokio::test]
+    async fn a_long_history_is_cut() {
+        let st = state("");
+        let (_, recs) = crate::train_list::tests::fixture();
+        let now = chrono::Utc::now().timestamp_millis();
+        let ask = |n: i64| {
+            let many: Vec<_> = (0..n)
+                .map(|i| {
+                    let mut r = recs[0].clone();
+                    let at = now - 10_000_000 + i * 1_000;
+                    r["anchor_ms"] = at.into();
+                    r["span"] = serde_json::json!({"start_ms": at, "end_ms": at + 500});
+                    r["parts"] = serde_json::json!([format!("pass:{i}")]);
+                    r
+                })
+                .collect();
+            let mut db = st.db.lock().unwrap();
+            db.store_train_records(now - 20_000_000, now, &many)
+                .unwrap();
+            st.trains_ready.store(true, Ordering::Release);
+        };
+        for (n, cut) in [(1_000, false), (1_003, true)] {
+            ask(n);
+            let q: super::TrainsQuery = serde_json::from_str("{}").unwrap();
+            let r = super::api_trains(super::State(st.clone()), super::Query(q)).await;
+            let r = super::IntoResponse::into_response(r.ok().unwrap());
+            let b = axum::body::to_bytes(r.into_body(), 1 << 26).await.unwrap();
+            let v: super::Value = serde_json::from_slice(&b).unwrap();
+            assert_eq!(
+                (v["total"].as_i64(), v["truncated"].as_bool()),
+                (Some(n), Some(cut))
+            );
+            let t = v["trains"].as_array().unwrap();
+            assert_eq!(t.len(), 1_000);
+            assert_eq!(
+                t[0]["anchor_ms"],
+                now - 10_000_000 + (n - 1) * 1_000,
+                "the newest first"
+            );
+        }
     }
 
     /// The layer over a real connection: large answers only, not twice, and not the live socket.

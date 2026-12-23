@@ -46,6 +46,37 @@ const MAX_LABEL: usize = 60;
 const MAX_ZONE: usize = 64;
 /// Wait before the answer to a wrong code.
 const WRONG_CODE_DELAY: Duration = Duration::from_secs(1);
+/// Requests with a code are checked one after the other, for all clients together: so there is one
+/// guess in a second, also with many connections. This many can wait, more are refused.
+const WAITING: usize = 10;
+static GUESSES: Guesses = Guesses::new(WRONG_CODE_DELAY);
+
+struct Guesses {
+    turn: tokio::sync::Mutex<()>,
+    waiting: tokio::sync::Semaphore,
+    delay: Duration,
+}
+
+impl Guesses {
+    const fn new(delay: Duration) -> Self {
+        Guesses {
+            turn: tokio::sync::Mutex::const_new(()),
+            waiting: tokio::sync::Semaphore::const_new(WAITING),
+            delay,
+        }
+    }
+
+    /// Whether `code` is the right one; `None`: too many wait already.
+    async fn check(&self, code: &str, right: &str) -> Option<bool> {
+        let _place = self.waiting.try_acquire().ok()?;
+        let _turn = self.turn.lock().await;
+        let ok = same_secret(code.as_bytes(), right.as_bytes());
+        if !ok {
+            tokio::time::sleep(self.delay).await;
+        }
+        Some(ok)
+    }
+}
 
 /// Letters and digits that do not look like each other (no 0, 1, I, L, O).
 const ALPHABET: &[u8; 31] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -288,11 +319,19 @@ pub async fn api_post(State(st): State<St>, headers: HeaderMap, body: String) ->
         .and_then(|v| v.to_str().ok())
         .map(typed_code)
         .unwrap_or_default();
-    if !same_secret(code.as_bytes(), st.setup.code.as_bytes()) {
-        if !code.is_empty() {
-            tokio::time::sleep(WRONG_CODE_DELAY).await;
+    let ok = match code.is_empty() {
+        true => Some(false),
+        false => GUESSES.check(&code, &st.setup.code).await,
+    };
+    match ok {
+        Some(true) => {}
+        Some(false) => return refuse(StatusCode::UNAUTHORIZED, "the setup code is not correct"),
+        None => {
+            return refuse(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many requests with a setup code: try again in some seconds",
+            )
         }
-        return refuse(StatusCode::UNAUTHORIZED, "the setup code is not correct");
     }
     let Ok(Value::Object(req)) = serde_json::from_str::<Value>(&body) else {
         return refuse(StatusCode::BAD_REQUEST, "not a JSON object");
@@ -347,7 +386,10 @@ pub async fn api_post(State(st): State<St>, headers: HeaderMap, body: String) ->
                 return Ok(false);
             }
             if !changes.is_empty() {
+                // the code works for one save: the hub makes a new one at its restart
+                changes.push((CODE_KEY, None));
                 db.save_settings(&changes, now)?;
+                changes.pop();
             }
             Ok(true)
         })

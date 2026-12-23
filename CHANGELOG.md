@@ -35,6 +35,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Signals page: **Export a line**, in **Rail information**, downloads the signal sites and the directions that you imported for a line, as
   files that the import reads. They do not have your position, trains, times, or sites that you only heard.
 - Hub API: `GET /api/itc/waysides/export` and `GET /api/itc/lines/export` give the same files. No token is necessary, as for the other reads.
+- fredd: the statistics have `lost_s`, all the time of lost samples in seconds, also from losses too short for `overflows`. The
+  Receivers page shows it at “Lost data”, and `/metrics` has `fredhub_decoder_lost_seconds`. For RTL-SDR and `rtltcp:` inputs. The
+  meaning of `overflows` does not change.
+- **Setting:** `FREDHUB_ALLOWED_HOSTS` has the names under which the hub answers. It is empty at first, which allows all names. See
+  [Network](docs/configuration.md#network).
 
 ### Changed
 - The Doppler speed (still not shown) uses the distance of the line that the train is on. When two main lines are near, the line is
@@ -50,6 +55,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
   messages, “Older” goes on with the day before. Before, a search by ID stopped after the last day, and a search for a quiet channel
   read all packets. The API paths `/api/raw/itc` and `/api/itc/packets` do the same: follow `next_before` until it is `null`, also
   when a page is empty.
+- **Database:** the hub deletes the index `frames_pass`, because another index does the same work. A rollback is possible: 0.31.0
+  makes the index again at its start.
+- **Breaking:** `/api/trains` with `hours` alone and `/api/dpu` return the newest 1,000 trains at most. `truncated` tells when there
+  are more. For all train records, use the list parameters with `offset`, or `format=csv`. Before, a month could need a lot of
+  memory and time.
 
 ### Fixed
 - Live drew a train on another line at the same mile marker of the nearest line, on the map and on the track diagram. It could also say
@@ -94,6 +104,15 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Security
 - Hub: it keeps at most 1,000 ITC base stations. When there are more, those with the fewest beacons go first. Before, a program that
   sends made-up beacons could fill the database, the memory and the map.
+- **Breaking:** a page of a different web site cannot open the live socket (`/api/live`) of your hub any more. Programs that are no
+  browser are not affected. If your proxy changes the header `Host` and sends no `X-Forwarded-Host`, set `FREDHUB_ALLOWED_HOSTS`, or
+  the pages get no live messages.
+- Hub: the web pages have a content policy: the browser runs only the scripts of the hub, and gets data and images only from the
+  hub, the map servers and the rail map.
+- Hub: it accepts 512 connections at a time, a request must arrive in 60 seconds, and a connection without data ends after 5
+  minutes. Before, a program that opens connections and sends nothing could stop the pages.
+- Hub: only one setup code is checked at a time, for all clients together, so a wrong code costs one second for all. A setup code
+  works for one save. The hub writes a new one to the log at the restart after the save.
 
 ## [0.31.0] - 2026-12-22
 

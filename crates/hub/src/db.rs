@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS frames (
     kind TEXT NOT NULL DEFAULT 'eot'
 );
 CREATE INDEX IF NOT EXISTS frames_ts ON frames(ts_ms);
-CREATE INDEX IF NOT EXISTS frames_pass ON frames(pass_id);
 CREATE INDEX IF NOT EXISTS frames_unit ON frames(unit_addr, ts_ms);
 -- Frames found on fredd probe channels (survey of unknown traffic, e.g. DPU); not part of passes.
 CREATE TABLE IF NOT EXISTS probe_frames (
@@ -116,6 +115,8 @@ pub fn itc_ids(msg: &Value) -> Vec<String> {
 /// Created after the migrations (it needs the `kind` column).
 const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS frames_pass_kind ON frames(pass_id, kind, ts_ms);
+-- versions before 0.32.0 had an index on `pass_id` alone: the one above does the same
+DROP INDEX IF EXISTS frames_pass;
 ";
 
 pub struct Db {
@@ -599,6 +600,7 @@ impl Db {
     }
 
     /// DPU messages since `from_ms`, oldest first.
+    #[cfg(test)]
     pub fn dpu_since(&self, from_ms: i64) -> Result<Vec<DpuRow>> {
         self.dpu_where("WHERE ts_ms >= ?1", params![from_ms])
     }
@@ -741,6 +743,38 @@ impl Db {
         }
         out.sort_by_key(|p| (p.start_ms, p.id));
         Ok(out)
+    }
+
+    /// The newest DPU trains with a message since `from_ms`, newest first, and whether there are more
+    /// of them than `limit`. It reads one day at a time, so a long time does not need much memory.
+    pub fn dpu_trains(
+        &self,
+        from_ms: i64,
+        now_ms: i64,
+        gap_ms: i64,
+        limit: usize,
+    ) -> Result<(Vec<crate::dpu::Train>, bool)> {
+        const DAY: i64 = 86_400_000;
+        let mut out = Vec::new();
+        let mut day = now_ms - DAY;
+        // (the clock of a receiver can be ahead)
+        let mut end = i64::MAX;
+        loop {
+            let start = day.max(from_ms);
+            let rows = self.whole_dpu_between(start, end, gap_ms)?;
+            let mut part = crate::dpu::group(&rows, gap_ms);
+            part.retain(|t| t.end_ms >= start && t.end_ms <= end);
+            part.sort_by_key(|t| std::cmp::Reverse((t.end_ms, t.id)));
+            out.extend(part);
+            if out.len() > limit {
+                out.truncate(limit);
+                return Ok((out, true));
+            }
+            if start == from_ms {
+                return Ok((out, false));
+            }
+            (end, day) = (start - 1, start - DAY);
+        }
     }
 
     /// DPU messages in [from_ms, to_ms], oldest first, with the earlier and later ones of the
@@ -1233,6 +1267,24 @@ mod tests {
             }
         }
         assert!(some > 20, "most ranges read a small part only");
+        // the list of trains, read in days (here: the times are 200 times as long)
+        db.conn
+            .execute("UPDATE dpu_messages SET ts_ms = ts_ms * 20000", [])
+            .unwrap();
+        let (all, t, gap) = (db.dpu_since(0).unwrap(), t * 20_000, gap * 20_000);
+        for from in [0, t / 3, t - 1] {
+            let mut want = crate::dpu::group(&all, gap);
+            want.retain(|d| d.end_ms >= from);
+            want.sort_by_key(|d| std::cmp::Reverse((d.end_ms, d.id)));
+            let (got, more) = db.dpu_trains(from, t, gap, 10_000).unwrap();
+            assert!(!more && !want.is_empty());
+            assert_eq!(json!(got), json!(want), "{from}");
+            let (few, more) = db.dpu_trains(from, t, gap, 3).unwrap();
+            assert_eq!(
+                (json!(few), more),
+                (json!(want[..want.len().min(3)]), want.len() > 3)
+            );
+        }
     }
 
     #[test]

@@ -625,7 +625,7 @@ fn main() -> Result<()> {
         ..Config::default()
     };
 
-    let overflows = Arc::new(AtomicU64::new(0));
+    let losses = Arc::new(input::Losses::default());
     let reconnects = Arc::new(AtomicU64::new(0));
     let hb = watchdog::Heartbeat::new();
     // files and stdin have no SDR call that can hang (stdin may legitimately wait)
@@ -639,7 +639,7 @@ fn main() -> Result<()> {
     if let Some(d) = &args.record_dir {
         std::fs::create_dir_all(d).with_context(|| format!("create {}", d.display()))?;
     }
-    let mut src = input::open(&args.input, &tuning, args.udp_rate, overflows.clone())?;
+    let mut src = input::open(&args.input, &tuning, args.udp_rate, losses.clone())?;
     eprintln!(
         "fredd {}: input {}",
         env!("CARGO_PKG_VERSION"),
@@ -672,7 +672,7 @@ fn main() -> Result<()> {
         started,
         last: Instant::now(),
         last_samples: 0,
-        overflows: overflows.clone(),
+        losses: losses.clone(),
         reconnects: reconnects.clone(),
         // one status file per process: written by the first channel
         status_file: if first {
@@ -909,7 +909,7 @@ fn main() -> Result<()> {
                         std::thread::sleep(Duration::from_millis(100));
                     }
                     hb.beat();
-                    match input::open(&args.input, &tuning, args.udp_rate, overflows.clone()) {
+                    match input::open(&args.input, &tuning, args.udp_rate, losses.clone()) {
                         Ok(s) => {
                             src = s;
                             break;
@@ -1109,7 +1109,7 @@ struct Reporter {
     started: Instant,
     last: Instant,
     last_samples: u64,
-    overflows: Arc<AtomicU64>,
+    losses: Arc<input::Losses>,
     reconnects: Arc<AtomicU64>,
     status_file: Option<String>,
 }
@@ -1147,7 +1147,8 @@ impl Reporter {
             "realtime": (realtime * 1000.0).round() / 1000.0,
             "bits": s.bits, "syncs": s.syncs, "frames": s.frames, "hot_frames": s.hot_frames,
             "bch_corrected": s.bch_corrected, "bch_failed": s.bch_failed,
-            "overflows": self.overflows.load(Ordering::Relaxed),
+            "overflows": self.losses.overflows.load(Ordering::Relaxed),
+            "lost_s": self.losses.lost_s(),
             "reconnects": self.reconnects.load(Ordering::Relaxed),
             "power_mean_dbfs": power.map(|p| r1(p.mean_dbfs)),
             "power_peak_dbfs": power.map(|p| r1(p.peak_dbfs)),

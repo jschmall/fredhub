@@ -3,13 +3,13 @@
 //! `libSoapySDR` is loaded at run time, so fredd has no link-time dependency on it:
 //! a binary without SoapySDR installed still runs every other input.
 
-use crate::input::{Block, Kind, Source, Tuning};
+use crate::input::{Block, Kind, Losses, Source, Tuning};
 use anyhow::{bail, Context, Result};
 use fredhub_core::iq::C32;
 use libloading::Library;
 use std::ffi::{c_char, c_double, c_int, c_long, c_longlong, c_void, CStr, CString};
 use std::ptr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 const SOAPY_SDR_RX: c_int = 1;
@@ -91,7 +91,7 @@ pub struct SoapySource {
     buf: Vec<C32>,
     last_samples: std::time::Instant,
     odd_returns: u32,
-    overflows: Arc<AtomicU64>,
+    losses: Arc<Losses>,
     opened: std::time::Instant,
     got_samples: bool,
     empty: Empty,
@@ -139,7 +139,7 @@ macro_rules! sym {
 }
 
 impl SoapySource {
-    pub fn open(args: &str, t: &Tuning, overflows: Arc<AtomicU64>) -> Result<Self> {
+    pub fn open(args: &str, t: &Tuning, losses: Arc<Losses>) -> Result<Self> {
         let lib = load()?;
         let make: MakeStrArgs = sym!(lib, "SoapySDRDevice_makeStrArgs", MakeStrArgs);
         let last_error: LastError = sym!(lib, "SoapySDRDevice_lastError", LastError);
@@ -187,7 +187,7 @@ impl SoapySource {
                 buf: vec![C32::default(); 1 << 16],
                 last_samples: std::time::Instant::now(),
                 odd_returns: 0,
-                overflows,
+                losses,
                 opened: std::time::Instant::now(),
                 got_samples: false,
                 empty: Empty::default(),
@@ -301,7 +301,7 @@ impl Source for SoapySource {
         match n {
             SOAPY_SDR_OVERFLOW => {
                 self.empty.overflows += 1;
-                self.overflows.fetch_add(1, Ordering::Relaxed);
+                self.losses.overflows.fetch_add(1, Ordering::Relaxed);
             }
             SOAPY_SDR_TIMEOUT => self.empty.timeouts += 1,
             0 => self.empty.zeros += 1,

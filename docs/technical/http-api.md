@@ -15,7 +15,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/trains/{id}` | [One train](#one-train) |
 | `/api/passes?limit=`, `/api/passes/{id}` | Passes of EOT devices; one pass with its frames |
 | `/api/units?limit=`, `/api/units/{addr}?limit=` | EOT devices; one device with its passes and trains |
-| `/api/dpu?hours=`, `/api/dpu/{id}` | DPU trains; one of them with its messages |
+| `/api/dpu?hours=&limit=`, `/api/dpu/{id}` | DPU trains, newest first (1,000 at most; `truncated`: there are more); one of them with its messages |
 | `/api/probe?limit=` | Newest frames of the test channels |
 | `/api/itc` | Base stations (radio towers) with positions |
 | `/api/itc/locos`, `/api/itc/locos/{radio}` | [Locomotives](#locomotives-and-their-trains) |
@@ -43,6 +43,10 @@ and 503 when the queue of messages to store is full.
 `limit` is at most 1000 (`/api/raw`: 500). Removed in 0.20.0, answer 410: `/api/frames`, `/api/bursts`, `/api/trains/{unit}/{start_ms}`.
 
 ## Live WebSocket
+
+A web page can open this socket only when it comes from the hub itself: the name in the header `Origin` must be the name in `Host` or
+`X-Forwarded-Host`, or be in [`FREDHUB_ALLOWED_HOSTS`](../configuration.md#network). Else the answer is 403. A program that sends no `Origin` can
+always connect. The hub sends a WebSocket ping each 30 seconds and closes a socket that does not answer for 100 seconds.
 
 `/api/live` sends one JSON object for each event, with its `kind`: `frame` (EOT and HOT), `dpu`, `probe`, `itc` (a beacon),
 `decoder` (a stats message), `train`, `wayside` and `loco` (a change), and `itc_packet` only on request, as in
@@ -78,8 +82,9 @@ reasons for the list's other empty cells (A5): `locos` (`no_handover_near_head`,
 (`no_hot_command`), `dpu` (`no_dpu`). Class and reasons are worked out when the list is read, so older records
 have them too. `format=csv` returns every record that passes the filters as `text/csv` (columns in
 `train_list::CSV_HEADER`; times as ms and the anchor in UTC). Without these parameters the reply is as before.
-The default `limit` of 100 belongs to the list only: `/api/trains` with `hours` alone, or without parameters, returns every record of the
-time. For one page of the last day, use `/api/trains?limit=100`.
+The default `limit` of 100 belongs to the list only. `/api/trains` with `hours` alone, or without parameters, returns the newest 1,000 records
+of the time, with `total` (all records of the time), `limit` and `truncated` (`true`: older records are left out). For all of them, use the
+list with `offset`, or `format=csv`.
 
 *Rear device*: `transmitters[]` has one entry for each sender, `via` = `direct` (the train), `repeater` or `unknown` (frames from
 fredd 0.26.0 or older), with `frames`, `bursts`, `offset_hz`, `rf_dbfs` and pressures; `main` marks the first. Each of the
@@ -287,7 +292,7 @@ projects onto: `railroad`, `line`, `rising` / `falling` direction names, `statio
 `fixed` (true for `env`: it cannot be saved).
 
 `POST /api/setup` takes a JSON object (4 KiB or less) with the settings to change, in the form of `value`. `null` gives the default again.
-It needs the [setup code](../configuration.md#the-page-setup) in the header `X-Fredhub-Setup-Code`. All changes are saved, or none.
+It needs the [setup code](../configuration.md#the-page-setup) in the header `X-Fredhub-Setup-Code`. A code works until one save changes a value. All changes are saved, or none.
 
 ```json
 {"position": {"lat": 40.0, "lon": -100.0}, "map": "off"}
@@ -298,6 +303,7 @@ It needs the [setup code](../configuration.md#the-page-setup) in the header `X-F
 | 200 | `restart`: true when a value changed. The hub then restarts: `started_ms` of `GET /api/setup` changes when it is ready |
 | 400 | A value is not valid, or a position without a choice for `map` |
 | 401 | No setup code, or a wrong one (after one second) |
+| 429 | More than 10 requests with a code at the same time |
 | 409 | The environment or the command line sets one of the settings |
 
 There are no CORS headers, so a page of a different site cannot use this path.
