@@ -195,7 +195,8 @@ the fields in the [matrix](#field--source-matrix). Links to a mockup show the la
 - **States**: On the way, Here now, Just passed, Position unknown come from the API `state`. "Moves away" is made in the
   page: the API says `passing`, but the first signal site of the train is already past the receiver.
 - **Track diagram** (full width): the line as a straight line in mile-marker order, the receiver as a dashed line, the
-  signals for each direction above and below, the trains as bars. "Reverse" exchanges its ends.
+  signals for each direction above and below, the trains as bars. "Reverse" exchanges its ends. With more than one line near the
+  receiver (`more` of `/api/itc/line`) there is one diagram for each, with the name of the line. The map draws them all.
 - **Other locomotives**: heard, but on no train. **Earlier today**: the last trains.
 - Map off (ITC, EOT or HOT sends no report): the banner, and "Trains now" as a table. Columns of a receiver that sends no
   report are left out, and a line under the table names them. The track diagram stays while ITC is on.

@@ -231,3 +231,41 @@ test("railPoints: two waysides on one long OSM segment are joined directly", () 
   assert.equal(out.length, 3);
   assert.ok(out.every((p) => Math.abs(p.lon - -100) < 1e-9), "drawn on the rail");
 });
+
+test("two lines near the receiver: each train on its own line", () => {
+  const one = line();
+  const b = { ...line(), line: { ...line().line, line: 888, name: "Demo Branch", rising: "east", falling: "west" } };
+  b.station = { milepost: 112, mp_cont: 106, off_m: 1500 };
+  const two = { ...line(), more: [b] };
+  assert.deepEqual(V.linesOf(one).length, 1);
+  assert.deepEqual(V.linesOf(two).map((l) => l.line.line), [999, 888]);
+  assert.deepEqual(V.linesOf({ line: null, waysides: [], more: [] }), []);
+  assert.deepEqual(V.linesOf(null), []);
+  assert.deepEqual([V.lineName(b), V.lineName(two)], ["Demo Branch", "Line 999"]);
+  const on = (id, n) => train({ id, line: { railroad: 802, line: n } });
+  const trains = [on(1, 999), on(2, 888), on(3, 777)];
+  assert.deepEqual(V.linesOf(two).map((l) => V.trainsOn(l, trains).map((t) => t.id)), [[1], [2]]);
+  // a train on another line is not drawn at the same mile marker of this one
+  assert.equal((V.diagramSvg(one, trains).match(/data-id=/g) || []).length, 1);
+  assert.match(V.diagramSvg(b, trains), /data-id="2"/);
+});
+
+test("the place of the receiver is the one on the line of the train", () => {
+  const cfgLine = { railroad: 802, line: 999, rising: "north", falling: "south", station_milepost: 113 };
+  const other = { railroad: 802, line: 888, rising: "east", falling: "west", station_milepost: 14 };
+  const far = { railroad: 802, line: 777, rising: "up", falling: "down" };
+  const cfg = { line: cfgLine, lines: [other, cfgLine, far] };
+  const p = V.stationPlace(cfg, line());
+  assert.deepEqual([p.mp, p.cont, p.lines.length], [113, 107, 2]);
+  assert.deepEqual(p.lines[1], { railroad: 802, line: 999, mp: 113, cont: 107 });
+  // moving to higher mile markers, first heard at mile 20
+  const t = (n) => ({ state: "passing", at_station: null, eot: null, line: { railroad: 802, line: n }, waysides: [{ milepost: 20, head_ms: NOW }], position: { mp_cont: 21, rising_mileposts: true } });
+  L.setPlace(p);
+  assert.equal(L.movesAway(t(888)), true); // past mile 14 of its own line
+  assert.equal(L.movesAway(t(999)), false); // before mile 113
+  assert.equal(L.movesAway(t(777)), false); // the receiver is not on this line
+  L.setPlace(null);
+  assert.deepEqual(V.directionNames(cfg), ["south", "north", "west", "east"]);
+  assert.deepEqual(V.directionNames({ line: cfgLine, lines: [cfgLine, far] }), ["south", "north"]);
+  assert.deepEqual(V.directionNames(null), ["south", "north"]);
+});

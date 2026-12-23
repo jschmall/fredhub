@@ -24,7 +24,7 @@ pub(crate) fn fixture() -> (Inputs, Vec<Value>) {
     idle.train.kind = trains::Kind::Idle;
     idle.train.moving_frames = 0;
     idle.closest = None;
-    idle.speed = Value::Null;
+    idle.doppler = Default::default();
     idle.train.min_pressure = Some(0);
     idle.train.max_pressure = Some(2);
     inp.eot.push(idle);
@@ -34,7 +34,7 @@ pub(crate) fn fixture() -> (Inputs, Vec<Value>) {
     poll.train.min_pressure = None;
     poll.train.max_pressure = None;
     poll.closest = None;
-    poll.speed = Value::Null;
+    poll.doppler = Default::default();
     inp.eot.push(poll);
     inp.visits
         .push(visit(2, "49f002", "200", &[("48f003", T0 + 8 * H)]));
@@ -356,7 +356,7 @@ fn replay_list() {
         crate::train_model::Update::Full,
         end,
         900_000,
-        Some(720.0),
+        &[720.0],
         station,
     )
     .unwrap();

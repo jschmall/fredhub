@@ -46,9 +46,9 @@ Code: `by_prefix`, `radio_kind`, `packet_radios` and `loco_end` in `crates/core/
 
 ## Step 4: busy and fast places
 
-- [ ] More than one line near the receiver (`station_on_line` picks only the nearest)
+- [x] More than one line near the receiver: each line up to 3 miles away that passes it (tested with made-up lines only)
 - [ ] Doppler speed: show it again when 10 trains or more agree with the wayside speed within 10 mph (`doppler_trial`)
-- [ ] Doppler speed: the nearest main line can be the wrong one where lines run close together
+- [x] Doppler speed: the nearest main line can be the wrong one where lines run close together. It uses the line of the train, or gives no speed
 - [ ] Speed limits in the model: 90 mph between waysides (`LEG_MAX_MPH`), about 100 mph for Doppler (`V_MAX`)
 - [x] Test the OpenStreetMap query in a large city. New York (8.2 MB, 7,535 tracks) and Chicago (8.6 MB, 9,379 tracks) work. The
   public server was full (HTTP 502) for 5 of 9 requests; fredhub tries again by itself

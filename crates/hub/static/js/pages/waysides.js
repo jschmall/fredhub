@@ -58,7 +58,7 @@ function putDetail(box, html) {
 const narrow = () => window.matchMedia("(max-width: 1000px)").matches;
 const onScreen = (key = "waysides") => el && el.isConnected && el.dataset.page === key;
 const names = (h) => {
-  const a = h?.line?.rising ? h.line : config.current?.line;
+  const a = h?.line || config.current?.line; // a line without rail information has no direction names
   return { rising: a?.rising, falling: a?.falling };
 };
 

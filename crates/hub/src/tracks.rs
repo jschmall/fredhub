@@ -8,6 +8,7 @@
 //! `CHECK_S`); a failed fetch keeps the cached copy and is retried after 1, 2, 5, 15 minutes,
 //! then hourly.
 
+use crate::train_model::NEAR_LINE_M;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -24,6 +25,10 @@ const EARTH_R: f64 = 6_371_000.0;
 pub const CORRIDOR_M: f64 = 2_000.0;
 /// At most this many corridor points go into the query (longer lines are thinned).
 const CORRIDOR_MAX_PTS: usize = 200;
+/// Main lines nearer than this to the nearest track of another one (or than this share of its
+/// distance) are tracks of one line for the Doppler speed.
+const SAME_LINE_M: f64 = 30.0;
+const SAME_LINE_FRAC: f64 = 0.1;
 /// How often the line is compared with the cached corridor.
 const CHECK_S: u64 = 300;
 
@@ -96,6 +101,51 @@ impl Tracks {
             }
         }
         (any, main)
+    }
+
+    /// The distances that a passing train can have: the nearest main line first (else the nearest
+    /// line of any kind, alone), then each other main line within [`NEAR_LINE_M`]. A way counts
+    /// where the line comes nearest: its nearest point is not an end, or the line goes on from
+    /// that end and gets no nearer. Tracks at about the same distance count as one.
+    pub fn distances(&self) -> Vec<f64> {
+        let (any, main) = self.nearest();
+        let Some(main) = main else {
+            return any.map(|n| n.distance_m).into_iter().collect();
+        };
+        let at = |l: &Line| distance_to(self.lat, self.lon, &l.coords);
+        let mut more: Vec<f64> = Vec::new();
+        for (i, l) in self.lines.iter().enumerate().filter(|(_, l)| l.is_main()) {
+            let Some((d, p)) = at(l).filter(|(d, _)| *d <= NEAR_LINE_M) else {
+                continue;
+            };
+            let near = |c: &[f64; 2]| (c[0] - p[0]).abs() < 1e-6 && (c[1] - p[1]).abs() < 1e-6;
+            if let Some(end) = [l.coords.first(), l.coords.last()]
+                .into_iter()
+                .flatten()
+                .find(|c| near(c))
+            {
+                let mut on = self
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, o)| *k != i && o.coords.contains(end))
+                    .filter_map(|(_, o)| at(o).map(|(x, _)| x))
+                    .peekable();
+                if on.peek().is_none() || on.any(|x| x < d - 1.0) {
+                    continue;
+                }
+            }
+            more.push(d.round());
+        }
+        more.sort_by(f64::total_cmp);
+        let mut out = vec![main.distance_m];
+        for d in more {
+            let last = out[out.len() - 1];
+            if d - last > (SAME_LINE_FRAC * last).max(SAME_LINE_M) {
+                out.push(d);
+            }
+        }
+        out
     }
 }
 
@@ -422,6 +472,72 @@ mod tests {
             ([45.0, -100.0], [45.999, -100.0])
         );
         assert!(corridor_from(&[]).is_empty());
+    }
+
+    /// The station at 45 N, 100 W; a point `x` metres east and `y` metres north of it.
+    fn pt(x: f64, y: f64) -> [f64; 2] {
+        [45.0 + y / 111_194.9, -100.0 + x / 78_626.7]
+    }
+
+    fn tracks(lines: &[(&str, &[[f64; 2]])]) -> Tracks {
+        let lines = lines.iter().zip(1..).map(|((usage, c), id)| Line {
+            id,
+            name: None,
+            usage: Some(usage.to_string()),
+            service: None,
+            coords: c.to_vec(),
+        });
+        Tracks {
+            fetched_ms: 0,
+            radius_m: 25_000.0,
+            lat: 45.0,
+            lon: -100.0,
+            corridor: vec![],
+            corridor_m: 0.0,
+            complete: true,
+            lines: lines.collect(),
+        }
+    }
+
+    #[test]
+    fn distances_of_the_lines_near_the_station() {
+        // north-south, `x` metres east
+        let ns = |x: f64| [pt(x, -9000.0), pt(x, 9000.0)];
+        let d = |l: &[(&str, &[[f64; 2]])]| tracks(l).distances();
+        let one = ns(700.0);
+        assert_eq!(d(&[("main", &one)]), [700.0]);
+        // one line in three ways, with a second track: still one distance
+        let (a, b, c) = (
+            [pt(700.0, -9000.0), pt(700.0, -2000.0)],
+            [pt(700.0, -2000.0), pt(700.0, 2000.0)],
+            [pt(700.0, 2000.0), pt(900.0, 9000.0)],
+        );
+        let second = ns(715.0);
+        assert_eq!(
+            d(&[("main", &a), ("main", &b), ("main", &c), ("main", &second)]),
+            [700.0]
+        );
+        // the nearest point is where two ways meet
+        let (a, b) = (
+            [pt(700.0, -9000.0), pt(700.0, 0.0)],
+            [pt(700.0, 0.0), pt(700.0, 9000.0)],
+        );
+        assert_eq!(
+            d(&[("main", &ns(200.0)), ("main", &a), ("main", &b)]),
+            [200.0, 700.0]
+        );
+        // a second line beside it, and one across it
+        assert_eq!(d(&[("main", &ns(1500.0)), ("main", &one)]), [700.0, 1500.0]);
+        let ew = [pt(-9000.0, 2000.0), pt(9000.0, 2000.0)];
+        assert_eq!(d(&[("main", &one), ("main", &ew)]), [700.0, 2000.0]);
+        // not a main line, too far away, or it ends before the station: only the nearest
+        assert_eq!(d(&[("branch", &ns(300.0)), ("main", &one)]), [700.0]);
+        assert_eq!(d(&[("main", &one), ("main", &ns(6000.0))]), [700.0]);
+        let ends = [pt(2000.0, 2000.0), pt(2000.0, 9000.0)];
+        assert_eq!(d(&[("main", &one), ("main", &ends)]), [700.0]);
+        // no main line: the nearest line of any kind; no line: nothing
+        assert_eq!(d(&[("branch", &ns(300.0)), ("branch", &one)]), [300.0]);
+        assert!(d(&[]).is_empty());
     }
 
     #[test]

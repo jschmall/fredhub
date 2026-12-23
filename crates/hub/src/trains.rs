@@ -246,27 +246,45 @@ pub fn transmitters(bursts: &[Burst]) -> Vec<Transmitter> {
     out
 }
 
+/// The Doppler fit for a train on a track at `track_m` metres.
+#[derive(Debug, Clone)]
+pub struct Fit {
+    pub track_m: f64,
+    pub result: Result<Speed, NoSpeed>,
+}
+
 /// What the EOT frames of one train say.
 pub struct Analysis {
     pub bursts: Vec<Burst>,
     pub transmitters: Vec<Transmitter>,
-    /// The fit to the direct frames; `None` unless the unit is a moving train.
-    pub fit: Option<Result<Speed, NoSpeed>>,
+    /// One fit to the direct frames per track distance; empty unless the unit is a moving train.
+    pub fits: Vec<Fit>,
     /// Closest approach: time, method, error in seconds.
     pub closest: Option<(i64, &'static str, f64)>,
+    /// The speed for the unknown line ([`any_line`]); `None` unless the unit is a moving train.
+    speed: Option<Result<Speed, NoSpeed>>,
 }
 
-/// Speed and closest approach from the frames of one train (oldest first).
-pub fn analyse(points: &[Point], kind: Kind, track_m: Option<f64>) -> Analysis {
+/// Speed and closest approach from the frames of one train (oldest first). `tracks_m`: the
+/// distances of the lines that the train can be on.
+pub fn analyse(points: &[Point], kind: Kind, tracks_m: &[f64]) -> Analysis {
     let bursts = bursts(points);
     let mut direct: Vec<Burst> = of(&bursts, &[Via::Direct]);
     let any_direct = !direct.is_empty();
     direct.retain(|b| !b.disturbed);
-    let fit = (kind == Kind::Train).then(|| match speed(&direct, track_m) {
-        Err(NoSpeed::NoDirectFrames) if any_direct => Err(NoSpeed::TooFewBursts),
-        r => r,
-    });
-    let closest = match &fit {
+    let fits: Vec<Fit> = tracks_m
+        .iter()
+        .filter(|_| kind == Kind::Train)
+        .map(|&track_m| Fit {
+            track_m,
+            result: match speed(&direct, track_m) {
+                Err(NoSpeed::NoDirectFrames) if any_direct => Err(NoSpeed::TooFewBursts),
+                r => r,
+            },
+        })
+        .collect();
+    let speed = (kind == Kind::Train).then(|| any_line(&fits));
+    let closest = match &speed {
         Some(Ok(s)) if SPEED_PROVEN => Some((s.closest_ms, "doppler", 30.0)),
         // frames of an older fredd do not say who sent them: the strongest are from the train
         _ => rf_peak(&of(&bursts, &[Via::Direct, Via::Unknown])),
@@ -274,36 +292,82 @@ pub fn analyse(points: &[Point], kind: Kind, track_m: Option<f64>) -> Analysis {
     Analysis {
         transmitters: transmitters(&bursts),
         bursts,
-        fit,
+        fits,
         closest,
+        speed,
+    }
+}
+
+/// The speed of a train whose line is not known. The speed depends on the distance: with the
+/// distance of the wrong line it is often 10 mph or more off, and the fit can still look good.
+/// So every distance must give a speed, and the speeds must be about the same.
+fn any_line(fits: &[Fit]) -> Result<Speed, NoSpeed> {
+    let Some(first) = fits.first() else {
+        return Err(NoSpeed::NoTrackDistance);
+    };
+    let ok: Vec<&Speed> = fits.iter().filter_map(|f| f.result.as_ref().ok()).collect();
+    if ok.is_empty() || fits.len() == 1 {
+        return first.result.clone();
+    }
+    let v = ok.iter().map(|s| s.speed_mph);
+    let spread = v.clone().fold(f64::MIN, f64::max) - v.fold(f64::MAX, f64::min);
+    if ok.len() < fits.len() || spread > SAME_SPEED_MPH {
+        return Err(NoSpeed::LineNotKnown);
+    }
+    first.result.clone()
+}
+
+/// The speed of a train that passed the signals of a line `off_m` metres away: the fit for the
+/// distance that is clearly the nearest to it (the line between two signal sites is drawn
+/// straight, so `off_m` is not exact). `None`: not clear, or only one distance to choose from.
+pub fn on_line(fits: &[Fit], off_m: f64) -> Option<Doppler> {
+    let mut d: Vec<(f64, &Fit)> = fits
+        .iter()
+        .map(|f| ((f.track_m - off_m).abs(), f))
+        .collect();
+    d.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let clear = d.len() > 1 && 2.0 * d[0].0 < d[1].0;
+    clear.then(|| Doppler::new(Some(&d[0].1.result)))
+}
+
+/// The Doppler speed of a train as the API gives it.
+#[derive(Debug, Clone, Default)]
+pub struct Doppler {
+    /// `speed` of the API: a speed, `{"none": why}` or null.
+    pub json: serde_json::Value,
+    /// The speed, when it may be shown.
+    pub speed_ms: Option<f64>,
+    /// A speed that is measured but not shown, to compare with the wayside speed.
+    pub trial: Option<Speed>,
+}
+
+impl Doppler {
+    fn new(r: Option<&Result<Speed, NoSpeed>>) -> Doppler {
+        let none = |e: NoSpeed| serde_json::json!({ "none": e });
+        match r {
+            None => Doppler::default(),
+            Some(Err(e)) => Doppler {
+                json: none(*e),
+                ..Default::default()
+            },
+            Some(Ok(s)) if SPEED_PROVEN => Doppler {
+                json: serde_json::json!(s),
+                speed_ms: Some(s.speed_ms),
+                trial: None,
+            },
+            Some(Ok(s)) => Doppler {
+                json: none(NoSpeed::NotProven),
+                speed_ms: None,
+                trial: Some(s.clone()),
+            },
+        }
     }
 }
 
 impl Analysis {
-    /// The speed that may be shown, or why there is none.
-    pub fn shown(&self) -> Option<Result<&Speed, NoSpeed>> {
-        self.fit.as_ref().map(|f| match f {
-            Ok(_) if !SPEED_PROVEN => Err(NoSpeed::NotProven),
-            Ok(s) => Ok(s),
-            Err(e) => Err(*e),
-        })
-    }
-
-    /// A speed that is measured but not shown, to compare with the wayside speed.
-    pub fn trial(&self) -> Option<&Speed> {
-        self.fit
-            .as_ref()
-            .and_then(|f| f.as_ref().ok())
-            .filter(|_| !SPEED_PROVEN)
-    }
-
-    /// `speed` of the API.
-    pub fn speed_json(&self) -> serde_json::Value {
-        match self.shown() {
-            Some(Ok(s)) => serde_json::json!(s),
-            Some(Err(e)) => serde_json::json!({ "none": e }),
-            None => serde_json::Value::Null,
-        }
+    /// The speed while the line of the train is not known.
+    pub fn doppler(&self) -> Doppler {
+        Doppler::new(self.speed.as_ref())
     }
 }
 
@@ -381,6 +445,8 @@ pub enum NoSpeed {
     TooFewBursts,
     /// No clear step from approaching to receding (slow, stopped, or closest approach not heard).
     NoClearPass,
+    /// More than one line is near, and the speed depends on which line the train is on.
+    LineNotKnown,
     /// Measured, but this method is not yet confirmed against wayside speeds.
     NotProven,
 }
@@ -394,13 +460,15 @@ const V_MAX: f64 = 45.0;
 /// there; a longer silence means its bursts were lost or taken for another transmitter, and
 /// the step across the gap is not a Doppler curve.
 const MAX_GAP_S: f64 = 240.0;
+/// Speeds for the distances of different lines are the same up to this difference: half of the
+/// 10 mph that the check against the wayside speeds allows.
+const SAME_SPEED_MPH: f64 = 5.0;
 
 /// Fit the Doppler curve of a train passing on a straight track `d` metres away:
 /// offset(t) = c0 + c1 (t - t0) - (f v / c) x / sqrt(d^2 + x^2), x = v (t - t0)
 /// (c0: SDR and transmitter frequency error; c1: slow drift). Grid search over v and t0,
 /// least squares for c0 and c1. Returns a speed only for a clear pass.
-pub fn speed(bursts: &[Burst], track_distance_m: Option<f64>) -> Result<Speed, NoSpeed> {
-    let d = track_distance_m.ok_or(NoSpeed::NoTrackDistance)?;
+pub fn speed(bursts: &[Burst], d: f64) -> Result<Speed, NoSpeed> {
     if bursts.is_empty() {
         return Err(NoSpeed::NoDirectFrames);
     }
@@ -623,9 +691,40 @@ mod tests {
         of(&bursts(pts), &[Via::Direct])
     }
 
+    /// The speed depends on the distance to the track. A train 3 km away gives a good fit for a
+    /// track at 700 m too, with a wrong speed: without its line there is no answer.
+    #[test]
+    fn two_lines_need_the_line_of_the_train() {
+        let none = |d: &Doppler| d.json["none"].as_str().map(str::to_owned);
+        for (v, d) in [(20.0, 700.0), (20.0, 3000.0)] {
+            let pts = passing(v, d, 0.0, 1);
+            let mph = |a: &Doppler| a.trial.as_ref().map(|s| s.speed_ms);
+            let right = analyse(&pts, Kind::Train, &[d]).doppler();
+            assert!((mph(&right).unwrap() - v).abs() <= 1.5, "{right:?}");
+            let a = analyse(&pts, Kind::Train, &[700.0, 3000.0]);
+            assert_eq!(a.fits.len(), 2);
+            assert_eq!(none(&a.doppler()).as_deref(), Some("line_not_known"));
+            assert!(a.doppler().trial.is_none());
+            // its line is known from the signals, with a rough distance
+            let on = on_line(&a.fits, d + 250.0).unwrap();
+            assert_eq!(mph(&on), mph(&right));
+            // about in the middle between the two: not clear
+            assert!(on_line(&a.fits, 1800.0).is_none());
+        }
+        // lines at about the same distance give about the same speed
+        let pts = passing(20.0, 700.0, 0.0, 1);
+        let a = analyse(&pts, Kind::Train, &[700.0, 800.0]);
+        assert!(a.doppler().trial.is_some(), "{:?}", a.fits);
+        // one line: there is nothing to choose
+        let a = analyse(&pts, Kind::Train, &[700.0]);
+        assert!(on_line(&a.fits, 700.0).is_none());
+        let a = analyse(&pts, Kind::Train, &[]);
+        assert_eq!(none(&a.doppler()).as_deref(), Some("no_track_distance"));
+    }
+
     #[test]
     fn separates_the_repeater() {
-        let a = analyse(&passing(15.0, 600.0, 3.0, 1), Kind::Train, Some(600.0));
+        let a = analyse(&passing(15.0, 600.0, 3.0, 1), Kind::Train, &[600.0]);
         let tx = &a.transmitters;
         assert_eq!(tx.len(), 2, "{tx:?}");
         assert_eq!(
@@ -638,9 +737,9 @@ mod tests {
         );
         assert!((tx[1].offset_hz - 10.0).abs() < 3.0, "{tx:?}");
         // the speed is measured on the direct frames, but not shown yet
-        let trial = a.trial().unwrap();
+        let trial = a.doppler().trial.unwrap();
         assert!((trial.speed_ms - 15.0).abs() <= 1.5, "{trial:?}");
-        assert_eq!(a.speed_json(), serde_json::json!({"none": "not_proven"}));
+        assert_eq!(a.doppler().json, serde_json::json!({"none": "not_proven"}));
         let (ms, how, _) = a.closest.unwrap();
         assert_eq!(how, "rf_peak");
         assert!((ms / 1000 - 3600).abs() <= 60, "{ms}");
@@ -700,12 +799,12 @@ mod tests {
         let mut pts = passing(15.0, 600.0, 3.0, 1);
         pts.retain(|p| p.repeater == Some(true));
         pts[400].rf_dbfs = Some(-20.0);
-        let a = analyse(&pts, Kind::Train, Some(600.0));
+        let a = analyse(&pts, Kind::Train, &[600.0]);
         assert_eq!(
-            a.fit.as_ref().unwrap().as_ref().unwrap_err(),
+            a.fits[0].result.as_ref().unwrap_err(),
             &NoSpeed::NoDirectFrames
         );
-        assert!(a.closest.is_none() && a.trial().is_none());
+        assert!(a.closest.is_none() && a.doppler().trial.is_none());
     }
 
     /// Reflections make every fourth transmission jump by 35 Hz, and one frame of another fourth:
@@ -723,20 +822,26 @@ mod tests {
                 p.freq_quality = Some(0.7);
             }
         }
-        let a = analyse(&pts, Kind::Train, Some(600.0));
+        let a = analyse(&pts, Kind::Train, &[600.0]);
         let direct = of(&a.bursts, &[Via::Direct]);
         assert_eq!(direct.iter().filter(|b| b.disturbed).count(), 30);
-        let s = a.trial().unwrap();
+        let s = a.doppler().trial.unwrap();
         assert!((s.speed_ms - 15.0).abs() <= 1.5, "{s:?}");
         // the level of a disturbed transmission still counts for the closest approach
         assert!((a.closest.unwrap().0 / 1000 - 3600).abs() <= 60);
 
         pts.iter_mut().for_each(|p| p.freq_quality = None);
-        assert!(analyse(&pts, Kind::Train, Some(600.0)).trial().is_none());
+        assert!(analyse(&pts, Kind::Train, &[600.0])
+            .doppler()
+            .trial
+            .is_none());
 
         pts.iter_mut().for_each(|p| p.freq_quality = Some(0.5));
-        let a = analyse(&pts, Kind::Train, Some(600.0));
-        assert_eq!(a.fit.unwrap().unwrap_err(), NoSpeed::TooFewBursts);
+        let a = analyse(&pts, Kind::Train, &[600.0]);
+        assert_eq!(
+            a.fits[0].result.as_ref().unwrap_err(),
+            &NoSpeed::TooFewBursts
+        );
     }
 
     /// Frames of an older fredd: no speed, the closest approach from all of them.
@@ -748,10 +853,10 @@ mod tests {
         for p in &mut pts {
             p.rf_dbfs = p.rf_dbfs.map(|r| if r == -47.0 { -60.0 } else { r });
         }
-        let a = analyse(&pts, Kind::Train, Some(600.0));
+        let a = analyse(&pts, Kind::Train, &[600.0]);
         assert_eq!(a.transmitters.len(), 1);
         assert_eq!(
-            a.speed_json(),
+            a.doppler().json,
             serde_json::json!({"none": "no_direct_frames"})
         );
         assert!((a.closest.unwrap().0 / 1000 - 3600).abs() <= 60);
@@ -761,7 +866,7 @@ mod tests {
     fn finds_the_speed_of_a_passing_train() {
         for (v, seed) in [(8.0, 2), (15.0, 3), (25.0, 4), (35.0, 5)] {
             let b = direct(&passing(v, 600.0, 3.0, seed));
-            let s = speed(&b, Some(600.0)).unwrap_or_else(|e| panic!("v={v}: {e:?}"));
+            let s = speed(&b, 600.0).unwrap_or_else(|e| panic!("v={v}: {e:?}"));
             assert!((s.speed_ms - v).abs() <= 1.5, "v={v}: {s:?}");
             assert!((s.closest_ms / 1000 - 3600).abs() <= 60, "v={v}: {s:?}");
         }
@@ -787,17 +892,13 @@ mod tests {
                 motion: true,
             })
             .collect();
-        assert_eq!(speed(&b, Some(720.0)).unwrap_err(), NoSpeed::NoClearPass);
+        assert_eq!(speed(&b, 720.0).unwrap_err(), NoSpeed::NoClearPass);
     }
 
     #[test]
     fn no_speed_for_a_stopped_or_drifting_unit() {
         let b = direct(&passing(0.0, 600.0, 3.0, 6));
-        assert_eq!(speed(&b, Some(600.0)).unwrap_err(), NoSpeed::NoClearPass);
-        assert_eq!(speed(&b, None).unwrap_err(), NoSpeed::NoTrackDistance);
-        assert_eq!(
-            speed(&b[..4], Some(600.0)).unwrap_err(),
-            NoSpeed::TooFewBursts
-        );
+        assert_eq!(speed(&b, 600.0).unwrap_err(), NoSpeed::NoClearPass);
+        assert_eq!(speed(&b[..4], 600.0).unwrap_err(), NoSpeed::TooFewBursts);
     }
 }

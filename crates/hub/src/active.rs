@@ -25,7 +25,7 @@
 //! it off the map, the line diagram and "Passing now", and says why. Pure functions: the hub
 //! passes the stored records, the line data and the time.
 
-use crate::train_model::{station_on_line, Inputs, Line, StationOnLine, Wayside};
+use crate::train_model::{station_on_lines, Inputs, Line, StationOnLine, Wayside};
 use crate::trains;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -67,7 +67,8 @@ const PARKED_MS: i64 = 60 * MIN;
 pub struct Geo {
     pub lines: Vec<Line>,
     pub waysides: Vec<Wayside>,
-    pub station: Option<StationOnLine>,
+    /// The lines that the station is on, the nearest first.
+    pub stations: Vec<StationOnLine>,
 }
 
 impl Geo {
@@ -78,11 +79,11 @@ impl Geo {
             station,
             ..Default::default()
         };
-        let st = station_on_line(&inp);
+        let st = station_on_lines(&inp);
         Geo {
             lines: inp.lines,
             waysides: inp.waysides,
-            station: st,
+            stations: st,
         }
     }
 
@@ -303,7 +304,7 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
             out["rear_position"] = json!({"milepost": r2(l.uncont(rear)), "mp_cont": r2(rear),
                 "error_mi": r2(err + e), "source": "itc", "confidence": "estimated"});
         }
-        if let Some(s) = geo.station.filter(|s| Some(s.line) == li) {
+        if let Some(s) = geo.stations.iter().find(|s| Some(s.line) == li) {
             let dist = (s.mp - pos) * d;
             let passed = head_measured.is_some_and(|h| h <= now) || dist <= 0.0;
             if !passed {

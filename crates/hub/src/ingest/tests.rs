@@ -327,9 +327,9 @@ fn a_bad_raw_field_stops_nothing() {
     assert_eq!(count(&st, "itc_packets"), 3);
     assert_eq!(count(&st, "dpu_messages"), 1);
 
-    rebuild_all(&*st, now(), 0, 120_000, None, None).unwrap();
+    rebuild_all(&*st, now(), 0, 120_000, &[], None).unwrap();
     for how in [Update::Fast, Update::Full] {
-        update(&*st, how, now(), 120_000, None, None).unwrap();
+        update(&*st, how, now(), 120_000, &[], None).unwrap();
     }
     let page = st.read();
     let trains = page.train_records(0, 100).unwrap();
@@ -437,7 +437,7 @@ fn very_large_numbers_cause_no_database_error() {
     db.itc_stats(now(), 24, None, 600_000).unwrap();
     assert_eq!(count_in(&db, "frames WHERE unit_addr < 0"), 0);
     drop(db);
-    crate::train_model::rebuild_all(&*st, now(), 0, 120_000, None, None).unwrap();
+    crate::train_model::rebuild_all(&*st, now(), 0, 120_000, &[], None).unwrap();
 }
 
 fn count_in(db: &crate::db::Db, table: &str) -> i64 {

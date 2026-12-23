@@ -89,6 +89,9 @@ const LEG_MAX_MPH: f64 = 90.0;
 const SPEED_SPAN_MI: f64 = 3.0;
 /// A station beyond the end of a track by up to this is reached by extrapolation.
 const EXTRAPOLATE_MI: f64 = 3.0;
+/// The station is also on the lines after the nearest one when it lies beside them, at most this
+/// far away (3 miles). The nearest line counts at any distance, also past its end.
+pub const NEAR_LINE_M: f64 = 3.0 * M_PER_MILE;
 /// Milepost error when a wayside has no position error (miles).
 const MP_ERR_DEFAULT_MI: f64 = 0.2;
 /// Time error of a wayside passage (status messages every ~4 s while a train is near).
@@ -236,13 +239,11 @@ pub struct Visit {
 pub struct Eot {
     pub train: trains::Train,
     pub transmitters: Value,
-    /// The old `speed` field (a speed, `{"none": why}` or null).
-    pub speed: Value,
+    pub doppler: trains::Doppler,
+    /// The Doppler fits per distance, when more than one line is near (see `trains::on_line`).
+    pub fits: Vec<trains::Fit>,
     /// Closest approach: (time, source, 1-sigma error in s).
     pub closest: Option<(i64, &'static str, f64)>,
-    pub speed_ms: Option<f64>,
-    /// A Doppler speed that is measured but not shown (see `trains::Analysis::trial`).
-    pub trial: Option<trains::Speed>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -300,11 +301,17 @@ pub struct StationOnLine {
     pub off_m: f64,
 }
 
-/// Project the station onto the segments between consecutive waysides (by milepost) with a
-/// position; the nearest segment wins.
-pub fn station_on_line(inp: &Inputs) -> Option<StationOnLine> {
-    let (lat0, lon0) = inp.station?;
-    let mut best: Option<StationOnLine> = None;
+/// Every line the station is on, the nearest first: the station projected onto the segments
+/// between consecutive waysides (by milepost) with a position, the nearest segment of each line.
+/// A line after the first counts only within [`NEAR_LINE_M`], and only when the station lies
+/// beside it: past its last wayside with a position there is no place where its trains pass (a
+/// train that goes on under another line number would count two times).
+pub fn station_on_lines(inp: &Inputs) -> Vec<StationOnLine> {
+    let Some((lat0, lon0)) = inp.station else {
+        return Vec::new();
+    };
+    // with whether the station lies beside the line, not past its end
+    let mut all: Vec<(StationOnLine, bool)> = Vec::new();
     for (li, line) in inp.lines.iter().enumerate() {
         let mut pts: Vec<(f64, (f64, f64))> = inp
             .waysides
@@ -313,6 +320,10 @@ pub fn station_on_line(inp: &Inputs) -> Option<StationOnLine> {
             .filter_map(|w| Some((line.cont(w.milepost?), xy(lat0, w.lat?, w.lon?, lon0))))
             .collect();
         pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (Some(first), Some(last)) = (pts.first().map(|p| p.0), pts.last().map(|p| p.0)) else {
+            continue;
+        };
+        let mut best: Option<(StationOnLine, bool)> = None;
         for p in pts.windows(2) {
             let ((m1, (x1, y1)), (m2, (x2, y2))) = (p[0], p[1]);
             let (dx, dy) = (x2 - x1, y2 - y1);
@@ -323,16 +334,29 @@ pub fn station_on_line(inp: &Inputs) -> Option<StationOnLine> {
             let t = (-(x1 * dx + y1 * dy) / l2).clamp(0.0, 1.0);
             let (px, py) = (x1 + t * dx, y1 + t * dy);
             let off = (px * px + py * py).sqrt();
-            if best.map_or(true, |b| off < b.off_m) {
-                best = Some(StationOnLine {
+            if best.map_or(true, |b| off < b.0.off_m) {
+                let past_end = (t <= 0.0 && m1 <= first) || (t >= 1.0 && m2 >= last);
+                let s = StationOnLine {
                     line: li,
                     mp: m1 + t * (m2 - m1),
                     off_m: off,
-                });
+                };
+                best = Some((s, !past_end));
             }
         }
+        all.extend(best);
     }
-    best
+    all.sort_by(|a, b| a.0.off_m.total_cmp(&b.0.off_m));
+    all.into_iter()
+        .enumerate()
+        .filter(|(i, (s, beside))| *i == 0 || (*beside && s.off_m <= NEAR_LINE_M))
+        .map(|(_, (s, _))| s)
+        .collect()
+}
+
+/// The nearest of [`station_on_lines`]: the line that the pages show first.
+pub fn station_on_line(inp: &Inputs) -> Option<StationOnLine> {
+    station_on_lines(inp).into_iter().next()
 }
 
 /// Unit vector along a line towards rising group numbers, from its waysides' positions.
@@ -982,14 +1006,13 @@ fn early_eot_fit(t: &Track, station: Option<&AtStation>, st_mp: f64, e: &Eot) ->
 
 /// Build the records from the inputs.
 pub fn build(inp: &Inputs) -> Vec<Value> {
-    let st = station_on_line(inp);
+    let sts = station_on_lines(inp);
+    let on = |line: usize| sts.iter().find(|s| s.line == line).copied();
     let trk = tracks(inp);
     let mut recs: Vec<Rec> = Vec::new();
     // tracks first: those passing the station anchor a passage
     for (i, t) in trk.iter().enumerate() {
-        let station = st
-            .filter(|s| s.line == t.line)
-            .and_then(|s| at_station(t, s.mp, &line_mps(inp, t.line)));
+        let station = on(t.line).and_then(|s| at_station(t, s.mp, &line_mps(inp, t.line)));
         recs.push(Rec {
             track: Some(i),
             station,
@@ -1064,8 +1087,9 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
     // (else the train shows twice for ~20 min: the EOT "heard" and the track "approaching").
     // The join at the closest approach above stays the confirmation: it runs first and wins.
     // A wrong join with two trains on their way is avoided by joining only when exactly one
-    // track fits; with two the EOT waits for its closest approach (noted as ambiguous).
-    if let Some(s) = st {
+    // track fits, on any line of the station; with two the EOT waits for its closest approach
+    // (noted as ambiguous).
+    if !sts.is_empty() {
         for (k, e) in inp.eot.iter().enumerate() {
             let t = &e.train;
             // a moving train's EOT; HOT-only polling and parked units never join early
@@ -1077,9 +1101,9 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
                 let Some(tr) = r.track.map(|i| &trk[i]) else {
                     continue;
                 };
-                if r.eot.is_some() || tr.line != s.line {
+                let Some(s) = on(tr.line).filter(|_| r.eot.is_none()) else {
                     continue;
-                }
+                };
                 if let Some(c) = early_eot_fit(tr, r.station.as_ref(), s.mp, e) {
                     cand.push((c, ri));
                 }
@@ -1296,10 +1320,15 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
         });
     }
 
-    recs.iter().map(|r| record(inp, &trk, st, r)).collect()
+    recs.iter()
+        .map(|r| {
+            let st = r.track.and_then(|i| on(trk[i].line));
+            record(inp, &trk, st, r)
+        })
+        .collect()
 }
 
-/// The JSON of one record.
+/// The JSON of one record. `st`: the station on the line of its track.
 fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Value {
     let mut keys: Vec<String> = Vec::new();
     let mut sources: Vec<&str> = Vec::new();
@@ -1312,17 +1341,24 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
 
     // EOT part: the old fields at the top level
     let eot = r.eot.map(|k| &inp.eot[k]);
+    // more than one line near: the distance of the line whose signals it passed
+    let doppler = eot.map(|e| {
+        st.filter(|_| r.station.is_some() && !r.eot_early)
+            .and_then(|s| trains::on_line(&e.fits, s.off_m))
+            .unwrap_or_else(|| e.doppler.clone())
+    });
+    let doppler = doppler.unwrap_or_default();
     if let Some(e) = eot {
         let t = &e.train;
         let mut o = serde_json::to_value(t).unwrap_or_default();
         o["transmitters"] = e.transmitters.clone();
-        o["speed"] = e.speed.clone();
+        o["speed"] = doppler.json.clone();
         if let Value::Object(m) = o {
             for (k, x) in m {
                 v[k] = x;
             }
         }
-        if let Some(s) = &e.trial {
+        if let Some(s) = &doppler.trial {
             v["doppler_trial"] = json!(s);
         }
         keys.push(format!("eot:{}:{}", t.unit_addr, t.start_ms));
@@ -1508,7 +1544,7 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
     }
 
     // speeds: wayside and Doppler, compared
-    let dop = eot.and_then(|e| e.speed_ms).map(|ms| ms * 2.236_936);
+    let dop = doppler.speed_ms.map(|ms| ms * 2.236_936);
     let mut speeds = json!({});
     if let Some(w) = &wspeed {
         speeds["wayside"] = w.clone();
@@ -1566,9 +1602,9 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
     }
     // why a value is missing although its decoder supplies it (codes in js/fmt.js REASONS)
     let mut none = json!({});
-    if let Some(t) = track {
+    if track.is_some() {
         if r.station.is_none() {
-            none["at_station"] = json!(if st.is_some_and(|s| s.line == t.line) {
+            none["at_station"] = json!(if st.is_some() {
                 "not_at_station"
             } else {
                 "no_station_on_line"
@@ -1693,6 +1729,82 @@ pub fn parse_lines(tsv: &str) -> Result<Vec<(Line, Option<String>)>> {
 
 // ---------------------------------------------------------------- storage
 
+/// One line of [`Db::line_geometry`]. `states`: the waysides' current states by WIU.
+fn one_line(inp: &Inputs, s: &StationOnLine, states: &HashMap<String, Value>) -> Value {
+    let l = &inp.lines[s.line];
+    let r2 = |x: f64| (x * 100.0).round() / 100.0;
+    let facing = |i: usize| {
+        if (i == 0) == l.first_signal_rising {
+            "rising"
+        } else {
+            "falling"
+        }
+    };
+    let mut ws: Vec<(f64, Value)> = inp
+        .waysides
+        .iter()
+        .filter(|w| w.railroad == l.railroad && w.line == l.line)
+        .filter_map(|w| {
+            let mp = w.milepost?;
+            let st = states.get(&w.wiu).cloned().unwrap_or(Value::Null);
+            let devs: Vec<&Value> = st["devices"].as_array().into_iter().flatten().collect();
+            let mut signals: Vec<Value> = devs
+                .iter()
+                .filter(|d| d["device"] == "signal")
+                .enumerate()
+                .map(|(i, d)| {
+                    json!({"n": i + 1, "facing": facing(i), "code": d["code"],
+                            "aspect": d["aspect"], "c": d["c"]})
+                })
+                .collect();
+            // not heard yet: as many signals as the imported layout says, without codes
+            if signals.is_empty() {
+                let n = st["layout_override"]["signals"]
+                    .as_u64()
+                    .or(st["layout"]["signals"].as_u64())
+                    .unwrap_or(0) as usize;
+                signals = (0..n)
+                    .map(|i| json!({"n": i + 1, "facing": facing(i), "code": null, "aspect": null}))
+                    .collect();
+            }
+            let switches: Vec<Value> = devs
+                .iter()
+                .filter(|d| d["device"] == "switch")
+                .enumerate()
+                .map(|(i, d)| json!({"n": i + 1, "state": d["state"], "bits": d["bits"]}))
+                .collect();
+            let c = l.cont(mp);
+            Some((
+                c,
+                json!({"wiu": w.wiu, "name": w.name, "group": w.group, "milepost": mp,
+                        "mp_cont": r2(c), "lat": w.lat, "lon": w.lon, "position_error_m": w.error_m,
+                        "signals": signals, "switches": switches, "status": st["status"],
+                        "since_ms": st["since_ms"], "last_ms": st["last_ms"]}),
+            ))
+        })
+        .collect();
+    ws.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // the most common subdivision of its waysides
+    let mut subs: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, w) in &ws {
+        let s = states.get(w["wiu"].as_str().unwrap_or(""));
+        if let Some(s) = s.and_then(|s| s["subdivision"].as_str()) {
+            *subs.entry(s).or_default() += 1;
+        }
+    }
+    subs.remove("");
+    let name = subs.into_iter().max_by_key(|x| x.1).map(|x| x.0);
+    json!({
+        "line": {"railroad": l.railroad, "line": l.line, "name": name, "rising": l.rising, "falling": l.falling,
+            "first_signal": if l.first_signal_rising { "rising" } else { "falling" },
+            "equations": l.equations.iter().map(|(b, a)| json!({"back": b, "ahead": a})).collect::<Vec<_>>(),
+            "status": l.status},
+        "station": {"milepost": r2(l.uncont(s.mp)), "mp_cont": r2(s.mp), "off_m": s.off_m.round()},
+        "approach_max_mi": crate::active::APPROACH_MAX_MI,
+        "waysides": ws.into_iter().map(|w| w.1).collect::<Vec<_>>(),
+    })
+}
+
 impl Db {
     /// Import line data (see [`parse_lines`]). Returns the number of lines.
     pub fn import_lines(&mut self, tsv: &str, now_ms: i64) -> Result<usize> {
@@ -1758,8 +1870,9 @@ impl Db {
         Ok(v)
     }
 
-    /// For /api/config: the station's line (the line the station projects onto, with its
-    /// direction names and station milepost) and every imported line.
+    /// For /api/config: the station's line (the nearest one, with its direction names and the
+    /// station's milepost on it) and every imported line; those that the station is on (see
+    /// [`station_on_lines`]) with the station's milepost too.
     pub fn line_info(&self, station: Option<(f64, f64)>) -> Result<(Value, Value)> {
         let inp = Inputs {
             lines: self.itc_lines()?,
@@ -1767,19 +1880,20 @@ impl Db {
             station,
             ..Default::default()
         };
-        let desc = |l: &Line| {
-            json!({"railroad": l.railroad, "line": l.line, "rising": l.rising,
-                "falling": l.falling, "status": l.status})
-        };
-        let line = station_on_line(&inp).map(|s| {
-            let mut v = desc(&inp.lines[s.line]);
-            v["station_milepost"] = json!((s.mp * 100.0).round() / 100.0);
-            v["station_off_m"] = json!(s.off_m.round());
+        let sts = station_on_lines(&inp);
+        let desc = |li: usize| {
+            let l = &inp.lines[li];
+            let mut v = json!({"railroad": l.railroad, "line": l.line, "rising": l.rising,
+                "falling": l.falling, "status": l.status});
+            if let Some(s) = sts.iter().find(|s| s.line == li) {
+                v["station_milepost"] = json!((s.mp * 100.0).round() / 100.0);
+                v["station_off_m"] = json!(s.off_m.round());
+            }
             v
-        });
+        };
         Ok((
-            line.unwrap_or(Value::Null),
-            Value::Array(inp.lines.iter().map(desc).collect()),
+            sts.first().map_or(Value::Null, |s| desc(s.line)),
+            Value::Array((0..inp.lines.len()).map(desc).collect()),
         ))
     }
 
@@ -1789,6 +1903,7 @@ impl Db {
     /// other way: the rule the wayside tracks use) and current codes, its switches, position
     /// and when it was heard; the station milepost; the milepost equations. Only imported line
     /// data (`itc_lines`, waysides import): without it, `line` is null and `reason` says why.
+    /// `more`: the same for each other line that the station is on, the nearest first.
     pub fn line_geometry(&self, station: Option<(f64, f64)>) -> Result<Value> {
         let inp = Inputs {
             lines: self.itc_lines()?,
@@ -1796,83 +1911,25 @@ impl Db {
             station,
             ..Default::default()
         };
-        let none = |why: &str| json!({"line": null, "reason": why, "waysides": []});
+        let none = |why: &str| json!({"line": null, "reason": why, "waysides": [], "more": []});
         if inp.lines.is_empty() {
             return Ok(none("no_line_data"));
         }
         if station.is_none() {
             return Ok(none("no_station"));
         }
-        let Some(s) = station_on_line(&inp) else {
+        let sts = station_on_lines(&inp);
+        let Some((first, more)) = sts.split_first() else {
             return Ok(none("no_wayside_positions"));
         };
-        let l = &inp.lines[s.line];
         let states: HashMap<String, Value> = self
             .itc_waysides()?
             .into_iter()
             .filter_map(|w| Some((w["wiu"].as_str()?.to_owned(), w)))
             .collect();
-        let r2 = |x: f64| (x * 100.0).round() / 100.0;
-        let facing = |i: usize| {
-            if (i == 0) == l.first_signal_rising {
-                "rising"
-            } else {
-                "falling"
-            }
-        };
-        let mut ws: Vec<(f64, Value)> = inp
-            .waysides
-            .iter()
-            .filter(|w| w.railroad == l.railroad && w.line == l.line)
-            .filter_map(|w| {
-                let mp = w.milepost?;
-                let st = states.get(&w.wiu).cloned().unwrap_or(Value::Null);
-                let devs: Vec<&Value> = st["devices"].as_array().into_iter().flatten().collect();
-                let mut signals: Vec<Value> = devs
-                    .iter()
-                    .filter(|d| d["device"] == "signal")
-                    .enumerate()
-                    .map(|(i, d)| {
-                        json!({"n": i + 1, "facing": facing(i), "code": d["code"],
-                            "aspect": d["aspect"], "c": d["c"]})
-                    })
-                    .collect();
-                // not heard yet: as many signals as the imported layout says, without codes
-                if signals.is_empty() {
-                    let n = st["layout_override"]["signals"]
-                        .as_u64()
-                        .or(st["layout"]["signals"].as_u64())
-                        .unwrap_or(0) as usize;
-                    signals = (0..n)
-                        .map(|i| json!({"n": i + 1, "facing": facing(i), "code": null, "aspect": null}))
-                        .collect();
-                }
-                let switches: Vec<Value> = devs
-                    .iter()
-                    .filter(|d| d["device"] == "switch")
-                    .enumerate()
-                    .map(|(i, d)| json!({"n": i + 1, "state": d["state"], "bits": d["bits"]}))
-                    .collect();
-                let c = l.cont(mp);
-                Some((
-                    c,
-                    json!({"wiu": w.wiu, "name": w.name, "group": w.group, "milepost": mp,
-                        "mp_cont": r2(c), "lat": w.lat, "lon": w.lon, "position_error_m": w.error_m,
-                        "signals": signals, "switches": switches, "status": st["status"],
-                        "since_ms": st["since_ms"], "last_ms": st["last_ms"]}),
-                ))
-            })
-            .collect();
-        ws.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Ok(json!({
-            "line": {"railroad": l.railroad, "line": l.line, "rising": l.rising, "falling": l.falling,
-                "first_signal": if l.first_signal_rising { "rising" } else { "falling" },
-                "equations": l.equations.iter().map(|(b, a)| json!({"back": b, "ahead": a})).collect::<Vec<_>>(),
-                "status": l.status},
-            "station": {"milepost": r2(l.uncont(s.mp)), "mp_cont": r2(s.mp), "off_m": s.off_m.round()},
-            "approach_max_mi": crate::active::APPROACH_MAX_MI,
-            "waysides": ws.into_iter().map(|w| w.1).collect::<Vec<_>>(),
-        }))
+        let mut v = one_line(&inp, first, &states);
+        v["more"] = more.iter().map(|s| one_line(&inp, s, &states)).collect();
+        Ok(v)
     }
 
     pub fn itc_lines(&self) -> Result<Vec<Line>> {
@@ -1910,7 +1967,7 @@ impl Db {
         to: i64,
         margin: i64,
         gap_ms: i64,
-        track_m: Option<f64>,
+        tracks_m: &[f64],
         station: Option<(f64, f64)>,
     ) -> Result<Inputs> {
         let lo = from - margin;
@@ -1919,26 +1976,24 @@ impl Db {
         let passes = self.whole_presences(lo, hi, gap_ms)?;
         let mut eot = Vec::new();
         for t in trains::group(&passes, gap_ms) {
-            let (transmitters, speed, closest, speed_ms, trial) = if t.eot_frames > 0 {
+            let (transmitters, doppler, fits, closest) = if t.eot_frames > 0 {
                 let pts = self.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
-                let a = trains::analyse(&pts, t.kind, track_m);
+                let a = trains::analyse(&pts, t.kind, tracks_m);
                 (
                     serde_json::to_value(&a.transmitters)?,
-                    a.speed_json(),
+                    a.doppler(),
+                    a.fits,
                     a.closest,
-                    a.shown().and_then(|f| f.ok()).map(|s| s.speed_ms),
-                    a.trial().cloned(),
                 )
             } else {
-                (json!([]), Value::Null, None, None, None)
+                (json!([]), Default::default(), Vec::new(), None)
             };
             eot.push(Eot {
                 train: t,
                 transmitters,
-                speed,
+                doppler,
+                fits,
                 closest,
-                speed_ms,
-                trial,
             });
         }
         let rows = self.whole_dpu_between(lo, hi, gap_ms)?;
@@ -2545,10 +2600,10 @@ pub fn rebuild(
     from: i64,
     to: i64,
     gap_ms: i64,
-    track_m: Option<f64>,
+    tracks_m: &[f64],
     station: Option<(f64, f64)>,
 ) -> Result<usize> {
-    rebuild_window(db, from, to, FULL_MARGIN_MS, gap_ms, track_m, station)
+    rebuild_window(db, from, to, FULL_MARGIN_MS, gap_ms, tracks_m, station)
 }
 
 /// Build every record again from the stored data, a day at a time (a new model version, new line
@@ -2561,7 +2616,7 @@ pub fn rebuild_all(
     now: i64,
     itc_from: i64,
     gap_ms: i64,
-    track_m: Option<f64>,
+    tracks_m: &[f64],
     station: Option<(f64, f64)>,
 ) -> Result<(usize, usize)> {
     let (mut from, kept, imports) = db.write(|db| {
@@ -2580,7 +2635,7 @@ pub fn rebuild_all(
     let mut n = 0;
     while from < now + AHEAD_MS {
         let to = (from + DAY_MS).min(now + AHEAD_MS);
-        n += rebuild(db, from, to, gap_ms, track_m, station)?;
+        n += rebuild(db, from, to, gap_ms, tracks_m, station)?;
         from = to;
     }
     db.write(|db| db.set_train_model_current(imports))?;
@@ -2622,11 +2677,11 @@ pub fn update(
     how: Update,
     now: i64,
     gap_ms: i64,
-    track_m: Option<f64>,
+    tracks_m: &[f64],
     station: Option<(f64, f64)>,
 ) -> Result<usize> {
     let (from, to, margin) = how.window(now);
-    rebuild_window(db, from, to, margin, gap_ms, track_m, station)
+    rebuild_window(db, from, to, margin, gap_ms, tracks_m, station)
 }
 
 /// As [`rebuild`], reading the data `margin` before and after the window (12 h for the full
@@ -2637,10 +2692,10 @@ pub fn rebuild_window(
     to: i64,
     margin: i64,
     gap_ms: i64,
-    track_m: Option<f64>,
+    tracks_m: &[f64],
     station: Option<(f64, f64)>,
 ) -> Result<usize> {
-    let inp = db.read(|db| db.train_inputs(from, to, margin, gap_ms, track_m, station))?;
+    let inp = db.read(|db| db.train_inputs(from, to, margin, gap_ms, tracks_m, station))?;
     let recs = build(&inp);
     db.write(|db| db.store_records(from, to, &recs, margin == FULL_MARGIN_MS))
 }

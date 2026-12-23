@@ -953,13 +953,13 @@ mod tests {
         };
         let (good, bad) = (build(false), build(true));
         for db in [&good, &bad] {
-            rebuild_all(db, NOW, 0, 120_000, None, None).unwrap();
+            rebuild_all(db, NOW, 0, 120_000, &[], None).unwrap();
         }
         let want = records(&good);
         assert!(!want.is_empty());
         assert_eq!(records(&bad), want);
         for how in [Update::Fast, Update::Full] {
-            update(&bad, how, NOW, 120_000, None, None).unwrap();
+            update(&bad, how, NOW, 120_000, &[], None).unwrap();
             assert_eq!(records(&bad), want);
         }
         // the good frame of the same unit is still used (`{}` and `[1]` are read as text)
@@ -1048,13 +1048,14 @@ mod tests {
         for (ts, m) in frames {
             db.insert(ts, m).unwrap();
         }
-        let d = std::env::var("FREDHUB_TRACK_DISTANCE_M")
-            .ok()
-            .and_then(|s| s.parse().ok());
+        // one distance, or several with commas
+        let d: Vec<f64> = std::env::var("FREDHUB_TRACK_DISTANCE_M")
+            .map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect())
+            .unwrap_or_default();
         let passes = db.passes_between(0, i64::MAX).unwrap();
         for t in crate::trains::group(&passes, 15 * 60_000) {
             let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms).unwrap();
-            let a = crate::trains::analyse(&pts, t.kind, d);
+            let a = crate::trains::analyse(&pts, t.kind, &d);
             println!(
                 "{:>6} {:?} {} +{:>4} min  eot {:>4} hot {:>3} moving {:>4}  tx {:?}  speed {:?}",
                 t.unit_addr,
@@ -1070,7 +1071,10 @@ mod tests {
                     .iter()
                     .map(|x| (x.via, x.offset_hz, x.bursts, x.frames_per_burst))
                     .collect::<Vec<_>>(),
-                a.fit.map(|f| f.map(|s| (s.speed_mph, s.rms_hz, s.ratio))),
+                a.doppler()
+                    .trial
+                    .map(|s| (s.speed_mph, s.rms_hz, s.ratio))
+                    .ok_or(a.doppler().json),
             );
         }
     }

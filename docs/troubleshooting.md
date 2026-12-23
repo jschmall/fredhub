@@ -82,7 +82,7 @@ Select "No data" to see the reason.
   that passes the antenna at more than about 5 mph. Many trains give no clear result. This is normal.
 - **From signals (ITC):** needs rail information for your line, with signals on both sides of your station. This is a work in progress outside
   the first line.
-- **A wrong Doppler speed:** the nearest main line on the map is possibly not the line of the train. Set
+- **A wrong Doppler speed:** the nearest main line on the map is possibly not the line of the train. If all trains use one line, set
   `FREDHUB_TRACK_DISTANCE_M`.
 
 ## Slow computer

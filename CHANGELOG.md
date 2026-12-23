@@ -19,8 +19,18 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Signals page: **Rail information** shows, for each line that fredhub hears, what is missing to find trains from the signals: mile
   markers, positions, directions, the meaning of the signal codes, or the position of the receiver. It has the first lines of the
   import files to copy. Live and Trains link to it when they have no trains for one of these reasons.
+- More than one line near the receiver: trains on each line up to 3 miles away get a time at the receiver, an arrival time, speed,
+  length, rear device and locomotives. Before, only trains on the nearest line got them. Live draws each line on the map, with a track
+  diagram of its own. When a rear device or a locomotive fits trains on two lines, fredhub joins it to neither and says so.
+  This needs rail information for each line. It applies to trains of the last day and later; a new import of the lines applies it
+  to all stored trains.
+- Hub API: `/api/itc/line` has `more` (the other lines near the receiver) and `line.name`. In `/api/config`, each of the `lines` near the receiver has
+  `station_milepost` and `station_off_m`.
 
 ### Changed
+- The Doppler speed (still not shown) uses the distance of the line that the train is on. When two main lines are near, the line is
+  not known and the distances give different speeds, there is no speed: `speed.none` = `line_not_known`.
+  `FREDHUB_TRACK_DISTANCE_M` still sets one distance for all trains.
 - **Breaking:** fredd and Hub API: in the ITC packets, `kind` of a radio in `fields.radios` is now `locomotive`, `wayside`, `base` or `unknown`, for
   every railroad. Before, it was `up_loco`, `amtrak_loco`, `up_wayside`, `base` or `other`. The new field `railroad` (`up` or `amtk`) is there
   when the radio ID shows the railroad. A script that reads these names must change. An older hub works with the new fredd, and the
@@ -33,6 +43,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   when a page is empty.
 
 ### Fixed
+- Live drew a train on another line at the same mile marker of the nearest line, on the map and on the track diagram. It could also say
+  "Moves away" for such a train by mistake.
+- Signals showed the direction names of the nearest line for a line without rail information.
 - Hub: a locomotive of a railroad whose radio IDs fredhub does not know had no visit before the message with its number, and earlier visits were
   missing. Now its visits start at its first message. A locomotive whose number is cut off in the message also gets a visit, with the
   number unknown. A radio that gives no locomotive address stays an unknown radio, because it can be a signal.

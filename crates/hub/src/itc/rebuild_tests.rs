@@ -446,7 +446,7 @@ fn the_train_records_follow_the_new_visits() {
     // as at the start of the hub
     let start = |db: &Mutex<Db>| {
         if !db.lock().unwrap().train_model_current().unwrap() {
-            crate::train_model::rebuild_all(db, now, T0 - 70 * DAY, 900_000, None, None).unwrap();
+            crate::train_model::rebuild_all(db, now, T0 - 70 * DAY, 900_000, &[], None).unwrap();
         }
         assert!(db.lock().unwrap().train_model_current().unwrap());
     };

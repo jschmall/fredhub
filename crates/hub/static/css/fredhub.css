@@ -369,7 +369,7 @@ dl.kv.beacon-kv { padding: 6px 0 0; }
 .tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
 .asp.none { background: transparent; border: 1.5px dashed var(--faint); }
 /* line diagram */
-.strip-card .body { padding: 6px 10px 8px; } .strip-card .ld-sides { margin: 2px 4px 6px; font-size: 12.5px; }
+.strip-card .body { padding: 6px 10px 8px; } .strip-card .ld-line { margin: 8px 4px 2px; } .strip-card .ld-sides { margin: 2px 4px 6px; font-size: 12.5px; }
 .card > header .sub { font-weight: 400; font-size: 12.5px; }
 .card-intro { margin: 0; padding: 9px 14px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line); }
 .sig-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); padding: 2px 4px; }
