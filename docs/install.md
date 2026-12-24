@@ -44,6 +44,9 @@ You can mix them. ITC always needs a dongle and a fredd of its own.
 fredd selects the center frequency and the sample rate. With other channels, the center can be different. The log shows
 it at the start. If the channels do not fit in one SDR, fredd stops, and the log tells you what to change.
 
+The example sets `FREDD_ITC_ADD_CHANNELS: "true"` on `fredd-itc`. Thus fredd also decodes other ITC channels that the
+radio towers name, if the dongle can receive them. The center frequency does not change.
+
 ### Dongle serial numbers
 
 With two or more dongles, select each one by its serial number. Positions (`rtlsdr:index=N`) can change when you add or
