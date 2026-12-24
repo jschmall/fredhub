@@ -144,12 +144,14 @@ With ITC at a busy site (1.2 million packets a day), the defaults need about 1.2
 
 ### Commands
 
-These options do one task and exit. The first three are explained in [line-data.md](line-data.md#import).
+These options do one task and exit. The import options are explained in [line-data.md](line-data.md#import).
 
 | Option | Meaning |
 |---|---|
 | `--import-waysides FILE` | Import signal sites |
 | `--import-lines FILE` | Import lines |
+| `--import-pack FILE` | Import a [data pack](line-data.md#data-packs) |
+| `--remove-pack RAILROAD:LINE` | Remove a data pack |
 | `--import-locos FILE` | Import locomotive numbers |
 | `--healthcheck` | Exit with 0 if the running hub answers |
 

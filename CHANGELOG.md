@@ -23,6 +23,17 @@ changed setting) and **Update** (something to do). Entries use the file names an
   A radio repeater probably sent it. This is not confirmed. All messages stay in the list, and the counts do not change.
 - Hub API: HOT messages in `/api/raw/hot`, `/api/live` and the messages of a visit have `probable_repeat_of` (the `id` of the message
   before) when they are probably a repeat.
+- Signals page: **Data packs**, in **Rail information**, imports a file with the mile markers, positions and directions of one line that another person
+  made. The file can also have `signal_directions` for a site. It shows what changes before you install it, and it can remove the pack. What you imported yourself always comes first and does not
+  change. It needs `FREDHUB_INGEST_TOKEN`. There is no public collection of packs yet. See [Data packs](docs/line-data.md#data-packs).
+- The commands `fredhub --import-pack FILE` and `--remove-pack RAILROAD:LINE` do the same.
+- Hub API: `GET /api/itc/packs`, `POST /api/itc/packs/import` and `POST /api/itc/packs/remove`. `/api/itc/waysides` has `from_pack` and `milepost_c`, and the
+  `lines` of `/api/itc/waysides/history` have `line_pack`.
+- **Database:** two new tables, `packs` and `pack_sites`, and a new column, `itc_waysides.milepost_c`. A rollback is possible: 0.33.0 and 0.32.0 ignore them and keep
+  your imported values. Remove the packs first, else older trains can keep values from a pack.
+
+### Changed
+- Signals page and **Export a line**: an approximate mile marker keeps its `~`. For mile markers that you imported before, import the file again.
 
 ### Fixed
 - Live: a signal site that sent its first message while the page was open could show its signals for the wrong direction until a reload.

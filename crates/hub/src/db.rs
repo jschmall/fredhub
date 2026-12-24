@@ -325,6 +325,7 @@ impl Db {
                 | OpenFlags::SQLITE_OPEN_URI,
         )?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        crate::pack::views(&conn)?;
         Ok(Some(Self { conn, pass_gap_ms }))
     }
 
@@ -341,6 +342,7 @@ impl Db {
         )?;
         conn.execute_batch(crate::train_model::SCHEMA)?;
         conn.execute_batch(crate::setup::SCHEMA)?;
+        conn.execute_batch(crate::pack::SCHEMA)?;
         // Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as they were).
         let mut added = Vec::new();
         for (table, col, def) in [
@@ -360,6 +362,7 @@ impl Db {
             ("itc_waysides", "layout_override", "TEXT"),
             ("itc_waysides", "layout_override_c", "TEXT"),
             ("itc_waysides", "signal_directions", "TEXT"),
+            ("itc_waysides", "milepost_c", "TEXT"),
             ("itc_wayside_changes", "prev_ms", "INTEGER"),
             ("itc_wayside_changes", "burst_n", "INTEGER"),
             ("itc_wayside_changes", "burst_ms", "INTEGER"),
@@ -398,6 +401,7 @@ impl Db {
         }
         conn.execute_batch(crate::itc_store::INDEXES)?;
         conn.execute_batch(crate::itc::INDEXES)?;
+        crate::pack::views(&conn)?;
         Ok(Db { conn, pass_gap_ms })
     }
 

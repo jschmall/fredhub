@@ -83,6 +83,9 @@ export function label(w) {
   return { text: w?.milepost != null ? siteName({ milepost: w.milepost }) : "Name unknown", kind, own: false };
 }
 
+/** The mile marker of a signal site, with ~ when it is approximate. */
+export const mileText = (w, digits) => `${w.milepost_c === "inferred" ? "~" : ""}${num(w.milepost, digits)}`;
+
 /** "780299901203" -> "7 802 999 012 03" (the address parts). */
 export function wiuText(wiu) {
   const s = String(wiu || "");
@@ -293,7 +296,7 @@ export function changeCell(w, v, now = Date.now()) {
 export function tableHtml(rows, v, sel = null, now = Date.now()) {
   const none = `<span class="none">None</span>`;
   const tr = (w) => `<tr class="row${w.wiu === sel ? " sel" : ""}${v.itcLive ? "" : " stale"}" data-wiu="${esc(w.wiu)}">`
-    + `<td class="num c1">${w.milepost != null ? `<b>${esc(num(w.milepost, 1))}</b>` : `<span class="muted">Not on the map</span>`}</td>`
+    + `<td class="num c1">${w.milepost != null ? `<b>${esc(mileText(w, 1))}</b>` : `<span class="muted">Not on the map</span>`}</td>`
     + `<td data-l="Name">${w.label.own ? esc(w.label.text) : `<span class="muted">${w.milepost != null ? "Signal" : "Name unknown"}</span>`}</td>`
     + `<td data-l="Signals now"><span class="sigs">${signals(w.devices).map((d) => aspectHtml(d)).join("") || none}</span></td>`
     + `<td data-l="Switches">${switches(w.devices).map(switchHtml).join("") || none}</td>`
@@ -363,7 +366,7 @@ export function detailHtml(w, h, hist, v, { names = {}, now = Date.now(), page =
   const sws = switches(w.devices).map((d, i) => `<tr><td>Switch ${i + 1}</td><td>${switchHtml(d)}</td></tr>`).join("");
   const src = [w.position_source, w.position_confidence].filter(Boolean).join(", ");
   const pos = w.lat != null
-    ? `<span${src ? ` class="term"${tip(`Source of the position: ${src}.`)}` : ""}>${w.position_error_m != null ? `Estimated, ±${esc(num(w.position_error_m, 0))} m` : "From the imported list"}</span>`
+    ? `<span${src ? ` class="term"${tip(`Source of the position: ${src}.`)}` : ""}>${w.position_error_m != null ? `Estimated, ±${esc(num(w.position_error_m, 0))} m${w.from_pack?.position ? " (data pack)" : ""}` : w.from_pack?.position ? "From the data pack" : "From the imported list"}</span>`
     : "Unknown";
   const passed = passedTrains(hist, w.wiu);
   const changes = (h?.history || []).slice(0, 200).map((c) => `<tr><td class="nowrap">${when(c.ts_ms, now, {})}</td><td>${esc(changeText(c))}</td></tr>`).join("");
@@ -371,7 +374,7 @@ export function detailHtml(w, h, hist, v, { names = {}, now = Date.now(), page =
   return `<section class="card ws-detail${v.itcLive ? "" : " stale"}">
     <header>${page ? `<a class="btn" href="#/waysides" aria-label="Back to the list">←</a> ` : ""}<b>${lb.own ? "Signal site " : ""}${esc(lb.text)}</b></header>
     <div class="body stack" style="gap:14px">
-      <dl class="kv">${w.milepost != null ? `<dt>Mile marker</dt><dd>${esc(num(w.milepost, 2))}</dd>` : ""}${w.subdivision ? `<dt>Line section</dt><dd>${esc(w.subdivision)}</dd>` : ""}
+      <dl class="kv">${w.milepost != null ? `<dt>Mile marker</dt><dd>${esc(mileText(w, 2))}</dd>` : ""}${w.subdivision ? `<dt>Line section</dt><dd>${esc(w.subdivision)}</dd>` : ""}
         <dt>Last heard</dt><dd>${w.last_ms != null ? esc(ago(w.last_ms, now)) : "Never heard"}</dd></dl>
       ${sigRows ? `<div><h3>${v.itcLive ? "Signals now" : "Last known signals"}</h3><table><tbody>${sigRows}</tbody></table></div>` : ""}
       ${sws ? `<div><h3>Switches</h3><table><tbody>${sws}</tbody></table></div>` : ""}

@@ -135,7 +135,9 @@ CREATE TABLE IF NOT EXISTS itc_waysides (
     imported_ms INTEGER,
     layout TEXT,
     layout_override TEXT,
-    layout_override_c TEXT
+    layout_override_c TEXT,
+    -- 'inferred': an approximate milepost (~ in the import)
+    milepost_c TEXT
 );
 -- Every change of a wayside's device status (the first state heard too).
 CREATE TABLE IF NOT EXISTS itc_wayside_changes (
@@ -980,7 +982,7 @@ impl Db {
     pub fn itc_waysides(&self) -> Result<Vec<Value>> {
         let mut st = self
             .conn
-            .prepare(&format!("SELECT {WS_COLS} FROM itc_waysides ORDER BY wiu"))?;
+            .prepare(&format!("SELECT {WS_COLS} FROM sites_used ORDER BY wiu"))?;
         let rows = st.query_map([], wayside_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -990,7 +992,7 @@ impl Db {
         let Some(mut w) = self
             .conn
             .query_row(
-                &format!("SELECT {WS_COLS} FROM itc_waysides WHERE wiu = ?1"),
+                &format!("SELECT {WS_COLS} FROM sites_used WHERE wiu = ?1"),
                 [wiu],
                 wayside_row,
             )
@@ -1028,7 +1030,7 @@ const WS_COLS: &str =
     "wiu, railroad, line, grp, ss, subdivision, name, milepost, lat, lon, first_ms,
     last_ms, messages, link_type, status, devices, layout_c, since_ms, changes, position_source,
     position_confidence, position_error_m, imported_ms, layout, layout_override, layout_override_c,
-    signal_directions";
+    signal_directions, milepost_c, from_pack";
 
 fn wayside_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let devices: Option<String> = r.get(15)?;
@@ -1041,6 +1043,7 @@ fn wayside_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "subdivision": r.get::<_, Option<String>>(5)?,
         "name": r.get::<_, Option<String>>(6)?,
         "milepost": r.get::<_, Option<f64>>(7)?,
+        "milepost_c": r.get::<_, Option<String>>(27)?,
         "lat": r.get::<_, Option<f64>>(8)?,
         "lon": r.get::<_, Option<f64>>(9)?,
         "first_ms": r.get::<_, Option<i64>>(10)?,
@@ -1062,6 +1065,7 @@ fn wayside_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "signal_directions": r.get::<_, Option<String>>(26)?
             .and_then(|d| crate::train_model::parse_signal_directions(&d).ok())
             .map(|d| d.iter().map(|(i, up)| json!({"n": i + 1, "facing": crate::train_model::way(*up)})).collect::<Vec<_>>()),
+        "from_pack": crate::pack::from_pack(r.get(28)?),
     }))
 }
 
@@ -1459,8 +1463,8 @@ fn unhex(s: &str) -> Vec<u8> {
         .collect()
 }
 
-/// The layout to read a wayside with, and its confidence: the imported override (`confirmed` or
-/// `inferred` as the file says, `mismatch` when a status does not fit it), else one detected
+/// The layout to read a wayside with, and its confidence: the one from an import or a pack (`confirmed`
+/// or `inferred` as the file says, `mismatch` when a status does not fit it), else one detected
 /// from every status of the wayside still stored plus `extra` (`inferred`), else none
 /// (`unknown`).
 fn choose_layout(
@@ -1470,9 +1474,7 @@ fn choose_layout(
     extra: Option<&str>,
 ) -> Result<(Option<Layout>, &'static str)> {
     let (ovr, ovr_c): (Option<String>, Option<String>) = tx
-        .prepare_cached(
-            "SELECT layout_override, layout_override_c FROM itc_waysides WHERE wiu = ?1",
-        )?
+        .prepare_cached("SELECT layout_override, layout_override_c FROM sites_used WHERE wiu = ?1")?
         .query_row([wiu], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
         .unwrap_or((None, None));
@@ -1809,6 +1811,13 @@ impl Db {
                         params![wiu, v],
                     )?;
                 }
+            }
+            if let Some(mp) = cell(&f, col("milepost")) {
+                let c = mp.filter(|m| m.starts_with('~')).map(|_| "inferred");
+                tx.execute(
+                    "UPDATE itc_waysides SET milepost_c = ?2 WHERE wiu = ?1",
+                    params![wiu, c],
+                )?;
             }
             if let Some(l) = layout {
                 let old: (Option<String>, Option<String>) = tx.query_row(

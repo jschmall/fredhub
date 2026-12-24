@@ -214,6 +214,8 @@ version) is built from the stored packets at start-up, and live packets are appl
   faces (the other signals face the other way, except those in `signal_directions` of a wayside), milepost equations, from `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token), a
   TSV with `railroad line rising falling first_signal [equations status evidence]`. Site data: keep it out of the
   repository. The train model reads it ([architecture.md](architecture.md#train-model)).
+- **Data packs** (`packs`, `pack_sites`): the same data from another person, for one line, in tables of its own ([data-packs.md](data-packs.md)).
+  The hub reads waysides and lines through the views `sites_used` and `lines_used`: for each value the import, then the pack.
 - **Map**: each wayside with a position is a point on the map, coloured by its signals (proceed, restricting, stop,
   dark, unknown, not heard), with a popup (name, milepost, devices, last change). Points are hidden while no ITC
   decoder is live. The parser reads no holds, direction or

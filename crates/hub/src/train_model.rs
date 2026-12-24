@@ -144,7 +144,7 @@ const FRAGMENT_GAP_MS: i64 = crate::equipment::FRAGMENT_GAP_MS;
 
 // ---------------------------------------------------------------- inputs
 
-/// A railroad line's data (from `itc_lines`).
+/// A railroad line's data (from `itc_lines`, or a data pack: the view `lines_used`).
 #[derive(Debug, Clone, Default)]
 pub struct Line {
     pub railroad: i64,
@@ -156,7 +156,7 @@ pub struct Line {
     /// the others face the other way.
     pub first_signal_rising: bool,
     /// Signals that do not follow that rule (`signal_directions` of the signal sites), by
-    /// wayside: true = for trains to rising group numbers. See [`Line::signal_rising`].
+    /// wayside, from an import or a data pack: true = for trains to rising group numbers. See [`Line::signal_rising`].
     pub exceptions: HashMap<String, SignalDirections>,
     /// Milepost equations (back, ahead): the mileposts jump from `back` to `ahead`.
     pub equations: Vec<(f64, f64)>,
@@ -180,7 +180,7 @@ pub fn way(rising: bool) -> &'static str {
 
 impl Line {
     /// Which way signal `i` (from 0) of a wayside faces: true = for trains to rising group
-    /// numbers. Its own direction when the import gives one; else signal 1 the line's
+    /// numbers. Its own direction when the import or a data pack gives one; else signal 1 the line's
     /// `first_signal` direction and the others the other way.
     pub fn signal_rising(&self, wiu: &str, i: usize) -> bool {
         self.exceptions
@@ -2010,7 +2010,7 @@ pub fn signal_directions_text(d: &SignalDirections) -> String {
     v.join(";")
 }
 
-/// Build all train records again: their line data changed.
+/// The line data of the train records changed: the model loop, or the next start, builds them all again.
 pub fn line_data_changed(tx: &rusqlite::Connection) -> Result<()> {
     tx.execute("DELETE FROM train_model WHERE key = 'version'", [])?;
     // a rebuild that is running now has read the old line data (see `line_imports`)
@@ -2130,7 +2130,7 @@ impl Db {
     /// Waysides with their line and position, as the model uses them.
     pub fn model_waysides(&self) -> Result<Vec<Wayside>> {
         let mut st = self.conn.prepare(
-            "SELECT wiu, railroad, line, grp, name, milepost, lat, lon, position_error_m, layout FROM itc_waysides",
+            "SELECT wiu, railroad, line, grp, name, milepost, lat, lon, position_error_m, layout FROM sites_used",
         )?;
         let v = st
             .query_map([], |r| {
@@ -2216,7 +2216,7 @@ impl Db {
 
     pub fn itc_lines(&self) -> Result<Vec<Line>> {
         let mut st = self.conn.prepare(
-            "SELECT railroad, line, rising, falling, first_signal, equations, status FROM itc_lines",
+            "SELECT railroad, line, rising, falling, first_signal, equations, status FROM lines_used",
         )?;
         let rows = st.query_map([], |r| {
             let eq: Option<String> = r.get(5)?;
@@ -2240,7 +2240,7 @@ impl Db {
         })?;
         let mut lines: Vec<Line> = rows.collect::<rusqlite::Result<_>>()?;
         let mut st = self.conn.prepare(
-            "SELECT railroad, line, wiu, signal_directions FROM itc_waysides
+            "SELECT railroad, line, wiu, signal_directions FROM sites_used
              WHERE signal_directions IS NOT NULL AND railroad IS NOT NULL AND line IS NOT NULL",
         )?;
         let rows = st.query_map([], |r| {

@@ -34,7 +34,7 @@ impl Db {
     pub fn export_waysides(&self, railroad: i64, line: i64) -> Result<Option<String>> {
         let mut st = self.conn.prepare(
             "SELECT wiu, name, subdivision, milepost, lat, lon, position_source, position_confidence,
-                position_error_m, layout_override, layout_override_c, signal_directions
+                position_error_m, layout_override, layout_override_c, signal_directions, milepost_c
              FROM itc_waysides WHERE railroad = ?1 AND line = ?2 ORDER BY grp, wiu",
         )?;
         let rows: Vec<(String, Vec<String>)> = st
@@ -52,7 +52,11 @@ impl Db {
                 let cells = vec![
                     text(1)?,
                     text(2)?,
-                    num(3)?,
+                    // approximate
+                    match r.get::<_, Option<String>>(12)? {
+                        Some(_) => format!("~{}", num(3)?),
+                        None => num(3)?,
+                    },
                     num(4)?,
                     num(5)?,
                     text(6)?,
@@ -270,6 +274,33 @@ mod tests {
             .unwrap()
             .unwrap()
             .contains("Hilltop"));
+    }
+
+    #[test]
+    fn an_approximate_milepost_keeps_its_mark() {
+        let mut d = db();
+        d.import_waysides(SITES, 1).unwrap();
+        assert!(d
+            .export_waysides(802, 999)
+            .unwrap()
+            .unwrap()
+            .contains("\t~101.5\t"));
+        // a new import without it is exact
+        d.import_waysides("wiu\tmilepost\n780299901203\t101.5\n", 2)
+            .unwrap();
+        let w = d.itc_waysides().unwrap();
+        let w = w.iter().find(|w| w["wiu"] == "780299901203").unwrap();
+        assert_eq!(w["milepost_c"], Value::Null);
+        // a file without the column changes nothing
+        d.import_waysides("wiu\tmilepost\n780299901203\t~102\n", 3)
+            .unwrap();
+        d.import_waysides("wiu\tname\n780299901203\tCP 12\n", 4)
+            .unwrap();
+        assert!(d
+            .export_waysides(802, 999)
+            .unwrap()
+            .unwrap()
+            .contains("\t~102"));
     }
 
     #[test]
