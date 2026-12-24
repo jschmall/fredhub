@@ -383,5 +383,5 @@ hub does not continue without its database.
 
 `scripts/test-fredd-image.sh` checks this without a dongle.
 
-Images are built for amd64 and arm64. A GitHub Actions workflow is ready, but it publishes nothing yet: see
+A GitHub Actions workflow builds and publishes the images for amd64 and arm64: see
 [development.md](../development.md#published-images).
