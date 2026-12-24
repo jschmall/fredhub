@@ -19,6 +19,7 @@ pub(crate) fn line(equations: Vec<(f64, f64)>) -> Line {
         first_signal_rising: false,
         equations,
         status: "inferred".into(),
+        learned: None,
     }
 }
 

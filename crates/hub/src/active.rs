@@ -49,6 +49,9 @@ pub const FIT_WAYSIDES: usize = 3;
 pub const POS_ERR_FRAC: f64 = 0.5;
 /// Approaching trains further out than this are not shown (`too_far`).
 pub const APPROACH_MAX_MI: f64 = 15.0;
+/// ... and on a learned route, which has no miles: more usual minutes of travel from the last
+/// signal site than this (`too_far_time`).
+pub const APPROACH_MAX_MIN: f64 = 20.0;
 /// An approaching train more than [`HOLD_NEAR_MI`] out that came less than [`HOLD_MIN_MI`]
 /// closer over the last [`HOLD_MS`] is not shown (`not_closing`): parked, working a yard, or
 /// signal drops that only look like a train.
@@ -355,6 +358,13 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
         } else {
             state = "approaching";
         }
+    } else if let Some(left) = r["line"]["minutes_left"].as_f64().filter(|m| *m > 0.0) {
+        // a learned route: no miles, but the last site is before the receiver on the way
+        state = "approaching";
+        if left > APPROACH_MAX_MIN {
+            out["hidden"] = json!("too_far_time");
+            out["none"]["position"] = json!("too_far_time");
+        }
     }
 
     if let Some(h) = head_ms {
@@ -391,7 +401,7 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
     }
     // what is not measured yet, while the train is still on its way
     if state == "approaching" || state == "passing" {
-        if r["length"]["block"].is_null() && !ws.is_empty() {
+        if r["length"]["block"].is_null() && !ws.is_empty() && r["line"]["learned"] != true {
             out["none"]["length"] = json!("measured_at_station");
         }
         if r["eot"].is_null() {

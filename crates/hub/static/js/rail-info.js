@@ -84,5 +84,5 @@ export function railHtml(rows, station, first = {}) {
   if (rows.some((r) => r.codes === "unknown" || r.codes === "part")) {
     todo.push(`<h3>Signal codes</h3><p>You cannot import the meaning of signal codes. If all codes of a line are unknown, fredhub cannot find its trains, also with the other information. ${docLink("technical/itc-railroads.md", "See how to help")}</p>`);
   }
-  return `<p class="card-intro">The radio messages do not tell where a signal is. Without this information, fredhub cannot show the positions, arrival times or directions of trains.</p>${table}${todo.length ? `<div class="body su-help rail-todo">${todo.join("")}</div>` : ""}`;
+  return `<p class="card-intro">The radio messages do not tell where a signal is. Without this information, fredhub cannot show the positions, arrival times or compass directions of trains.</p>${table}${todo.length ? `<div class="body su-help rail-todo">${todo.join("")}</div>` : ""}`;
 }

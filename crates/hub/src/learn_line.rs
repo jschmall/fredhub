@@ -528,6 +528,18 @@ impl Route {
         }
     }
 
+    /// The minutes of a site from the first one.
+    pub fn minutes(&self, wiu: &str) -> Option<f64> {
+        self.order.iter().find(|s| s.wiu == wiu).map(|s| s.minutes)
+    }
+
+    /// The usual minutes of travel from a site to the receiver for a train in this direction;
+    /// negative past it. None while the place of the receiver is not known.
+    pub fn minutes_left(&self, wiu: &str, rising: bool) -> Option<f64> {
+        let d = self.station? - self.minutes(wiu)?;
+        Some(if rising { d } else { -d })
+    }
+
     /// The site that a train goes towards: an end of the list.
     pub fn end(&self, rising: bool) -> Option<&Stop> {
         if rising {
@@ -583,23 +595,20 @@ impl Route {
         trk.retain(|t| {
             let (a, b) = (&t.passages[0], &t.passages[t.passages.len() - 1]);
             let way = (a.group - b.group).abs() + 1;
-            let usual = (self.minutes(a) - self.minutes(b)).abs();
+            let usual =
+                (self.order[a.group as usize].minutes - self.order[b.group as usize].minutes).abs();
             let took = (b.drop_ms - a.drop_ms) as f64 / MIN as f64;
             t.passages.len() as f64 >= TRAIN_SHARE * way as f64 && took >= FASTEST * usual
         });
         trk
     }
 
-    fn minutes(&self, p: &train_model::Passage) -> f64 {
-        self.order[p.group as usize].minutes
-    }
-
-    /// When the head of a track of [`Route::tracks`] was at `x` minutes: between the passages on
+    /// When the head of a track along the route was at `x` minutes: between the passages on
     /// either side of it, with their indexes. None before the first and after the last.
     pub fn head_at(&self, t: &train_model::Track, x: f64) -> Option<(i64, (usize, usize))> {
         let ps = &t.passages;
         (1..ps.len()).find_map(|i| {
-            let (a, b) = (self.minutes(&ps[i - 1]), self.minutes(&ps[i]));
+            let (a, b) = (self.minutes(&ps[i - 1].wiu)?, self.minutes(&ps[i].wiu)?);
             let f = (x - a) / (b - a);
             let dt = (ps[i].drop_ms - ps[i - 1].drop_ms) as f64;
             (0.0..=1.0)
@@ -612,10 +621,12 @@ impl Route {
     fn where_at(&self, t: &train_model::Track, ms: i64) -> Option<f64> {
         t.passages.windows(2).find_map(|p| {
             let (a, b) = (p[0].drop_ms, p[1].drop_ms);
-            (a <= ms && ms <= b && a < b).then(|| {
-                let f = (ms - a) as f64 / (b - a) as f64;
-                self.minutes(&p[0]) + f * (self.minutes(&p[1]) - self.minutes(&p[0]))
-            })
+            if !(a <= ms && ms <= b && a < b) {
+                return None;
+            }
+            let f = (ms - a) as f64 / (b - a) as f64;
+            let (x, y) = (self.minutes(&p[0].wiu)?, self.minutes(&p[1].wiu)?);
+            Some(x + f * (y - x))
         })
     }
 }
@@ -642,13 +653,18 @@ pub fn place(
     let hits = |x: f64| -> Vec<f64> {
         at.iter()
             .filter_map(|v| {
-                let near = v.iter().copied().min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))?;
+                let near = v
+                    .iter()
+                    .copied()
+                    .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))?;
                 ((near - x).abs() <= PLACE_NEAR_MIN).then_some(near)
             })
             .collect()
     };
     let steps = (len * 4.0) as usize;
-    let mut best = (0..=steps).map(|k| hits(k as f64 / 4.0)).max_by_key(Vec::len)?;
+    let mut best = (0..=steps)
+        .map(|k| hits(k as f64 / 4.0))
+        .max_by_key(Vec::len)?;
     let x = median(&mut best);
     let n = hits(x).len();
     let p = (2.0 * PLACE_NEAR_MIN / len).min(1.0);
@@ -816,12 +832,7 @@ fn changes_of(sites: &[Site]) -> Vec<Change> {
         .collect()
 }
 
-fn line_json(
-    railroad: i64,
-    line: i64,
-    sites: &[Site],
-    data: Option<&Line>,
-) -> Value {
+fn line_json(railroad: i64, line: i64, sites: &[Site], data: Option<&Line>) -> Value {
     let learned = table_of(railroad).map(|t| learn(sites, &|c| t.class(c).0));
     let state = match &learned {
         None => "no_codes",

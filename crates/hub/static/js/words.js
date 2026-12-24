@@ -324,8 +324,12 @@ export const CLASS_LABEL = {
 
 /** "Southbound": the direction name comes from the line data. */
 export const bound = (dir) => (dir ? `${cap(dir)}bound` : "");
-/** "Southbound train", or "Train, direction unknown". */
-export const trainPhrase = (dir) => (dir ? `${bound(dir)} train` : "Train, direction unknown");
+/** The short name of a signal site: its imported name (not "intermediate", which many have), else its number. */
+export const shortSite = (w) => { const n = String(w?.name || "").trim(); return n && !/^intermediate\b/i.test(n) ? n : String(w?.wiu || "?"); };
+/** "towards CP Hilltop": a direction (`direction` of a train) that fredhub learned from the trains, without a compass; else "". */
+export const towards = (d) => (!d?.value && d?.towards ? `towards ${shortSite(d.towards)}` : "");
+/** "Southbound train", "Train towards CP Hilltop", or "Train, direction unknown". `d`: `direction` of the train. */
+export const trainPhrase = (d) => (d?.value ? `${bound(d.value)} train` : towards(d) ? `Train ${towards(d)}` : "Train, direction unknown");
 
 /** "1 message", "2 messages". */
 export const count = (n, one, many = `${one}s`) => `${Number(n).toLocaleString("en-US")} ${Number(n) === 1 ? one : many}`;

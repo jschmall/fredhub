@@ -3,10 +3,8 @@
 // an order has two ends, but no north or south. Pure: no DOM, testable with node.
 
 import { esc, fmtDate, fmtHm } from "./fmt.js";
-import { cap, count } from "./words.js";
+import { cap, count, shortSite } from "./words.js";
 
-/** The short name of a site: its imported name (not "intermediate", which many have), else its number. */
-export const shortSite = (w) => { const n = String(w?.name || "").trim(); return n && !/^intermediate\b/i.test(n) ? n : String(w?.wiu || "?"); };
 
 const WHY = {
   few_trains: "too few trains",

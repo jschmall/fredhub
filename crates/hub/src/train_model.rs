@@ -22,12 +22,14 @@
 //! while any of its parts is the same (part keys), so links stay valid.
 
 use crate::db::Db;
+use crate::learn_line::Route;
 use crate::{dpu, trains};
 use anyhow::{bail, Result};
 use fredhub_core::itc::codes::{self, Class};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 /// Bump to rebuild the records from the stored data at start-up (those whose data is still stored).
 pub const MODEL_VERSION: i64 = 4;
@@ -102,6 +104,8 @@ pub const NEAR_LINE_M: f64 = 3.0 * M_PER_MILE;
 const MP_ERR_DEFAULT_MI: f64 = 0.2;
 /// Time error of a wayside passage (status messages every ~4 s while a train is near).
 const PASSAGE_ERR_S: f64 = 4.0;
+/// Time error of the head at a learned place of the receiver, from the place alone.
+const PLACE_ERR_S: f64 = 20.0;
 /// EOT closest approach relative to the head at the station.
 const EOT_BEFORE_MS: i64 = MIN;
 const EOT_AFTER_MS: i64 = 15 * MIN;
@@ -110,6 +114,8 @@ const EOT_AFTER_MS: i64 = 15 * MIN;
 /// joins it when the track's head is at most this far out when the EOT is first heard (the rear
 /// is further out still; the 12-10 train's EOT was first heard with its head 15 mi out).
 const EARLY_EOT_MI: f64 = 20.0;
+/// ... on a learned route, which has no miles: this many usual minutes of travel.
+const EARLY_EOT_MIN: f64 = 30.0;
 /// ... and starts at most this long before the track's first wayside or after its head passed.
 const EARLY_EOT_SLACK_MS: i64 = 5 * MIN;
 const HANDOVER_BEFORE_MS: i64 = 5 * MIN;
@@ -152,6 +158,9 @@ pub struct Line {
     /// Milepost equations (back, ahead): the mileposts jump from `back` to `ahead`.
     pub equations: Vec<(f64, f64)>,
     pub status: String,
+    /// No import: a part of a line as its trains show it (`learn_line`). It has no names, no
+    /// `first_signal` and no mileposts; rising = towards the last site of the part.
+    pub learned: Option<Arc<Route>>,
 }
 
 impl Line {
@@ -266,6 +275,23 @@ pub struct Inputs {
 }
 
 impl Inputs {
+    /// Add the learned routes of the lines that have no imported data: an import always wins.
+    pub fn add_routes(&mut self, routes: &[Arc<Route>]) {
+        let known = self.lines.len();
+        for r in routes {
+            let has = |l: &Line| l.railroad == r.railroad && l.line == r.line;
+            if !self.lines[..known].iter().any(has) {
+                self.lines.push(Line {
+                    railroad: r.railroad,
+                    line: r.line,
+                    status: "inferred".into(),
+                    learned: Some(r.clone()),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
     /// What the hub had heard at `now`: for replays and tests that step through time.
     #[cfg(test)]
     pub fn until(&self, now: i64) -> Inputs {
@@ -319,6 +345,9 @@ pub fn station_on_lines(inp: &Inputs) -> Vec<StationOnLine> {
     // with whether the station lies beside the line, not past its end
     let mut all: Vec<(StationOnLine, bool)> = Vec::new();
     for (li, line) in inp.lines.iter().enumerate() {
+        if line.learned.is_some() {
+            continue; // its order is not the milepost order of an import
+        }
         let mut pts: Vec<(f64, (f64, f64))> = inp
             .waysides
             .iter()
@@ -367,6 +396,9 @@ pub fn station_on_line(inp: &Inputs) -> Option<StationOnLine> {
 
 /// Unit vector along a line towards rising group numbers, from its waysides' positions.
 fn rising_axis(inp: &Inputs, line: &Line) -> Option<(f64, f64, f64, f64)> {
+    if line.learned.is_some() {
+        return None; // rising is not the direction of the group numbers
+    }
     let ws: Vec<&Wayside> = inp
         .waysides
         .iter()
@@ -509,7 +541,7 @@ fn passages_by(inp: &Inputs, facing: Facing) -> Vec<(usize, bool, Passage)> {
         let Some(li) = inp
             .lines
             .iter()
-            .position(|l| l.railroad == w.railroad && l.line == w.line)
+            .position(|l| l.railroad == w.railroad && l.line == w.line && l.learned.is_none())
         else {
             continue;
         };
@@ -609,8 +641,39 @@ fn passages_by(inp: &Inputs, facing: Facing) -> Vec<(usize, bool, Passage)> {
 /// it, or one to a later passage, at a similar speed. In 4 days of data of one line, a higher limit
 /// alone joined wrong passages: the legs between 90 and 150 mph had slow legs beside them.
 /// Tracks of fewer than `MIN_PASSAGES` are dropped (signals also drop when a route is set).
+/// The lines without an import have the tracks of their learned routes.
 pub fn tracks(inp: &Inputs) -> Vec<Track> {
-    tracks_by(inp, &line_rule)
+    let mut out = tracks_by(inp, &line_rule);
+    let ws: HashMap<&str, &Wayside> = inp.waysides.iter().map(|w| (w.wiu.as_str(), w)).collect();
+    for (li, l) in inp.lines.iter().enumerate() {
+        let Some(route) = &l.learned else { continue };
+        for mut t in route.tracks(&inp.changes) {
+            t.line = li;
+            for p in &mut t.passages {
+                // the place in the route was the group number; give the site's own back
+                if let Some(w) = ws.get(p.wiu.as_str()) {
+                    p.group = w.group;
+                    p.milepost = w.milepost;
+                    p.cp = w.switches.is_some_and(|n| n > 0);
+                }
+            }
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// When the head of a track of a learned route passed the receiver, at the place that the rear
+/// devices show ([`crate::learn_line::place`]).
+fn at_learned_place(t: &Track, route: &Route) -> Option<AtStation> {
+    let (head_ms, around) = route.head_at(t, route.station?)?;
+    let dt = (t.passages[around.1].drop_ms - t.passages[around.0].drop_ms) as f64 / 1000.0;
+    Some(AtStation {
+        head_ms,
+        err_s: (PLACE_ERR_S.powi(2) + (0.15 * dt).powi(2)).sqrt(),
+        how: "learned_place",
+        around,
+    })
 }
 
 /// As [`tracks`], with the facing of each signal from `facing`.
@@ -1067,9 +1130,16 @@ fn hm(ms: i64) -> String {
 /// on its way to the station: the EOT is first heard while the track approaches (from its first
 /// wayside, less a little, until its head reaches the station), the head is then at most
 /// [`EARLY_EOT_MI`] out on the side the track comes from, and the EOT's closest approach, if
-/// one is known, is not before the head passed. Returns the head's distance out at the EOT's
-/// start (smaller fits better).
-fn early_eot_fit(t: &Track, station: Option<&AtStation>, st_mp: f64, e: &Eot) -> Option<f64> {
+/// one is known, is not before the head passed. `left`: how far the head at a passage still has to
+/// go to the station (miles; minutes on a learned route), at most `far`. Returns the head's
+/// distance out at the EOT's start (smaller fits better).
+fn early_eot_fit(
+    t: &Track,
+    station: Option<&AtStation>,
+    left: &dyn Fn(&Passage) -> Option<f64>,
+    far: f64,
+    e: &Eot,
+) -> Option<f64> {
     let ps = &t.passages;
     let start = e.train.start_ms;
     let first = ps.first()?.drop_ms;
@@ -1078,21 +1148,20 @@ fn early_eot_fit(t: &Track, station: Option<&AtStation>, st_mp: f64, e: &Eot) ->
         return None;
     }
     if let (Some((c, _, _)), Some(h)) = (e.closest, head) {
-        if station.is_some_and(|a| a.how == "interpolated") && c < h - EOT_BEFORE_MS {
+        if station.is_some_and(|a| a.how != "extrapolated") && c < h - EOT_BEFORE_MS {
             return None; // the EOT passed before this head did: another train
         }
     }
     // the head when the EOT was first heard: the last wayside passed by then (or the first)
     let at = ps
         .iter()
-        .filter(|p| p.mp.is_some())
+        .filter(|p| left(p).is_some())
         .take_while(|p| p.drop_ms <= start)
         .last()
-        .or_else(|| ps.iter().find(|p| p.mp.is_some()))?;
-    let d = if t.rising { 1.0 } else { -1.0 };
-    let out = (st_mp - at.mp?) * d;
+        .or_else(|| ps.iter().find(|p| left(p).is_some()))?;
+    let out = left(at)?;
     // on the approach side (a little past the station still counts: rough mileposts)
-    (-0.5..=EARLY_EOT_MI).contains(&out).then_some(out)
+    (-0.5..=far).contains(&out).then_some(out)
 }
 
 /// Build the records from the inputs.
@@ -1103,7 +1172,10 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
     let mut recs: Vec<Rec> = Vec::new();
     // tracks first: those passing the station anchor a passage
     for (i, t) in trk.iter().enumerate() {
-        let station = on(t.line).and_then(|s| at_station(t, s.mp, &line_mps(inp, t.line)));
+        let station = match &inp.lines[t.line].learned {
+            Some(route) => at_learned_place(t, route),
+            None => on(t.line).and_then(|s| at_station(t, s.mp, &line_mps(inp, t.line))),
+        };
         recs.push(Rec {
             track: Some(i),
             station,
@@ -1180,7 +1252,8 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
     // A wrong join with two trains on their way is avoided by joining only when exactly one
     // track fits, on any line of the station; with two the EOT waits for its closest approach
     // (noted as ambiguous).
-    if !sts.is_empty() {
+    let placed = |l: &Line| l.learned.as_ref().is_some_and(|r| r.station.is_some());
+    if !sts.is_empty() || inp.lines.iter().any(placed) {
         for (k, e) in inp.eot.iter().enumerate() {
             let t = &e.train;
             // a moving train's EOT; HOT-only polling and parked units never join early
@@ -1192,10 +1265,20 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
                 let Some(tr) = r.track.map(|i| &trk[i]) else {
                     continue;
                 };
-                let Some(s) = on(tr.line).filter(|_| r.eot.is_none()) else {
+                if r.eot.is_some() {
                     continue;
+                }
+                let at = r.station.as_ref();
+                let fit = if let Some(route) = &inp.lines[tr.line].learned {
+                    let left = |p: &Passage| route.minutes_left(&p.wiu, tr.rising);
+                    early_eot_fit(tr, at, &left, EARLY_EOT_MIN, e)
+                } else if let Some(s) = on(tr.line) {
+                    let d = if tr.rising { 1.0 } else { -1.0 };
+                    early_eot_fit(tr, at, &|p| Some((s.mp - p.mp?) * d), EARLY_EOT_MI, e)
+                } else {
+                    None
                 };
-                if let Some(c) = early_eot_fit(tr, r.station.as_ref(), s.mp, e) {
+                if let Some(c) = fit {
                     cand.push((c, ri));
                 }
             }
@@ -1430,6 +1513,11 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
     let mut v = json!({});
     let mut notes = r.notes.clone();
 
+    // on a learned route the parts fit by time alone: possible, not probable
+    let on_learned = r
+        .track
+        .is_some_and(|i| inp.lines[trk[i].line].learned.is_some());
+
     // EOT part: the old fields at the top level
     let eot = r.eot.map(|k| &inp.eot[k]);
     // more than one line near: the distance of the line whose signals it passed
@@ -1467,7 +1555,7 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
             "closest": e.closest.filter(|_| !r.eot_early).map(|(ms, how, err)| json!({
                 "ms": ms, "method": how, "error_s": err.round(), "source": "eot",
                 "confidence": if how == "doppler" { "probable" } else { "possible" }})),
-            "confidence": if r.eot_early { "possible" } else if r.track.is_some() { "probable" } else { "confirmed" },
+            "confidence": if r.eot_early || on_learned { "possible" } else if r.track.is_some() { "probable" } else { "confirmed" },
             "join": if r.track.is_none() { Value::Null } else if r.eot_early { json!("presence_overlap") } else { json!("closest_approach") },
         });
     } else {
@@ -1479,6 +1567,7 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
     let mut wspeed: Option<Value> = None;
     let mut dir_sources: Vec<Value> = Vec::new();
     let mut dir_value: Option<String> = None;
+    let mut towards: Option<&crate::learn_line::Stop> = None;
     if let Some(t) = track {
         let line = &inp.lines[t.line];
         keys.push(t.key(&inp.lines));
@@ -1499,11 +1588,21 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
                 _ => 0,
             })
             .unwrap_or("inferred");
-        let name = line.dir_name(t.rising).to_string();
-        dir_sources.push(json!({"value": name, "rising_groups": t.rising, "source": "itc",
-            "method": "wayside_sequence", "waysides": t.passages.len(),
-            "confidence": if line.status == "confirmed" && status == "confirmed" { "confirmed" } else { "inferred" }}));
-        dir_value = Some(name);
+        if let Some(route) = &line.learned {
+            // no compass: the direction is the site at the end of the route. The groups can run
+            // the other way, so `rising_groups` is not said
+            towards = route.end(t.rising);
+            dir_sources.push(
+                json!({"value": null, "source": "itc", "method": "learned_order",
+                "waysides": t.passages.len(), "confidence": "inferred"}),
+            );
+        } else {
+            let name = line.dir_name(t.rising).to_string();
+            dir_sources.push(json!({"value": name, "rising_groups": t.rising, "source": "itc",
+                "method": "wayside_sequence", "waysides": t.passages.len(),
+                "confidence": if line.status == "confirmed" && status == "confirmed" { "confirmed" } else { "inferred" }}));
+            dir_value = Some(name);
+        }
         v["waysides"] = Value::Array(
             t.passages
                 .iter()
@@ -1518,6 +1617,11 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
                 .collect(),
         );
         v["line"] = json!({"railroad": line.railroad, "line": line.line});
+        if let Some(route) = &line.learned {
+            v["line"]["learned"] = json!(true);
+            let left = route.minutes_left(&last.wiu, t.rising);
+            v["line"]["minutes_left"] = json!(left.map(|m| (m * 10.0).round() / 10.0));
+        }
         if let Some(s) = &r.station {
             wspeed = wayside_speed(t, s.around);
             v["at_station"] = json!({"head_ms": s.head_ms, "error_s": s.err_s.round(),
@@ -1623,6 +1727,9 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
         (_, true) => Value::Null,
         (val, false) => json!({"value": val, "disagree": disagree, "sources": dir_sources}),
     };
+    if let Some(s) = towards {
+        v["direction"]["towards"] = json!({"wiu": s.wiu, "name": s.name});
+    }
 
     // DPU
     if let Some((di, conf)) = r.dpu {
@@ -1693,22 +1800,40 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
     }
     // why a value is missing although its decoder supplies it (codes in js/fmt.js REASONS)
     let mut none = json!({});
-    if track.is_some() {
+    let learned = track.and_then(|t| inp.lines[t.line].learned.as_ref());
+    if let Some(route) = learned {
+        // no miles: no speed and no length, however many sites it passed
+        for k in ["speed_wayside", "length", "legs"] {
+            none[k] = json!("no_mileposts");
+        }
+        if eot.is_some() && r.station.is_some() {
+            none["length_eot"] = json!("no_mileposts");
+        }
+        none["direction"] = json!("no_compass");
         if r.station.is_none() {
+            none["at_station"] = json!(if route.station.is_some() {
+                "not_at_station"
+            } else {
+                "place_not_known"
+            });
+        }
+    }
+    if track.is_some() {
+        if r.station.is_none() && learned.is_none() {
             none["at_station"] = json!(if st.is_some() {
                 "not_at_station"
             } else {
                 "no_station_on_line"
             });
         }
-        if wspeed.is_none() {
+        if wspeed.is_none() && learned.is_none() {
             none["speed_wayside"] = json!(if r.station.is_none() {
                 "not_at_station"
             } else {
                 "too_few_waysides"
             });
         }
-        if length.get("block").is_none() {
+        if length.get("block").is_none() && learned.is_none() {
             none["length"] = json!(if wspeed.is_none() {
                 "no_wayside_speed"
             } else {
@@ -1811,6 +1936,7 @@ pub fn parse_lines(tsv: &str) -> Result<Vec<(Line, Option<String>)>> {
                 },
                 equations,
                 status: status.into(),
+                learned: None,
             },
             Some(get(col("evidence")).to_string()).filter(|s| !s.is_empty()),
         ));
@@ -2044,6 +2170,7 @@ impl Db {
                     })
                     .collect(),
                 status: r.get(6)?,
+                learned: None,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -2677,6 +2804,10 @@ fn parts_near(c: &rusqlite::Connection, recs: &[Value]) -> Result<HashSet<String
 /// The database as the updates use it: a job on the records reads for some time, and stores
 /// for a much shorter time.
 pub trait Store {
+    /// The learned routes of the lines without imported data.
+    fn routes(&self) -> Arc<Vec<Arc<Route>>> {
+        Arc::default()
+    }
     fn read<T>(&self, f: impl FnOnce(&Db) -> Result<T>) -> Result<T>;
     fn write<T>(&self, f: impl FnOnce(&mut Db) -> Result<T>) -> Result<T>;
 }
@@ -2792,7 +2923,8 @@ pub fn rebuild_window(
     tracks_m: &[f64],
     station: Option<(f64, f64)>,
 ) -> Result<usize> {
-    let inp = db.read(|db| db.train_inputs(from, to, margin, gap_ms, tracks_m, station))?;
+    let mut inp = db.read(|db| db.train_inputs(from, to, margin, gap_ms, tracks_m, station))?;
+    inp.add_routes(&db.routes());
     let recs = build(&inp);
     db.write(|db| db.store_records(from, to, &recs, margin == FULL_MARGIN_MS))
 }

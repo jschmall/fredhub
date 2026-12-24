@@ -141,6 +141,7 @@ const words = (s) => String(s ?? "").replace(/_/g, " ");
 /** How the hub found a value (the API's `method`), in plain words. */
 export const METHODS = {
   base_order: "order of the radio towers", handover: "tower change", wayside_sequence: "order of the signal sites",
+  learned_order: "order of the signal sites, learned from the trains", learned_place: "place where the rear devices are nearest",
   waysides: "times at the signal sites", block_clearing: "signal times", doppler: "frequency change of the rear device",
   eot_closest_after_head: "time of the rear device after the front", rf_peak: "strongest signal",
 };
@@ -195,6 +196,10 @@ export const REASONS = {
   no_station_on_line: "The station is not on this rail line, or fredhub has no data for this line.",
   no_hot_command: "fredhub heard no front device for this train.",
   no_dpu: "fredhub heard no remote locomotives for this train.",
+  no_mileposts: "fredhub does not know the distances between the signal sites on this rail line.",
+  no_compass: "The signals do not show the compass direction.",
+  place_not_known: "fredhub does not know yet where trains on this rail line pass the station.",
+  too_far_time: "This page shows trains that are about 20 minutes away or less.",
   too_far: "This page shows trains up to 15 miles away.",
   not_closing: "It does not come nearer.",
   no_handover_near_head: "No locomotive radio matches the time of this train.",

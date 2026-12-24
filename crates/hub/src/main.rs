@@ -219,6 +219,8 @@ struct AppState {
     model_stats: Mutex<ModelStats>,
     /// The last answer of `/api/itc/lines/learned`; none after a wayside or line import.
     learned: Mutex<Option<Value>>,
+    /// The learned routes that the train model uses (`train_model_loop` works them out).
+    routes: Mutex<Arc<Vec<Arc<learn_line::Route>>>>,
 }
 
 /// `/api/itc/lines/learned` is worked out again when its last answer is older than this.
@@ -472,6 +474,9 @@ impl train_model::Store for AppState {
     fn write<T>(&self, f: impl FnOnce(&mut Db) -> Result<T>) -> Result<T> {
         f(&mut self.db.lock().unwrap())
     }
+    fn routes(&self) -> Arc<Vec<Arc<learn_line::Route>>> {
+        self.routes.lock().unwrap().clone()
+    }
 }
 
 /// Read-only connections to `path` (none for an in-memory database).
@@ -575,6 +580,7 @@ async fn main() -> Result<()> {
         live_counts: Mutex::default(),
         model_stats: Mutex::default(),
         learned: Mutex::default(),
+        routes: Mutex::default(),
     });
     {
         let st = state.clone();
@@ -1922,6 +1928,17 @@ const FULL_EVERY_MS: i64 = 5 * 60_000;
 /// Fast update of the open records: at most this often, after new evidence.
 const FAST_EVERY_MS: i64 = 5_000;
 
+/// The lines without imported data are learned again from their trains this often.
+const ROUTES_EVERY_MS: i64 = 60 * 60_000;
+
+/// Learn the routes of the lines without imported data. After an error the last ones stay.
+fn learn_routes(st: &AppState, now: i64) {
+    match train_model::Store::read(st, |db| db.learned_routes(now)) {
+        Ok(r) => *st.routes.lock().unwrap() = Arc::new(r.into_iter().map(Arc::new).collect()),
+        Err(e) => eprintln!("fredhub: learning the lines failed: {e}"),
+    }
+}
+
 /// Build the train model from the stored data (all of it when the model version changed or
 /// the line data was imported, the newer part when the ITC model version changed), then keep it current: the open records within seconds of new
 /// evidence (A4), the last day every [`FULL_EVERY_MS`]. Each update sends the `train` live
@@ -1934,9 +1951,15 @@ fn train_model_loop(st: St) {
     let gap = st.cfg.train_gap_ms;
     // 0, not i64::MIN: `now - i64::MIN` overflows (wraps in release, so nothing would ever run)
     let (mut last_full, mut last_fast, mut last_refresh) = (0i64, 0i64, 0i64);
+    let mut last_learn = 0i64;
     loop {
         let now = chrono::Utc::now().timestamp_millis();
         let tracks_m = track_distances(&st);
+        // before a rebuild: it needs the rear devices of the records that a rebuild clears first
+        if now - last_learn >= ROUTES_EVERY_MS || !st.trains_ready.load(Ordering::Acquire) {
+            learn_routes(&st, now);
+            last_learn = now;
+        }
         if !st.trains_ready.load(Ordering::Acquire) {
             let t0 = std::time::Instant::now();
             let current = st.read().train_model_current().unwrap_or(false);
@@ -2929,6 +2952,7 @@ pub(crate) mod tests {
             live_counts: Default::default(),
             model_stats: Default::default(),
             learned: Default::default(),
+            routes: Default::default(),
         })
     }
 

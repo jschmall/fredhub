@@ -8,7 +8,7 @@
 // is shown but has no value says why ("—" with the reason, the API's `none`, A5).
 
 import { esc, num, fmtTime, fmtHm, fmtDate, fmtValue, fmtMph, fmtErr, noneMark, srcChip, disagreeBadge, dur, reasonText, LEGEND, MAX_LENGTH_MI, METHODS, stationName, term, tip, withStation } from "./fmt.js";
-import { RECEIVERS, SIGNALS, cap, confidence, count, powerText, signalClass, trainPhrase } from "./words.js";
+import { RECEIVERS, SIGNALS, cap, confidence, count, powerText, signalClass, shortSite, towards, trainPhrase } from "./words.js";
 import { locosInOrder, roadHtml, stateBadge, stateOf } from "./live-model.js";
 import { risingMileposts } from "./trains-model.js";
 
@@ -57,7 +57,7 @@ export function dirArrow(r) {
 }
 
 /** The page title: "Southbound train", "Train, direction unknown", or what the record is. */
-export const trainTitle = (r, vis) => CLASS_TITLE[r.class] || (vis.itc.show ? trainPhrase(r.direction?.value) : "Train");
+export const trainTitle = (r, vis) => CLASS_TITLE[r.class] || (vis.itc.show ? trainPhrase(r.direction) : "Train");
 
 /** The state now, or what fredhub knows of a train from the past. */
 export function stateLabel(r) {
@@ -81,6 +81,7 @@ export function heroHtml(r, vis, store) {
 const METHOD = {
   interpolated: "Estimated between two signal sites",
   extrapolated: "Estimated after the last signal site",
+  learned_place: "Estimated from the place where the rear devices are nearest",
 };
 
 /** The tiles: front passed, speed, length (ITC), rear passed (EOT), how long fredhub heard it. */
@@ -329,6 +330,11 @@ const EVIDENCE = {
 /** How fredhub knows the direction: the evidence table and "N of M results agree". */
 export function directionHtml(r) {
   const d = r.direction;
+  if (towards(d)) {
+    const n = count((r.waysides || []).length, "signal site");
+    return { head: "", body: `<p class="body">The train passed ${n} towards <a href="#/wayside/${esc(d.towards.wiu)}">${esc(shortSite(d.towards))}</a>, the last site in this direction. `
+      + `fredhub learned the order of the sites from the trains, so this direction is estimated. ${reasonText("no_compass")} <a href="#/waysides?info=1">See the rail information →</a></p>` };
+  }
   if (!d?.value) return { head: "", body: reasonBody(r, "direction", "not_measured") };
   const byRadio = new Map((r.locos || []).map((l) => [l.radio_id, plainRoad(l)]));
   const name = (radio) => esc(byRadio.get(radio) || `radio ID ${radio}`);

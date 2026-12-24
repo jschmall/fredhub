@@ -5,7 +5,7 @@
 // with visible / isLive / chipLive), so node --test can render with any subset of sources.
 
 import { esc, num, fmtHm, fmtMph, fmtValue, disagreeBadge, noneMark, ago, dayKey, lengthPhrase, reasonText, stationName, tip } from "./fmt.js";
-import { STATES, WORDS, bound, cap, count, powerText, trainPhrase } from "./words.js";
+import { STATES, WORDS, bound, cap, count, powerText, shortSite, towards, trainPhrase } from "./words.js";
 
 // ---------------------------------------------------------------- header
 
@@ -99,7 +99,7 @@ export function heldHtml(held, src) {
   if (!held.length || !src.visible("itc")) return "";
   const one = (t) => {
     // a track that does not come nearer can be parked cars or a yard: only possibly a train
-    const what = t.hidden === "not_closing" ? "a possible train" : t.direction?.value ? `a ${t.direction.value}bound train` : "a train";
+    const what = t.hidden === "not_closing" ? "a possible train" : t.direction?.value ? `a ${t.direction.value}bound train` : `a train ${towards(t.direction)}`.trim();
     const mi = t.distance_mi != null ? ` ${miles(t.distance_mi, 0)} from ${stationName()}` : "";
     return esc(`Not shown: ${what}${mi}. ${reasonText(t.hidden)}`);
   };
@@ -110,14 +110,14 @@ export function heldHtml(held, src) {
 export function bandLabel(t, src) {
   const arrow = t.position?.rising_mileposts == null ? "" : t.position.rising_mileposts ? "▶" : "◀";
   const { lead, more } = trainName(t, src);
-  const name = lead?.number ? `${plainRoad(lead)}${more.length ? ` +${more.length}` : ""}` : trainPhrase(t.direction?.value);
+  const name = lead?.number ? `${plainRoad(lead)}${more.length ? ` +${more.length}` : ""}` : trainPhrase(t.direction);
   return t.position?.rising_mileposts ? `${name} ${arrow}` : `${arrow} ${name}`.trim();
 }
 
 /** The label beside a bar on the track diagram: "XR 4417 · 47 mph". */
 export function diagramLabel(t, src) {
   const { lead } = trainName(t, src);
-  const name = lead?.number ? plainRoad(lead) : trainPhrase(t.direction?.value);
+  const name = lead?.number ? plainRoad(lead) : trainPhrase(t.direction);
   const v = t.speeds?.wayside?.mph;
   return v != null ? `${name} · ${Math.round(v)} mph` : name;
 }
@@ -224,12 +224,20 @@ export function etaText(s, err) {
   return `in about ${count(m, "minute")}${hi > lo ? ` <span class="err">(${lo} to ${hi} minutes)</span>` : ""}`;
 }
 
+const LEARNED_DIR = "fredhub learned the order of the signal sites from the trains. It does not know the compass direction.";
+/** A train on a line without line data: the last signal site that it passed, or "". */
+const lastSite = (t) => {
+  const w = t.line?.learned && [...(t.waysides || [])].sort((a, b) => a.head_ms - b.head_ms).at(-1);
+  return w ? `It passed signal site ${esc(shortSite(w))} at ${fmtHm(w.head_ms)}.` : "";
+};
+
 /** State chip and the sentence that tells where the train is. */
 export function stateParts(t, src) {
   const itc = src.visible("itc"), at = esc(stationName()), k = itc || t.state === "heard" ? stateOf(t) : t.state;
   const out = [];
   if (k === "approaching" && itc) {
     if (t.distance_mi != null) out.push(`${miles(t.distance_mi)} from ${at}.`);
+    out.push(lastSite(t));
     if (t.eta_s != null) out.push(`The front arrives ${etaText(t.eta_s, t.eta_error_s)}.`);
   } else if (k === "away") {
     const p = placeOn(t), c = p.cont ?? p.mp, d = t.position?.mp_cont != null ? Math.abs(t.position.mp_cont - c) : null;
@@ -241,6 +249,7 @@ export function stateParts(t, src) {
   } else if (k === "nearby" && src.visible("eot")) {
     out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}, then the train stopped at ${fmtHm(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtHm(t.nearby.last_ms)}.`);
   } else if (k === "heard") {
+    if (itc) out.push(lastSite(t));
     if (itc && t.position?.milepost != null) out.push(`Near mile marker ${num(t.position.milepost, 0)}.`);
     const eot = t.eot && src.visible("eot"), dpu = !eot && t.dpu && src.visible("dpu");
     if (eot || dpu) out.push(`fredhub hears the ${eot ? "rear device" : "remote locomotives"} of this train.`, `First heard: ${fmtHm(eot ? t.eot.start_ms : t.dpu.start_ms)}.`);
@@ -324,7 +333,7 @@ const ARROWS = {
   false: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 16 4v16z"/></svg>`,
 };
 
-const phraseOf = (t, f) => (f.direction ? trainPhrase(t.direction?.value) : "Train");
+const phraseOf = (t, f) => (f.direction ? trainPhrase(t.direction) : "Train");
 
 /** The fold with device numbers and radio data: [label, html] rows of the receivers that are on. */
 export function techRows(t, src) {
@@ -359,7 +368,7 @@ export function cardHtml(t, src, { fresh = false, tech = false } = {}) {
   const speed = t.speeds?.wayside?.mph != null, length = t.length?.block?.miles != null;
   if (f.speed && speed) fact("Speed", `about ${speedHtml(t, src)}`);
   if (f.length && length) fact("Length", lengthHtml(t));
-  if (f.speed && st.key === "approaching" && !(speed && length)) {
+  if (f.speed && st.key === "approaching" && !t.line?.learned && !(speed && length)) {
     const what = !speed && !length ? "the speed and the length" : speed ? "the length" : "the speed";
     notes.push(`fredhub measures ${what} when the train passes ${esc(stationName())}.`);
   }
@@ -420,9 +429,9 @@ export function earlierToday(records, activeIds, now = Date.now()) {
 
 export const onlyVisits = (r) => Array.isArray(r.parts) && r.parts.length > 0 && r.parts.every((k) => String(k).startsWith("visit:"));
 
-/** Direction as a word: "Southbound", or "Unknown". */
+/** Direction as a word: "Southbound", "Towards CP Hilltop" (learned from the trains), or "Unknown". */
 export const directionHtml = (t) => (t.direction?.value ? `<span class="dir">${esc(bound(t.direction.value))}</span>${t.direction.disagree ? disagreeBadge("", "Two methods gave different directions.") : ""}`
-  : `<span class="none">Unknown</span>`);
+  : towards(t.direction) ? `<span class="dir"${tip(LEARNED_DIR, { word: "direction" })}>${esc(cap(towards(t.direction)))}</span>` : `<span class="none">Unknown</span>`);
 
 /**
  * When the train was at the station: { ms, note }. The front passed (signal sites), else the rear
@@ -455,5 +464,5 @@ export function emptyText(last, src) {
   const lead = locosInOrder(last).find((l) => l.number);
   const loco = lead ? ` (locomotive ${esc(plainRoad(lead))})` : "";
   if (at.note === "First heard") return `${none} fredhub first heard the last train at ${fmtHm(at.ms)}${loco}.`;
-  return `${none} The last train ${dir ? `went ${esc(dir)}` : "passed"} at ${fmtHm(at.ms)}${loco}.`;
+  return `${none} The last train ${dir ? `went ${esc(dir)}` : towards(last.direction) ? `went ${esc(towards(last.direction))}` : "passed"} at ${fmtHm(at.ms)}${loco}.`;
 }

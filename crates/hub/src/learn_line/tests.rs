@@ -174,6 +174,7 @@ fn the_end_with_the_higher_groups_is_last() {
         first_signal_rising: true,
         equations: vec![],
         status: "inferred".into(),
+        learned: None,
     };
     assert_eq!(against(&sites, p, &line), vec![]);
     line.first_signal_rising = false;
@@ -630,6 +631,159 @@ fn prod_learn() {
     );
 }
 
+/// The hub's records of a line without an import: `runs` trains, each heard with its rear device
+/// near `x` minutes from the first site. Returns the routes, the inputs, and the head times there.
+fn route_case(n: usize, rear: bool) -> (Vec<std::sync::Arc<Route>>, Inputs, Vec<i64>) {
+    let mut r = Rng(21);
+    let runs = traffic(8, n, &mut r);
+    let sites = signals(&[10, 20, 30, 40, 50, 60, 70, 80], &runs);
+    // the receiver is half way between the sites 3 and 4
+    let heads: Vec<i64> = runs
+        .iter()
+        .map(|run| {
+            let at = |w: usize| run.iter().find(|p| p.0 == w).unwrap().1;
+            (at(3) + at(4)) / 2
+        })
+        .collect();
+    let d = db_with(802, &sites);
+    if rear {
+        for (k, h) in heads.iter().enumerate() {
+            let rec = json!({"eot": {"closest": {"ms": h + REAR_MS}}}).to_string();
+            d.conn
+                .execute(
+                    "INSERT INTO train_records (id, anchor_ms, start_ms, end_ms, keys, record) VALUES (?1, ?2, ?2, ?2, '', ?3)",
+                    params![k as i64 + 1, h, rec],
+                )
+                .unwrap();
+        }
+    }
+    let now = heads[n - 1] + HOUR;
+    let routes: Vec<_> = d
+        .learned_routes(now)
+        .unwrap()
+        .into_iter()
+        .map(std::sync::Arc::new)
+        .collect();
+    let inp = d.train_inputs(0, now, 0, 120_000, &[], None).unwrap();
+    (routes, inp, heads)
+}
+
+#[test]
+fn trains_without_an_import_get_records_and_a_time_at_the_receiver() {
+    let (routes, mut inp, heads) = route_case(24, true);
+    assert_eq!(routes.len(), 1);
+    let x = routes[0].station.unwrap();
+    let (a, b) = (routes[0].order[3].minutes, routes[0].order[4].minutes);
+    assert!((x - (a + b) / 2.0).abs() < 0.5, "{x} between {a} and {b}");
+    assert!(
+        train_model::build(&inp).is_empty(),
+        "nothing without the routes"
+    );
+    inp.add_routes(&routes);
+    let recs = train_model::build(&inp);
+    assert_eq!(recs.len(), 24);
+    for r in &recs {
+        let h = r["at_station"]["head_ms"].as_i64().unwrap();
+        assert!(heads.iter().any(|t| (t - h).abs() < 40_000), "{r}");
+        assert_eq!(r["at_station"]["method"], "learned_place");
+        assert_eq!(r["line"]["learned"], true);
+        // no compass and no miles: said, not guessed
+        assert!(r["direction"]["value"].is_null());
+        let first = r["waysides"][0]["group"].as_i64().unwrap();
+        let end = if first < 40 {
+            "780299908003"
+        } else {
+            "780299901003"
+        };
+        assert_eq!(r["direction"]["towards"]["wiu"], end);
+        assert_eq!(r["none"]["direction"], "no_compass");
+        assert_eq!(r["none"]["speed_wayside"], "no_mileposts");
+        assert!(r["speeds"]["wayside"].is_null() && r["length"]["block"].is_null());
+    }
+}
+
+#[test]
+fn without_rear_devices_the_place_of_the_receiver_stays_unknown() {
+    let (routes, mut inp, _) = route_case(24, false);
+    assert_eq!(routes[0].station, None);
+    inp.add_routes(&routes);
+    let recs = train_model::build(&inp);
+    assert_eq!(recs.len(), 24);
+    for r in &recs {
+        assert!(r["at_station"].is_null() && r["line"]["minutes_left"].is_null());
+        assert_eq!(r["none"]["at_station"], "place_not_known");
+    }
+}
+
+#[test]
+fn rear_devices_at_random_times_give_no_place() {
+    let (routes, inp, heads) = route_case(24, true);
+    let trk = routes[0].tracks(&inp.changes);
+    let mut r = Rng(5);
+    let span = (heads[23] - heads[0]) as f64;
+    let any: Vec<i64> = (0..40)
+        .map(|_| heads[0] + (r.next() * span) as i64)
+        .collect();
+    assert_eq!(place(&routes[0], &trk, &any), None);
+    // few: not yet
+    let few: Vec<i64> = heads[..3].iter().map(|h| h + REAR_MS).collect();
+    assert_eq!(place(&routes[0], &trk, &few), None);
+}
+
+#[test]
+fn an_import_wins_over_the_learned_route() {
+    let (routes, mut inp, _) = route_case(24, true);
+    inp.lines.push(Line {
+        railroad: 802,
+        line: 999,
+        rising: "north".into(),
+        falling: "south".into(),
+        status: "inferred".into(),
+        ..Default::default()
+    });
+    let want = train_model::build(&inp);
+    inp.add_routes(&routes);
+    assert_eq!(inp.lines.len(), 1);
+    assert_eq!(train_model::build(&inp), want);
+    assert!(want.iter().all(|r| r["direction"]["value"].is_string()));
+}
+
+#[test]
+fn a_train_on_a_learned_route_on_the_live_page() {
+    use crate::active::{activate, Geo};
+    let (routes, inp, heads) = route_case(24, true);
+    let geo = Geo::new(Vec::new(), inp.waysides.clone(), None);
+    let state = |now: i64| {
+        let mut i = inp.until(now);
+        i.add_routes(&routes);
+        let recs = train_model::build(&i);
+        let mut a: Vec<Value> = recs.iter().filter_map(|r| activate(r, &geo, now)).collect();
+        assert!(a.len() < 2, "one train at a time");
+        a.pop()
+    };
+    // a train up the line, from site 0; the third site makes it a train
+    let h = heads[20];
+    let on_way = state(h - 30_000).unwrap();
+    assert_eq!(on_way["state"], "approaching", "{on_way}");
+    assert!(
+        on_way["eta_s"].is_null()
+            && on_way["distance_mi"].is_null()
+            && on_way["position"].is_null()
+    );
+    // the head time is known at the next site
+    let here = state(h + 2 * MIN + 45_000).unwrap();
+    assert!(here["head_ms"].is_i64(), "{here}");
+    assert_ne!(here["state"], "approaching");
+    assert!(state(h + 40 * MIN).is_none());
+    // far out: not shown, with the reason
+    let far: Value = {
+        let mut r = on_way.clone();
+        r["line"]["minutes_left"] = json!(45.0);
+        activate(&r, &geo, h - 30_000).unwrap()
+    };
+    assert_eq!(far["hidden"], "too_far_time");
+}
+
 /// Learned routes against imported line data on a copy of a hub's database (private; the copy is
 /// changed): `FREDHUB_ROUTE_DB`, `FREDHUB_STATION` (lat,lon). Prints counts only.
 #[test]
@@ -648,7 +802,9 @@ fn prod_routes() {
     let now: i64 = {
         let d = db.lock().unwrap();
         d.conn
-            .query_row("SELECT MAX(ts_ms) FROM itc_wayside_changes", [], |r| r.get(0))
+            .query_row("SELECT MAX(ts_ms) FROM itc_wayside_changes", [], |r| {
+                r.get(0)
+            })
             .unwrap()
     };
     train_model::rebuild_all(&db, now, 0, 120_000, &[], station).unwrap();
@@ -663,44 +819,156 @@ fn prod_routes() {
     })
     .unwrap()
     .mp;
-    db.lock().unwrap().conn.execute("DELETE FROM itc_lines", []).unwrap();
+    db.lock()
+        .unwrap()
+        .conn
+        .execute("DELETE FROM itc_lines", [])
+        .unwrap();
     let t0 = std::time::Instant::now();
     let routes = db.lock().unwrap().learned_routes(now).unwrap();
     eprintln!("learned in {:?}: {} routes", t0.elapsed(), routes.len());
     let d = db.lock().unwrap();
-    let closest: Vec<i64> = truth.iter().filter_map(|r| r["eot"]["closest"]["ms"].as_i64()).collect();
-    let joined = truth.iter().filter(|r| r["at_station"].is_object() && r["eot"].is_object()).count();
+    let closest: Vec<i64> = truth
+        .iter()
+        .filter_map(|r| r["eot"]["closest"]["ms"].as_i64())
+        .collect();
+    let joined = truth
+        .iter()
+        .filter(|r| r["at_station"].is_object() && r["eot"].is_object())
+        .count();
     let with = truth.iter().filter(|r| r["waysides"].is_array()).count();
     let at_st = truth.iter().filter(|r| r["at_station"].is_object()).count();
     eprintln!("import: {} records, {with} with signals, {at_st} at the station, {joined} of them with EOT; {} EOT with closest", truth.len(), closest.len());
-    let sites: Vec<Site> = d.heard_lines(now, |_, _| true).unwrap().into_values().flatten().collect();
+    let sites: Vec<Site> = d
+        .heard_lines(now, |_, _| true)
+        .unwrap()
+        .into_values()
+        .flatten()
+        .collect();
     for r in &routes {
         let trk = r.tracks(&changes_of(&sites));
         let p = place(r, &trk, &closest);
         // the true place: the station milepost between the learned minutes of the sites around it
-        let mut m: Vec<(f64, f64)> = r.order.iter().filter_map(|s| {
-            let w = ways.iter().find(|w| w.wiu == s.wiu)?;
-            Some((line.cont(w.milepost?), s.minutes))
-        }).collect();
+        let mut m: Vec<(f64, f64)> = r
+            .order
+            .iter()
+            .filter_map(|s| {
+                let w = ways.iter().find(|w| w.wiu == s.wiu)?;
+                Some((line.cont(w.milepost?), s.minutes))
+            })
+            .collect();
         m.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let t = m.windows(2).find(|w| w[0].0 <= sm && sm <= w[1].0).map(|w| {
-            w[0].1 + (sm - w[0].0) / (w[1].0 - w[0].0) * (w[1].1 - w[0].1)
-        });
-        eprintln!("{} sites, {:.1} min, {} tracks; place {:?}, by the import {:?}", r.order.len(), r.order.last().unwrap().minutes, trk.len(), p, t);
+        let t = m
+            .windows(2)
+            .find(|w| w[0].0 <= sm && sm <= w[1].0)
+            .map(|w| w[0].1 + (sm - w[0].0) / (w[1].0 - w[0].0) * (w[1].1 - w[0].1));
+        eprintln!(
+            "{} sites, {:.1} min, {} tracks; place {:?}, by the import {:?}",
+            r.order.len(),
+            r.order.last().unwrap().minutes,
+            trk.len(),
+            p,
+            t
+        );
         // per train: the head time at the learned place against the one by the import
         let mut diff = Vec::new();
         let mut none = 0;
         for x in truth.iter().filter(|x| x["at_station"].is_object()) {
             let h = x["at_station"]["head_ms"].as_i64().unwrap();
-            let best = trk.iter().filter_map(|t| r.head_at(t, p?.0)).map(|v| (v.0 - h) as f64 / 1000.0).min_by(|a, b| a.abs().total_cmp(&b.abs()));
-            match best.filter(|b| b.abs() < 900.0) { Some(b) => diff.push(b), None => none += 1 }
+            let best = trk
+                .iter()
+                .filter_map(|t| r.head_at(t, p?.0))
+                .map(|v| (v.0 - h) as f64 / 1000.0)
+                .min_by(|a, b| a.abs().total_cmp(&b.abs()));
+            match best.filter(|b| b.abs() < 900.0) {
+                Some(b) => diff.push(b),
+                None => none += 1,
+            }
         }
         diff.sort_by(f64::total_cmp);
-        let q = |f: f64| diff.get((f * (diff.len().max(1) - 1) as f64) as usize).copied();
-        eprintln!("head time minus import, s: n {}, 10% {:?}, 50% {:?}, 90% {:?}; none {none}", diff.len(), q(0.1), q(0.5), q(0.9));
-        for n in [5usize, 10, 20, 40, 80] {
-            let c: Vec<_> = (0..4).map(|k| { let v: Vec<i64> = closest.iter().copied().skip(k * closest.len() / 5).take(n).collect(); place(r, &trk, &v) }).collect();
-            eprintln!("  with {n} EOT: {c:?}");
-        }
+        let q = |f: f64| {
+            diff.get((f * (diff.len().max(1) - 1) as f64) as usize)
+                .copied()
+        };
+        eprintln!(
+            "head time minus import, s: n {}, 10% {:?}, 50% {:?}, 90% {:?}; none {none}",
+            diff.len(),
+            q(0.1),
+            q(0.5),
+            q(0.9)
+        );
     }
+    // the records with the learned routes against those with the import, matched by a signal passed
+    let mut inp = d.train_inputs(0, now, 0, 120_000, &[], station).unwrap();
+    inp.add_routes(
+        &routes
+            .iter()
+            .cloned()
+            .map(std::sync::Arc::new)
+            .collect::<Vec<_>>(),
+    );
+    let got = train_model::build(&inp);
+    let key = |r: &Value| -> HashSet<(String, i64)> {
+        r["waysides"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|w| {
+                (
+                    w["wiu"].as_str().unwrap().into(),
+                    w["head_heard_ms"]
+                        .as_i64()
+                        .unwrap_or(w["head_ms"].as_i64().unwrap()),
+                )
+            })
+            .collect()
+    };
+    let unit = |r: &Value| r["eot"]["unit_addr"].as_i64();
+    let locos = |r: &Value| {
+        r["locos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["radio_id"].as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let mut c: BTreeMap<&str, usize> = BTreeMap::new();
+    let with: Vec<&Value> = got.iter().filter(|r| r["waysides"].is_array()).collect();
+    let mut hit = HashSet::new();
+    for t in truth.iter().filter(|r| r["waysides"].is_array()) {
+        let k = key(t);
+        let Some((i, g)) = with
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, g)| key(g).intersection(&k).count())
+            .filter(|(_, g)| key(g).intersection(&k).count() > 0)
+        else {
+            *c.entry("track missing").or_default() += 1;
+            continue;
+        };
+        hit.insert(i);
+        *c.entry("track found").or_default() += 1;
+        *c.entry(match (unit(t), unit(g)) {
+            (None, None) => "eot none both",
+            (Some(a), Some(b)) if a == b => "eot same",
+            (Some(_), Some(_)) => "eot OTHER",
+            (Some(_), None) => "eot lost",
+            _ => "eot extra",
+        })
+        .or_default() += 1;
+        *c.entry(match (t["dpu"]["id"].as_i64(), g["dpu"]["id"].as_i64()) {
+            (None, None) => "dpu none both",
+            (a, b) if a == b => "dpu same",
+            (Some(_), Some(_)) => "dpu OTHER",
+            (Some(_), None) => "dpu lost",
+            _ => "dpu extra",
+        })
+        .or_default() += 1;
+        let (a, b) = (locos(t), locos(g));
+        *c.entry("locos same").or_default() += a.intersection(&b).count();
+        *c.entry("locos lost").or_default() += a.difference(&b).count();
+        *c.entry("locos extra").or_default() += b.difference(&a).count();
+    }
+    *c.entry("track extra").or_default() += with.len() - hit.len();
+    eprintln!("{} records (import {}): {c:#?}", got.len(), truth.len());
 }
