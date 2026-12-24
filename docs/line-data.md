@@ -116,6 +116,7 @@ wiu	name	signal_directions
 - The number is the number on the **Signals** page, from 1 to 12.
 - The direction is `rising` or `falling`, as in the file for lines. It is the direction of the trains that the signal is for.
 - Write only the signals that do not follow the rule. The other signals of the site follow `first_signal`.
+- A new cell replaces the full old value of the site. Write all exceptions of the site again.
 - The value has an effect only if the line is in the file for lines.
 - If a cell has an error, fredhub refuses the full file. The message shows the row and the cause.
 
