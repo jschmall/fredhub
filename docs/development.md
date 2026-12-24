@@ -7,7 +7,7 @@ How the program works: [architecture.md](technical/architecture.md). Rules for t
 | `crates/core` | Signal processing and the EOT, HOT, DPU and ITC protocols. No input or output |
 | `crates/fredd` | The decoder program |
 | `crates/hub` | The hub program `fredhub`; its web pages are in `crates/hub/static` |
-| `docker/` | Dockerfile and start scripts of both images, and their licence list |
+| `docker/` | Dockerfile and start scripts of both images, and their license list |
 | `scripts/` | Development and line data tools |
 | `fixtures/` | Test data |
 
@@ -126,8 +126,8 @@ need QEMU for the other platform. To build for one small computer without a regi
 
 The images have software of other people. Three things go with them:
 
-- `docker/LICENSES.md`: which parts there are, and where their licences are. A new part that is not a Debian package needs a line.
-- `rust-libraries.txt` in the image: the licence texts of the Rust libraries. `scripts/rust-notices.py` makes it during the build.
+- `docker/LICENSES.md`: which parts there are, and where their licenses are. A new part that is not a Debian package needs a line.
+- `rust-libraries.txt` in the image: the license texts of the Rust libraries. `scripts/rust-notices.py` makes it during the build.
 - The source image (targets `fredd-source` and `fredhub-source`): the source of the Debian packages, in the same versions, and for
   fredd also of rtl-sdr. Never publish an image
   without it. Never delete it while the image can be downloaded.

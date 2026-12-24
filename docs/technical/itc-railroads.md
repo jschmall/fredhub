@@ -1,7 +1,7 @@
 # ITC wayside signals: what we know per railroad
 
-ITC (the 220 MHz PTC radio) is the same on every railroad that uses it, but the meaning of a wayside's signal codes is not.
-fredhub reads wayside status with a code table per railroad. This page lists what is needed to support each railroad and how to help.
+ITC (the 220 MHz PTC radio) is the same on every railroad that uses it. The meaning of the signal codes of a wayside is not. fredhub reads
+wayside status with a code table per railroad. This page lists what is necessary to support each railroad, and how to help.
 
 ## What is common and what is not
 
@@ -16,32 +16,36 @@ fredhub reads wayside status with a code table per railroad. This page lists wha
 
 Wayside address: `7RRRLLLGGGSS`. `RRR` is the railroad (802 = UP), `LLL` the line, `GGG` the wayside.
 
-**Rule for the code:** show an unknown code as its number. Never guess an aspect name, and never treat an unknown code as
-clear or as stop.
+**Rule for the code:** show an unknown code as its number. Never guess an aspect name. Never treat an unknown code as clear or as stop.
 
 ## To do: railroads
 
-ITCMon ships code tables for some railroads, but its author says they were guessed. "ITCMon table" below means "a lead to test".
+ITCMon has code tables for some railroads, but its author says that they were guessed. "ITCMon table" below means "a lead to test".
 
-- [ ] **UP**: layout confirmed on one line. Confirm the names of 3, 6, 8 (inferred: clear, middle aspect, approach), 14, 15
-  (restricting, stop), 30 (dark), and 9, 11, 12 (diverging). Meaning of 1, 2, 4, 5, 7, 10, 13, 16, 31 unknown.
-  ITCMon's UP table does not match 3, 6 and 8. Test a second line.
+- [ ] **UP**: layout confirmed on one line. Test a second line.
+  - Confirm the names of 3, 6, 8 (inferred: clear, middle aspect, approach), 14, 15 (restricting, stop), 30 (dark), and 9, 11, 12 (diverging).
+  - The meaning of 1, 2, 4, 5, 7, 10, 13, 16, 31 is unknown.
+  - ITCMon's UP table does not match 3, 6 and 8.
 - [ ] **BNSF**: ITCMon table. Its names fit the codes seen on UP, so test both together. No data of our own.
 - [ ] **CSX**: ITCMon table. No data of our own. Probably signals before switches.
 - [ ] **NS**: ITCMon table. No data of our own. Probably signals before switches.
 - [ ] **CPKC, former KCS**: ITCMon table, where stop is 9 instead of 15. No data of our own.
 - [ ] **CPKC, former CP**: no table, no data.
 - [ ] **CN**: no table, no data.
-- [ ] **Passenger and short lines**: list which ones use ITC, with their railroad numbers. Tenants on another
-  railroad's track use that railroad's waysides.
-- [ ] **ACSES and E-ATC** (Northeast Corridor, some commuter lines): different systems, out of scope. Note which lines use
-  them so nobody expects data there.
+- [ ] **Passenger and short lines**: list which ones use ITC, with their railroad numbers. Tenants on the track of another railroad use the
+  waysides of that railroad.
+- [ ] **ACSES and E-ATC** (Northeast Corridor, some commuter lines): different systems, out of scope. Note which lines use them, so that nobody
+  expects data there.
 
-To add a railroad: copy `802-up.tsv`, set its number and name, list only codes with evidence (confirmed or
-inferred) or seen with no known meaning (unknown), and add the file to `codes::BUILTIN`. Never fill a table from
-ITCMon files (licence unknown) or from guesses.
+To add a railroad:
 
-A railroad is **done** when every common code has a name backed by the evidence below, on two different lines.
+1. Copy `802-up.tsv`. Set its number and name.
+2. List only codes with evidence (confirmed or inferred), or codes seen with no known meaning (unknown).
+3. Add the file to `codes::BUILTIN`.
+
+Never fill a table from ITCMon files (license unknown) or from guesses.
+
+A railroad is **done** when every common code has a name that the evidence below supports, on two different lines.
 
 ## To do: software
 
@@ -52,11 +56,11 @@ A railroad is **done** when every common code has a name backed by the evidence 
   the imported layout.
 - [x] Stop codes per railroad (for train detection), in the same file: column `class` (occupied, proceed, `-`),
   with the status of the row. UP: 14 and 15 occupied, inferred.
-- [ ] Read ITCMon's wayside files (`wius/rrr/rrrddd.json`), so people can use what they already have. Check its licence first.
+- [ ] Read ITCMon's wayside files (`wius/rrr/rrrddd.json`), so people can use what they already have. Check its license first.
 - [x] Learn wayside order, signal facing and train direction from train movements (next section).
 - [x] Use what is learned in the train model, for lines without line data ([below](#trains-on-a-learned-line)).
-- [ ] Facing per signal in the line data. The import has one rule for a line (signal 1 one way, the others the other way). On the
-  confirmed line one signal of a site with four signals does not follow it.
+- [x] Direction of one signal in the line data: [`signal_directions`](../line-data.md#one-signal-with-a-different-direction). The import has one rule
+  for a line (signal 1 one way, the others the other way). On the confirmed line, one signal of a site with four signals does not follow it.
 
 ## Learned from the trains
 
@@ -128,19 +132,19 @@ With fewer rear devices (20 samples of 5 to 80 of the 144 times), 9 samples gave
 
 [Open an issue](https://github.com/jschmall/fredhub/issues/new/choose) with, for one wayside:
 
-1. Railroad, and the line or nearest town.
+1. The railroad, and the line or nearest town.
 2. The wayside ID (12 digits, starts with 7) and the status bytes, for example `BDEF00`.
 3. The UTC time of the message, to the second.
-4. What the signal showed at that time: aspect (colours, flashing or steady) and the direction it faces. Say whether you saw
-   it yourself, or took it from a dispatcher display or a rulebook.
-5. Switch position, if known.
+4. What the signal showed at that time: the aspect (colors, flashing or steady) and the direction that it faces. Say whether you saw it
+   yourself, or took it from a dispatcher display or a rulebook.
+5. The switch position, if you know it.
 
-Ten minutes around one passing train is worth more than one reading: the order of codes behind a train shows most of the meaning.
+Ten minutes around one passing train help more than one reading: the order of codes behind a train shows most of the meaning.
 
-Also useful: signal sections of rulebooks, timetables and track charts that are public, and ITCMon wayside files you made.
+These are also useful: signal sections of rulebooks, timetables and track charts that are public, and ITCMon wayside files that you made.
 
-**Evidence needed for "confirmed":** an aspect seen at the same time as the code, from two people or on two days, or a public
-document. A sequence alone counts as "inferred".
+**Evidence needed for "confirmed":** an aspect seen at the same time as the code, from two people or on two days, or a public document. A sequence
+alone counts as "inferred".
 
-**Please:** receive only. Stay off railroad property. Don't send anything confidential, and don't post live train
-positions or other people's locations.
+**Please:** receive only. Stay off railroad property. Do not send anything confidential. Do not post live train positions or the locations of
+other people.

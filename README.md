@@ -68,7 +68,7 @@ All development and tests used **one receiver site**, near one Union Pacific lin
 
 **Positions and arrival times need rail information:** where each signal is, and what its codes mean. We are gathering it for
 other lines and railroads. Until it is ready, expect delays, gaps and mistakes. Without it, you still get the trains that
-fredhub hears, their EOT data and the signal messages, but not where a train is or when it arrives. The plan is in the
+fredhub hears, their EOT data and the signal messages. You do not get where a train is or when it arrives. The plan is in the
 [roadmap](docs/roadmap.md). Reports from other areas help most.
 
 A passenger train without an EOT device sends nothing on the EOT channel.

@@ -70,7 +70,7 @@ signals, or because both distances give about the same speed. Otherwise there is
 
 **This speed is not shown now.** A repeater on the ground can send the EOT messages again, and it does not move. Up to 0.26.0,
 fredhub measured mostly these copies, so the speeds were wrong. fredhub now measures only the messages that come directly from
-the train, and shows the speed again when it agrees with the speed from the signals on sufficient trains.
+the train. It shows the speed again when it agrees with the speed from the signals on sufficient trains.
 
 fredhub measures a speed only when the result is clear. There is no speed for a slow train (below about 5 mph), a train that
 stops, or a train that fredhub did not hear at the nearest point.
