@@ -250,8 +250,9 @@ The endpoints that serve this data are in [http-api.md](http-api.md#train-contro
   re-read of the history after a layout or code table change, CRC check values, RS with errors and erasures, tail-biting Viterbi, interleaver round
   trips for every length, link parsing from made-up payloads, and modulate → receive round trips at both rates.
 - `crates/core/tests/itc_fixtures.rs` decodes private test recordings (not in this repository) and compares the
-  results with a reference decoder. Set `FREDHUB_ITC_FIXTURES` (and optionally `FREDHUB_ITC_ADDRESSES`). With the
-  container: `FREDHUB_DOCKER_ARGS="-v /path/to/fixtures:/itc:ro -e FREDHUB_ITC_FIXTURES=/itc" scripts/cargo.sh test --release -p fredhub-core --test itc_fixtures -- --nocapture`.
+  results with a reference decoder. Set `FREDHUB_ITC_FIXTURES` (and optionally `FREDHUB_ITC_ADDRESSES`):
+  `FREDHUB_ITC_FIXTURES=/path/to/fixtures cargo test --release -p fredhub-core --test itc_fixtures -- --nocapture`.
+  For the container, see [development.md](../development.md#build-and-test).
 - `crates/core/examples/itc_sigmf.rs`: decode SigMF files (ci16_le, 48 kS/s, one channel) to JSON lines.
 - `crates/hub/src/itc.rs` `replay_decoded_rows`: set `FREDHUB_ITC_REPLAY` to a file of decoded rows (private). The test
   turns them into `itc_packet` messages, stores them, builds the model as at start-up and checks one locomotive's
