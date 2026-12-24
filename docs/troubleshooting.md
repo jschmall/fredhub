@@ -111,5 +111,11 @@ The log repeats the reason. `docker compose ps` shows `Restarting` for the hub. 
 
 ## Ask for help
 
-[Open an issue](https://github.com/jschmall/fredhub/issues/new/choose). Issues are public. Include the version (bottom of `/api/stats`, or next to the name in the menu), your compose file without the token and your position,
-the last 50 lines of the log, and what the Receivers page shows. The log has the serial numbers of your dongles: remove them.
+[Open an issue](https://github.com/jschmall/fredhub/issues/new/choose). Issues are public. Include these things:
+
+- the version (bottom of `/api/stats`, or next to the name in the menu)
+- your compose file, without the token and your position
+- the last 50 lines of the log
+- what the Receivers page shows
+
+The log has the serial numbers of your dongles: remove them.
