@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-24
+
+fredhub imports rail data packs, lets one signal have its own direction, and marks HOT status requests that are probably a repeat.
+
 ### Added
 - Rail information: one signal can have its own direction. Use the new optional column `signal_directions` in the file for signal sites,
   for example `2=falling`. The other signals follow `first_signal`, as before. Files without the column work as before and do not delete
@@ -31,6 +35,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
   `lines` of `/api/itc/waysides/history` have `line_pack`.
 - **Database:** two new tables, `packs` and `pack_sites`, and a new column, `itc_waysides.milepost_c`. A rollback is possible: 0.33.0 and 0.32.0 ignore them and keep
   your imported values. Remove the packs first, else older trains can keep values from a pack.
+  The first start after 0.33.0 does not build the trains again.
 
 ### Changed
 - Signals page and **Export a line**: an approximate mile marker keeps its `~`. For mile markers that you imported before, import the file again.
@@ -1295,7 +1300,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/jschmall/fredhub/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/jschmall/fredhub/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/jschmall/fredhub/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/jschmall/fredhub/compare/v0.30.0...v0.31.0
