@@ -88,6 +88,16 @@ test("aspects: class per signal, the most restrictive per side", () => {
   assert.equal(V.sideAspect(l.waysides[0], "falling"), "stop");
   assert.equal(V.sideAspect(l.waysides[0], "rising"), "approach");
   assert.equal(V.applyWayside(l, { wiu: "nope", devices: [] }), false);
+  // a site without signals until now: the rule of the line, and the signals with a direction of their own
+  const two = [15, 8, 3].map((code) => ({ device: "signal", code }));
+  const facing = (first_signal, signal_directions) => {
+    const x = { line: { first_signal }, waysides: [{ wiu: "w", signals: [], signal_directions }] };
+    V.applyWayside(x, { wiu: "w", ms: NOW, devices: two });
+    return x.waysides[0].signals.map((s) => s.facing);
+  };
+  assert.deepEqual(facing("falling", null), ["falling", "rising", "rising"]);
+  assert.deepEqual(facing("rising", null), ["rising", "falling", "falling"]);
+  assert.deepEqual(facing("falling", [{ n: 2, facing: "falling" }]), ["falling", "falling", "rising"]);
 });
 
 test("line diagram: mileposts left to right, signals above and below, trains as bars", () => {

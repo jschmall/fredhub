@@ -94,6 +94,24 @@ commands and the others are status requests (`0x55`).
 The hub files a HOT command under the pass of the unit it addresses (or opens one), so a status
 request and the EOT reply show up in the same burst. Pass pressure figures come from EOT frames only.
 
+**Probable repeats (inferred).** The hub marks a status request that is probably a second copy from a radio repeater. The rule has three conditions:
+
+- The hub received a status request to the same unit immediately before it.
+- The two messages came from the same receiver.
+- The time between them is 1.00 to 1.18 seconds.
+
+A HOT frame has no known bit that identifies a copy. The rule comes from 32,358 stored messages of one site, during 17 days:
+
+- The rule marks 7,629 messages (24%). The time between the copies is almost always 1.02 to 1.16 seconds.
+- 96% of the second copies have a carrier offset near that of other recent second copies. For the first copies, this is 11%. For the
+  messages without a second copy, it is 55%, possibly because the hub received only the copy of some of them. Thus, a small number of radios at fixed places probably send the second copies.
+- Windows of the same width near this time have 65 to 329 messages. Thus, approximately 1% to 4% of the marks can be incorrect: the
+  head end can send a request again itself.
+
+The rule does not use the carrier offset, because the offset drifts and sometimes jumps. The hub does not mark emergency commands: the
+data has only 28 such pairs, and they do not show a clear result. If the hub receives only the copy, it cannot mark it. It is
+unknown if repeaters at other sites have the same delay.
+
 ## DPU message
 
 Worked out from receive-only captures (six trains, about 1,600 messages with correct checksums). Sync, word format and tones match US

@@ -7,6 +7,7 @@ mod dpu;
 mod equipment;
 mod fair;
 mod guard;
+mod hot_repeat;
 mod ingest;
 mod itc;
 mod itc_stats;
@@ -142,7 +143,7 @@ struct Args {
     import_locos: Option<String>,
     /// Read a TSV of waysides (column wiu; optional name, subdivision, milepost, lat, lon,
     /// position_source, position_confidence, position_error_m, switches, signals,
-    /// layout_status) into the database, then exit.
+    /// layout_status, signal_directions) into the database, then exit.
     #[arg(long, value_name = "FILE")]
     import_waysides: Option<String>,
     /// Read a TSV of railroad line data (columns railroad, line, rising, falling, first_signal;
@@ -2451,9 +2452,17 @@ async fn api_itc_waysides_import(
         return r;
     }
     let now = chrono::Utc::now().timestamp_millis();
-    let r = with_writer(&st, move |db| db.import_waysides(&body, now)).await;
+    let r = with_writer(&st, move |db| {
+        let n = db.import_waysides(&body, now)?;
+        Ok((n, db.train_model_current()?))
+    })
+    .await;
     match r {
-        Ok((ok, new, skip)) => {
+        Ok(((ok, new, skip), current)) => {
+            if !current {
+                // other signal directions: the records are built again by the model loop
+                st.trains_ready.store(false, Ordering::Release);
+            }
             *st.learned.lock().unwrap() = None;
             Json(serde_json::json!({"imported": ok, "new": new, "skipped": skip})).into_response()
         }

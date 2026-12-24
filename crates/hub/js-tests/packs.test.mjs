@@ -29,6 +29,8 @@ test("the differences: what is used, and both values", () => {
   assert.match(h, /3 values of yours are different\. fredhub uses yours\./);
   assert.match(h, /Site 799900101003, number of switches and signals: yours is 0 switches, 2 signals, the pack has 1 switch, 3 signals/);
   assert.match(h, /<li>direction of rising numbers: yours is east, the pack has north/);
+  assert.match(P.differencesHtml([{ wiu: "799900101003", name: null, value: "signal_directions", local: "2=falling", pack: "" }]),
+    /signals with a direction of their own: yours is 2=falling, the pack has none/);
   assert.equal(P.differencesHtml([]), "");
   assert.match(P.differencesHtml(Array(25).fill(PACK.differences[1])), /And 5 more/);
   assert.equal(P.valueText("position", [40.1, -100.25]), "40.1, -100.25");
@@ -56,6 +58,10 @@ test("the values of a pack are not in the export", () => {
   const line = { key: "999:1", railroad: 999, line: 1, label: "x", line_data: true, line_pack: true };
   assert.deepEqual(exportRows([{ ...w, from_pack }], [line]), []);
   assert.equal(exportRows([{ ...w, from_pack: { ...from_pack, name: undefined } }], [line])[0].sites, true);
+  // one signal with its own direction: from the pack, or the user's own
+  const one = { railroad: 999, line: 1, signal_directions: [{ n: 2, facing: "falling" }] };
+  assert.deepEqual(exportRows([{ ...one, from_pack: { signal_directions: "inferred" } }], [line]), []);
+  assert.equal(exportRows([{ ...one, from_pack: null }], [line])[0].sites, true);
   assert.equal(exportRows([w], [{ ...line, line_pack: false }])[0].directions, true);
 });
 

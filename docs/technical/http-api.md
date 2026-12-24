@@ -173,7 +173,8 @@ Fields and the decoder each needs (the UI hides a field whose decoders are not l
 only. `line` (`railroad`, `line`, `rising`, `falling`, `first_signal`, `equations` as `{back, ahead}`, `status`),
 `station` (`milepost`, `mp_cont` continuous, `off_m`), `station_label`, `approach_max_mi`, and `waysides` with a
 milepost in continuous milepost order: `wiu`, `name`, `group`, `milepost`, `mp_cont`, `lat`, `lon`,
-`position_error_m`, `signals` (`n`, `facing` `rising` / `falling` by the line's `first_signal` rule, `code`,
+`position_error_m`, `signal_directions` (the exceptions from the import or a data pack: `n`, `facing`; null without them), `signals` (`n`, `facing` `rising` /
+`falling` by the line's `first_signal` rule and the exceptions, `code`,
 `aspect`, `c`; from the imported layout without codes while not heard), `switches`, `status`, `since_ms`,
 `last_ms`. `line.name` is the most common subdivision of its waysides, or null. `more`: the same objects (`line`, `station`,
 `approach_max_mi`, `waysides`) for each other line that the station is on, the nearest first
@@ -213,7 +214,7 @@ Code: `pack.rs`. User guide: [line-data.md](../line-data.md#data-packs). Format:
 - `POST /api/itc/packs/remove?line=railroad:line`: `changes`, as above. 404: no such pack.
 
 `/api/itc/waysides` has the values that the hub uses, from the import or from a pack. `from_pack` names those of a pack with their confidence: `name`,
-`subdivision`, `milepost`, `position` (with its source and error), `layout` (null: none). `milepost_c` is `inferred` for an approximate milepost.
+`subdivision`, `milepost`, `position` (with its source and error), `layout`, `signal_directions` (null: none). `milepost_c` is `inferred` for an approximate milepost.
 In the `lines` of the wayside history, `line_pack` is true when the directions are from a pack.
 
 ### Wayside history
@@ -226,7 +227,7 @@ change lists). Answer: `line` (`key`, `label` = the waysides' most common subdiv
 `since_ms`, `until_ms`, `late_clear` (the rule's `factor` and `min_s`), and:
 - `waysides`, in continuous milepost order (no milepost last): `wiu`, `name`, `milepost`, `mp_cont`, `group`,
   `last_ms`, `since_ms`, `changes` (in the range), `changes_24h` (the 24 h before `until`), `signals` (`n`, `facing`
-  by the line's `first_signal` rule; null without line data), `segments` (the lane: stretches with the same signal
+  by the line's `first_signal` rule and the exceptions; null without line data), `segments` (the lane: stretches with the same signal
   codes, `start_ms`, `end_ms`, `heard`, `rising` / `falling` = the most restrictive aspect class of the signals
   facing that way, `all`, `codes`; a change of switches only does not start one), and unless `changes=0` `before`
   (the last change before the range) and `history` (the changes in the range, newest first, the same objects in
@@ -339,5 +340,7 @@ Stored frames, messages and packets: `GET /api/raw/{eot,hot,dpu,itc,probe}`, new
 `cntl`, `wayside`), `channel` (MHz such as `220.1375`, Hz, or an ITC channel number) and `id` (a radio ID, WIU or
 address in an ITC packet). A search of ITC packets by `id` or `channel` without `since` looks at one day for each page. So a page can
 have few or no items and still have a `next_before`: go on until it is `null`. For a type with few stored packets, one page looks at all
-of them. The live socket sends stored ITC packets only when asked: `/api/live?topics=itc_packet`,
+of them. A HOT message has `probable_repeat_of` when it is probably a second copy from a repeater. The value is the `id` of the message
+before it. This is inferred, and the field is absent for all other messages ([rule](protocols.md#hot-frame)). `/api/live` and `/api/passes/{id}` send the
+same field. The live socket sends stored ITC packets only when asked: `/api/live?topics=itc_packet`,
 optionally with `type=` and `channel=` (as above), so a client gets only the packets it shows.

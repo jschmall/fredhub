@@ -6,6 +6,7 @@ architecture and frame formats are in `docs/technical/`, old plans in `docs/arch
 
 - Build and test with plain `cargo`. Example: `cargo test --release --workspace`. On a computer without Rust, `scripts/cargo.sh <args>`
   runs cargo in the `rust:1-bookworm` image (cache in `~/.cache/fredhub-cargo`); it does not work with rootless Docker.
+- Before you call a change ready, run `just check` (`justfile`): formatting, clippy, Rust tests, browser code, changelog.
 - `fixtures/fetch.sh` downloads third-party samples into `fixtures/thirdparty/` (gitignored, never commit:
   GPL source, this repo is MIT). Tests that need them print SKIP when absent.
 - License MIT. Do not copy code from PyEOT (GPL) or EOTDecode (its decoder files are PyEOT-derived);

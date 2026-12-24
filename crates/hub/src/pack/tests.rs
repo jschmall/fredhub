@@ -89,7 +89,11 @@ fn a_pack_fills_what_is_not_there() {
     assert_eq!(
         w["from_pack"],
         json!({"name": "confirmed", "milepost": "inferred", "position": "inferred", "layout": "confirmed",
-            "subdivision": "inferred"})
+            "signal_directions": "inferred", "subdivision": "inferred"})
+    );
+    assert_eq!(
+        w["signal_directions"],
+        json!([{"n": 2, "facing": "falling"}])
     );
     assert_eq!((&w["group"], &w["ss"]), (&json!(10), &json!(3)));
     // a value that the pack calls unknown is not used
@@ -153,7 +157,7 @@ fn local_values_win_one_by_one_and_stay() {
     assert_eq!(w["layout_override"]["signals"], 2);
     assert_eq!(
         w["from_pack"],
-        json!({"milepost": "inferred", "subdivision": "inferred"})
+        json!({"milepost": "inferred", "signal_directions": "inferred", "subdivision": "inferred"})
     );
     let w2 = site(&d, "780299801203");
     assert_eq!(
@@ -213,8 +217,8 @@ fn removing_a_pack_leaves_the_hub_as_it_was() {
     assert_ne!(all(&d).1, before.1);
     assert!(d.remove_pack(802, 997).unwrap().is_none());
     let v = d.remove_pack(802, 998).unwrap().unwrap();
-    // directions, equations, milepost 2x, name, position, its error, layout
-    assert_eq!(v["changes"], json!({"new": 0, "changed": 0, "removed": 8}));
+    // directions, equations, milepost 2x, name, position, its error, layout, signal directions
+    assert_eq!(v["changes"], json!({"new": 0, "changed": 0, "removed": 9}));
     assert_eq!(all(&d), before);
     assert!(d.packs().unwrap().is_empty());
     assert_eq!(rebuilds(&d), 2);
@@ -294,6 +298,105 @@ fn a_layout_of_a_pack_reads_the_history_again() {
     assert_ne!(with, before);
     d.remove_pack(802, 998).unwrap();
     assert_eq!(state(&d), before);
+}
+
+/// `signal_directions` of a pack: used on `/api/itc/line` and in the wayside history, for a site that
+/// was heard and one that was not; the user's own value wins; without the pack all is as before.
+#[test]
+fn signal_directions_of_a_pack_are_used() {
+    let (heard, silent) = ("780299801003", "780299801203");
+    let mut d = db();
+    d.conn
+        .execute_batch(&format!(
+            "INSERT INTO itc_waysides (wiu, railroad, line, grp, ss, last_ms, status)
+               VALUES ('{heard}', 802, 998, 10, 3, 9, '73807380');
+             INSERT INTO itc_wayside_changes (wiu, ts_ms, link_type, status, devices, changed)
+               VALUES ('{heard}', 9, 52, '73807380', '[]', '[]');"
+        ))
+        .unwrap();
+    let tx = d.conn.transaction().unwrap();
+    crate::itc::redecode_wayside(&tx, heard).unwrap();
+    tx.commit().unwrap();
+    // the hub's own line, so that there is a rule without the pack too
+    d.import_lines(
+        "railroad\tline\trising\tfalling\tfirst_signal\n802\t998\tnorth\tsouth\tfalling\n",
+        1,
+    )
+    .unwrap();
+    // two sites with a position, and the station between them
+    let mut p = pack();
+    let v = |x: Value| json!({"value": x, "confidence": "inferred", "source": "s1"});
+    p["sites"][1]["position"] = v(json!([40.2, -100.2]));
+    p["sites"][1]["layout"] = v(json!({"switches": 0, "signals": 2}));
+    p["sites"][1]["signal_directions"] =
+        v(json!([{"n": 2, "facing": "falling"}, {"n": 1, "facing": "rising"}]));
+    let with = |ways: Value| {
+        let mut p = p.clone();
+        p["sites"][0]["signal_directions"]["value"] = ways;
+        p
+    };
+    let ways = |signals: &Value| -> Vec<String> {
+        let s = signals.as_array().unwrap().iter();
+        s.map(|s| s["facing"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let on_line = |d: &Db, wiu: &str| {
+        let g = d.line_geometry(Some((40.15, -100.2))).unwrap();
+        let w = g["waysides"].as_array().unwrap().iter();
+        ways(&w.clone().find(|w| w["wiu"] == wiu).unwrap()["signals"])
+    };
+    let in_history = |d: &Db| {
+        let h = d.wayside_history(Some("802:998"), None, None, 0, 10, false);
+        let h = h.unwrap().unwrap().waysides;
+        let h: Vec<Value> = h.iter().map(|w| serde_json::to_value(w).unwrap()).collect();
+        ways(&h.iter().find(|w| w["wiu"] == heard).unwrap()["signals"])
+    };
+    let before = in_history(&d);
+    assert_eq!(before[..2], ["falling", "rising"]);
+
+    // no exceptions: the rule of the line, as without the value
+    install(&mut d, &with(json!([]))).unwrap();
+    assert_eq!(on_line(&d, heard), ["falling", "rising", "rising"]);
+    let w = site(&d, heard);
+    assert_eq!(w["signal_directions"], Value::Null);
+    assert_eq!(w["from_pack"]["signal_directions"], Value::Null);
+    let n = rebuilds(&d);
+
+    // only the directions of the signals are new: the trains are built again
+    let two = json!([{"n": 2, "facing": "falling"}]);
+    let c = install(&mut d, &with(two.clone())).unwrap();
+    assert_eq!(c["changes"], json!({"new": 1, "changed": 0, "removed": 0}));
+    assert_eq!(rebuilds(&d), n + 1);
+    assert_eq!(on_line(&d, heard), ["falling", "falling", "rising"]);
+    assert_eq!(on_line(&d, silent), ["rising", "falling"]);
+    assert_eq!(in_history(&d)[..2], ["falling", "falling"]);
+    assert_eq!(site(&d, heard)["signal_directions"], two);
+    assert_eq!(d.export_waysides(802, 998).unwrap(), None);
+
+    // the user's own value wins as a whole, and the difference is shown
+    d.import_waysides(&format!("wiu\tsignal_directions\n{heard}\t1=rising\n"), 2)
+        .unwrap();
+    assert_eq!(on_line(&d, heard), ["rising", "rising", "rising"]);
+    assert_eq!(in_history(&d)[..2], ["rising", "rising"]);
+    assert_eq!(
+        site(&d, heard)["from_pack"]["signal_directions"],
+        Value::Null
+    );
+    assert_eq!(
+        d.packs().unwrap()[0]["differences"][0],
+        json!({"wiu": heard, "name": "CP Example", "value": "signal_directions",
+            "local": "1=rising", "pack": "2=falling"})
+    );
+    let own = d.export_waysides(802, 998).unwrap().unwrap();
+    assert!(own.contains("1=rising") && !own.contains("2=falling"));
+
+    // without the own value the pack counts again, and without the pack the rule of the line
+    d.import_waysides(&format!("wiu\tsignal_directions\n{heard}\t\n"), 3)
+        .unwrap();
+    assert_eq!(in_history(&d)[..2], ["falling", "falling"]);
+    d.remove_pack(802, 998).unwrap();
+    assert_eq!(in_history(&d), before);
+    assert!(d.itc_lines().unwrap()[0].exceptions.is_empty());
 }
 
 /// Each change makes the file wrong: it is refused with a text that tells where, and the hub stays

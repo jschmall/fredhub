@@ -5,7 +5,7 @@
 import { esc } from "./fmt.js";
 import { cap } from "./words.js";
 
-const IMPORTED = ["name", "subdivision", "milepost", "lat", "lon", "position_source", "position_confidence", "position_error_m", "layout_override"];
+const IMPORTED = ["name", "subdivision", "milepost", "lat", "lon", "position_source", "position_confidence", "position_error_m", "layout_override", "signal_directions"];
 const PACK = { layout_override: "layout" }; // the names of the values in `from_pack`; those of a position have one name
 /** A value that the user imported, and not one of a data pack: only the first is in the files. */
 const own = (w, k) => w[k] != null && !w.from_pack?.[PACK[k] || (/^(lat|lon|position_)/.test(k) ? "position" : k)];

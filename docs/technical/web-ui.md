@@ -297,7 +297,8 @@ the fields in the [matrix](#field--source-matrix). Links to a mockup show the la
 - Tabs: Rear devices (EOT, messages of one transmission together), Front devices (HOT), Remote locomotives (DPU, by
   message or by train), Train-control radio (ITC), Test channels.
 - ITC: filter by type and channel, search by radio ID, site ID or address. A row opens to the parsed fields and the
-  payload in hex, with the address bytes marked. A HOT row opens to its codes and parity.
+  payload in hex, with the address bytes marked. A HOT row opens to its codes and parity. A status request that is probably a
+  second copy has the mark "probably a repeat".
 - Paged by ID (`before`), newest first. "Show new messages" adds messages as they arrive, at most 10 rows a second.
 
 ### Setup

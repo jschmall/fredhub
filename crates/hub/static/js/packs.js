@@ -7,6 +7,7 @@ import { cap, count } from "./words.js";
 
 const VALUE = {
   name: "name", milepost: "mile marker", position: "position", layout: "number of switches and signals",
+  signal_directions: "signals with a direction of their own",
   rising: "direction of rising numbers", falling: "direction of falling numbers", first_signal: "direction of signal 1", equations: "milepost equations",
 };
 const SHOWN = 20;

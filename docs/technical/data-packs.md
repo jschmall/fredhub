@@ -17,7 +17,8 @@ Code: `crates/hub/src/pack.rs`. API: [http-api.md](http-api.md#data-packs).
 - **Views:** `sites_used` and `lines_used` select the value to use. They are temporary, made for each connection. All readers of waysides and lines
   use them. The export reads the tables, so it never gives away the values of a pack.
 - **Trains:** when a value changes, the hub builds the train records again, as after an import of lines.
-- **`signal_directions`** is checked and stored, but not used yet. The local value of the same name comes with another change.
+- **`signal_directions`** of a site is one value. If you imported one for the site, the hub uses only yours. The hub keeps the value of the pack in
+  the form of the import file (`2=falling;4=rising`). An empty list means that all signals of the site follow `first_signal`.
 - **An older version** ignores both tables and the column. Trains and signal states that were calculated with a pack can stay until they are
   calculated again, so remove the packs before you go back to an older version.
 

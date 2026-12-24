@@ -24,7 +24,7 @@
 use crate::db::Db;
 use crate::learn_line::Route;
 use crate::{dpu, trains};
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use fredhub_core::itc::codes::{self, Class};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -155,6 +155,9 @@ pub struct Line {
     /// Signal 1 of a wayside faces trains moving to rising group numbers (else falling);
     /// the others face the other way.
     pub first_signal_rising: bool,
+    /// Signals that do not follow that rule (`signal_directions` of the signal sites), by
+    /// wayside, from an import or a data pack: true = for trains to rising group numbers. See [`Line::signal_rising`].
+    pub exceptions: HashMap<String, SignalDirections>,
     /// Milepost equations (back, ahead): the mileposts jump from `back` to `ahead`.
     pub equations: Vec<(f64, f64)>,
     pub status: String,
@@ -163,7 +166,30 @@ pub struct Line {
     pub learned: Option<Arc<Route>>,
 }
 
+/// Signals of one wayside (from 0) with a direction of their own: true = rising.
+pub type SignalDirections = BTreeMap<usize, bool>;
+
+/// `rising` or `falling`, as in the line data.
+pub fn way(rising: bool) -> &'static str {
+    if rising {
+        "rising"
+    } else {
+        "falling"
+    }
+}
+
 impl Line {
+    /// Which way signal `i` (from 0) of a wayside faces: true = for trains to rising group
+    /// numbers. Its own direction when the import or a data pack gives one; else signal 1 the line's
+    /// `first_signal` direction and the others the other way.
+    pub fn signal_rising(&self, wiu: &str, i: usize) -> bool {
+        self.exceptions
+            .get(wiu)
+            .and_then(|x| x.get(&i))
+            .copied()
+            .unwrap_or((i == 0) == self.first_signal_rising)
+    }
+
     /// A continuous milepost: distances along the line are differences of these.
     pub fn cont(&self, mp: f64) -> f64 {
         self.equations
@@ -511,9 +537,9 @@ fn change_window(c: &Change, next: Option<i64>, end: i64) -> (i64, bool) {
 /// Which way a signal (from 0) of a wayside faces: true = towards rising group numbers.
 type Facing<'a> = &'a dyn Fn(&Line, &Wayside, usize) -> Option<bool>;
 
-/// The rule of the imported line data: signal 1 faces one way, the others the other way.
-fn line_rule(line: &Line, _: &Wayside, i: usize) -> Option<bool> {
-    Some((i == 0) == line.first_signal_rising)
+/// The imported line data, see [`Line::signal_rising`].
+fn line_rule(line: &Line, w: &Wayside, i: usize) -> Option<bool> {
+    Some(line.signal_rising(&w.wiu, i))
 }
 
 /// Signal-level passages from the wayside changes (oldest first), per line.
@@ -1936,12 +1962,64 @@ pub fn parse_lines(tsv: &str) -> Result<Vec<(Line, Option<String>)>> {
                 },
                 equations,
                 status: status.into(),
-                learned: None,
+                ..Default::default()
             },
             Some(get(col("evidence")).to_string()).filter(|s| !s.is_empty()),
         ));
     }
     Ok(out)
+}
+
+/// Read a `signal_directions` cell: `signal=direction` with `;` between them, for example
+/// `2=falling;4=rising` (signals from 1, as on the pages).
+pub fn parse_signal_directions(s: &str) -> Result<SignalDirections> {
+    let mut out = SignalDirections::new();
+    for part in s.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (n, d) = part
+            .split_once('=')
+            .with_context(|| format!("{part:?}: signal=direction, for example 2=falling"))?;
+        let n: usize = n
+            .trim()
+            .parse()
+            .ok()
+            .filter(|n| (1..=crate::itc::MAX_SIGNALS).contains(n))
+            .with_context(|| {
+                format!(
+                    "{part:?}: the signal is a number from 1 to {}",
+                    crate::itc::MAX_SIGNALS
+                )
+            })?;
+        let rising = match d.trim() {
+            "rising" => true,
+            "falling" => false,
+            _ => bail!("{part:?}: rising or falling"),
+        };
+        if out.insert(n - 1, rising).is_some() {
+            bail!("signal {n} is there more than once");
+        }
+    }
+    Ok(out)
+}
+
+/// The cell of these directions (inverse of [`parse_signal_directions`]).
+pub fn signal_directions_text(d: &SignalDirections) -> String {
+    let v: Vec<String> = d
+        .iter()
+        .map(|(i, up)| format!("{}={}", i + 1, way(*up)))
+        .collect();
+    v.join(";")
+}
+
+/// The line data of the train records changed: the model loop, or the next start, builds them all again.
+pub fn line_data_changed(tx: &rusqlite::Connection) -> Result<()> {
+    tx.execute("DELETE FROM train_model WHERE key = 'version'", [])?;
+    // a rebuild that is running now has read the old line data (see `line_imports`)
+    tx.execute(
+        "INSERT INTO train_model (key, value) VALUES ('line_imports', 1)
+         ON CONFLICT (key) DO UPDATE SET value = value + 1",
+        [],
+    )?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------- storage
@@ -1950,19 +2028,13 @@ pub fn parse_lines(tsv: &str) -> Result<Vec<(Line, Option<String>)>> {
 fn one_line(inp: &Inputs, s: &StationOnLine, states: &HashMap<String, Value>) -> Value {
     let l = &inp.lines[s.line];
     let r2 = |x: f64| (x * 100.0).round() / 100.0;
-    let facing = |i: usize| {
-        if (i == 0) == l.first_signal_rising {
-            "rising"
-        } else {
-            "falling"
-        }
-    };
     let mut ws: Vec<(f64, Value)> = inp
         .waysides
         .iter()
         .filter(|w| w.railroad == l.railroad && w.line == l.line)
         .filter_map(|w| {
             let mp = w.milepost?;
+            let facing = |i: usize| way(l.signal_rising(&w.wiu, i));
             let st = states.get(&w.wiu).cloned().unwrap_or(Value::Null);
             let devs: Vec<&Value> = st["devices"].as_array().into_iter().flatten().collect();
             let mut signals: Vec<Value> = devs
@@ -1995,7 +2067,8 @@ fn one_line(inp: &Inputs, s: &StationOnLine, states: &HashMap<String, Value>) ->
                 c,
                 json!({"wiu": w.wiu, "name": w.name, "group": w.group, "milepost": mp,
                         "mp_cont": r2(c), "lat": w.lat, "lon": w.lon, "position_error_m": w.error_m,
-                        "signals": signals, "switches": switches, "status": st["status"],
+                        "signals": signals, "signal_directions": st["signal_directions"],
+                        "switches": switches, "status": st["status"],
                         "since_ms": st["since_ms"], "last_ms": st["last_ms"]}),
             ))
         })
@@ -2013,25 +2086,13 @@ fn one_line(inp: &Inputs, s: &StationOnLine, states: &HashMap<String, Value>) ->
     let name = subs.into_iter().max_by_key(|x| x.1).map(|x| x.0);
     json!({
         "line": {"railroad": l.railroad, "line": l.line, "name": name, "rising": l.rising, "falling": l.falling,
-            "first_signal": if l.first_signal_rising { "rising" } else { "falling" },
+            "first_signal": way(l.first_signal_rising),
             "equations": l.equations.iter().map(|(b, a)| json!({"back": b, "ahead": a})).collect::<Vec<_>>(),
             "status": l.status},
         "station": {"milepost": r2(l.uncont(s.mp)), "mp_cont": r2(s.mp), "off_m": s.off_m.round()},
         "approach_max_mi": crate::active::APPROACH_MAX_MI,
         "waysides": ws.into_iter().map(|w| w.1).collect::<Vec<_>>(),
     })
-}
-
-/// The records depend on the line data: the model loop, or the next start, builds them all again.
-pub fn rebuild_all_later(tx: &rusqlite::Connection) -> Result<()> {
-    tx.execute("DELETE FROM train_model WHERE key = 'version'", [])?;
-    // a rebuild that is running now has read the old line data (see `line_imports`)
-    tx.execute(
-        "INSERT INTO train_model (key, value) VALUES ('line_imports', 1)
-         ON CONFLICT (key) DO UPDATE SET value = value + 1",
-        [],
-    )?;
-    Ok(())
 }
 
 impl Db {
@@ -2053,7 +2114,7 @@ impl Db {
                     l.line,
                     l.rising,
                     l.falling,
-                    if l.first_signal_rising { "rising" } else { "falling" },
+                    way(l.first_signal_rising),
                     eq.join(";"),
                     l.status,
                     ev,
@@ -2061,7 +2122,7 @@ impl Db {
                 ],
             )?;
         }
-        rebuild_all_later(&tx)?;
+        line_data_changed(&tx)?;
         tx.commit()?;
         Ok(rows.len())
     }
@@ -2121,9 +2182,8 @@ impl Db {
 
     /// A7 (`GET /api/itc/line`): the station's line for the line diagram, the map and the
     /// Waysides lanes. Its waysides with a milepost in milepost order (continuous), each with
-    /// its signals' facing (signal 1 faces the line's `first_signal` direction, the others the
-    /// other way: the rule the wayside tracks use) and current codes, its switches, position
-    /// and when it was heard; the station milepost; the milepost equations. Only imported line
+    /// its signals' facing ([`Line::signal_rising`], as the wayside tracks use it) and current codes,
+    /// its switches, position and when it was heard; the station milepost; the milepost equations. Only imported line
     /// data (`itc_lines`, waysides import): without it, `line` is null and `reason` says why.
     /// `more`: the same for each other line that the station is on, the nearest first.
     pub fn line_geometry(&self, station: Option<(f64, f64)>) -> Result<Value> {
@@ -2175,10 +2235,32 @@ impl Db {
                     })
                     .collect(),
                 status: r.get(6)?,
-                learned: None,
+                ..Default::default()
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut lines: Vec<Line> = rows.collect::<rusqlite::Result<_>>()?;
+        let mut st = self.conn.prepare(
+            "SELECT railroad, line, wiu, signal_directions FROM sites_used
+             WHERE signal_directions IS NOT NULL AND railroad IS NOT NULL AND line IS NOT NULL",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (railroad, line, wiu, d) = row?;
+            let l = lines
+                .iter_mut()
+                .find(|l| l.railroad == railroad && l.line == line);
+            if let Some(l) = l {
+                l.exceptions.insert(wiu, parse_signal_directions(&d)?);
+            }
+        }
+        Ok(lines)
     }
 
     /// Everything the model needs for the records anchored in [from, to): the data from

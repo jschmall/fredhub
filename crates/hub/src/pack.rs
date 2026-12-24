@@ -6,6 +6,7 @@
 //! A pack comes from outside, so all of it is checked before any of it is stored.
 
 use crate::db::Db;
+use crate::train_model::{signal_directions_text, SignalDirections};
 use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Deserializer};
@@ -57,7 +58,7 @@ CREATE TABLE IF NOT EXISTS pack_sites (
     position_error_m REAL,
     layout TEXT,
     layout_c TEXT,
-    -- as signal_directions in the file: [{\"n\": 2, \"facing\": \"falling\"}]
+    -- as in itc_waysides: 2=falling;4=rising. An empty text: the pack says that there are no exceptions
     signal_directions TEXT,
     signal_directions_c TEXT
 );
@@ -67,7 +68,8 @@ CREATE INDEX IF NOT EXISTS pack_sites_line ON pack_sites(railroad, line);
 /// The values to use. Temporary views, made for each connection: they are not in the file, so an
 /// older version of the hub never sees them.
 ///
-/// A position with its source and error is one value: a local one is used whole.
+/// A position with its source and error is one value: a local one is used whole. So are the signal
+/// directions of a site.
 const VIEWS: &str = "
 CREATE TEMP VIEW sites_used AS
 SELECT w.wiu, w.railroad, w.line, w.grp, w.ss, w.first_ms, w.last_ms, w.messages, w.link_type, w.status,
@@ -86,12 +88,15 @@ SELECT w.wiu, w.railroad, w.line, w.grp, w.ss, w.first_ms, w.last_ms, w.messages
         ELSE p.position_error_m END AS position_error_m,
     COALESCE(w.layout_override, p.layout) AS layout_override,
     CASE WHEN w.layout_override IS NULL THEN p.layout_c ELSE w.layout_override_c END AS layout_override_c,
+    COALESCE(w.signal_directions, NULLIF(p.signal_directions, '')) AS signal_directions,
     json_object(
         'subdivision', CASE WHEN w.subdivision IS NULL AND k.name IS NOT NULL THEN 'inferred' END,
         'name', CASE WHEN w.name IS NULL THEN p.name_c END,
         'milepost', CASE WHEN w.milepost IS NULL THEN p.milepost_c END,
         'position', CASE WHEN w.lat IS NULL OR w.lon IS NULL THEN p.position_c END,
-        'layout', CASE WHEN w.layout_override IS NULL THEN p.layout_c END) AS from_pack
+        'layout', CASE WHEN w.layout_override IS NULL THEN p.layout_c END,
+        'signal_directions', CASE WHEN w.signal_directions IS NULL AND p.signal_directions != ''
+            THEN p.signal_directions_c END) AS from_pack
 FROM itc_waysides w
 LEFT JOIN pack_sites p ON p.wiu = w.wiu
 LEFT JOIN packs k ON k.railroad = w.railroad AND k.line = w.line
@@ -99,9 +104,10 @@ UNION ALL
 SELECT p.wiu, p.railroad, p.line, CAST(substr(p.wiu, 8, 3) AS INTEGER), CAST(substr(p.wiu, 11, 2) AS INTEGER),
     NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, p.layout,
     k.name, p.name, p.milepost, p.milepost_c, p.lat, p.lon, p.position_source, p.position_c,
-    p.position_error_m, p.layout, p.layout_c,
+    p.position_error_m, p.layout, p.layout_c, NULLIF(p.signal_directions, ''),
     json_object('subdivision', 'inferred', 'name', p.name_c, 'milepost', p.milepost_c, 'position', p.position_c,
-        'layout', p.layout_c)
+        'layout', p.layout_c,
+        'signal_directions', CASE WHEN p.signal_directions != '' THEN p.signal_directions_c END)
 FROM pack_sites p JOIN packs k ON k.railroad = p.railroad AND k.line = p.line
 WHERE NOT EXISTS (SELECT 1 FROM itc_waysides w WHERE w.wiu = p.wiu);
 
@@ -568,12 +574,12 @@ impl Pack {
                 layout.map(|v| format!("{},{}", v.value.switches, v.value.signals)),
                 layout.map(|v| v.confidence.text()),
                 ways.map(|v| {
-                    let l: Vec<Value> = v
+                    let d: SignalDirections = v
                         .value
                         .iter()
-                        .map(|x| json!({"n": x.n, "facing": x.facing.text()}))
+                        .map(|x| (x.n - 1, x.facing == Way::Rising))
                         .collect();
-                    Value::Array(l).to_string()
+                    signal_directions_text(&d)
                 }),
                 ways.map(|v| v.confidence.text()),
             ])?;
@@ -609,7 +615,7 @@ fn used(conn: &Connection, railroad: i64, line: i64) -> Result<Used> {
     )?;
     read(
         "SELECT wiu, name, CAST(milepost AS TEXT), lat || ', ' || lon, CAST(position_error_m AS TEXT),
-           layout_override, milepost_c, position_source, position_confidence, layout_override_c
+           layout_override, signal_directions, milepost_c, position_source, position_confidence, layout_override_c
          FROM sites_used WHERE railroad = ?1 AND line = ?2",
         &[
             "name",
@@ -617,6 +623,7 @@ fn used(conn: &Connection, railroad: i64, line: i64) -> Result<Used> {
             "position",
             "position_error_m",
             "layout",
+            "signal_directions",
             "milepost_c",
             "position_source",
             "position_c",
@@ -627,7 +634,7 @@ fn used(conn: &Connection, railroad: i64, line: i64) -> Result<Used> {
 }
 
 /// The parts of [`Used`] that the trains depend on.
-const FOR_TRAINS: [&str; 7] = [
+const FOR_TRAINS: [&str; 8] = [
     "directions",
     "equations",
     "name",
@@ -635,6 +642,7 @@ const FOR_TRAINS: [&str; 7] = [
     "position",
     "position_error_m",
     "layout",
+    "signal_directions",
 ];
 
 /// What a new pack, or none, changes in the values that the hub uses.
@@ -689,7 +697,7 @@ impl Change {
             crate::itc::redecode_wayside(tx, w)?;
         }
         if self.any() {
-            crate::train_model::rebuild_all_later(tx)?;
+            crate::train_model::line_data_changed(tx)?;
         }
         Ok(())
     }
@@ -700,7 +708,7 @@ fn differences(conn: &Connection, railroad: i64, line: i64) -> Result<Vec<Value>
     let mut out = Vec::new();
     let mut st = conn.prepare(
         "SELECT p.wiu, COALESCE(w.name, p.name), w.name, p.name, w.milepost, p.milepost, w.lat, w.lon, p.lat, p.lon,
-           w.layout_override, p.layout
+           w.layout_override, p.layout, w.signal_directions, p.signal_directions
          FROM pack_sites p JOIN itc_waysides w ON w.wiu = p.wiu WHERE p.railroad = ?1 AND p.line = ?2 ORDER BY p.wiu",
     )?;
     let mut rows = st.query([railroad, line])?;
@@ -731,6 +739,11 @@ fn differences(conn: &Connection, railroad: i64, line: i64) -> Result<Vec<Value>
         if let (Some(a), Some(b)) = (t(10)?, t(11)?) {
             if a != b {
                 add("layout", a.into(), b.into());
+            }
+        }
+        if let (Some(a), Some(b)) = (t(12)?, t(13)?) {
+            if a != b {
+                add("signal_directions", a.into(), b.into());
             }
         }
     }
