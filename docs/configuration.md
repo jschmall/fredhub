@@ -28,7 +28,7 @@ An empty default means "not set". For on/off settings of fredd, `true`, `1`, `on
 | `FREDD_FREQ` | `457937500` | EOT channel, Hz |
 | `FREDD_HOT_FREQ` | `452937500` | HOT channel, Hz |
 | `FREDD_ITC_CHANNELS` | `220112500,220137500,220412500,220437500,220712500,220737500,220762500,221112500,221762500` | ITC channels to decode, Hz. All must fit in the sample rate |
-| `FREDD_ITC_ADD_CHANNELS` | `false` | `true`: also decode the ITC channels that the radio towers name in their ID messages, if the SDR receives them without a new center. At most 16. fredd finds them again after each start, in about a minute |
+| `FREDD_ITC_ADD_CHANNELS` | `false` (the example compose file sets `true`) | `true`: also decode the ITC channels that the radio towers name in their ID messages, if the SDR receives them without a new center. At most 16. fredd finds them again after each start, in about a minute |
 | `FREDD_ITC_GATE` | `true` | Decode an ITC channel only while it carries a signal. This saves processor time. `false` decodes all samples |
 | `FREDD_PROBE` | | Test channels, Hz: look for EOT or HOT frames on other frequencies. See [messages](technical/messages.md#probe-channels). SDR inputs only |
 

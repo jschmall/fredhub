@@ -79,7 +79,9 @@ services:
       # FREDD_SAMPLE_RATE: "2400000"      # automatic; change only if you know what you are doing
       # The channels above are the default; change them only if your area uses others:
       # FREDD_ITC_CHANNELS: "220112500,220137500,220412500,220437500,220712500,220737500,220762500,221112500,221762500"
-      # FREDD_ITC_ADD_CHANNELS: "true"    # also decode the channels that the radio towers near you name
+      # Also decode the other channels that the radio towers near you name, if the dongle can receive them.
+      # "false": only the channels of the list above.
+      FREDD_ITC_ADD_CHANNELS: "true"
       # FREDD_PPM: "5"                   # set your dongle's error; itc_offset_hz in the stats shows what is left
 
   # Alternative: one wideband SDR (an Airspy) for EOT 457.9375, HOT 452.9375 and all four DPU channels.

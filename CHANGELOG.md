@@ -14,6 +14,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Added
 - On a phone, the **More** menu shows the version of fredhub.
 
+### Changed
+- **Setting:** `docker-compose.example.yml` now sets `FREDD_ITC_ADD_CHANNELS: "true"` on `fredd-itc`. A new installation also decodes the
+  ITC channels that the radio towers name, if the dongle can receive them. The default of fredd is still `false`.
+  If you have an installation and want this, add the line to the `fredd-itc` service in your own compose file.
+
 ## [0.34.0] - 2026-12-24
 
 fredhub imports rail data packs, lets one signal have its own direction, and marks HOT status requests that are probably a repeat.
