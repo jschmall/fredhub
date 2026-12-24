@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-24
+
+fredhub shows which signal changes are not the rear of the train, and a new installation also decodes the ITC channels that the radio towers name.
+
 ### Added
 - Hub API: `clear_rear` for each entry of `passages` in `/api/itc/waysides/history`. It tells if the signal change is the rear of the train.
   It is null for an old record without this value.
@@ -1315,7 +1319,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/jschmall/fredhub/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/jschmall/fredhub/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/jschmall/fredhub/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/jschmall/fredhub/compare/v0.31.0...v0.32.0
