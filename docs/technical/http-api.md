@@ -348,11 +348,15 @@ The answer has:
   objects in the same order as `/api/itc/waysides/{wiu}`
 
 **`passages`** is in head order. It has the wayside track passages of the stored records at these waysides, with the head or the block clear in the
-range: `record_id`, `wiu`, `signal`, `head_ms`, `clear_ms`, `clear_after_s`, `late`, `from`, `to`, `from_aspect`, `to_aspect`.
+range: `record_id`, `wiu`, `signal`, `head_ms`, `clear_ms`, `clear_after_s`, `late`, `clear_rear`, `from`, `to`, `from_aspect`, `to_aspect`.
 
 A block clear before the head is always `late`. A block clear after the head is `late` when its delay is long. The delay must be more than 3 times
-the median delay of the block clears of the train, and at least 10 min. The chart of the Train page has the same rule. The signal behind stayed at
-stop for something else, so the clear is not the rear. This does not change the records and the join rules.
+the median delay of the block clears of the train, and at least 10 min. The signal behind stayed at stop for something else.
+This does not change the records and the join rules.
+
+`clear_rear` tells if the block clear is the rear of the train. It is the value of the train model, the same as `waysides[].clear_rear` of the
+record. The model has more rules than `late` ([architecture](architecture.md), "Rear clears"). Thus a clear can be not `late` and also not the rear.
+`clear_rear` is null when there is no clear, and in an old record without the value. The web pages use `clear_rear`. If it is null, they use `late`.
 
 **`trains`** has one entry for each record in `passages`: `id`, `anchor_ms`, `direction`, `lead` (`radio_id`, `number`, `railroad`), `locos`, `unit_addr`,
 `sources`, `late_after_s`.

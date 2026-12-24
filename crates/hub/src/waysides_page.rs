@@ -8,8 +8,10 @@
 //! - the trains that passed (`passages`): head and block clear at each wayside, from the stored
 //!   records. A block clear more than 3 times the median delay of the train's clears after the
 //!   head (at least 10 min) is `late`: the signal behind stayed at stop for something else (a
-//!   following train, a held route), so it is not the rear passing. The Train page's chart uses
-//!   the same rule. The record spans and the join rules do not change here.
+//!   following train, a held route). `clear_rear` is what the train model says: whether the clear
+//!   is the rear passing ([`crate::train_model::rear_clears`], which has more rules than `late`). The page
+//!   uses `clear_rear`, and `late` only for its texts and for an old record without `clear_rear`.
+//!   The record spans and the join rules do not change here.
 
 use crate::db::Db;
 use crate::itc::CHANGE_COLS;
@@ -534,7 +536,9 @@ impl Db {
     /// The trains that passed these waysides with the head or the block clear in [since,
     /// until], from the stored records' wayside tracks. `passages`, in head order: the record,
     /// the wayside, the signal that dropped and its aspects, the head and block clear times,
-    /// the clear's delay and whether it is late ([`late_clear_s`] over the record's clears).
+    /// the clear's delay, whether it is late ([`late_clear_s`] over the record's clears) and
+    /// whether the model takes it as the rear passing (`clear_rear` as stored: null without a
+    /// clear, or in a record from before the model stored it).
     /// `trains`, one per record: its anchor, direction, lead locomotive, number of
     /// locomotives, EOT unit, sources and late threshold.
     pub fn wayside_passages(
@@ -616,6 +620,7 @@ impl Db {
                     "record_id": id, "wiu": wiu, "signal": w["signal"],
                     "head_ms": head, "clear_ms": clear, "clear_after_s": a.map(f64::round),
                     "late": a.map(|a| a < 0.0 || a > late_s),
+                    "clear_rear": clear.and(w["clear_rear"].as_bool()),
                     "from": w["from"], "to": w["to"], "from_aspect": aspect(&w["from"]), "to_aspect": aspect(&w["to"]),
                 }));
             }

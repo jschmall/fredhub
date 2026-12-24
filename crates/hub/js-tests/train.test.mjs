@@ -199,6 +199,16 @@ test("a block clear long after the head is not the rear", () => {
   assert.match(P.chartLegend(m), /1 late signal change<?[^>]*, not used/);
 });
 
+test("signal sites passed: a change that is not the rear keeps its time and says so", () => {
+  const r = full();
+  const rows = () => P.waysidesHtml(r).split("<tr class=").slice(1);
+  assert.doesNotMatch(rows().join(""), /Not the rear/, "a record without clear_rear");
+  r.waysides.forEach((w, i) => { w.clear_rear = w.clear_ms == null ? null : i !== 1; });
+  assert.deepEqual(rows().map((x) => x.includes("Not the rear of this train")), [false, true, false, false, false, false]);
+  assert.match(rows()[1], /data-l="Signal changed back">\d[^<]* <span class="muted">Not the rear of this train<\/span>/);
+  assert.match(P.waysidesHtml(r), /at the next signal site, unless the table says that it is not the rear\./);
+});
+
 /** Miles between the front line and the rear line at the time `ms`. */
 function drawnLength(m, ms) {
   const at = (pts) => {

@@ -3,7 +3,7 @@
 // (js-tests/waysides.test.mjs).
 //
 // Data: /api/itc/waysides/history (A11: per wayside its lanes `segments` and change list, the
-// trains that passed with their late block clears flagged) and /api/itc/waysides (each
+// trains that passed, with `clear_rear` and `late` for their block clears) and /api/itc/waysides (each
 // wayside's fields now: layout, position, devices).
 //
 // The hide rule on this page: everything is ITC history, so it stays while ITC is down (states
@@ -138,7 +138,7 @@ const halves = (w) => {
  * rising mileposts climbs), x = time. A lane is split when its signals face both ways (upper
  * half: facing rising, lower half: falling), else drawn whole with the most restrictive aspect
  * of all its signals. Train passages: the head at each wayside (joined per train into its path),
- * the block clear behind it, and the late clears (`late` from the hub) drawn apart.
+ * the block clear behind it, and the clears that are not the rear (isRear) drawn apart.
  */
 export function lanesModel(hist, { now = Date.now(), size = LANES } = {}) {
   // highest milepost on top; waysides without a milepost at the bottom
@@ -179,11 +179,11 @@ export function lanesModel(hist, { now = Date.now(), size = LANES } = {}) {
   const trains = new Map();
   for (const p of hist?.passages || []) {
     if (!y.has(p.wiu)) continue;
-    const tr = trains.get(p.record_id) || trains.set(p.record_id, { id: p.record_id, heads: [], loose: [], clears: [], late: [] }).get(p.record_id);
+    const tr = trains.get(p.record_id) || trains.set(p.record_id, { id: p.record_id, heads: [], loose: [], clears: [], notRear: [] }).get(p.record_id);
     const yy = +mid(p).toFixed(1);
     const placed = byWiu.get(p.wiu)?.mp_cont != null; // a path only through waysides with a milepost
     if (inRange(p.head_ms)) (placed ? tr.heads : tr.loose).push({ x: sx(p.head_ms), y: yy, ms: p.head_ms, p });
-    if (inRange(p.clear_ms)) (p.late ? tr.late : tr.clears).push({ x: sx(p.clear_ms), y: yy, ms: p.clear_ms, p });
+    if (inRange(p.clear_ms)) (isRear(p) ? tr.clears : tr.notRear).push({ x: sx(p.clear_ms), y: yy, ms: p.clear_ms, p });
   }
   const info = new Map((hist?.trains || []).map((tr) => [tr.id, tr]));
   const paths = [...trains.values()].map((tr) => ({ ...tr, heads: tr.heads.sort((a, c) => a.ms - c.ms), clears: tr.clears.sort((a, c) => a.ms - c.ms), train: info.get(tr.id) || { id: tr.id } }));
@@ -227,7 +227,7 @@ export function lanesSvg(m, { names = {}, nowLine = true, selected = null, stati
       + line(p.heads, "ln-head") + line(p.clears, "ln-rear")
       + [...p.heads, ...p.loose].map((q) => `<circle class="ln-hd" cx="${q.x}" cy="${q.y}" r="2.6"><title>${esc(`${t}. The front passed at ${fmtTime(q.ms)}.`)}</title></circle>`).join("")
       + p.clears.map((q) => `<circle class="ln-clr" cx="${q.x}" cy="${q.y}" r="2.6"><title>${esc(`${t}. The signal changed back at ${fmtTime(q.ms)}, ${dur(q.p.clear_after_s * 1000)} after the front passed. The rear was then at the next signal site.`)}</title></circle>`).join("")
-      + p.late.map((q) => `<circle class="ln-late" cx="${q.x}" cy="${q.y}" r="4"><title>${esc(`${t}. ${lateText(q.p)}`)}</title></circle>`).join("")
+      + p.notRear.map((q) => `<circle class="ln-late" cx="${q.x}" cy="${q.y}" r="4"><title>${esc(`${t}. ${notRearText(q.p)}`)}</title></circle>`).join("")
       + `</a>`;
   }
   for (const k of m.ticks) body += `<line class="ln-tick" x1="${k.x}" x2="${k.x}" y1="${m.size.t - 4}" y2="${h - 16}"/><text class="ln-time" x="${k.x}" y="${h - 4}" text-anchor="middle">${esc(fmtHm(k.ms))}</text>`;
@@ -242,16 +242,25 @@ function segTitle(p, names) {
   return `${fmtHm(s.start_ms)} to ${fmtHm(s.end_ms)}. ${side}${SIGNALS[p.cls]?.label || "No data"}.${s.codes?.length ? ` Signal codes: ${s.codes.map((c) => c ?? "none").join(", ")}.` : ""}`;
 }
 
-/** Why a late signal change is not the rear of the train. */
-export const lateText = (p) =>
-  `The signal changed ${dur((p.clear_after_s || 0) * 1000)} after the front passed. This is too late for the rear of this train.`;
+/**
+ * Is the block clear of a passage the rear of the train? The train model says it (`clear_rear`).
+ * A record from before the model stored it has only `late`, the rule of the delay.
+ */
+export const isRear = (p) => p.clear_ms != null && (p.clear_rear ?? !p.late);
+
+/** A signal change that is not the rear of the train: the reason only when it is late (the record has no other). */
+export const notRearText = (p) =>
+  `The signal changed ${dur((p.clear_after_s || 0) * 1000)} after the front passed. This is ${p.late ? "too late for" : "not"} the rear of this train.`;
 
 /** The key of the lanes. */
 export function lanesLegend(m, names = {}) {
   const items = Object.entries(SIGNALS).map(([k, x]) => `<span class="term"${tip(x.text, { word: "signal" })}><i class="asp ${k}"></i> ${x.label}</span>`);
   if (m.lanes.some((x) => x.split)) items.push(`<span>Upper half: signals for ${esc(trainsFor(names, "rising"))}. Lower half: signals for ${esc(trainsFor(names, "falling"))}.</span>`);
   if (m.paths.length) items.push(`<span><b class="k-head">●─</b> The front of a train. Select the line to see the train.</span><span><b class="k-rear">○</b> The signal changed back behind the train</span>`);
-  if (m.paths.some((p) => p.late.length)) items.push(`<span class="term"${tip(wordText("late-change"), { word: "late-change" })}><b class="k-late">◌</b> Late signal change, not used</span>`);
+  // one marker for both kinds: the wider text when one of them is not late
+  const notRear = m.paths.flatMap((p) => p.notRear);
+  const [word, text] = notRear.every((q) => q.p.late) ? ["late-change", "Late signal change, not used"] : ["not-rear", "Not the rear of the train, not used"];
+  if (notRear.length) items.push(`<span class="term"${tip(wordText(word), { word })}><b class="k-late">◌</b> ${text}</span>`);
   return `<div class="legend">${items.join("")}</div>`;
 }
 
@@ -342,7 +351,10 @@ export function passedHtml(list, v, { now = Date.now() } = {}) {
   const none = `<span class="none">No data</span>`;
   const clear = (p) => {
     if (p.clear_ms == null) return `<span class="term"${tip(reasonText("no_block_clear_heard"))}>No data</span>`;
-    return p.late ? `<span class="term late"${tip(lateText(p), { word: "late-change" })}>Late signal change, not used</span>` : `${when(p.clear_ms, now)} <span class="muted">(${dur((p.clear_after_s || 0) * 1000)} later)</span>`;
+    const time = `${when(p.clear_ms, now)} <span class="muted">(${dur((p.clear_after_s || 0) * 1000)} later)</span>`;
+    if (isRear(p)) return time;
+    const not = (word, text) => `<span class="term late"${tip(notRearText(p), { word })}>${text}, not used</span>`;
+    return p.late ? not("late-change", "Late signal change") : `${time} ${not("not-rear", "Not the rear of this train")}`;
   };
   const table = (head, rows) => `<div class="scroll"><table class="ws-passed"><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map((c) => `<tr>${c.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   const row = (p) => [link(p), ...(v.road ? [p.train.lead ? roadHtml(p.train.lead) + (p.train.locos > 1 ? ` <span class="muted">and ${p.train.locos - 1} more</span>` : "") : none] : []), p.train.direction ? bound(p.train.direction) : none];
