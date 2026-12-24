@@ -56,96 +56,178 @@ always connect. The hub sends a WebSocket ping each 30 seconds and closes a sock
 
 ## Trains
 
-`/api/trains` returns the records; a record with an EOT part keeps the EOT presence's fields at the top level
-(`unit_addr`, `kind`, `start_ms`, `end_ms`, `transmitters`, `speed`, ...), so clients older than 0.11.0 work. The other fields:
-`id`, `span`, `anchor_ms`, `sources`, `parts`, `notes`, `eot`, `at_station`, `direction`, `waysides`, `legs`,
-`line`, `locos` (in handover order; a visit without a handover last), `speeds`, `length`, `dpu`;
-`kind` is `itc` or `dpu` for records without EOT. While the model is first built, `model_ready` is false and the
-list is the EOT presences as before.
+`/api/trains` returns the records of the [train model](architecture.md#train-model).
 
-*Time fields*: `span` (`start_ms`, `end_ms`) is the record's extent over all its parts, `anchor_ms`
-when the train was at the station (head at the station, else the EOT's closest approach, else the first evidence;
-never the closest approach of an EOT joined early), and `eot.start_ms` / `eot.end_ms` the EOT presence (also for an
-EOT joined early: `eot.join` = `presence_overlap`). The top-level `start_ms` / `end_ms` are the **EOT presence,
-legacy** (the span for records without EOT): new clients read `span`, `anchor_ms` and `eot`; the pair goes at 1.0.
+- A record with an EOT part keeps the fields of the EOT presence at the top level: `unit_addr`, `kind`, `start_ms`, `end_ms`, `transmitters`,
+  `speed`, ... Thus clients older than 0.11.0 work.
+- The other fields are `id`, `span`, `anchor_ms`, `sources`, `parts`, `notes`, `eot`, `at_station`, `direction`, `waysides`, `legs`, `line`, `locos`,
+  `speeds`, `length`, `dpu`.
+- `locos` is in handover order. A visit without a handover is last.
+- `kind` is `itc` or `dpu` for records without EOT.
+- While the hub builds the model for the first time, `model_ready` is false. The list then has the EOT presences, as before the model.
 
-*The list*: with any of `since`, `until` (ms: records whose span overlaps [since, until]; `hours`
-otherwise), `sort` (`anchor`, the default, or `end`: the span's end, the order before 0.15.0), `class`
-(comma-separated), `q` (road number such as `4417` or `XR 4417`, three digits or more match part of a number;
-EOT unit; locomotive radio ID; case ignored), `dir` (`direction.value`), `offset`, `limit` (default 100, at most
-1000) or `format=csv`, the reply is one page: `trains`, `total` (records that pass every filter), `counts` (per
-class, after the search and the direction but before the class filter: the chips), `ambiguous` (records whose
-`notes` list a part that fit more than one train), `since_ms`, `until_ms`, `sort`, `offset`, `limit`. Each row
-adds `class`: `train` (a wayside track, or a moving train's EOT), `locos_only` (locomotive visits on no train),
-`polling` (HOT commands to an EOT not heard), `idle` (an EOT that never moved), `dpu_only`. Its `none` adds
-reasons for the list's other empty cells (A5): `locos` (`no_handover_near_head`, `ambiguous`), `direction`,
-`doppler` (`speed.none`: `not_proven` while the method is under test, `no_direct_frames`, `too_few_bursts`, `no_clear_pass`,
-`line_not_known`, `no_track_distance`; `eot_joined_early`, `not_moving`, `no_eot_frames`), `brake_pipe`, `hot`
-(`no_hot_command`), `dpu` (`no_dpu`). Class and reasons are worked out when the list is read, so older records
-have them too. `format=csv` returns every record that passes the filters as `text/csv` (columns in
-`train_list::CSV_HEADER`; times as ms and the anchor in UTC). Without these parameters the reply is as before.
-The default `limit` of 100 belongs to the list only. `/api/trains` with `hours` alone, or without parameters, returns the newest 1,000 records
-of the time, with `total` (all records of the time), `limit` and `truncated` (`true`: older records are left out). For all of them, use the
-list with `offset`, or `format=csv`.
+### Time fields
 
-*Rear device*: `transmitters[]` has one entry for each sender, `via` = `direct` (the train), `repeater` or `unknown` (frames from
-fredd 0.26.0 or older), with `frames`, `bursts`, `offset_hz`, `rf_dbfs` and pressures; `main` marks the first. Each of the
-`bursts` of one train has the same `via`, and `disturbed`: reflections disturbed all its frames, so `offset_hz` is not reliable. `doppler_trial` is a measured Doppler speed that is not shown yet (`speed_mph`,
-`closest_ms`, `rms_hz`, `ratio`): compare it with `speeds.wayside`.
+| Field | Meaning |
+|---|---|
+| `span` (`start_ms`, `end_ms`) | The extent of the record over all its parts |
+| `anchor_ms` | When the train was at the station: the head at the station, else the closest approach of the EOT, else the first evidence. Never the closest approach of an EOT that joined early |
+| `eot.start_ms`, `eot.end_ms` | The EOT presence, also for an EOT that joined early (`eot.join` = `presence_overlap`) |
+| `start_ms`, `end_ms` at the top level | **The EOT presence, legacy** (the span for records without EOT). The pair goes at 1.0. New clients read `span`, `anchor_ms` and `eot` |
+
+### The list
+
+With one or more of these parameters, the answer is one page of the list:
+
+| Parameter | Meaning |
+|---|---|
+| `since`, `until` | In ms: records whose span overlaps [since, until]. Without them, `hours` applies |
+| `sort` | `anchor` (the default), or `end`: the end of the span, the order before 0.15.0 |
+| `class` | One or more classes, with commas between them |
+| `q` | Search, case ignored: a road number such as `4417` or `XR 4417`, an EOT unit, or a locomotive radio ID. Three digits or more match part of a number |
+| `dir` | The `direction.value` |
+| `offset`, `limit` | The part of the list. `limit` is 100 by default, and at most 1000 |
+| `format=csv` | Every record that passes the filters, as `text/csv`. The columns are in `train_list::CSV_HEADER`. Times are in ms, and the anchor also in UTC |
+
+The page has these fields:
+
+- `trains`: the rows
+- `total`: the number of records that pass every filter
+- `counts`: the number for each class, for the chips. It is after the search and the direction, but before the class filter
+- `ambiguous`: the number of records whose `notes` list a part that fit more than one train
+- `since_ms`, `until_ms`, `sort`, `offset`, `limit`
+
+Each row also has its `class`:
+
+| `class` | Meaning |
+|---|---|
+| `train` | A wayside track, or the EOT of a moving train |
+| `locos_only` | Locomotive visits on no train |
+| `polling` | HOT commands to an EOT that was not heard |
+| `idle` | An EOT that never moved |
+| `dpu_only` | A DPU train only |
+
+The `none` of a row also has the reasons for other empty cells of the list (A5):
+
+| Key in `none` | Reasons |
+|---|---|
+| `locos` | `no_handover_near_head`, `ambiguous` |
+| `direction` | `not_measured` |
+| `doppler` | From `speed.none`: `not_proven` while the method is under test, `no_direct_frames`, `too_few_bursts`, `no_clear_pass`, `line_not_known`, `no_track_distance`. Others: `eot_joined_early`, `not_moving`, `no_eot_frames` |
+| `brake_pipe` | `no_eot_frames` |
+| `hot` | `no_hot_command` |
+| `dpu` | `no_dpu` |
+
+The hub finds the class and the reasons when the list is read. Thus older records have them too.
+
+**Without these parameters**, the answer has the form from before the list. `/api/trains` with `hours` alone, or without parameters, returns the
+newest 1,000 records of the time. It has `total` (all records of the time), `limit` and `truncated` (`true`: older records are left out). The
+default `limit` of 100 belongs to the list only. To get all records, use the list with `offset`, or `format=csv`.
+
+### Rear device
+
+`transmitters[]` has one entry for each sender. `main` marks the first.
+
+- `via` is `direct` (the train), `repeater` or `unknown` (frames from fredd 0.26.0 or older).
+- The other fields are `frames`, `bursts`, `offset_hz`, `rf_dbfs` and pressures.
+
+Each of the `bursts` of one train has the same `via`, and `disturbed`. `disturbed` means that reflections disturbed all its frames, so `offset_hz` is
+not reliable.
+
+`doppler_trial` is a measured Doppler speed that is not shown yet (`speed_mph`, `closest_ms`, `rms_hz`, `ratio`). Compare it with `speeds.wayside`.
 
 ### One train
 
-`/api/trains/{id}` (the Train details page; code: `train_page::detail`) returns the record as a list row
-(`class`, the list's reasons) with the bursts, HOT frames (`hot`) and the locomotives' visits (`visits`), and:
-- `none`, a reason for every value the page shows that the record has not (A5; `train_page::SHOWN` lists them):
-  `at_station`, `speed_wayside`, `length`, `waysides`, `legs` (`no_wayside_track`, `too_few_waysides`, the
-  model's own), `eot` (`no_eot_presence_fits`, `ambiguous`), `rear` (the EOT's closest approach:
-  `eot_joined_early`, `no_eot_frames`, `not_moving`, `no_closest_approach`), `length_eot` (`eot_joined_early`,
-  `eot_closest_before_head`, or the head's or the rear's reason), `doppler`, `brake_pipe`, `transmitters`,
-  `motion`, `hot`, `dpu`, `locos` (`not_heard` and the list's), `direction`. A record without an EOT gives the
-  EOT's reason for each EOT value.
-- `waysides[]` in time order, each with `mp_cont` (continuous milepost, through the line's equations),
-  `from_aspect` / `to_aspect` and `aspect_status` (the railroad's code table; absent for a code without a name),
-  `leg` (the leg speed into this wayside) or `none.leg` (`first_wayside`, `no_milepost`, `not_measured`), and
-  `none.clear` when the block clear was not heard (`not_yet` while the train is active, else
-  `no_block_clear_heard`). `at_station.station_mp_cont`; `line.rising` / `line.falling` (direction names).
-- `join_notes`: the model's `notes` as objects: `loco_ambiguous` (`radio_id`, `fits`), `eot_ambiguous` (`unit`,
-  `fits`), `eot_also_fits`, `eot_approach_ambiguous`, `direction_disagree`, `speed_disagree`, `note` (`text`), and
-  `eot_possible` (`unit`, `start_ms`, `end_ms`) for an EOT joined while the train approached.
-- `active` while the train is in the active set: `state`, `position`, `rear_position`, `eta_s`, `eta_error_s`,
-  `eta_ms`, `distance_mi`, `hidden`, `last_ms` (as in `/api/trains/active`).
+`/api/trains/{id}` is for the Train details page (code: `train_page::detail`). It returns the record as a row of the list (`class`, and the reasons of
+the list). It adds the bursts, the HOT frames (`hot`), the visits of the locomotives (`visits`), and the fields below. The hub calculates them when
+the record is read. Thus older records get them too, and the model version does not change.
 
-Computed when the record is read: older records get it too and the model version does not change.
-`/api/trains/{unit}/{start_ms}` (an EOT presence) was removed in 0.20.0: it answers 410 and names the lookup below.
+**`none`** has a reason for every value that the page shows and the record does not have (A5; `train_page::SHOWN` lists them):
 
-`/api/trains/lookup?part=&id=&t=` gives `{id, anchor_ms}` of the record holding a part (`eot:{unit}:{start_ms}`,
-`dpu:{id}`, `visit:{id}`, ...); else, for a record `id` that went away, the record holding its train now; else
-the record whose anchor is nearest `t` (ms). A record keeps its id while one of its parts stays, but a wayside
-track's key is its first passage, so a track heard from an earlier wayside later (or a model rebuild) gives a
-record with no part in common and a new id. The ids that go away are kept in `train_records_retired` (id, parts,
-span; pruned with the records): the lookup finds a record that shares one of the old parts, else a track on the
-same line in the same direction whose span overlaps the old one, nearest the old anchor. An `eot:` or `dpu:` part that starts
-in the middle of a presence (0.30.0 and older made these) finds the record of that presence. New ids are never ids
-handed out before (SQLite would give the id of a deleted last row again).
+| Key in `none` | Reasons |
+|---|---|
+| `at_station`, `speed_wayside`, `length`, `waysides`, `legs` | `no_wayside_track`, `too_few_waysides`, and the reasons of the model |
+| `eot` | `no_eot_presence_fits`, `ambiguous` |
+| `rear` (the closest approach of the EOT) | `eot_joined_early`, `no_eot_frames`, `not_moving`, `no_closest_approach` |
+| `length_eot` | `eot_joined_early`, `eot_closest_before_head`, or the reason of the head or the rear |
+| `locos` | `not_heard`, and the reasons of the list |
+| `transmitters`, `motion` | `no_eot_frames` |
+| `doppler`, `brake_pipe`, `hot`, `dpu`, `direction` | The reasons of the list |
 
-`/api/stats` `train_model` shows the cost: `full_runs`, `fast_runs`, the running totals `full_ms`, `fast_ms`
-since the start, per-run averages `full_avg_ms`, `fast_avg_ms`, the last run's `full_last_ms`, `fast_last_ms`, and
-`full_first_ms` (the first full update after a start, slower: the page cache is cold), and `refreshes`.
+A record without an EOT gives the reason of the EOT for each EOT value.
+
+**`waysides[]`** is in time order. Each has:
+
+- `mp_cont`: the continuous milepost, through the equations of the line
+- `from_aspect`, `to_aspect` and `aspect_status`: from the code table of the railroad. They are absent for a code without a name
+- `leg`: the leg speed into this wayside, or `none.leg` (`first_wayside`, `no_milepost`, `not_measured`)
+- `none.clear`: when the block clear was not heard. It is `not_yet` while the train is active, else `no_block_clear_heard`
+
+`at_station.station_mp_cont` is the continuous milepost of the station. `line.rising` and `line.falling` are the names of the directions.
+
+**`join_notes`** has the `notes` of the model as objects:
+
+- `loco_ambiguous` (`radio_id`, `fits`)
+- `eot_ambiguous` (`unit`, `fits`)
+- `eot_also_fits`, `eot_approach_ambiguous`, `direction_disagree`, `speed_disagree`
+- `note` (`text`)
+- `eot_possible` (`unit`, `start_ms`, `end_ms`): an EOT that joined while the train approached
+
+**`active`** is there while the train is in the active set: `state`, `position`, `rear_position`, `eta_s`, `eta_error_s`, `eta_ms`, `distance_mi`,
+`hidden`, `last_ms` (as in [`/api/trains/active`](#active-trains)).
+
+`/api/trains/{unit}/{start_ms}` (an EOT presence) was removed in 0.20.0. It answers 410 and names the lookup below.
+
+### Find a record
+
+`/api/trains/lookup?part=&id=&t=` gives `{id, anchor_ms}` of one record. It uses the first of these that finds one:
+
+1. The record that holds the part `part` (`eot:{unit}:{start_ms}`, `dpu:{id}`, `visit:{id}`, ...).
+2. For a record `id` that went away: the record that has its train now.
+3. The record whose anchor is nearest to `t` (ms).
+
+A record keeps its id while one of its parts stays. But the key of a wayside track is its first passage. The hub can later hear the track from an
+earlier wayside, or build the model again. The new record can then have no part in common with the old one, and it gets a new id.
+
+- `train_records_retired` keeps the ids that go away (id, parts, span). The hub deletes them together with old records.
+- For such an id, the lookup finds a record that shares one of the old parts. If there is none, it finds a track on the same line in the same
+  direction whose span overlaps the old one. Of these, it takes the one nearest to the old anchor.
+- An `eot:` or `dpu:` part can start in the middle of a presence (0.30.0 and older made these). Then the lookup finds the record of that presence.
+- A new id is never an id that was given before. (SQLite would give the id of a deleted last row again.)
+
+### Cost and queue
+
+`/api/stats` `train_model` shows the cost of the model:
+
+- `full_runs`, `fast_runs`: the number of updates
+- `full_ms`, `fast_ms`: the running totals since the start
+- `full_avg_ms`, `fast_avg_ms`: the averages for each run
+- `full_last_ms`, `fast_last_ms`: the last run
+- `full_first_ms`: the first full update after a start. It is slower, because the page cache is cold
+- `refreshes`
 
 `/api/stats` `queue` shows the messages that wait to be stored: `messages` now, and `dropped` since the start (the queue was full).
 
 ### Active trains
 
-`/api/trains/active`: the open records with `state` (`approaching`,
-`passing`, `leaving`, `heard`), and for a wayside track `position`: the head at the last wayside it passed, moved
-on at the speed of its last 3 waysides (`method` `extrapolated`) for at most 3 mi and never past the next wayside,
-with `error_mi` (milepost error plus the speed's error, at least half the distance moved on); `rear_position`
-when the length is known. A train is `passing` when that head reaches the station (or the head time interpolated
-between two waysides has passed); `head_method` `extrapolated` says the head time came from it. `distance_mi`,
-`eta_s` and `eta_error_s` (at least half the time left plus 30 s) while approaching. An approaching train more
-than 15 mi out (`too_far`), or more than 3 mi out and less than 1 mi closer than 20 min ago (`not_closing`), has
-`hidden` and `none.position` set to the reason: the Live page leaves it off the map, the line diagram and
-"Passing now", and says why.
+`/api/trains/active` has the open records, each with its `state`: `approaching`, `passing`, `leaving` or `heard`.
+
+**Position.** A wayside track has `position`: the head of the train. It starts at the last wayside that the head passed. The hub moves it on at the
+speed of the last 3 waysides (`method` `extrapolated`). This is at most 3 mi, and never past the next wayside. `error_mi` is the milepost error plus the
+error from the speed. The error from the speed is at least half the distance moved on. `rear_position` is there when the length is known.
+
+**Passing.** A train is `passing` when that head reaches the station, or when the head time interpolated between two waysides has passed.
+`head_method` `extrapolated` says that the head time came from the moved head.
+
+**Arrival.** An approaching train has `distance_mi`, `eta_s` and `eta_error_s` (at least half the time left plus 30 s).
+
+**Hidden.** `hidden` and `none.position` have the reason why Live leaves an approaching train off the map, the line diagram and "Passing now". The
+page says why.
+
+| Reason | The train is |
+|---|---|
+| `too_far` | more than 15 mi out |
+| `not_closing` | more than 3 mi out, and less than 1 mi closer than 20 min ago |
 
 A train without a wayside track leaves the list 5 minutes after its closest approach, unless it stopped near the station. Then it
 stays with `state` `heard` and `nearby` (`stopped_ms`: the first burst without motion, `last_ms`: the newest strong burst) until
@@ -153,8 +235,7 @@ stays with `state` `heard` and `nearby` (`stopped_ms`: the first burst without m
 
 ### Fields and the receiver each needs
 
-Fields and the decoder each needs (the UI hides a field whose decoders are not live, per `/api/config`
-`sources`):
+The table shows which decoder each field needs. The UI hides a field whose decoders are not live, as in `sources` of `/api/config`.
 
 | Field | Decoder |
 |---|---|
@@ -169,34 +250,48 @@ Fields and the decoder each needs (the UI hides a field whose decoders are not l
 
 ### Line geometry
 
-`/api/itc/line`: the line the station projects onto, from the imported line data
-only. `line` (`railroad`, `line`, `rising`, `falling`, `first_signal`, `equations` as `{back, ahead}`, `status`),
-`station` (`milepost`, `mp_cont` continuous, `off_m`), `station_label`, `approach_max_mi`, and `waysides` with a
-milepost in continuous milepost order: `wiu`, `name`, `group`, `milepost`, `mp_cont`, `lat`, `lon`,
-`position_error_m`, `signal_directions` (the exceptions from the import or a data pack: `n`, `facing`; null without them), `signals` (`n`, `facing` `rising` /
-`falling` by the line's `first_signal` rule and the exceptions, `code`,
-`aspect`, `c`; from the imported layout without codes while not heard), `switches`, `status`, `since_ms`,
-`last_ms`. `line.name` is the most common subdivision of its waysides, or null. `more`: the same objects (`line`, `station`,
-`approach_max_mi`, `waysides`) for each other line that the station is on, the nearest first
-([which ones](architecture.md#train-model)). Without a line: `line` null and `reason` (`no_line_data`, `no_station`, `no_wayside_positions`).
+`/api/itc/line` is the line that the station projects onto, from the imported line data only. It has:
+
+- `line`: `railroad`, `line`, `rising`, `falling`, `first_signal`, `equations` as `{back, ahead}`, `status`. `line.name` is the most common subdivision
+  of its waysides, or null
+- `station`: `milepost`, `mp_cont` (continuous), `off_m`
+- `station_label`, `approach_max_mi`
+- `waysides`: those with a milepost, in continuous milepost order
+- `more`: the same objects (`line`, `station`, `approach_max_mi`, `waysides`) for each other line that the station is on, the nearest first
+  ([which ones](architecture.md#train-model))
+
+Without a line, `line` is null and `reason` is `no_line_data`, `no_station` or `no_wayside_positions`.
+
+Each wayside has `wiu`, `name`, `group`, `milepost`, `mp_cont`, `lat`, `lon`, `position_error_m`, `switches`, `status`, `since_ms`, `last_ms`, and:
+
+- `signal_directions`: the exceptions from the import or a data pack (`n`, `facing`). It is null without them
+- `signals`: `n`, `facing`, `code`, `aspect`, `c`. `facing` is `rising` or `falling`, by the `first_signal` rule of the line and the exceptions. While the
+  wayside is not heard, the signals come from the imported layout, without codes
 
 ### Learned lines
 
-A train on a line without line data ([how](itc-railroads.md#trains-on-a-learned-line)) has `line.learned` true, `direction.value` null and
-`direction.towards` (`wiu`, `name`: the last signal site of the learned part in the direction of the train). `line.minutes_left`: the usual minutes of travel from the
-last site it passed to the receiver, negative after it, null while the place of the receiver is not known. `at_station.method` is
-`learned_place`. In `none`: `no_mileposts` (speed, length, legs), `no_compass` (direction), `place_not_known` (`at_station`); in `hidden`: `too_far_time`.
+A train on a line without line data ([how](itc-railroads.md#trains-on-a-learned-line)) has these values:
 
-`/api/itc/lines/learned`: what the trains show about each line heard, without line data
-([how](itc-railroads.md#learned-from-the-trains)). All of it is inferred. Worked out on request from the changes of the last `days`, at
-most every 10 minutes (`now_ms`: when); nothing is stored. `lines[]`, most waysides first: `railroad`, `line`, `heard`, `line_data` (an import
-exists: it is used, not this), `state` (`learned`, `too_few_trains`, `no_codes`: the railroad has no code table), and:
+| Field | Value |
+|---|---|
+| `line.learned` | true |
+| `direction.value` | null |
+| `direction.towards` | `wiu`, `name`: the last signal site of the learned part in the direction of the train |
+| `line.minutes_left` | The usual minutes of travel from the last site that it passed to the receiver. Negative after the receiver, null while the place of the receiver is not known |
+| `at_station.method` | `learned_place` |
+| `none` | `no_mileposts` (speed, length, legs), `no_compass` (direction), `place_not_known` (`at_station`) |
+| `hidden` | `too_far_time` |
 
-- `parts[]`: pieces of the line in order. `waysides[]`: `wiu`, `name`, `group`, `minutes` (travel time from the first), `signals[]`
-  (`n`, `facing`, `trains` = the trains of its best link). `rising` means towards the last wayside of the part, `falling`
-  towards the first; `facing` null = not known. `group_order`: the group numbers rise along the part, so `rising` is the
-  same as in line data. Then `first_signal` is the value for the import (null when more than 10% of the signals do not fit it) and
-  `first_signal_exceptions` the number that do not.
+`/api/itc/lines/learned` is what the trains show about each line heard, without line data ([how](itc-railroads.md#learned-from-the-trains)). All of
+it is inferred. The hub calculates it on request from the changes of the last `days`, at most every 10 minutes (`now_ms`: when). It stores
+nothing. `lines[]` has the line with the most waysides first: `railroad`, `line`, `heard`, `line_data` (an import exists: the hub uses it, not
+this), `state` (`learned`, `too_few_trains`, `no_codes`: the railroad has no code table), and:
+
+- `parts[]`: pieces of the line in order.
+  - `waysides[]`: `wiu`, `name`, `group`, `minutes` (travel time from the first), `signals[]` (`n`, `facing`, `trains` = the trains of its best link).
+  - `rising` means towards the last wayside of the part, `falling` towards the first. `facing` null = not known.
+  - `group_order`: the group numbers rise along the part, so `rising` is the same as in line data. Then `first_signal` is the value for the import. It is
+    null when more than 10% of the signals do not fit it. `first_signal_exceptions` is the number that do not fit.
 - `trains_rising`, `trains_falling`, and `trains[]`, the newest 20: `direction`, `start_ms`, `end_ms`, `from_wiu`, `to_wiu`, `waysides`.
 - `differs[]`: signals whose learned facing is not the imported one: `wiu`, `name`, `n`, `learned`, `imported`, `trains`.
 - `unplaced[]` (of the line): `wiu`, `name`, `group`, `reason` (`few_trains`, `not_linked`, `other_track`).
@@ -219,95 +314,165 @@ In the `lines` of the wayside history, `line_pack` is true when the directions a
 
 ### Wayside history
 
-`/api/itc/waysides/history` (code: `waysides_page.rs`): the Signals page in one call.
-`line` (`railroad:line` or `line`; default the station's line, else the line with the most waysides), `since` and
-`until` (ms; default the 2 h before now; at most 8 days), `wiu` (that wayside alone), `changes=0` (leave out the
-change lists). Answer: `line` (`key`, `label` = the waysides' most common subdivision, `line_data`, `station`,
-`rising`, `falling`, `first_signal`, `station_mp_cont`), `lines` (every line with waysides, the station's first),
-`since_ms`, `until_ms`, `late_clear` (the rule's `factor` and `min_s`), and:
-- `waysides`, in continuous milepost order (no milepost last): `wiu`, `name`, `milepost`, `mp_cont`, `group`,
-  `last_ms`, `since_ms`, `changes` (in the range), `changes_24h` (the 24 h before `until`), `signals` (`n`, `facing`
-  by the line's `first_signal` rule and the exceptions; null without line data), `segments` (the lane: stretches with the same signal
-  codes, `start_ms`, `end_ms`, `heard`, `rising` / `falling` = the most restrictive aspect class of the signals
-  facing that way, `all`, `codes`; a change of switches only does not start one), and unless `changes=0` `before`
-  (the last change before the range) and `history` (the changes in the range, newest first, the same objects in
-  the same order as `/api/itc/waysides/{wiu}`);
-- `passages`, in head order: each stored record's wayside track passage at these waysides with the head or the block
-  clear in the range: `record_id`, `wiu`, `signal`, `head_ms`, `clear_ms`, `clear_after_s`, `late`, `from`, `to`,
-  `from_aspect`, `to_aspect`. A block clear is `late` when it came more than 3 times the median delay of the train's
-  block clears after the head, and at least 10 min (as on the Train page's chart): the signal behind stayed at stop
-  for something else, so it is not the rear. The records and the join rules are unchanged by it;
-- `trains`, one per record in `passages`: `id`, `anchor_ms`, `direction`, `lead` (`radio_id`, `number`,
-  `railroad`), `locos`, `unit_addr`, `sources`, `late_after_s`.
+`/api/itc/waysides/history` gives the Signals page in one call (code: `waysides_page.rs`).
 
-No such line or wayside: 404; `since` after `until`: 400. Cost on a copy of live wayside data (in memory): a day (51 waysides, 2,153 changes, 550 passages) 17 ms with the change lists and 13 ms without, against
-22 ms for the 51 per-WIU calls; 7 days (15,071 changes, the day repeated) 94 ms and 82 ms.
+| Parameter | Meaning |
+|---|---|
+| `line` | `railroad:line` or `line`. Default: the station's line, else the line with the most waysides |
+| `since`, `until` | In ms. Default: the 2 h before now. At most 8 days |
+| `wiu` | That wayside alone |
+| `changes=0` | Leave out the change lists |
+
+No such line or wayside: 404. `since` after `until`: 400.
+
+The answer has:
+
+- `line`: `key`, `label` (the most common subdivision of the waysides), `line_data`, `station`, `rising`, `falling`, `first_signal`, `station_mp_cont`
+- `lines`: every line with waysides, the station's line first
+- `since_ms`, `until_ms`
+- `late_clear`: `factor` and `min_s` of the rule for late clears, below
+- `waysides`, `passages` and `trains`
+
+**`waysides`** is in continuous milepost order. Those without a milepost are last. Each has `wiu`, `name`, `milepost`, `mp_cont`, `group`, `last_ms`,
+`since_ms`, and:
+
+- `changes`: the number in the range. `changes_24h`: the number in the 24 h before `until`
+- `signals`: `n`, `facing` (by the `first_signal` rule of the line and the exceptions; null without line data)
+- `segments`: the lane, as stretches with the same signal codes. A change of switches only does not start a new one. Each has:
+  - `start_ms`, `end_ms`, `heard`, `all`, `codes`
+  - `rising`, `falling`: the most restrictive aspect class of the signals that face that way
+- `before` and `history`, unless `changes=0`. `before` is the last change before the range. `history` has the changes in the range, newest first: the same
+  objects in the same order as `/api/itc/waysides/{wiu}`
+
+**`passages`** is in head order. It has the wayside track passages of the stored records at these waysides, with the head or the block clear in the
+range: `record_id`, `wiu`, `signal`, `head_ms`, `clear_ms`, `clear_after_s`, `late`, `from`, `to`, `from_aspect`, `to_aspect`.
+
+A block clear is `late` when its delay after the head is long. The delay must be more than 3 times the median delay of the block clears of the
+train, and at least 10 min. The chart of the Train page has the same rule. The signal behind stayed at stop for something else, so the clear is not the rear. This does not
+change the records and the join rules.
+
+**`trains`** has one entry for each record in `passages`: `id`, `anchor_ms`, `direction`, `lead` (`radio_id`, `number`, `railroad`), `locos`, `unit_addr`,
+`sources`, `late_after_s`.
+
+Cost on a copy of live wayside data (in memory):
+
+| Range | With the change lists | Without |
+|---|---|---|
+| A day (51 waysides, 2,153 changes, 550 passages) | 17 ms | 13 ms |
+| 7 days (15,071 changes, the day repeated) | 94 ms | 82 ms |
+
+The 51 calls for each WIU of that day take 22 ms.
 
 ## Train-control radio (ITC)
 
-Endpoints: `/api/itc/locos`, `/api/itc/locos/{radio}`, `/api/itc/visits?since=&until=&radio=&min_sightings=`,
-`/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=`, `/api/itc/waysides/history?line=&since=&until=&wiu=&changes=`
-(every wayside of a line with its changes, aspect lanes and the trains that passed, see [below](#wayside-history)), `/api/itc/line` (the
-station's line: waysides in milepost order with each signal's facing, see [above](#line-geometry)), `/api/itc/stats?hours=` (packets per link type per 10 min, per channel and per base, fredd-itc's channel
-counters, the newest beacon and base timing of each base; see [below](#itc-network-stats)), `/api/itc/packets?type=&since=&id=&before=&limit=` (newest first;
-`type` is a number or a name such as `cntl`; `wayside` = 0x33 and 0x34; next page: `before` = `next_before`; a search by `id` without `since`
-looks at one day for each page, see [below](#message-log)).
+| Path | Content |
+|---|---|
+| `/api/itc/locos`, `/api/itc/locos/{radio}` | [Locomotives](#locomotives-and-their-trains) |
+| `/api/itc/visits?since=&until=&radio=&min_sightings=` | Locomotive visits |
+| `/api/itc/waysides`, `/api/itc/waysides/{wiu}?since=` | Waysides now; one with its changes |
+| `/api/itc/waysides/history?line=&since=&until=&wiu=&changes=` | Every wayside of a line with its changes, aspect lanes and the trains that passed: [above](#wayside-history) |
+| `/api/itc/line` | The station's line: waysides in milepost order, with the facing of each signal: [above](#line-geometry) |
+| `/api/itc/stats?hours=` | Packets for each link type per 10 min, for each channel and each base. The channel counters of fredd-itc. The newest beacon and base timing of each base: [below](#itc-network-stats) |
+| `/api/itc/packets?type=&since=&id=&before=&limit=` | Stored packets, newest first |
+
+For `/api/itc/packets`, `type` is a number or a name such as `cntl`. `wayside` = 0x33 and 0x34. For the next page, set `before` to `next_before`. A search
+by `id` without `since` looks at one day for each page: see [Message log](#message-log).
 
 ### Locomotives and their trains
 
-`/api/itc/locos` gives one row per binding (radio -> road number) with
-`now` (the open visit: heard within the visit gap, with its base and the train it is on), `serving_base` (the last base
-of the latest visit), `trains` (train records the radio is joined to) and `fits_notes` (records noting the radio "fits
-N trains: not joined"); radios heard with no number are in `without_number`. `/api/itc/locos/{radio}` adds to each
-visit its `link` to a train: `joined` (the model joined this visit), `fragment` (the radio is joined to a train whose
-span is no more than 60 min from this visit: one presence split into several visits, of which only the visit with the
-base handover joins), `fits` (with `n` and the noted records: a unit near all day) or `null` (on no train), and
-`record_id` (its own locos_only record); `trains` (each record with `id`, `anchor_ms`, `direction`, `visits_joined`,
-`fragments`), `fits`, `number_history` (the same road number on other radios), `now`, `serving_base`, `first_ms`,
-`packets`. These are read from the stored records: the join rules and the records are not changed by them.
-`/api/units` adds per EOT unit `trains` (records of class `train`), `records`, `last_train`, `hot_frames`,
-`last_polling_ms` and `min_pressure` / `max_pressure`; `/api/units/{addr}` adds `trains` (its records),
-`last_polling_ms` and `hot_frames`. There is no list of DPU units: a DPU address is a radio address, not a road number, and few repeat.
+`/api/itc/locos` gives one row for each binding (radio -> road number). Radios heard with no number are in `without_number`. A row has:
+
+- `now`: the open visit (heard within the visit gap), with its base and the train that it is on
+- `serving_base`: the last base of the latest visit
+- `trains`: the train records that the radio is joined to
+- `fits_notes`: the records that note that the radio "fits N trains: not joined"
+
+`/api/itc/locos/{radio}` adds:
+
+- `trains`: each record with `id`, `anchor_ms`, `direction`, `visits_joined`, `fragments`
+- `number_history`: the same road number on other radios
+- `fits`, `now`, `serving_base`, `first_ms`, `packets`
+- for each visit, `record_id` (its own `locos_only` record) and `link`, its link to a train:
+
+| `link` | Meaning |
+|---|---|
+| `joined` | The model joined this visit |
+| `fragment` | The radio is joined to a train whose span is no more than 60 min from this visit. One presence was split into several visits, and only the visit with the base handover joins |
+| `fits` | With `n` and the noted records: a unit that is near all day |
+| `null` | On no train |
+
+The hub reads these from the stored records. They do not change the join rules or the records.
+
+`/api/units` adds for each EOT unit: `trains` (records of class `train`), `records`, `last_train`, `hot_frames`, `last_polling_ms`, `min_pressure` and
+`max_pressure`. `/api/units/{addr}` adds `trains` (its records), `last_polling_ms` and `hot_frames`.
+
+There is no list of DPU units. A DPU address is a radio address, not a road number, and few repeat.
 
 ### ITC network stats
 
-`/api/itc/stats?hours=` (code: `itc_stats.rs`): the Train-control radio page in one call.
-`hours` 1 to 192 (default 24); the range starts at the 10-minute bucket that holds `now - hours`. Two stored tables
-feed it, so the numbers stay across hub restarts: `itc_stat_buckets` (packets per 10 min by channel, link type and
-the base the packet names: a beacon's or base timing's base, the first base among the radio IDs of QSTAT, ACK, ACQ and
-CNTL, the base end of a unicast, a TIME packet's radio when it is a base; none for wayside packets) and
-`itc_rx_buckets` (fredd-itc's `itc_channels` counters per 10 min: the increase since its previous stats message,
-a counter that went down counts as a restart; floor and gate duty as sums over the reports), plus `itc_rx_last`
-(each fredd-itc's last ITC stats). A packet is counted when it is stored; a database written by an older release is
-counted at start-up from its stored packets of the last 8 days (cursor `stats_cursor` in `itc_model`, batches of
-5,000 so new messages are stored in between). Buckets are kept 8 days (pruned with the ITC packets). Answer: `now_ms`,
-`hours`, `since_ms`, `bucket_ms`, `packets`, `per_min` (over the range), `recent_per_min` (the current and the
-previous bucket), `last_ms` (the newest packet), `locos_now` (radios with a visit within the visit gap), and:
-- `series`: one row per bucket of the range, empty ones included: `ms`, `packets`, `by_type` (`"0x05": n`, ...);
-- `link_types`: `type`, `hex`, `name`, `packets`, `share`, `last_ms`;
-- `channels` (every channel with stored packets or receiver counters): `freq_hz`, `packets`, `per_min`, `bases`
-  (the base IDs heard there), `last_ms`, `series` (packets per bucket), `rx` (fredd-itc over the range: `packets`,
-  `crc_fail`, `crc_fail_share`, `gate_opens`, `floor_dbfs` and `duty` averaged over the `reports`; null without);
-- `bases` (every base in the buckets or the beacon table): `base_id`, `packets`, `last_ms`, `types` and `channels`
-  (packets each), `beacons` (in the range), `distance_mi` (from the station, by the beacon position), `beacon`
-  (`lat`, `lon`, `local_channel`, `util_raw`, `channel`, `first_ms`, `last_ms`, `beacons` from the beacon table, and
-  `last` = the newest beacon packet's `ms`, `channel_hz` and parsed `fields` with their confidence; null when the
-  base sent no beacon), `base_timing` (the newest 0x07 packet of the base the same way, itc.md; null without);
-- `receiver`: per fredd-itc, its last stats: `station`, `ms`, `packets`, `crc_fail`, `offset_hz`, `offset_beacons`,
-  `gate_duty`, `channels`.
+`/api/itc/stats?hours=` gives the Train-control radio page in one call (code: `itc_stats.rs`). `hours` is 1 to 192 (default 24). The range starts at the
+10-minute bucket that holds `now - hours`.
 
-Cost on a copy of live stored packets (805,992 packets, 23 h, 13 base IDs, 9 channels; a development machine): 1.6 ms for 1 h,
-8.9 ms for 24 h (38 kB), 9.5 ms for 7 days (94 kB); counting the copy's packets at start-up took 3.9 s.
+The numbers come from stored tables, so they stay when the hub restarts:
+
+- `itc_stat_buckets`: packets per 10 min by channel, link type and the base that the packet names. That base is:
+  - for a beacon or a base timing, its base
+  - for QSTAT, ACK, ACQ and CNTL, the first base among the radio IDs
+  - for a unicast, the base end
+  - for a TIME packet, its radio when that is a base
+  - for wayside packets, none
+- `itc_rx_buckets`: the `itc_channels` counters of fredd-itc per 10 min. The value is the increase since its previous stats message. A counter that went
+  down counts as a restart. The floor and the gate duty are sums over the reports.
+- `itc_rx_last`: the last ITC stats of each fredd-itc.
+
+The hub counts a packet when it stores it. For a database from an older release, it counts the stored packets of the last 8 days at start-up (cursor
+`stats_cursor` in `itc_model`). It does this in batches of 5,000, so it stores new messages in between. It keeps the buckets for 8 days, and
+deletes them together with the ITC packets.
+
+The answer has:
+
+- `now_ms`, `hours`, `since_ms`, `bucket_ms`, `packets`
+- `per_min` (over the range), `recent_per_min` (the current and the previous bucket)
+- `last_ms` (the newest packet)
+- `locos_now` (radios with a visit within the visit gap)
+- `series`: one row for each bucket of the range, also the empty ones: `ms`, `packets`, `by_type` (`"0x05": n`, ...)
+- `link_types`: `type`, `hex`, `name`, `packets`, `share`, `last_ms`
+- `channels`: every channel with stored packets or receiver counters
+  - `freq_hz`, `packets`, `per_min`, `last_ms`
+  - `bases`: the base IDs heard there
+  - `series`: packets for each bucket
+  - `rx`: fredd-itc over the range: `packets`, `crc_fail`, `crc_fail_share`, `gate_opens`, `floor_dbfs` and `duty`. The last two are averages over the
+    `reports`. `rx` is null without reports
+- `bases`: every base in the buckets or the beacon table
+  - `base_id`, `packets`, `last_ms`
+  - `types` and `channels`: packets for each
+  - `beacons`: the number in the range
+  - `distance_mi`: from the station, by the beacon position
+  - `beacon`: `lat`, `lon`, `local_channel`, `util_raw`, `channel`, `first_ms`, `last_ms`, `beacons` from the beacon table. `last` is the newest beacon
+    packet: `ms`, `channel_hz` and the parsed `fields` with their confidence. `beacon` is null when the base sent no beacon
+  - `base_timing`: the newest 0x07 packet of the base, in the same form ([itc.md](itc.md#link-types)). It is null without one
+- `receiver`: the last stats of each fredd-itc: `station`, `ms`, `packets`, `crc_fail`, `offset_hz`, `offset_beacons`, `gate_duty`, `channels`
+
+Cost on a copy of live stored packets (805,992 packets, 23 h, 13 base IDs, 9 channels; a development machine): 1.6 ms for 1 h, 8.9 ms for 24 h (38 kB),
+9.5 ms for 7 days (94 kB). The count of the packets of the copy at start-up took 3.9 s.
 
 ## Config for the browser
 
-`/api/config`. Besides the hub settings: `sources` (`eot`, `hot`, `itc`, `dpu`:
-`live`, `last_ms`, `since_ms` = when it last became live or not live; a source is live while its stats are
-younger than `source_live_ms`, 5 min), `mode` (`full` while ITC, EOT and HOT are all live, else `table`),
-`dpu_bands` (`457`, `452`: the DPU receivers, each `live`, `last_ms`, `since_ms`), `line` (the line the station
-projects onto: `railroad`, `line`, `rising` / `falling` direction names, `station_milepost`, `station_off_m`,
-`status`; null without line data), `lines` (every imported line; those that the station is on also have `station_milepost` and `station_off_m`), `station_label` (`FREDHUB_STATION_LABEL`),
-`timezone` (`FREDHUB_TIMEZONE`, empty = the browser's zone), `map` (map on, and a position is set), `map_off` (`FREDHUB_MAP=off`), `version`, `now_ms` (the hub's clock).
+`/api/config` has the hub settings, and:
+
+| Field | Content |
+|---|---|
+| `sources` | `eot`, `hot`, `itc`, `dpu`, each with `live`, `last_ms`, `since_ms` (when it last became live or not live). A source is live while its stats are younger than `source_live_ms`, 5 min |
+| `mode` | `full` while ITC, EOT and HOT are all live, else `table` |
+| `dpu_bands` | `457`, `452`: the DPU receivers, each with `live`, `last_ms`, `since_ms` |
+| `line` | The line that the station projects onto: `railroad`, `line`, `rising` and `falling` (direction names), `station_milepost`, `station_off_m`, `status`. Null without line data |
+| `lines` | Every imported line. Those that the station is on also have `station_milepost` and `station_off_m` |
+| `station_label` | `FREDHUB_STATION_LABEL` |
+| `timezone` | `FREDHUB_TIMEZONE`, empty = the zone of the browser |
+| `map` | The map is on, and a position is set |
+| `map_off` | `FREDHUB_MAP=off` |
+| `version` | |
+| `now_ms` | The clock of the hub |
 
 ## Saved settings
 
@@ -334,13 +499,25 @@ There are no CORS headers, so a page of a different site cannot use this path.
 
 ## Message log
 
-Stored frames, messages and packets: `GET /api/raw/{eot,hot,dpu,itc,probe}`, newest first, `limit` (100, at most
-500) and `before` (the previous page's `next_before`); filters `since`/`until` (ms), `unit` and `pass` (EOT, HOT),
-`train` (the id of a DPU train's first message) and `addr` (DPU), `type` (ITC link types, numbers or names such as
-`cntl`, `wayside`), `channel` (MHz such as `220.1375`, Hz, or an ITC channel number) and `id` (a radio ID, WIU or
-address in an ITC packet). A search of ITC packets by `id` or `channel` without `since` looks at one day for each page. So a page can
-have few or no items and still have a `next_before`: go on until it is `null`. For a type with few stored packets, one page looks at all
-of them. A HOT message has `probable_repeat_of` when it is probably a second copy from a repeater. The value is the `id` of the message
-before it. This is inferred, and the field is absent for all other messages ([rule](protocols.md#hot-frame)). `/api/live` and `/api/passes/{id}` send the
-same field. The live socket sends stored ITC packets only when asked: `/api/live?topics=itc_packet`,
-optionally with `type=` and `channel=` (as above), so a client gets only the packets it shows.
+`GET /api/raw/{eot,hot,dpu,itc,probe}` gives the stored frames, messages and packets, newest first.
+
+| Parameter | For | Meaning |
+|---|---|---|
+| `limit` | all | 100 by default, at most 500 |
+| `before` | all | The `next_before` of the previous page |
+| `since`, `until` | all | In ms |
+| `unit`, `pass` | EOT, HOT | |
+| `train` | DPU | The id of the first message of a DPU train |
+| `addr` | DPU | |
+| `type` | ITC | Link types, as numbers or names such as `cntl`, `wayside` |
+| `channel` | ITC, DPU, probe | MHz such as `220.1375`, Hz, or an ITC channel number |
+| `id` | ITC | A radio ID, WIU or address in a packet |
+
+A search of ITC packets by `id` or `channel` without `since` looks at one day for each page. Thus a page can have few or no items and still have a
+`next_before`: go on until it is `null`. For a type with few stored packets, one page looks at all of them.
+
+A HOT message has `probable_repeat_of` when it is probably a second copy from a repeater. The value is the `id` of the message before it. This is
+inferred, and the field is absent for all other messages ([rule](protocols.md#hot-frame)). `/api/live` and `/api/passes/{id}` send the same field.
+
+The live socket sends stored ITC packets only when a client asks: `/api/live?topics=itc_packet`, optionally with `type=` and `channel=` (as above). Thus a
+client gets only the packets that it shows.
