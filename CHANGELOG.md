@@ -11,6 +11,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- On a phone, the **More** menu shows the version of fredhub.
+
 ## [0.34.0] - 2026-12-24
 
 fredhub imports rail data packs, lets one signal have its own direction, and marks HOT status requests that are probably a repeat.
