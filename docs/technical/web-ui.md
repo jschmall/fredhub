@@ -254,6 +254,7 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - Extrapolated parts are dashed, with their error.
 - **Sections after the chart**: **Locomotives**, **Direction** (the evidence), **Rear of the train** (brake air pressure chart, rear device, speed from
   the rear device), front device and remote locomotives, **Signal sites passed**, how fredhub matched the parts, and why values are missing.
+  In **Signal sites passed**, a signal change that is not the rear (`clear_rear` is false) keeps its time and has the note "Not the rear of this train".
   Values for experts are in sections that open. They stay open when the page updates.
 - For a past record, the sections of an off receiver stay when the record has a value from it (chip dashed).
 - An ID that went away goes to the record that has the train now (`/api/trains/lookup?id=&t=`).
@@ -275,6 +276,9 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
 - Line choice (from the line data), then **Signals now**: mile marker, name, signals, switches, last change, with a key.
   Filters: Last 24 hours, All, Changed in the last 10 minutes; "More filters" has the ones for experts.
 - **History** after the list: one lane for each signal in mile-marker order, colored by state over time, with the trains.
+  - The rear line of a train has only the clears that are the rear (`clear_rear`). For an old record without this value, the page uses `late`.
+  - Each other clear has a dashed marker apart from the line. The text gives the reason only for a late clear. The record does not have other reasons.
+  - The table of the trains that passed has the same rule.
 - Site details: each signal with its direction, switches, the trains that passed; sections with all changes and with the
   technical data (site ID, equipment, position source).
 - **Rail information** (closed at first; `#/waysides?info=1` opens it): for each line with a heard signal site, how many sites have a

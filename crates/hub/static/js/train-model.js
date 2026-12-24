@@ -355,12 +355,13 @@ export function waysidesHtml(r) {
   const ws = [...(r.waysides || [])].sort((a, b) => (a.head_ms ?? 0) - (b.head_ms ?? 0));
   if (!ws.length) return reasonBody(r, "waysides", "no_wayside_track");
   const rows = ws.map((w) => {
-    const clear = w.clear_ms != null ? esc(fmtTime(w.clear_ms)) : noneMark(w.none?.clear || "no_block_clear_heard");
+    const notRear = w.clear_rear === false ? ` <span class="muted">Not the rear of this train</span>` : "";
+    const clear = w.clear_ms != null ? esc(fmtTime(w.clear_ms)) + notRear : noneMark(w.none?.clear || "no_block_clear_heard");
     const leg = w.leg?.mph != null ? fmtErr(num(w.leg.mph, 0), w.leg.error_mph, "mph") : noneMark(w.none?.leg);
     return `<tr class="row" data-wiu="${esc(w.wiu)}"><td class="c1"><a href="#/wayside/${esc(w.wiu)}">${esc(siteName(w))}</a></td><td data-l="Mile marker">${esc(num(w.milepost, 2))}</td>`
       + `<td data-l="Front passed">${esc(fmtTime(w.head_ms))}</td><td data-l="Signal changed back">${clear}</td><td data-l="Signal change">${aspectChange(w)}</td><td data-l="Speed from the last site">${leg}</td></tr>`;
   }).join("");
-  return `<div class="scroll"><table class="cards"><thead><tr><th>Signal site</th><th>Mile marker</th><th>Front passed</th><th><span class="term"${tip("The signal behind the train changed back at this time. The rear of the train was then at the next signal site.")}>Signal changed back</span></th><th>Signal change</th><th>Speed from the last site</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="scroll"><table class="cards"><thead><tr><th>Signal site</th><th>Mile marker</th><th>Front passed</th><th><span class="term"${tip("The signal behind the train changed back at this time. The rear of the train was then at the next signal site, unless the table says that it is not the rear.")}>Signal changed back</span></th><th>Signal change</th><th>Speed from the last site</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** Brake air pressure over the time (psi), or null. A repeater copy has the same data as the message of the train. */

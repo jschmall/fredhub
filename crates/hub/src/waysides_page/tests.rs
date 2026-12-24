@@ -281,6 +281,56 @@ fn late_block_clears_are_flagged() {
     );
 }
 
+#[test]
+fn passages_have_the_rear_of_the_model() {
+    let d = fixture();
+    let id = insert_record(&d);
+    let get = || {
+        let h = history(&d, None, T0, T0 + 6 * 3_600_000);
+        let p = h["passages"].as_array().unwrap();
+        assert_eq!(p.len(), 3);
+        p.iter()
+            .map(|x| {
+                let o = x.as_object().unwrap();
+                (o["late"].clone(), o["clear_rear"].clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    let row = |late: Value, rear: Value| (late, rear);
+    // a record from before the model stored it
+    assert_eq!(
+        get(),
+        [
+            row(json!(false), Value::Null),
+            row(json!(false), Value::Null),
+            row(json!(true), Value::Null)
+        ]
+    );
+    // the rear, a rejected clear that is not late, a late one
+    let set = |path: &str, v: &str| {
+        d.conn
+            .execute(
+                "UPDATE train_records SET record = json_set(record, ?2, json(?3)) WHERE id = ?1",
+                params![id, path, v],
+            )
+            .unwrap();
+    };
+    set("$.waysides[0].clear_rear", "true");
+    set("$.waysides[1].clear_rear", "false");
+    set("$.waysides[2].clear_rear", "false");
+    assert_eq!(
+        get(),
+        [
+            row(json!(false), json!(true)),
+            row(json!(false), json!(false)),
+            row(json!(true), json!(false))
+        ]
+    );
+    // no clear: neither
+    set("$.waysides[1].clear_ms", "null");
+    assert_eq!(get()[1], row(Value::Null, Value::Null));
+}
+
 /// The 12-10 replay (private files): the history call gives every wayside of the station's
 /// line the same changes, in the same order, as the per-WIU call; its lanes follow those
 /// changes; its passages are the stored records' wayside heads and clears.

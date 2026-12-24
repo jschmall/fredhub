@@ -104,7 +104,7 @@ test("train passages: heads joined into a path, late signal changes drawn apart"
   const off = W.lanesModel({ ...HIST, passages: [...HIST.passages, { ...HIST.passages[0], wiu: "799900101603", head_ms: head(3) }] }, { now: NOW });
   assert.deepEqual([off.paths[0].heads.length, off.paths[0].loose.length], [3, 1]);
   assert.equal(p.clears.length, 2);
-  assert.deepEqual(p.late.map((q) => q.p.wiu), [ways[2].wiu]);
+  assert.deepEqual(p.notRear.map((q) => q.p.wiu), [ways[2].wiu]);
   const svg = W.lanesSvg(m, { names: { rising: "north", falling: "south" } });
   assert.equal((svg.match(/class="ln-late"/g) || []).length, 1);
   assert.equal((svg.match(/class="ln-clr"/g) || []).length, 2);
@@ -119,6 +119,49 @@ test("train passages: heads joined into a path, late signal changes drawn apart"
   // no now line when not asked (ITC not live)
   assert.doesNotMatch(W.lanesSvg(m, { nowLine: false }), /ln-now/);
   assert.match(W.lanesSvg(m, { nowLine: true }), /ln-now/);
+});
+
+/** HIST with other fields on the block clear of the passage `k` (0 and 1 are not late, 2 is late). */
+const withClear = (k, f) => ({ ...HIST, passages: HIST.passages.map((p, i) => (i === k ? { ...p, ...f } : p)) });
+const drawn = (h) => {
+  const m = W.lanesModel(h, { now: NOW });
+  const [p] = m.paths;
+  return { rear: p.clears.map((q) => q.p.wiu), not: p.notRear.map((q) => q.p.wiu), svg: W.lanesSvg(m), legend: W.lanesLegend(m) };
+};
+const cell = (h, k) => W.passedHtml(W.passedTrains(h, ways[k].wiu), W.view(src(S.ALL), h), { now: NOW });
+
+test("a clear that the model rejects, but is not late: apart, and without a reason", () => {
+  const h = withClear(1, { clear_rear: false });
+  const d = drawn(h);
+  assert.deepEqual([d.rear, d.not], [[ways[0].wiu], [ways[1].wiu, ways[2].wiu]]);
+  assert.doesNotMatch(d.svg, /class="ln-rear"/, "one rear point: no line");
+  assert.equal((d.svg.match(/class="ln-late"/g) || []).length, 2);
+  assert.match(d.svg, /The signal changed 4 minutes after the front passed\. This is not the rear of this train\./);
+  assert.match(d.svg, /This is too late for the rear of this train\./, "the late one keeps its text");
+  // the legend is right for both kinds
+  assert.match(d.legend, /Not the rear of the train, not used/);
+  assert.doesNotMatch(d.legend, /Late signal change/);
+  // the table keeps the time
+  const t = cell(h, 1);
+  assert.match(t, /\(4 minutes later\)<\/span> <span class="term late"[^>]*>Not the rear of this train, not used</);
+  assert.doesNotMatch(t, /too late|Late signal change/);
+});
+
+test("late clears: the model wins, and an old record without clear_rear uses the delay", () => {
+  // late and not the rear
+  let d = drawn(withClear(2, { clear_rear: false }));
+  assert.deepEqual([d.rear.length, d.not], [2, [ways[2].wiu]]);
+  assert.match(d.legend, /Late signal change, not used/);
+  assert.match(cell(withClear(2, { clear_rear: false }), 2), />Late signal change, not used</);
+  // late, but the model takes it as the rear
+  const h = withClear(2, { clear_rear: true });
+  d = drawn(h);
+  assert.deepEqual([d.rear.length, d.not.length], [3, 0]);
+  assert.doesNotMatch(d.legend, /not used/);
+  assert.doesNotMatch(cell(h, 2), /not used/);
+  // the field missing or null
+  for (const f of [{}, { clear_rear: null }]) assert.deepEqual(drawn(withClear(2, f)).not, [ways[2].wiu]);
+  assert.equal(W.isRear({ clear_ms: null, clear_rear: null, late: null }), false);
 });
 
 test("table: the line's waysides by milepost, filters and cells", () => {
