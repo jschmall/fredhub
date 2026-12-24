@@ -11,6 +11,19 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Live, Trains and the train page show trains from the signals also on a line without rail information, from what fredhub learns from
+  the trains. The direction is "towards" a signal site, because the signals do not show north or south. It is estimated. Such a train has no
+  mile markers, speed, length or arrival time. It needs some days of trains, and a railroad with known signal codes (today: Union Pacific).
+  Imported rail information is always used first.
+- On such a line, fredhub finds where the trains pass the receiver from the times when rear devices are nearest. Then a train
+  gets its time at the receiver, its rear device and its locomotives (marked "possible"). Until then, the rear device can be a second train in the list.
+- Hub API: a train record on such a line has `line.learned`, `line.minutes_left` and `direction.towards` (`wiu`, `name`), and `direction.value` is
+  null. New codes in `none`: `no_mileposts`, `no_compass`, `place_not_known`, `too_far_time`. Records of the last day get them, older ones do not change.
+
+### Changed
+- Trains page: the direction filter is hidden when no train in the list has a north, south, east or west direction and no rail information is imported.
+
 ## [0.32.0] - 2026-12-23
 
 fredhub follows trains on more than one line, learns signal directions from the trains, exports line data, and keeps old locomotive visits after an update.

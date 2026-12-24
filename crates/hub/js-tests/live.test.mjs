@@ -235,3 +235,21 @@ test("locomotive numbers are escaped on the page", () => {
   assert.doesNotMatch(L.cardHtml(t, src(ALL4), { tech: true }), /<img/i);
   assert.doesNotMatch(L.emptyText(t, src(ALL4)), /<img/i);
 });
+
+test("a train on a line without line data: towards a signal site, no compass, no promise of a speed", () => {
+  const t = {
+    id: 51, kind: "itc", state: "approaching", anchor_ms: NOW - 9 * MIN, last_ms: NOW - MIN, sources: ["itc"], parts: ["track:999-2:r:x:1"],
+    locos: [], speeds: {}, length: {}, line: { railroad: 999, line: 2, learned: true, minutes_left: 6 },
+    direction: { value: null, disagree: false, towards: { wiu: "799900204003", name: "CP <Hilltop>" }, sources: [{ value: null, method: "learned_order" }] },
+    waysides: [{ wiu: "799900201003", name: null, head_ms: NOW - 9 * MIN }, { wiu: "799900202003", name: null, head_ms: NOW - 2 * MIN }],
+    none: { direction: "no_compass", speed_wayside: "no_mileposts", length: "no_mileposts" },
+  };
+  for (const h of [L.cardHtml(t, src(ALL4)), L.tableHtml([t], src(["eot", "itc"]))]) {
+    assert.match(h, /Train towards CP &lt;Hilltop&gt;/);
+    assert.match(h, /It passed site 799900202003 at/);
+    assert.doesNotMatch(h, /undefined|NaN|nullbound|measures|arrives/);
+  }
+  assert.match(L.directionHtml(t), /Towards CP &lt;Hilltop&gt;/);
+  assert.match(L.directionHtml({ direction: null }), /Unknown/);
+  assert.match(L.heldHtml([{ ...t, hidden: "too_far_time" }], src(ALL4)), /Not shown: a train towards CP &lt;Hilltop&gt;\. This page shows trains that are about 20 minutes away/);
+});

@@ -179,6 +179,11 @@ milepost in continuous milepost order: `wiu`, `name`, `group`, `milepost`, `mp_c
 
 ### Learned lines
 
+A train on a line without line data ([how](itc-railroads.md#trains-on-a-learned-line)) has `line.learned` true, `direction.value` null and
+`direction.towards` (`wiu`, `name`: the last signal site of the learned part in the direction of the train). `line.minutes_left`: the usual minutes of travel from the
+last site it passed to the receiver, negative after it, null while the place of the receiver is not known. `at_station.method` is
+`learned_place`. In `none`: `no_mileposts` (speed, length, legs), `no_compass` (direction), `place_not_known` (`at_station`); in `hidden`: `too_far_time`.
+
 `/api/itc/lines/learned`: what the trains show about each line heard, without line data
 ([how](itc-railroads.md#learned-from-the-trains)). All of it is inferred. Worked out on request from the changes of the last `days`, at
 most every 10 minutes (`now_ms`: when); nothing is stored. `lines[]`, most waysides first: `railroad`, `line`, `heard`, `line_data` (an import

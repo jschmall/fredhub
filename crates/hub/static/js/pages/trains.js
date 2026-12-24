@@ -110,7 +110,7 @@ function draw() {
       return `<button data-dir="${esc(v)}"${(st.dir || "") === v ? ` class="on"` : ""}>${esc(label)}</button>`;
     })
     .join("");
-  el.querySelector("#tr-dir").hidden = !src.isLive("itc") && !rows.some((r) => r.direction);
+  el.querySelector("#tr-dir").hidden = st.dir ? false : config.current?.lines?.length ? !src.isLive("itc") && !rows.some((r) => r.direction) : !rows.some((r) => r.direction?.value);
   el.querySelector("#tr-table").innerHTML = rows.length
     ? tableHtml(rows, src, active, Date.now(), { tech })
     : noneHtml(onlyTrains);

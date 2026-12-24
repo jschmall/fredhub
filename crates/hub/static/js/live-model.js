@@ -5,7 +5,7 @@
 // with visible / isLive / chipLive), so node --test can render with any subset of sources.
 
 import { esc, num, fmtHm, fmtMph, fmtValue, disagreeBadge, noneMark, ago, dayKey, lengthPhrase, reasonText, stationName, tip } from "./fmt.js";
-import { STATES, WORDS, bound, cap, count, powerText, shortSite, towards, trainPhrase } from "./words.js";
+import { STATES, WORDS, bound, cap, count, powerText, siteWord, towards, trainPhrase } from "./words.js";
 
 // ---------------------------------------------------------------- header
 
@@ -228,7 +228,7 @@ const LEARNED_DIR = "fredhub learned the order of the signal sites from the trai
 /** A train on a line without line data: the last signal site that it passed, or "". */
 const lastSite = (t) => {
   const w = t.line?.learned && [...(t.waysides || [])].sort((a, b) => a.head_ms - b.head_ms).at(-1);
-  return w ? `It passed signal site ${esc(shortSite(w))} at ${fmtHm(w.head_ms)}.` : "";
+  return w ? `It passed ${esc(siteWord(w))} at ${fmtHm(w.head_ms)}.` : "";
 };
 
 /** State chip and the sentence that tells where the train is. */

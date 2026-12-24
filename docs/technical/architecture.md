@@ -141,7 +141,8 @@ one day before those are built again then.
 - *Line data* (`itc_lines`, site data from `fredhub --import-lines FILE` or `POST /api/itc/lines/import`):
   per railroad and line, the name of the direction of rising and falling group numbers, which way signal 1
   faces (the others face the other way), milepost equations (`back=ahead`; distances subtract the jump) and a
-  status. Nothing of this is in code.
+  status. Nothing of this is in code. A line without line data uses what its trains show, when that is known
+  ([itc-railroads.md](itc-railroads.md#trains-on-a-learned-line)).
 - *Station*: projected onto the segments between waysides with a position and milepost (from
   `FREDHUB_LAT`/`LON`), for each line (`station_on_lines`). The nearest line always counts. Another line counts when it is at most 3 miles
   away (`NEAR_LINE_M`) and has waysides on both sides of the station: a line that ends before it has no place where its trains

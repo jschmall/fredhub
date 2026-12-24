@@ -371,3 +371,16 @@ test("the replay_train record renders: chart points match waysides[]", { skip: !
   assert.equal((html.match(/<tr class="row" data-wiu=/g) || []).length, r.waysides.length);
   assert.ok(!/code \d+/.test(html.match(/data-fold="sites"[\s\S]*$/)[0]), "every code named");
 });
+
+test("a record on a line without line data: title, direction and reasons", () => {
+  const r = full();
+  r.direction = { value: null, disagree: false, towards: { wiu: "799900204003", name: null }, sources: [{ value: null, method: "learned_order", confidence: "inferred" }] };
+  r.line = { railroad: 999, line: 2, learned: true };
+  r.at_station = { head_ms: NOW - 32 * MIN, error_s: 27, method: "learned_place" };
+  for (const w of r.waysides) Object.assign(w, { milepost: null, mp_cont: null, name: null, leg: null });
+  const h = P.pageHtml(r, src(["eot", "hot", "dpu", "itc"]), { now: NOW });
+  assert.match(h, /Train towards site 799900204003/);
+  assert.match(h, /fredhub learned the order of the sites from the trains/);
+  assert.match(h, /Estimated from the place where the rear devices are nearest/);
+  assert.doesNotMatch(h, /undefined|NaN|nullbound/);
+});

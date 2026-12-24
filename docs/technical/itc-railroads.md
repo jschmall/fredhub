@@ -54,8 +54,7 @@ A railroad is **done** when every common code has a name backed by the evidence 
   with the status of the row. UP: 14 and 15 occupied, inferred.
 - [ ] Read ITCMon's wayside files (`wius/rrr/rrrddd.json`), so people can use what they already have. Check its licence first.
 - [x] Learn wayside order, signal facing and train direction from train movements (next section).
-- [ ] Use what is learned in the train model. For now the trains on Live and Trains need line data (`fredhub --import-lines`):
-  the direction of rising group numbers and which way signal 1 faces.
+- [x] Use what is learned in the train model, for lines without line data ([below](#trains-on-a-learned-line)).
 - [ ] Facing per signal in the line data. The import has one rule for a line (signal 1 one way, the others the other way). On the
   confirmed line one signal of a site with four signals does not follow it.
 
@@ -98,6 +97,32 @@ Test on the one confirmed line (4 days, 59 waysides heard, 111 trains by the imp
 - With all trains it also found 6 that the import does not give. They are short and probably not real.
 - The one different signal is the one of the four-signal site above. 21 of its 22 drops fit the learned direction.
 - The limits were chosen on the same 4 days, and one line cannot show that this works on other lines or railroads.
+
+### Trains on a learned line
+
+A line with a code table and without imported line data gets its trains from the learned parts (`Route`, `Db::learned_routes`). The hub
+learns them at the start and every hour, and keeps them in memory. When line data is imported, it is used and the learned part is not.
+
+- **Direction.** `direction.towards` is the last site of the part on the way of the train. `direction.value` is null: no compass.
+- **Place of the receiver.** The signals do not show it. A rear device (EOT) is nearest about 90 s after the head passed. For each such
+  time, fredhub looks where each train was on the line, in minutes from the first site. The place is where most of these agree within 2.5 minutes. It
+  needs 4 rear devices or more, half of those heard while a train was on the line, and a chance of less than 1 in a million to be random.
+- **With a place**, a train gets the time of its head at the receiver (`learned_place`), and the usual joins with the rear device, the
+  DPU train and the locomotives. All of these are at most "possible": the direction of a tower change cannot be compared.
+- **Without a place**, the train from the signals and its rear device are two records.
+- No mileposts, so no speed, length, distance or arrival time. Live says "On the way" up to 20 usual minutes before the receiver.
+
+Test on the confirmed line, with its line data removed (4 days), against the records with the line data:
+
+| What | Result |
+|---|---|
+| Place of the receiver | 0.03 minutes of travel from the imported one. 36 of 39 rear devices agree |
+| Time at the receiver | 70 of 73 trains have one. Difference: 80% between -5 and +2 s |
+| Trains | 109 of 120 found, 11 not found, 10 more that the import does not give |
+| Rear device of the found trains | 42 the same, 2 different, 6 missing, 4 more |
+| Locomotives | 124 the same, 21 missing, 17 more |
+
+With fewer rear devices (20 samples of 5 to 80 of the 144 times), 9 samples gave a place, all within 0.5 minutes, and 11 gave none.
 
 ## How to help
 

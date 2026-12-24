@@ -78,7 +78,7 @@ test("signals, counts, and power in words", () => {
   assert.equal(W.powerText("N6"), "power level 6 of 8");
   assert.equal(W.trainPhrase({ value: "south" }), "Southbound train");
   assert.equal(W.trainPhrase({ value: null, towards: { wiu: "799900204003", name: "CP Hilltop" } }), "Train towards CP Hilltop");
-  assert.equal(W.towards({ value: null, towards: { wiu: "799900204003", name: "intermediate" } }), "towards 799900204003");
+  assert.equal(W.towards({ value: null, towards: { wiu: "799900204003", name: "intermediate" } }), "towards site 799900204003");
   assert.equal(W.towards({ value: "south", towards: { wiu: "799900204003", name: null } }), "", "imported names win");
   assert.equal(W.trainPhrase(null), "Train, direction unknown");
 });

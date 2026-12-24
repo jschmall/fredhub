@@ -326,8 +326,10 @@ export const CLASS_LABEL = {
 export const bound = (dir) => (dir ? `${cap(dir)}bound` : "");
 /** The short name of a signal site: its imported name (not "intermediate", which many have), else its number. */
 export const shortSite = (w) => { const n = String(w?.name || "").trim(); return n && !/^intermediate\b/i.test(n) ? n : String(w?.wiu || "?"); };
+/** The same inside a sentence: "CP Hilltop", or "site 799900204003" for a number. */
+export const siteWord = (w) => { const s = shortSite(w); return s === w?.wiu ? `site ${s}` : s; };
 /** "towards CP Hilltop": a direction (`direction` of a train) that fredhub learned from the trains, without a compass; else "". */
-export const towards = (d) => (!d?.value && d?.towards ? `towards ${shortSite(d.towards)}` : "");
+export const towards = (d) => (!d?.value && d?.towards ? `towards ${siteWord(d.towards)}` : "");
 /** "Southbound train", "Train towards CP Hilltop", or "Train, direction unknown". `d`: `direction` of the train. */
 export const trainPhrase = (d) => (d?.value ? `${bound(d.value)} train` : towards(d) ? `Train ${towards(d)}` : "Train, direction unknown");
 
