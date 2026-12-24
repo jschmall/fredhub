@@ -7,6 +7,7 @@ mod dpu;
 mod equipment;
 mod fair;
 mod guard;
+mod hot_repeat;
 mod ingest;
 mod itc;
 mod itc_stats;

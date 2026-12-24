@@ -254,13 +254,15 @@ export const EOT_HEAD = `<tr><th>Time</th><th>${term("rear-device")}</th><th>${t
 export function hotRowHtml(f, { open = false, fresh = false } = {}) {
   const h = f.msg?.hot || {};
   const code = h.command === "unknown" ? ` ${hx(h.command_code)}` : "";
+  const repeat = f.probable_repeat_of != null;
+  const mark = repeat ? ` <span class="tag possible"${tip("The same request came about 1 second before. A repeater probably sent this copy. This is not confirmed.")}>probably a repeat</span>` : "";
   const row = `<tr class="row${fresh ? " new" : ""}${open ? " open" : ""}" data-pk="${esc(f.id ?? `t${f.ts_ms}`)}"><td class="c1 mono">${toggle(open)} ${tms(f.ts_ms)}</td><td data-l="To rear device"><a href="#/eot/${esc(f.unit_addr)}">${esc(f.unit_addr)}</a></td>`
-    + `<td data-l="Command" class="${h.command === "emergency" ? "bad" : ""}">${esc(HOT_COMMAND[h.command] || h.command || "—")}${esc(code)}</td>`
+    + `<td data-l="Command" class="${h.command === "emergency" ? "bad" : ""}">${esc(HOT_COMMAND[h.command] || h.command || "—")}${esc(code)}${mark}</td>`
     + `<td class="num" data-l="Signal strength">${esc(sig(f.msg || {}))}</td>`
     + `<td data-l="Visit" class="hide-n">${visitLink(f.pass_id)}</td></tr>`;
   if (!open) return row;
   return row + `<tr class="detail"><td colspan="5"><dl class="kv"><dt>Command code</dt><dd class="mono">${hx(h.command_code)}</dd><dt>Start of the message</dt><dd class="mono">${esc(h.header ?? "—")}</dd>
-<dt>Parity</dt><dd class="${h.parity_ok === false ? "warn" : ""}">${h.parity_ok === false ? "Incorrect" : "Correct"}</dd><dt>Repaired bits</dt><dd>${esc(f.msg?.bch_corrected ?? 0)}</dd><dt>All data (hex)</dt><dd class="hex mono">${esc(f.msg?.raw ?? "—")}</dd></dl></td></tr>`;
+<dt>Parity</dt><dd class="${h.parity_ok === false ? "warn" : ""}">${h.parity_ok === false ? "Incorrect" : "Correct"}</dd><dt>Repaired bits</dt><dd>${esc(f.msg?.bch_corrected ?? 0)}</dd>${repeat ? "<dt>Repeat</dt><dd>Probably. The same request came about 1 second before. A repeater probably sent this copy.</dd>" : ""}<dt>All data (hex)</dt><dd class="hex mono">${esc(f.msg?.raw ?? "—")}</dd></dl></td></tr>`;
 }
 export const HOT_HEAD = `<tr><th>Time</th><th>To rear device</th><th>Command</th><th class="num">${term("signal-level", "Signal strength")}</th><th class="hide-n">${term("visit")}</th></tr>`;
 

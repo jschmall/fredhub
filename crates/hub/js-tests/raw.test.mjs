@@ -162,6 +162,14 @@ test("front device rows: the codes and the parity open with the row", () => {
   assert.match(open, /Parity<\/dt><dd class="warn">Incorrect/);
 });
 
+test("front device rows: a probable repeat is marked, never stated as a fact", () => {
+  const f = { id: 9, ts_ms: NOW, unit_addr: 13579, pass_id: 7, msg: { hot: { command: "status_request", command_code: 85 } } };
+  assert.doesNotMatch(R.hotRowHtml(f, { open: true }), /repeat/i);
+  const r = { ...f, probable_repeat_of: 8 };
+  assert.match(R.hotRowHtml(r), /Status request <span class="tag possible"[^>]*>probably a repeat<\/span>/);
+  assert.match(R.hotRowHtml(r, { open: true }), /<dt>Repeat<\/dt><dd>Probably\./);
+});
+
 test("times show milliseconds before AM or PM", () => {
   assert.match(R.itcRowHtml({ id: 1, ts_ms: NOW + 45, link_type: 5, fields: {} }), /8:00:00<span class="faint">\.045<\/span> AM/);
 });

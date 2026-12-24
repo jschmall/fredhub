@@ -19,6 +19,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub API: `signal_directions` (`n`, `facing`) for each site in `/api/itc/waysides` and `/api/itc/line`.
 - **Database:** new column `signal_directions` in the table `itc_waysides`. A rollback to 0.33.0 or 0.32.0 is possible. They do not use the
   value, and all signals follow `first_signal` again.
+- Message log, **Front devices**: the mark "probably a repeat" on a status request that came approximately 1.1 seconds after the same request.
+  A radio repeater probably sent it. This is not confirmed. All messages stay in the list, and the counts do not change.
+- Hub API: HOT messages in `/api/raw/hot`, `/api/live` and the messages of a visit have `probable_repeat_of` (the `id` of the message
+  before) when they are probably a repeat.
 
 ### Fixed
 - Live: a signal site that sent its first message while the page was open could show its signals for the wrong direction until a reload.
