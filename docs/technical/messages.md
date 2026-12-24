@@ -19,7 +19,7 @@ rejected.
 
 ## What EOT and HOT messages mean
 
-Typical decodes and what they mean (fields abbreviated; values as fredd reports them):
+Typical decodes and what they mean (fields abbreviated, values as fredd reports them):
 
 | Protocol | Situation | Key fields | On Message log |
 |---|---|---|---|
@@ -35,26 +35,33 @@ Typical decodes and what they mean (fields abbreviated; values as fredd reports 
 | HOT | Emergency brake command | `command: "emergency"`, `command_code: 170` (`0xAA`) | "Emergency brake command" (red) |
 | HOT | Any other command code | `command: "unknown"`, `command_code: N` | "Unknown command" with the code |
 
-The EOT frame has no separate emergency flag: an emergency shows up as the brake-pipe pressure the unit
-reports collapsing to 0 psi, often right after a HOT emergency command addressed to the same unit. A HOT
-command's `unit_addr` is the address of the EOT unit it is sent to, so both appear under the same unit.
-Every frame also carries `level_dbfs` (demodulated audio level) and `bch_corrected` (bit errors fixed by
-the error correction). Frames from an SDR carry `freq_offset_hz`: how far the carrier was from the channel
-frequency, i.e. SDR and transmitter frequency error plus Doppler shift (about 1.5 Hz per m/s), and
-`rf_dbfs`: the RF level of the channel during the frame, which unlike `level_dbfs` falls with distance.
+The EOT frame has no separate emergency flag. In an emergency, the brake pipe pressure that the unit reports falls to 0 psi. This often comes
+immediately after a HOT emergency command to the same unit. The `unit_addr` of a HOT command is the address of the EOT unit that it is
+sent to. Thus both appear under the same unit.
 
-EOT frames carry `repeater`: `false` when the train itself sent the frame, `true` when a repeater on the ground sent a copy. The
-field is absent when the input ended before that bit, and in messages from fredd 0.26.0 or older. For a copy, `rf_dbfs` and
-`freq_offset_hz` are those of the repeater, not of the train.
+Every frame also has:
 
-EOT frames from an SDR also carry `freq_quality` (0 to 1): how steady the carrier was. Reflections disturb the signal of a moving
-train, and then `freq_offset_hz` can be tens of Hz wrong. The hub does not use frames under 0.85 for the speed. The field is absent in
-messages from fredd 0.28.0 or older.
+- `level_dbfs`: the level of the demodulated audio
+- `bch_corrected`: the number of bit errors that the error correction fixed
+
+Frames from an SDR also have:
+
+- `freq_offset_hz`: how far the carrier was from the channel frequency. This is the frequency error of the SDR and the transmitter, plus the Doppler
+  shift (about 1.5 Hz per m/s)
+- `rf_dbfs`: the RF level of the channel during the frame. Unlike `level_dbfs`, it falls with distance
+
+EOT frames have `repeater`: `false` when the train itself sent the frame, `true` when a repeater on the ground sent a copy. For a copy, `rf_dbfs` and
+`freq_offset_hz` are those of the repeater, not of the train. The field is absent when the input ended before that bit, and in messages from
+fredd 0.26.0 or older.
+
+EOT frames from an SDR also have `freq_quality` (0 to 1): how steady the carrier was. Reflections disturb the signal of a moving train. Then
+`freq_offset_hz` can be tens of Hz wrong. The hub does not use frames under 0.85 for the speed. The field is absent in messages from fredd
+0.28.0 or older.
 
 ## Distributed power (DPU)
 
-Trains with remote-controlled locomotives in the middle or at the rear use 452.925, 452.950, 457.925 or 457.950 MHz;
-the lead and remote locomotives of one train share one channel. `FREDD_DPU` lists the channels to decode.
+Trains with remote-controlled locomotives in the middle or at the rear use 452.925, 452.950, 457.925 or 457.950 MHz. The lead and remote locomotives of
+one train share one channel. `FREDD_DPU` lists the channels to decode.
 
 ```json
 {"schema":1,"type":"dpu","time":"2026-12-10T18:00:00.000Z","station":"my-station","freq_hz":457925000,
@@ -69,16 +76,19 @@ the lead and remote locomotives of one train share one channel. `FREDD_DPU` list
 | `command` | lead | throttle for the remotes (`throttle`), the lead's own mode (`lead_mode`), automatic brake reduction (`auto_brake_psi`) |
 | `status` | remote | throttle in effect, mode, brake pipe, equalizing reservoir, brake cylinder and main reservoir pressures |
 
-`addr` is a radio address, **not a road number**; `train_key` is the same for the lead and remote of one train. Values
-named `*_raw` have an unverified meaning or unit. `repeated` is true for a second copy of a lead message, which comes about 0.3 s
-after the first; this meaning is inferred (see [protocols.md](protocols.md#dpu-message)). Messages from older versions of fredd do not have it. `corrected` counts words repaired to make both checksums
-pass; a message that fails them is never sent. Only trains with one remote have been heard so far.
+- `addr` is a radio address, **not a road number**.
+- `train_key` is the same for the lead and remote of one train.
+- Values named `*_raw` have an unverified meaning or unit.
+- `repeated` is true for a second copy of a lead message, which comes about 0.3 s after the first. This meaning is inferred (see
+  [protocols.md](protocols.md#dpu-message)). Messages from older versions of fredd do not have it.
+- `corrected` is the number of words that fredd repaired to make both checksums pass. fredd never sends a message that fails them.
+
+Only trains with one remote have been heard so far.
 
 ## ITC base station beacons
 
-Base stations of the 220 MHz PTC radio network (ITC) broadcast their own position. The hub shows each one it is told
-about on the map and sends out a ring from it per beacon. fredd with `FREDD_PROTOCOLS=itc` sends one per beacon, and so
-can another receiver:
+Base stations of the 220 MHz PTC radio network (ITC) send their own position. The hub shows each one that it gets on the map, with a ring for each
+beacon. fredd with `FREDD_PROTOCOLS=itc` sends one message for each beacon. Another receiver can do the same:
 
 ```json
 {"schema":1,"type":"itc","time":"2026-12-10T18:00:00.000Z","station":"my-station","freq_hz":220137500,
@@ -86,21 +96,25 @@ can another receiver:
         "util_raw":5,"rate_raw":1,"channels":[127,126]}}
 ```
 
-`time`, `base_id` (six hex digits), `lat` and `lon` are required; `channel` is where it was heard. A beacon more than
-a minute old, or one sent twice, makes no ring. Send messages to UDP port 5550, or one per request to
-`POST /api/ingest` (needs `FREDHUB_INGEST_TOKEN`; takes ITC messages only). `scripts/itc-feed.py` makes these messages from the text log of
-[OpenITC](https://github.com/SarahRoseLives/OpenITC)'s `monitor`, each line prefixed with a UTC timestamp:
-`--follow` for a live log, `--post URL` for HTTP, else it replays one (`--speed 10` for ten times as fast).
+`time`, `base_id` (six hex digits), `lat` and `lon` are required. `channel` is where the beacon was heard. A beacon more than a minute old, or one sent
+twice, makes no ring.
+
+Send the messages to UDP port 5550, or one for each request to `POST /api/ingest`. That path needs `FREDHUB_INGEST_TOKEN`, and takes ITC messages
+only.
+
+`scripts/itc-feed.py` makes these messages from the text log of the `monitor` of [OpenITC](https://github.com/SarahRoseLives/OpenITC). Each line of the log
+must start with a UTC timestamp. Use `--follow` for a live log, and `--post URL` for HTTP. Without `--follow`, the script replays a log (`--speed 10`
+for ten times as fast).
 
 ## ITC packets
 
-fredd sends every ITC packet with a good CRC as an `itc_packet` (and a beacon also as the `itc` message above, for
-hubs before 0.10.0). The hub stores them in the table `itc_packets` for `FREDHUB_ITC_RETENTION_DAYS` and counts
-them per link type in `/api/stats`; beacons update the base stations.
+fredd sends every ITC packet with a good CRC as an `itc_packet`. It also sends a beacon as the `itc` message above, for hubs before 0.10.0. The hub
+stores the packets in the table `itc_packets` for `FREDHUB_ITC_RETENTION_DAYS`, and counts them for each link type in `/api/stats`. Beacons update the
+base stations.
 
-From the stored packets the hub builds locomotives (radio ID → road number), visits with the base handover and
-waysides with their state history: see [itc.md](itc.md#hub-locomotives-visits-and-waysides) for the tables and [http-api.md](http-api.md#train-control-radio-itc) for the endpoints.
-`fredhub --import-locos FILE` seeds the locomotive table from a TSV (`radio`, `address`).
+From the stored packets, the hub makes locomotives (radio ID → road number), visits with the base handover, and waysides with their state history. The
+tables are in [itc.md](itc.md#hub-locomotives-visits-and-waysides), and the endpoints in [http-api.md](http-api.md#train-control-radio-itc).
+`fredhub --import-locos FILE` fills the locomotive table from a TSV (`radio`, `address`).
 
 ```json
 {"schema":1,"type":"itc_packet","time":"2026-12-10T18:00:00.412Z","stream_offset_s":812.5021,"station":"my-station",
@@ -110,9 +124,10 @@ waysides with their state history: see [itc.md](itc.md#hub-locomotives-visits-an
  "fields":{"kind":"beacon","base_id":{"v":"aa0001","c":"confirmed"},"lat":{"v":45.5,"c":"confirmed"}, ...}}
 ```
 
-`time` is the start of the sync word. `mode` is `HR` (16 kbps) or `FR` (32 kbps). `payload` and `tail` are hex (the
-tail is the 4 bytes before the CRC for types other than 0x01-0x05, 0x70, and 0x07 with length 10). `fields` is the parsed payload; every
-field carries its confidence (`confirmed`, `probable`, `inferred`, `unknown`, see [itc.md](itc.md)).
+- `time` is the start of the sync word.
+- `mode` is `HR` (16 kbps) or `FR` (32 kbps).
+- `payload` and `tail` are hex. The tail is the 4 bytes before the CRC for types other than 0x01-0x05, 0x70, and 0x07 with length 10.
+- `fields` is the parsed payload. Every field has its confidence (`confirmed`, `probable`, `inferred`, `unknown`, see [itc.md](itc.md)).
 
 A QSTAT, ACK, ACQ or CNTL packet has `radios`, the radios that it names, in the order of the payload:
 
@@ -128,18 +143,18 @@ A QSTAT, ACK, ACQ or CNTL packet has `radios`, the radios that it names, in the 
 | `railroad` | `up` or `amtk`, as in the locomotive addresses. Only there when the ID prefix belongs to one railroad |
 | `offset` | Its first byte in the payload |
 
-Until 0.31.0, `kind` was `up_loco`, `amtrak_loco`, `up_wayside` or `other`, and there was no `railroad`. `base` is the same. The hub
-uses only `base`, so an older hub works with a newer fredd, and a newer hub with an older fredd. The hub stores the payload and
-not these names: its API gives the new names for old packets too.
+Until 0.31.0, `kind` was `up_loco`, `amtrak_loco`, `up_wayside` or `other`, and there was no `railroad`. `base` is the same. The hub uses only `base`.
+Thus an older hub works with a newer fredd, and a newer hub with an older fredd. The hub stores the payload and not these names. Its API gives
+the new names for old packets too.
 
 ## Stats
 
 Every `FREDD_STATS_INTERVAL` seconds, fredd sends one `"type":"stats"` message for each channel to its UDP and TCP outputs, and
 writes it to its log. The hub uses them for the Receivers page and to decide which receivers are on.
 
-The hub removes a field of the wrong type (text in a number field, for example), and takes no stats message longer than 32 KB. It keeps
-the last message of 256 channels. When the table is full, a new channel gets a place only from one that sent nothing for 5 minutes: first
-from the one with the fewest reports. Without a free place, the message counts as rejected.
+The hub removes a field of the wrong type, for example text in a number field. It takes no stats message longer than 32 KB. It keeps the last
+message of 256 channels. When the table is full, a new channel gets a place only from one that sent nothing for 5 minutes. The one with the
+fewest reports loses its place first. Without a free place, the message counts as rejected.
 
 | Field | Meaning |
 |---|---|
@@ -169,9 +184,12 @@ An ITC fredd adds:
 
 ## Probe channels
 
-`FREDD_PROBE` adds channels that fredd listens to for anything with EOT or HOT framing, to find out what
-is sent there. Matches are sent as `"type":"probe"` with `probe_as` (`eot` or `hot`, the framing that
-matched) and `inverted` (mark and space tones swapped). Their fields are decoded as if the frame were
-EOT or HOT and may mean something else. The hub lists them on Receivers, on Message log ("Test channels") and at `/api/probe`.
-With `FREDD_RECORD_DIR` and `FREDD_RECORD_CHANNELS=probe`, fredd also saves each transmission heard on
-the probe channels as a WAV file.
+`FREDD_PROBE` adds channels on which fredd looks for anything with EOT or HOT framing. Use it to find out what is sent there. fredd sends matches as
+`"type":"probe"` with:
+
+- `probe_as`: `eot` or `hot`, the framing that matched
+- `inverted`: the mark and space tones are exchanged
+
+Their fields are decoded as if the frame were EOT or HOT. They can mean something else. The hub lists them on Receivers, on Message log ("Test
+channels") and at `/api/probe`. With `FREDD_RECORD_DIR` and `FREDD_RECORD_CHANNELS=probe`, fredd also saves each transmission heard on the probe
+channels as a WAV file.
