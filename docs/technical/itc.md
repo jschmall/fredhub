@@ -195,7 +195,9 @@ version) is built from the stored packets at start-up, and live packets are appl
 - **Wayside import**: `fredhub --import-waysides FILE` or `POST /api/itc/waysides/import` (ingest token), a TSV keyed
   by `wiu` (or `wiu_address`) with any of `name`, `subdivision`, `milepost` (a leading `~` is allowed), `lat`, `lon`,
   `position_source`, `position_confidence`, `position_error_m`, `switches` + `signals` (both, or both empty to drop
-  the override) and `layout_status` (`confirmed` or `inferred`, default inferred). An empty cell clears the field, a
+  the override), `layout_status` (`confirmed` or `inferred`, default inferred) and `signal_directions` (signals that do not
+  follow `first_signal`, for example `2=falling;4=rising`). A bad `signal_directions` cell refuses the file. A changed one
+  builds all train records again. An empty cell clears the field, a
   missing column leaves it. A wayside not heard yet gets a row; one heard but not in the file keeps empty fields.
   Other columns (`notes`) and `#` lines are skipped. `scripts/wayside-positions.py` makes such a file from
   mileposts: it fits milepost → position along one subdivision from the FRA Highway-Rail Crossing Inventory and the
@@ -209,7 +211,7 @@ version) is built from the stored packets at start-up, and live packets are appl
   `fetch-rail-data.py sidings DIR --waysides FILE` lists NTAD siding ends with estimated mileposts against the control
   points of an import file (a check for missing or misplaced control points; NTAD nodes are topology, not waysides).
 - **Lines** (`itc_lines`): per railroad and line, what rising group numbers mean (north, ...), which way signal 1
-  faces, milepost equations, from `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token), a
+  faces (the other signals face the other way, except those in `signal_directions` of a wayside), milepost equations, from `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token), a
   TSV with `railroad line rising falling first_signal [equations status evidence]`. Site data: keep it out of the
   repository. The train model reads it ([architecture.md](architecture.md#train-model)).
 - **Map**: each wayside with a position is a point on the map, coloured by its signals (proceed, restricting, stop,

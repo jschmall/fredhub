@@ -11,6 +11,18 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Rail information: one signal can have its own direction. Use the new optional column `signal_directions` in the file for signal sites,
+  for example `2=falling`. The other signals follow `first_signal`, as before. Files without the column work as before and do not delete
+  the value. The export has the column if a site uses it. After a change, fredhub builds all trains again.
+- Signals, "Learned from the trains": a signal that does not agree with your files shows the value for this column.
+- Hub API: `signal_directions` (`n`, `facing`) for each site in `/api/itc/waysides` and `/api/itc/line`.
+- **Database:** new column `signal_directions` in the table `itc_waysides`. A rollback to 0.33.0 or 0.32.0 is possible. They do not use the
+  value, and all signals follow `first_signal` again.
+
+### Fixed
+- Live: a signal site that sent its first message while the page was open could show its signals for the wrong direction until a reload.
+
 ## [0.33.0] - 2026-12-24
 
 fredhub shows trains from the signals also on lines without imported rail information, from what it learns from the trains.

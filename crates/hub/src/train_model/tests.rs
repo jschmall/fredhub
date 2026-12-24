@@ -19,7 +19,7 @@ pub(crate) fn line(equations: Vec<(f64, f64)>) -> Line {
         first_signal_rising: false,
         equations,
         status: "inferred".into(),
-        learned: None,
+        ..Default::default()
     }
 }
 
@@ -1332,6 +1332,70 @@ fn line_import() {
         .is_err());
 }
 
+#[test]
+fn a_bad_signal_direction_refuses_the_file() {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    for (cell, why) in [
+        ("2", "signal=direction"),
+        ("2=south", "rising or falling"),
+        ("0=rising", "from 1 to 12"),
+        ("13=rising", "from 1 to 12"),
+        ("x=rising", "from 1 to 12"),
+        ("2=rising;2=falling", "more than once"),
+    ] {
+        let tsv =
+            format!("wiu\tname\tsignal_directions\n780299901003\tA\t\n780299901103\tB\t{cell}\n");
+        let e = db.import_waysides(&tsv, 1).unwrap_err().to_string();
+        assert!(e.starts_with("row 2: signal_directions "), "{e}");
+        assert!(e.contains(why), "{cell}: {e}");
+        assert!(db.itc_waysides().unwrap().is_empty(), "{cell}");
+    }
+}
+
+/// Only a changed direction builds the train records again.
+#[test]
+fn changed_signal_directions_rebuild_the_records() {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    let mut import = |tsv: &str| {
+        let n = db.line_imports().unwrap();
+        db.set_train_model_current(n).unwrap();
+        db.import_waysides(tsv, 1).unwrap();
+        !db.train_model_current().unwrap()
+    };
+    assert!(!import("wiu\tname\n780299901003\tA\n"));
+    assert!(!import("wiu\tsignal_directions\n780299901003\t\n"));
+    assert!(import("wiu\tsignal_directions\n780299901003\t2=falling\n"));
+    assert!(!import(
+        "wiu\tsignal_directions\n780299901003\t2=falling;\n"
+    ));
+    assert!(!import("wiu\tname\n780299901003\tB\n"));
+    assert!(import("wiu\tsignal_directions\n780299901003\t\n"));
+}
+
+/// Signal 2 of one site is for the other direction: a train that drops it there is whole only
+/// with that signal's own direction.
+#[test]
+fn a_signal_with_its_own_direction() {
+    let mut inp = inputs(vec![]);
+    run(&mut inp, false, 40.0, T0, 60);
+    let wiu = inp.waysides[4].wiu.clone();
+    for c in inp.changes.iter_mut().filter(|c| c.wiu == wiu) {
+        c.signals.swap(0, 1);
+    }
+    let sites = |inp: &Inputs| {
+        let t = tracks(inp);
+        assert_eq!(t.len(), 1);
+        assert!(!t[0].rising);
+        t[0].passages.len()
+    };
+    assert_eq!(sites(&inp), 10);
+    let l = &mut inp.lines[0];
+    l.exceptions.insert(wiu.clone(), [(1, false)].into());
+    assert!(!l.signal_rising(&wiu, 0) && !l.signal_rising(&wiu, 1) && l.signal_rising(&wiu, 2));
+    assert!(l.signal_rising("780299901003", 1));
+    assert_eq!(sites(&inp), 11);
+}
+
 /// The 12-10 train (private files, real IDs): the ITC replay of `FREDHUB_ITC_REPLAY`, the
 /// waysides of `FREDHUB_WAYSIDES` (import TSV) and lines of `FREDHUB_LINES`, and
 /// `<replay>.train.json` beside the replay: station position, the EOT facts of the train
@@ -2272,6 +2336,18 @@ fn line_geometry_from_a_made_up_line() {
     assert_eq!(sig[2]["facing"], "rising");
     assert!(sig[0]["code"].is_null());
     assert_eq!(g["approach_max_mi"], crate::active::APPROACH_MAX_MI);
+    // signal 2 with a direction of its own: only that one changes
+    db.import_waysides("wiu\tsignal_directions\n780299901203\t2=falling\n", 2)
+        .unwrap();
+    let g = db.line_geometry(st).unwrap();
+    let w = &g["waysides"][2];
+    let facing: Vec<&Value> = (0..3).map(|i| &w["signals"][i]["facing"]).collect();
+    assert_eq!(facing, ["falling", "falling", "rising"]);
+    assert_eq!(
+        w["signal_directions"],
+        json!([{"n": 2, "facing": "falling"}])
+    );
+    assert_eq!(g["waysides"][0]["signals"], ws[0]["signals"]);
 }
 
 /// Another made-up line, `ln`, with its waysides where `place` puts their continuous mileposts,
