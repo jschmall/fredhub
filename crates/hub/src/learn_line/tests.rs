@@ -93,6 +93,7 @@ fn signals(groups: &[i64], runs: &[Run]) -> Vec<Site> {
             }
             Site {
                 wiu: format!("7802999{g:03}03"),
+                name: None,
                 group: *g,
                 changes,
             }
@@ -147,7 +148,7 @@ fn order_facing_and_directions_from_the_trains() {
     assert_eq!(first_signal(&sites, p), None);
     // each train once, with its direction along the learned order
     let up = order(&l, 0)[0] == 0;
-    let trk = trains(&sites, p, 802, 999);
+    let trk = Route::new(&sites, p, 802, 999).tracks(&changes_of(&sites));
     assert_eq!(trk.len(), runs.len());
     for (t, run) in trk.iter().zip(&runs) {
         assert_eq!(t.rising, (run[0].0 == 0) == up);
@@ -231,7 +232,7 @@ fn a_train_that_reverses_does_not_change_the_line() {
     let l = learn(&sites, &class);
     assert_line(&l, &[0, 1, 2, 3, 4, 5, 6, 7]);
     // the reversing train is one each way
-    let trk = trains(&sites, &l.parts[0], 802, 999);
+    let trk = Route::new(&sites, &l.parts[0], 802, 999).tracks(&changes_of(&sites));
     let last: Vec<bool> = trk[trk.len() - 4..].iter().map(|t| t.rising).collect();
     assert_eq!(last, vec![true, false, true, false]);
 }
@@ -333,6 +334,7 @@ fn repeated_messages_do_not_count_two_times() {
 fn signals_set_to_stop_together_are_not_a_train() {
     let s = Site {
         wiu: "780299900103".into(),
+        name: None,
         group: 1,
         changes: vec![
             (0, vec![3, 3]),
@@ -475,6 +477,7 @@ fn prod_learn() {
         changes.sort();
         sites.push(Site {
             wiu: wiu.into(),
+            name: None,
             group: w["group"].as_i64().unwrap(),
             changes,
         });
@@ -557,7 +560,7 @@ fn prod_learn() {
                             .or_default() += 1;
                     }
                 }
-                for t in trains(&cut, part, 802, line.line) {
+                for t in Route::new(&cut, part, 802, line.line).tracks(&changes_of(&cut)) {
                     // the same train: most of its passages are in one of the import's tracks
                     let same = |u: &train_model::Track| {
                         t.passages
@@ -625,4 +628,79 @@ fn prod_learn() {
             .map(|(w, r)| (sites[*w].group, *r))
             .collect::<Vec<_>>()
     );
+}
+
+/// Learned routes against imported line data on a copy of a hub's database (private; the copy is
+/// changed): `FREDHUB_ROUTE_DB`, `FREDHUB_STATION` (lat,lon). Prints counts only.
+#[test]
+#[ignore]
+fn prod_routes() {
+    let (Ok(path), Ok(st)) = (
+        std::env::var("FREDHUB_ROUTE_DB"),
+        std::env::var("FREDHUB_STATION"),
+    ) else {
+        eprintln!("SKIP: FREDHUB_ROUTE_DB or FREDHUB_STATION not set");
+        return;
+    };
+    let (la, lo) = st.split_once(',').unwrap();
+    let station = Some((la.parse().unwrap(), lo.parse().unwrap()));
+    let db = std::sync::Mutex::new(Db::open(&path, 900_000).unwrap());
+    let now: i64 = {
+        let d = db.lock().unwrap();
+        d.conn
+            .query_row("SELECT MAX(ts_ms) FROM itc_wayside_changes", [], |r| r.get(0))
+            .unwrap()
+    };
+    train_model::rebuild_all(&db, now, 0, 120_000, &[], station).unwrap();
+    let truth = db.lock().unwrap().train_records(0, 100_000).unwrap();
+    let ways = db.lock().unwrap().model_waysides().unwrap();
+    let line = db.lock().unwrap().itc_lines().unwrap().remove(0);
+    let sm = train_model::station_on_line(&Inputs {
+        lines: vec![line.clone()],
+        waysides: ways.clone(),
+        station,
+        ..Default::default()
+    })
+    .unwrap()
+    .mp;
+    db.lock().unwrap().conn.execute("DELETE FROM itc_lines", []).unwrap();
+    let t0 = std::time::Instant::now();
+    let routes = db.lock().unwrap().learned_routes(now).unwrap();
+    eprintln!("learned in {:?}: {} routes", t0.elapsed(), routes.len());
+    let d = db.lock().unwrap();
+    let closest: Vec<i64> = truth.iter().filter_map(|r| r["eot"]["closest"]["ms"].as_i64()).collect();
+    let joined = truth.iter().filter(|r| r["at_station"].is_object() && r["eot"].is_object()).count();
+    let with = truth.iter().filter(|r| r["waysides"].is_array()).count();
+    let at_st = truth.iter().filter(|r| r["at_station"].is_object()).count();
+    eprintln!("import: {} records, {with} with signals, {at_st} at the station, {joined} of them with EOT; {} EOT with closest", truth.len(), closest.len());
+    let sites: Vec<Site> = d.heard_lines(now, |_, _| true).unwrap().into_values().flatten().collect();
+    for r in &routes {
+        let trk = r.tracks(&changes_of(&sites));
+        let p = place(r, &trk, &closest);
+        // the true place: the station milepost between the learned minutes of the sites around it
+        let mut m: Vec<(f64, f64)> = r.order.iter().filter_map(|s| {
+            let w = ways.iter().find(|w| w.wiu == s.wiu)?;
+            Some((line.cont(w.milepost?), s.minutes))
+        }).collect();
+        m.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let t = m.windows(2).find(|w| w[0].0 <= sm && sm <= w[1].0).map(|w| {
+            w[0].1 + (sm - w[0].0) / (w[1].0 - w[0].0) * (w[1].1 - w[0].1)
+        });
+        eprintln!("{} sites, {:.1} min, {} tracks; place {:?}, by the import {:?}", r.order.len(), r.order.last().unwrap().minutes, trk.len(), p, t);
+        // per train: the head time at the learned place against the one by the import
+        let mut diff = Vec::new();
+        let mut none = 0;
+        for x in truth.iter().filter(|x| x["at_station"].is_object()) {
+            let h = x["at_station"]["head_ms"].as_i64().unwrap();
+            let best = trk.iter().filter_map(|t| r.head_at(t, p?.0)).map(|v| (v.0 - h) as f64 / 1000.0).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+            match best.filter(|b| b.abs() < 900.0) { Some(b) => diff.push(b), None => none += 1 }
+        }
+        diff.sort_by(f64::total_cmp);
+        let q = |f: f64| diff.get((f * (diff.len().max(1) - 1) as f64) as usize).copied();
+        eprintln!("head time minus import, s: n {}, 10% {:?}, 50% {:?}, 90% {:?}; none {none}", diff.len(), q(0.1), q(0.5), q(0.9));
+        for n in [5usize, 10, 20, 40, 80] {
+            let c: Vec<_> = (0..4).map(|k| { let v: Vec<i64> = closest.iter().copied().skip(k * closest.len() / 5).take(n).collect(); place(r, &trk, &v) }).collect();
+            eprintln!("  with {n} EOT: {c:?}");
+        }
+    }
 }

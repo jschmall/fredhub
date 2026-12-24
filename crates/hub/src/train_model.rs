@@ -139,7 +139,7 @@ const FRAGMENT_GAP_MS: i64 = crate::equipment::FRAGMENT_GAP_MS;
 // ---------------------------------------------------------------- inputs
 
 /// A railroad line's data (from `itc_lines`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Line {
     pub railroad: i64,
     pub line: i64,

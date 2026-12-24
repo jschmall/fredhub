@@ -28,7 +28,7 @@ use anyhow::Result;
 use fredhub_core::itc::codes::{self, Class};
 use rusqlite::params;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const MIN: i64 = 60_000;
 /// How far back the changes are read.
@@ -61,6 +61,10 @@ const APART_DROPS: usize = 5;
 const TRAIN_SHARE: f64 = 0.5;
 /// A train needs at least this part of the usual travel time.
 const FASTEST: f64 = 0.5;
+/// The rear device is nearest to the receiver about this long after the head (as in the train model).
+pub const REAR_MS: i64 = 90_000;
+/// Rear devices that were nearest within this many minutes of travel are at the same place.
+const PLACE_NEAR_MIN: f64 = 2.5;
 /// The newest trains listed for a part.
 const MAX_TRAINS: usize = 20;
 
@@ -71,6 +75,7 @@ type Node = (usize, usize);
 #[derive(Debug, Clone, Default)]
 pub struct Site {
     pub wiu: String,
+    pub name: Option<String>,
     pub group: i64,
     pub changes: Vec<(i64, Vec<u8>)>,
 }
@@ -480,69 +485,177 @@ fn apart(
     worst.map(|w| w.1)
 }
 
-/// The trains that ran along a part: the same chaining as the train model, with the learned order
-/// for the group numbers and the learned facing for the line data. No milepost is used.
-pub fn trains(sites: &[Site], part: &Part, railroad: i64, line: i64) -> Vec<train_model::Track> {
-    let index: HashMap<&str, usize> = part
-        .order
-        .iter()
-        .map(|(w, _)| (sites[*w].wiu.as_str(), *w))
-        .collect();
-    let inp = Inputs {
-        lines: vec![Line {
+/// A learned part as the train model uses it: the sites by name, not by index.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Route {
+    pub railroad: i64,
+    pub line: i64,
+    /// The signal sites in order, with the minutes of travel from the first.
+    pub order: Vec<Stop>,
+    /// (wayside, signal from 0): true = for trains towards the end of the list.
+    pub facing: HashMap<(String, usize), bool>,
+    /// Where the trains pass the receiver, in minutes from the first site (see [`place`]).
+    pub station: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Stop {
+    pub wiu: String,
+    pub name: Option<String>,
+    pub minutes: f64,
+}
+
+impl Route {
+    fn new(sites: &[Site], part: &Part, railroad: i64, line: i64) -> Route {
+        Route {
             railroad,
             line,
-            rising: String::new(),
-            falling: String::new(),
-            first_signal_rising: false,
-            equations: Vec::new(),
-            status: "inferred".into(),
-        }],
-        waysides: part
-            .order
-            .iter()
-            .enumerate()
-            .map(|(k, (w, _))| Wayside {
-                wiu: sites[*w].wiu.clone(),
-                railroad,
-                line,
-                group: k as i64,
-                name: None,
-                milepost: None,
-                lat: None,
-                lon: None,
-                error_m: None,
-                switches: None,
-            })
-            .collect(),
-        changes: part
-            .order
-            .iter()
-            .flat_map(|(w, _)| {
-                sites[*w].changes.iter().map(|(t, s)| Change {
-                    wiu: sites[*w].wiu.clone(),
-                    ts_ms: *t,
-                    signals: s.clone(),
-                    ..Default::default()
+            order: part
+                .order
+                .iter()
+                .map(|&(w, minutes)| Stop {
+                    wiu: sites[w].wiu.clone(),
+                    name: sites[w].name.clone(),
+                    minutes,
                 })
+                .collect(),
+            facing: part
+                .facing
+                .iter()
+                .map(|(n, f)| ((sites[n.0].wiu.clone(), n.1), f.0))
+                .collect(),
+            station: None,
+        }
+    }
+
+    /// The site that a train goes towards: an end of the list.
+    pub fn end(&self, rising: bool) -> Option<&Stop> {
+        if rising {
+            self.order.last()
+        } else {
+            self.order.first()
+        }
+    }
+
+    /// The trains that ran along the route: the same chaining as the train model, with the
+    /// place in the learned order for the group number ([`Passage::group`]) and the learned facing
+    /// for the line data. No milepost is used.
+    ///
+    /// [`Passage::group`]: train_model::Passage::group
+    pub fn tracks(&self, changes: &[Change]) -> Vec<train_model::Track> {
+        let here: HashSet<&str> = self.order.iter().map(|s| s.wiu.as_str()).collect();
+        let inp = Inputs {
+            lines: vec![Line {
+                railroad: self.railroad,
+                line: self.line,
+                status: "inferred".into(),
+                ..Default::default()
+            }],
+            waysides: self
+                .order
+                .iter()
+                .enumerate()
+                .map(|(k, s)| Wayside {
+                    wiu: s.wiu.clone(),
+                    railroad: self.railroad,
+                    line: self.line,
+                    group: k as i64,
+                    name: s.name.clone(),
+                    milepost: None,
+                    lat: None,
+                    lon: None,
+                    error_m: None,
+                    switches: None,
+                })
+                .collect(),
+            changes: changes
+                .iter()
+                .filter(|c| here.contains(c.wiu.as_str()))
+                .cloned()
+                .collect(),
+            ..Default::default()
+        };
+        let mut trk = train_model::tracks_by(&inp, &|_, w, i| {
+            self.facing.get(&(w.wiu.clone(), i)).copied()
+        });
+        // a train drops the signals of most waysides on its way and needs time for it; a few drops
+        // that are too close or too far apart are chance
+        trk.retain(|t| {
+            let (a, b) = (&t.passages[0], &t.passages[t.passages.len() - 1]);
+            let way = (a.group - b.group).abs() + 1;
+            let usual = (self.minutes(a) - self.minutes(b)).abs();
+            let took = (b.drop_ms - a.drop_ms) as f64 / MIN as f64;
+            t.passages.len() as f64 >= TRAIN_SHARE * way as f64 && took >= FASTEST * usual
+        });
+        trk
+    }
+
+    fn minutes(&self, p: &train_model::Passage) -> f64 {
+        self.order[p.group as usize].minutes
+    }
+
+    /// When the head of a track of [`Route::tracks`] was at `x` minutes: between the passages on
+    /// either side of it, with their indexes. None before the first and after the last.
+    pub fn head_at(&self, t: &train_model::Track, x: f64) -> Option<(i64, (usize, usize))> {
+        let ps = &t.passages;
+        (1..ps.len()).find_map(|i| {
+            let (a, b) = (self.minutes(&ps[i - 1]), self.minutes(&ps[i]));
+            let f = (x - a) / (b - a);
+            let dt = (ps[i].drop_ms - ps[i - 1].drop_ms) as f64;
+            (0.0..=1.0)
+                .contains(&f)
+                .then(|| (ps[i - 1].drop_ms + (f * dt) as i64, (i - 1, i)))
+        })
+    }
+
+    /// Where the head of a track was at `ms`, in minutes from the first site.
+    fn where_at(&self, t: &train_model::Track, ms: i64) -> Option<f64> {
+        t.passages.windows(2).find_map(|p| {
+            let (a, b) = (p[0].drop_ms, p[1].drop_ms);
+            (a <= ms && ms <= b && a < b).then(|| {
+                let f = (ms - a) as f64 / (b - a) as f64;
+                self.minutes(&p[0]) + f * (self.minutes(&p[1]) - self.minutes(&p[0]))
             })
-            .collect(),
-        ..Default::default()
+        })
+    }
+}
+
+/// Where the trains of a route pass the receiver, from the times when a rear device was nearest
+/// (`closest`): the head was there [`REAR_MS`] before. A place counts only when far more rear
+/// devices agree with it than by chance. Minutes from the first site, how many agree, of how many.
+pub fn place(
+    route: &Route,
+    trk: &[train_model::Track],
+    closest: &[i64],
+) -> Option<(f64, usize, usize)> {
+    // per rear device: where each train was at that time
+    let at: Vec<Vec<f64>> = closest
+        .iter()
+        .map(|c| {
+            trk.iter()
+                .filter_map(|t| route.where_at(t, c - REAR_MS))
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty())
+        .collect();
+    let len = route.order.last()?.minutes;
+    let hits = |x: f64| -> Vec<f64> {
+        at.iter()
+            .filter_map(|v| {
+                let near = v.iter().copied().min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))?;
+                ((near - x).abs() <= PLACE_NEAR_MIN).then_some(near)
+            })
+            .collect()
     };
-    let mut trk = train_model::tracks_by(&inp, &|_, w, i| {
-        let w = index.get(w.wiu.as_str())?;
-        part.facing.get(&(*w, i)).map(|f| f.0)
-    });
-    // a train drops the signals of most waysides on its way and needs time for it; a few drops
-    // that are too close or too far apart are chance
-    trk.retain(|t| {
-        let (a, b) = (&t.passages[0], &t.passages[t.passages.len() - 1]);
-        let way = (a.group - b.group).abs() + 1;
-        let usual = (part.order[a.group as usize].1 - part.order[b.group as usize].1).abs();
-        let took = (b.drop_ms - a.drop_ms) as f64 / MIN as f64;
-        t.passages.len() as f64 >= TRAIN_SHARE * way as f64 && took >= FASTEST * usual
-    });
-    trk
+    let steps = (len * 4.0) as usize;
+    let mut best = (0..=steps).map(|k| hits(k as f64 / 4.0)).max_by_key(Vec::len)?;
+    let x = median(&mut best);
+    let n = hits(x).len();
+    let p = (2.0 * PLACE_NEAR_MIN / len).min(1.0);
+    (n >= MIN_TRAINS
+        && n as f64 >= MIN_SHARE * at.len() as f64
+        && unlikely(at.len(), n, p) >= MIN_SCORE)
+        .then_some((x, n, at.len()))
 }
 
 /// Where the learned facing is not what the imported line data says: (wayside index, signal,
@@ -584,24 +697,23 @@ pub fn first_signal(sites: &[Site], part: &Part) -> Option<(&'static str, usize)
     (10 * wrong <= part.facing.len()).then_some((name, wrong))
 }
 
+type Lines = BTreeMap<(i64, i64), Vec<Site>>;
+
 impl Db {
-    /// `GET /api/itc/lines/learned`: per line heard, what its trains show. Computed from the
-    /// stored changes of the last [`DAYS`]; nothing is stored.
-    pub fn learned_lines(&self, now: i64) -> Result<Value> {
-        let mut by: BTreeMap<(i64, i64), Vec<Site>> = BTreeMap::new();
-        let mut names: HashMap<String, Option<String>> = HashMap::new();
+    /// The waysides heard in the last [`DAYS`] with their changes, per (railroad, line), for the
+    /// lines that `want` accepts.
+    fn heard_lines(&self, now: i64, want: impl Fn(i64, i64) -> bool) -> Result<Lines> {
+        let mut by = Lines::new();
         for w in self.model_waysides()? {
-            if w.railroad == 0 {
-                continue;
+            if w.railroad != 0 && want(w.railroad, w.line) {
+                by.entry((w.railroad, w.line)).or_default().push(Site {
+                    wiu: w.wiu,
+                    name: w.name,
+                    group: w.group,
+                    changes: Vec::new(),
+                });
             }
-            by.entry((w.railroad, w.line)).or_default().push(Site {
-                wiu: w.wiu.clone(),
-                group: w.group,
-                changes: Vec::new(),
-            });
-            names.insert(w.wiu, w.name);
         }
-        let lines = self.itc_lines()?;
         let mut q = self.conn.prepare_cached(
             "SELECT ts_ms, devices FROM itc_wayside_changes WHERE wiu = ?1 AND ts_ms >= ?2 ORDER BY ts_ms, id",
         )?;
@@ -611,36 +723,97 @@ impl Db {
             device: std::borrow::Cow<'a, str>,
             code: Option<u8>,
         }
-        let mut out = Vec::new();
-        for ((railroad, line), mut sites) in by {
-            for s in &mut sites {
-                let rows = q.query_map(params![s.wiu, now - DAYS * 1440 * MIN], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                })?;
-                for r in rows {
-                    let (t, d) = r?;
-                    let d: Vec<Dev> = serde_json::from_str(&d).unwrap_or_default();
-                    let codes = d
-                        .iter()
-                        .filter(|d| d.device == "signal")
-                        .map(|d| d.code.unwrap_or(0))
-                        .collect();
-                    s.changes.push((t, codes));
-                }
+        for s in by.values_mut().flatten() {
+            let rows = q.query_map(params![s.wiu, now - DAYS * 1440 * MIN], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for r in rows {
+                let (t, d) = r?;
+                let d: Vec<Dev> = serde_json::from_str(&d).unwrap_or_default();
+                let codes = d
+                    .iter()
+                    .filter(|d| d.device == "signal")
+                    .map(|d| d.code.unwrap_or(0))
+                    .collect();
+                s.changes.push((t, codes));
             }
-            sites.retain(|s| !s.changes.is_empty());
-            if sites.is_empty() {
-                continue;
-            }
-            let data = lines
-                .iter()
-                .find(|l| l.railroad == railroad && l.line == line);
-            out.push(line_json(railroad, line, &sites, data, &names));
         }
+        for v in by.values_mut() {
+            v.retain(|s| !s.changes.is_empty());
+        }
+        by.retain(|_, v| !v.is_empty());
+        Ok(by)
+    }
+
+    /// `GET /api/itc/lines/learned`: per line heard, what its trains show. Computed from the
+    /// stored changes of the last [`DAYS`]; nothing is stored.
+    pub fn learned_lines(&self, now: i64) -> Result<Value> {
+        let lines = self.itc_lines()?;
+        let mut out: Vec<Value> = self
+            .heard_lines(now, |_, _| true)?
+            .into_iter()
+            .map(|((railroad, line), sites)| {
+                let data = lines
+                    .iter()
+                    .find(|l| l.railroad == railroad && l.line == line);
+                line_json(railroad, line, &sites, data)
+            })
+            .collect();
         // most waysides first
         out.sort_by_key(|l| std::cmp::Reverse(l["heard"].as_u64()));
         Ok(json!({"now_ms": now, "days": DAYS, "status": "inferred", "lines": out}))
     }
+
+    /// The learned parts of the lines without imported line data, for the train model.
+    pub fn learned_routes(&self, now: i64) -> Result<Vec<Route>> {
+        let known: HashSet<(i64, i64)> = self
+            .itc_lines()?
+            .iter()
+            .map(|l| (l.railroad, l.line))
+            .collect();
+        let heard = self.heard_lines(now, |rr, l| {
+            !known.contains(&(rr, l)) && table_of(rr).is_some()
+        })?;
+        let closest: Vec<i64> = self
+            .conn
+            .prepare_cached(
+                "SELECT c FROM (SELECT json_extract(record, '$.eot.closest.ms') AS c FROM train_records
+                 WHERE anchor_ms >= ?1) WHERE c IS NOT NULL",
+            )?
+            .query_map([now - DAYS * 1440 * MIN], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut out = Vec::new();
+        for ((railroad, line), sites) in heard {
+            let Some(table) = table_of(railroad) else {
+                continue;
+            };
+            for p in &learn(&sites, &|c| table.class(c).0).parts {
+                let mut r = Route::new(&sites, p, railroad, line);
+                let trk = r.tracks(&changes_of(&sites));
+                r.station = place(&r, &trk, &closest).map(|p| p.0);
+                out.push(r);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn table_of(railroad: i64) -> Option<&'static codes::Table> {
+    u16::try_from(railroad).ok().and_then(codes::table)
+}
+
+fn changes_of(sites: &[Site]) -> Vec<Change> {
+    sites
+        .iter()
+        .flat_map(|s| {
+            s.changes.iter().map(|(t, c)| Change {
+                wiu: s.wiu.clone(),
+                ts_ms: *t,
+                signals: c.clone(),
+                ..Default::default()
+            })
+        })
+        .collect()
 }
 
 fn line_json(
@@ -648,23 +821,22 @@ fn line_json(
     line: i64,
     sites: &[Site],
     data: Option<&Line>,
-    names: &HashMap<String, Option<String>>,
 ) -> Value {
-    let table = u16::try_from(railroad).ok().and_then(codes::table);
-    let learned = table.map(|t| learn(sites, &|c| t.class(c).0));
+    let learned = table_of(railroad).map(|t| learn(sites, &|c| t.class(c).0));
     let state = match &learned {
         None => "no_codes",
         Some(l) if l.parts.is_empty() => "too_few_trains",
         Some(_) => "learned",
     };
     let learned = learned.unwrap_or_default();
-    let name = |w: usize| names.get(&sites[w].wiu).cloned().flatten();
+    let name = |w: usize| sites[w].name.clone();
+    let changes = changes_of(sites);
     let way = |up: bool| if up { "rising" } else { "falling" };
     let parts: Vec<Value> = learned
         .parts
         .iter()
         .map(|p| {
-            let trk = trains(sites, p, railroad, line);
+            let trk = Route::new(sites, p, railroad, line).tracks(&changes);
             let up = trk.iter().filter(|t| t.rising).count();
             let ws: Vec<Value> = p
                 .order
