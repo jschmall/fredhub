@@ -1,7 +1,7 @@
 # Rail data packs
 
 > **Partly built.** The [export of one line](../line-data.md#export-a-line) and the [import of a pack file](../line-data.md#data-packs) work. The
-> rest is a plan. The import uses the recommended answers of the [open choices](#open-choices); each of them can still change. It belongs to step 3 of
+> rest is a plan. The import uses the recommended answers of the [open choices](#open-choices). Each of them can still change. It belongs to step 3 of
 > the [roadmap](../roadmap.md). The format can change until the first pack is published.
 
 **Goal.** A person installs fredhub, and it gets the signal sites, directions and signal codes of the lines nearby without files made
@@ -20,7 +20,7 @@ Code: `crates/hub/src/pack.rs`. API: [http-api.md](http-api.md#data-packs).
 - **`signal_directions`** of a site is one value. If you imported one for the site, the hub uses only yours. The hub keeps the value of the pack in
   the form of the import file (`2=falling;4=rising`). An empty list means that all signals of the site follow `first_signal`.
 - **An older version** ignores both tables and the column. Trains and signal states that were calculated with a pack can stay until they are
-  calculated again, so remove the packs before you go back to an older version.
+  calculated again. So remove the packs before you go back to an older version.
 
 ## What existed before the import
 
@@ -81,13 +81,13 @@ Limits: 2 MB, 2,000 sites, 200 characters for a text. A text has no `<`, `>` or 
 - **Format version.** `format` goes up only when an old reader would read the file incorrectly. A hub refuses a higher `format` and says that it
   needs an update. It ignores fields that it does not know. `revision` counts the changes of the data.
 - **Confidence.** The three words of the code tables, with the same meaning. `confirmed`: seen at the place, by two people or on two
-  days, or in a public document. `inferred`: calculated, or from the order of events. `unknown`: listed so that others can look; the
+  days, or in a public document. `inferred`: calculated, or from the order of events. `unknown`: listed so that others can look. The
   hub does not use it.
 - **A railroad's codes** (`"kind": "codes"`) have the columns of today's TSV file. A code without a row stays a number.
 
 ## How a hub selects a pack
 
-1. The hub has the full list of packs with their `area`, and compares it with the receiver position **on the hub**. The position is
+1. The hub has the full list of packs with their `area`. It compares the list with the receiver position **on the hub**. The position is
    not sent anywhere. A line is a candidate when its area, plus 40 miles, contains the receiver. The 40 miles are an assumption.
 2. When the hub hears a site, its number names the railroad and the line. This is better than the distance: a pack for a line that is
    heard goes to the top.
@@ -110,8 +110,12 @@ local ones stay.
 
 1. The user downloads the line from **Signals**, **Rail information** (built), reads the files, and removes what is not for others.
 2. The user sends them. fredhub never sends them by itself.
-3. A script makes the pack file and checks it: numbers, positions in the area, mileposts in order, a source for each value, no text
-   that looks like an email or an internal address.
+3. A script makes the pack file and checks it:
+   - numbers
+   - positions in the area
+   - mileposts in order
+   - a source for each value
+   - no text that looks like an email or an internal address
 4. A person reviews it. A value becomes `confirmed` only with the evidence above. Two contributors who used the same source are one source.
 
 **A contribution can show where the person lives**, because the line passes near the receiver, and the account that sends it has a
@@ -147,7 +151,7 @@ Checked on 2026-12-22. This is not legal advice.
 | Site numbers and codes heard on the radio | All packs | **Not confirmed:** whether a rule limits the publication of such data |
 | ITCMon tables | Not used | License unknown. Do not use |
 
-The program does not store OpenStreetMap data in `itc_waysides` by itself: it moves a site to the rail only when it draws (confirmed in the
+The program does not store OpenStreetMap data in `itc_waysides` by itself. It moves a site to the rail only when it draws (confirmed in the
 code). An export names OpenStreetMap when the source column has `osm`, as the script writes it. If the user wrote the source in another
 way, or left it empty, the export cannot know it.
 
