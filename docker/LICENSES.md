@@ -1,11 +1,11 @@
-# Licences of what is in the images
+# Licenses of what is in the images
 
-fredhub and fredd have the MIT licence (`LICENSE`). Credits are in `NOTICE.md`. The images also have software of other people,
-with their own licences.
+fredhub and fredd have the MIT license (`LICENSE`). Credits are in `NOTICE.md`. The images also have software of other people,
+with their own licenses.
 
 ## fredhub
 
-| Part | Licence | Text in the image |
+| Part | License | Text in the image |
 |---|---|---|
 | Rust libraries in fredhub | MIT, Apache-2.0, ISC and similar | `/usr/share/doc/fredhub/rust-libraries.txt` |
 | SQLite (in the library `libsqlite3-sys`) | Public domain | none needed |
@@ -14,7 +14,7 @@ with their own licences.
 
 ## fredd
 
-| Part | Licence | Text in the image |
+| Part | License | Text in the image |
 |---|---|---|
 | Rust libraries in fredd | MIT, Apache-2.0, ISC and similar | `/usr/share/doc/fredd/rust-libraries.txt` |
 | rtl-sdr, compiled for the image | GPL-2.0-or-later | `/usr/share/doc/rtl-sdr/COPYING`; exact version in `SOURCE` there |
