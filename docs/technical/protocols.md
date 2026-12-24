@@ -1,7 +1,7 @@
 # EOT, HOT and DPU protocols
 
-How the frames look on the air. The 220 MHz train-control radio (ITC) has its own page: [itc.md](itc.md).
-The JSON that fredd makes from the frames is in [messages.md](messages.md).
+This page tells how the frames look on the air. The 220 MHz train-control radio (ITC) has its own page: [itc.md](itc.md). The JSON that fredd makes from
+the frames is in [messages.md](messages.md).
 
 ## Signals
 
@@ -13,7 +13,7 @@ The JSON that fredd makes from the frames is in [messages.md](messages.md).
 | ITC (220 MHz train-control radio) | base <-> locomotive, wayside | nine channels, 220.1125-221.7625 MHz | decoded, see [itc.md](itc.md) |
 | ATCS | | 896/935 MHz | not decoded |
 
-EOT, HOT and DPU are narrowband FM at 1200 baud. EOT and HOT: FFSK, mark 1200 Hz = 1, space 1800 Hz = 0. DPU: 1300 Hz = 1, 2100 Hz = 0.
+EOT, HOT and DPU are narrowband FM at 1200 baud. EOT and HOT are FFSK: mark 1200 Hz = 1, space 1800 Hz = 0. DPU has 1300 Hz = 1, 2100 Hz = 0.
 
 ## EOT frame
 
@@ -26,10 +26,9 @@ After an alternating bit-sync preamble, `...101010`, a frame is 74 bits:
 | 18 | BCH(63,45) check bits, MSB first, XORed with `101011011101110000` |
 | 1 | after the frame, outside the check bits: 1 = the train sent it, 0 = a repeater sent it |
 
-The decoder searches for the 17-bit word `10101011100010010` (last 6 preamble bits + frame sync).
-Generator polynomial: `1111001101000001111` (degree 18). The BCH data polynomial has data bit k as
-the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 1 bit by default
-(`--max-bch-errors 2` allowed), since correcting more admits too many false frames from noise.
+The decoder searches for the 17-bit word `10101011100010010` (last 6 preamble bits + frame sync). The generator polynomial is `1111001101000001111`
+(degree 18). In the BCH data polynomial, data bit k is the coefficient of x^k. The code has minimum distance 7. fredd corrects at most 1 bit by
+default (`--max-bch-errors 2` allowed), because more corrections let too many false frames from noise through.
 
 | Data bit(s) | Field |
 |---|---|
@@ -47,26 +46,28 @@ the coefficient of x^k. The code has minimum distance 7; fredd corrects at most 
 | 43 | marker light battery weak (see the note below) |
 | 44 | marker light on |
 
-**Marker light battery (bit 43).** The 2005 AAR standard S-5701 defines it as 1 = marker light battery weak, 0 = OK or not
-monitored. It is reported to be a spare now; this is not confirmed. In stored frames of one site it is 0 in all 104,564
-frames without a bit error, from 110 units, and 5 of these units reported a `very_low` main battery. So do not use it as a
-warning.
+**Marker light battery (bit 43).** The 2005 AAR standard S-5701 defines it as 1 = marker light battery weak, 0 = OK or not monitored. It is reported to be a
+spare now. This is not confirmed. In stored frames of one site, it is 0 in all 104,564 frames without a bit error, from 110 units. 5 of these units
+reported a `very_low` main battery. So do not use it as a warning.
 
-**Repeaters.** A repeater on the ground receives a frame and sends it again, so that it goes farther. fredd reports the bit after the
-frame as `repeater`. The meaning of the bit comes from the notes of [xng](https://github.com/airframesio/xng), and 3,847
-recordings of one site confirm it: of 17,604 frames without a bit error, 4,341 are direct and 13,263 are copies. Before the
-frame sync, direct frames have the plain alternating pattern (97%) and copies end in one fixed other pattern,
-`0100011001` + `101010` (99%). The two have different carriers (200-300 Hz apart), and the level of the copies does not change
-while a train passes. No check bit covers this bit, so noise can change it.
+**Repeaters.** A repeater on the ground receives a frame and sends it again, so that it goes farther. fredd reports the bit after the frame as
+`repeater`. The meaning of the bit comes from the notes of [xng](https://github.com/airframesio/xng). 3,847 recordings of one site confirm it:
 
-The battery field was read one bit off, and as charge left, before 0.26.0. On 75,000 stored frames bit 31 is set in 14. Units with
-battery condition `low` send 67 to 100 in bits 32-38 and units with `very_low` send 100, so the number is the charge used.
+- Of 17,604 frames without a bit error, 4,341 are direct and 13,263 are copies.
+- Before the frame sync, direct frames have the plain alternating pattern (97%). Copies end in one fixed other pattern, `0100011001` + `101010` (99%).
+- The two have different carriers (200-300 Hz apart).
+- The level of the copies does not change while a train passes.
+
+No check bit covers this bit, so noise can change it.
+
+Before 0.26.0, fredd read the battery field one bit off, and as charge left. In 75,000 stored frames, bit 31 is set in 14. Units with battery condition
+`low` send 67 to 100 in bits 32-38, and units with `very_low` send 100. So the number is the charge used.
 
 ## HOT frame
 
-The head end sends HOT frames to its rear unit (a status request, or an emergency brake application).
-After an alternating preamble (some units add a few other bits, e.g. `0110011`, just before the
-frame sync), a frame is the 24-bit frame sync and one block of 64 bits, sent **three times** in a row:
+The head end sends HOT frames to its rear unit: a status request, or an emergency brake application. The frame comes after an alternating preamble. Some
+units add a few other bits, e.g. `0110011`, just before the frame sync. A frame is the 24-bit frame sync and one block of 64 bits, sent **three
+times** in a row:
 
 | Bits | Content |
 |---|---|
@@ -76,13 +77,15 @@ frame sync), a frame is the 24-bit frame sync and one block of 64 bits, sent **t
 | 1 | odd parity over the 63 code bits |
 | 2 x 64 | the same 64 bits again, twice |
 
-fredd searches for the 24-bit frame sync alone (up to 2 bit errors), since the bits before it vary. Generator polynomial: `1110011011010111000010110011111011` (degree 33). The code's
-minimum distance is at least 13, so fredd corrects up to 3 bit errors by default (`--hot-max-bch-errors`).
-The parity bit is reported (`parity_ok`) but not required.
-When the first block cannot be corrected, fredd tries the second, the third, and then the majority of the three. These need the
-right parity and at most 2 corrected bits, so that more tries do not let more noise through. On 4,186 recordings this found 293
-commands more than the first block alone (4,294), and lost none. All 29,772 stored real frames have header `3`; 97 are emergency
-commands and the others are status requests (`0x55`).
+fredd searches for the 24-bit frame sync alone (up to 2 bit errors), because the bits before it vary. The generator polynomial is
+`1110011011010111000010110011111011` (degree 33). The minimum distance of the code is at least 13, so fredd corrects up to 3 bit errors by
+default (`--hot-max-bch-errors`). fredd reports the parity bit (`parity_ok`) but does not require it.
+
+When fredd cannot correct the first block, it tries the second, the third, and then the majority of the three. These need the right parity and at most
+2 corrected bits, so that more tries do not let more noise through. On 4,186 recordings, this found 293 commands more than the first block
+alone (4,294), and lost none.
+
+All 29,772 stored real frames have header `3`. 97 are emergency commands, and the others are status requests (`0x55`).
 
 | Data bit(s) | Field |
 |---|---|
@@ -91,8 +94,8 @@ commands and the others are status requests (`0x55`).
 | 5-21 | unit address of the EOT being commanded (17 bits) |
 | 22-29 | command: `0x55` status request, `0xAA` emergency |
 
-The hub files a HOT command under the pass of the unit it addresses (or opens one), so a status
-request and the EOT reply show up in the same burst. Pass pressure figures come from EOT frames only.
+The hub puts a HOT command in the pass of the unit that it addresses, or opens a pass. Thus a status request and the EOT reply show in the same burst.
+The pressure values of a pass come from EOT frames only.
 
 **Probable repeats (inferred).** The hub marks a status request that is probably a second copy from a radio repeater. The rule has three conditions:
 
@@ -114,13 +117,15 @@ unknown if repeaters at other sites have the same delay.
 
 ## DPU message
 
-Worked out from receive-only captures (six trains, about 1,600 messages with correct checksums). Sync, word format and tones match US
-patents 4582280 and 6401015. Lead and remotes of a train take turns on one channel.
+These facts are derived from receive-only captures (six trains, about 1,600 messages with correct checksums). Sync, word format and tones match US patents
+4582280 and 6401015. The lead and the remotes of a train take turns on one channel.
 
-- Async words of 11 bits: start 0, 8 data bits LSB first, odd parity, stop 1; no gaps.
-- Message: `3B 16 LEN ... CRC CRC LRC`. LEN counts all bytes (12, 20, 23, 24 or 28 so far). CRC-16: polynomial
-  0x8005, initial value 0, MSB first, over all bytes before it, high byte first. LRC: XOR of all bytes = 0.
-- The carrier is up only ~12 ms before the first bit, with a steady 1300 Hz tone: there is no preamble.
+- **Words:** async words of 11 bits: start 0, 8 data bits LSB first, odd parity, stop 1. There are no gaps.
+- **Message:** `3B 16 LEN ... CRC CRC LRC`.
+  - LEN counts all bytes (12, 20, 23, 24 or 28 so far).
+  - CRC-16: polynomial 0x8005, initial value 0, MSB first, over all bytes before it, high byte first.
+  - LRC: XOR of all bytes = 0.
+- **Carrier:** it is up only ~12 ms before the first bit, with a steady 1300 Hz tone. There is no preamble.
 
 | Byte | Content |
 |---|---|
@@ -137,18 +142,26 @@ patents 4582280 and 6401015. Lead and remotes of a train take turns on one chann
 | lead, 23 | the same with three more bytes after byte 9 (perhaps throttles of further remote groups) |
 | remote, 24 / 28 | 9 throttle, 11 mode, 12 equalizing reservoir (psi x 2), 13 brake pipe (psi x 2), 14 brake cylinder (psi x 2), 15 main reservoir (psi), 16 flow, 17 tractive effort |
 
-Throttle: `8A` idle, `8B`-`92` notch 1-8, below `8A` dynamic brake, `0A` off; bit 5 is set for a moment on a change. Mode: `11`
-idle, `13` power, `15` dynamic set-up, `1D` dynamic. Automatic brake: `80` released, else psi reduction x 2. Unverified: flow
-and tractive effort units, lead dynamic brake, dynamic brake steps. Unknown: bytes 8 and 18 on.
+- **Throttle:** `8A` idle, `8B`-`92` notch 1-8, below `8A` dynamic brake, `0A` off. Bit 5 is set for a moment on a change.
+- **Mode:** `11` idle, `13` power, `15` dynamic set-up, `1D` dynamic.
+- **Automatic brake:** `80` released, else psi reduction x 2.
+- **Unverified:** flow and tractive effort units, lead dynamic brake, dynamic brake steps.
+- **Unknown:** bytes 8 and 18 on.
 
-**Repeated copies.** In one recording from another site, the lead's commands come a second time about 0.3 s later. The copy is the
-same message, but bit 3 of byte 3 is set (`43` becomes `4B`) and the LRC fits the new byte. The CRC does not change: it is correct
-only with that bit cleared. This is confirmed on the few copies in that recording. That the bit means "repeated copy" is inferred.
-Who sends the copy (the lead, a remote or a repeater) is unknown. The captures of the first site have no such message. fredd reports
-these messages with `repeated`: true. A remote message with this bit was not heard, and fredd does not accept one.
+**Repeated copies.** In one recording from another site, the commands of the lead come a second time about 0.3 s later. The copy is the same message, with
+two differences. Bit 3 of byte 3 is set (`43` becomes `4B`), and the LRC fits the new byte. The CRC does not change. It is correct only with that bit
+cleared. This is confirmed on the few copies in that recording.
 
-fredd (`dpu_decoder.rs`) makes a soft bit stream (band-pass, discriminator around 1700 Hz), finds the two sync words in it
-by correlation, which also gives the bit timing, and samples the rest from there. When the checksums fail it tries
-the two weakest bits of at most three words with bad parity, and accepts the result only if both checksums then pass. A strong
-signal is also decodable on the neighbouring channel, so identical messages on two channels within 0.5 s are
-sent once, the strongest. For this, fredd holds each message for 1 s of received signal. With one DPU channel it holds nothing.
+That the bit means "repeated copy" is inferred. Who sends the copy (the lead, a remote or a repeater) is unknown. The captures of the first site have no
+such message. fredd reports these messages with `repeated`: true. A remote message with this bit was not heard, and fredd does not accept one.
+
+**The decoder** (`dpu_decoder.rs`):
+
+1. It makes a soft bit stream: a band-pass, then a discriminator around 1700 Hz.
+2. It finds the two sync words in the stream by correlation. This also gives the bit timing.
+3. It samples the rest from there.
+4. When the checksums fail, it tries the two weakest bits of at most three words with bad parity. It accepts the result only if both checksums then
+   pass.
+
+A strong signal can also be decoded on the neighboring channel. Thus fredd sends identical messages on two channels within 0.5 s only once: the
+strongest. For this, it holds each message for 1 s of received signal. With one DPU channel, it holds nothing.
