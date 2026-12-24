@@ -165,16 +165,18 @@ A record without an EOT gives the reason of the EOT for each EOT value.
 
 `at_station.station_mp_cont` is the continuous milepost of the station. `line.rising` and `line.falling` are the names of the directions.
 
-**`join_notes`** has the `notes` of the model as objects:
+**`join_notes`** has the `notes` of the model as objects, each with its `kind`:
 
 - `loco_ambiguous` (`radio_id`, `fits`)
 - `eot_ambiguous` (`unit`, `fits`)
-- `eot_also_fits`, `eot_approach_ambiguous`, `direction_disagree`, `speed_disagree`
+- `eot_also_fits` (`unit`)
+- `eot_approach_ambiguous` (`unit`, `fits`)
+- `direction_disagree`, `speed_disagree`
 - `note` (`text`)
-- `eot_possible` (`unit`, `start_ms`, `end_ms`): an EOT that joined while the train approached
+- `eot_possible` (`unit`, `start_ms`, `end_ms`, `confidence`): an EOT that joined while the train approached
 
 **`active`** is there while the train is in the active set: `state`, `position`, `rear_position`, `eta_s`, `eta_error_s`, `eta_ms`, `distance_mi`,
-`hidden`, `last_ms` (as in [`/api/trains/active`](#active-trains)).
+`hidden`, `last_ms`, `nearby` (as in [`/api/trains/active`](#active-trains)).
 
 `/api/trains/{unit}/{start_ms}` (an EOT presence) was removed in 0.20.0. It answers 410 and names the lookup below.
 
@@ -183,8 +185,9 @@ A record without an EOT gives the reason of the EOT for each EOT value.
 `/api/trains/lookup?part=&id=&t=` gives `{id, anchor_ms}` of one record. It uses the first of these that finds one:
 
 1. The record that holds the part `part` (`eot:{unit}:{start_ms}`, `dpu:{id}`, `visit:{id}`, ...).
-2. For a record `id` that went away: the record that has its train now.
-3. The record whose anchor is nearest to `t` (ms).
+2. The record with the `id`, if it still exists.
+3. For a record `id` that went away: the record that has its train now.
+4. The record whose anchor is nearest to `t` (ms).
 
 A record keeps its id while one of its parts stays. But the key of a wayside track is its first passage. The hub can later hear the track from an
 earlier wayside, or build the model again. The new record can then have no part in common with the old one, and it gets a new id.
@@ -347,9 +350,9 @@ The answer has:
 **`passages`** is in head order. It has the wayside track passages of the stored records at these waysides, with the head or the block clear in the
 range: `record_id`, `wiu`, `signal`, `head_ms`, `clear_ms`, `clear_after_s`, `late`, `from`, `to`, `from_aspect`, `to_aspect`.
 
-A block clear is `late` when its delay after the head is long. The delay must be more than 3 times the median delay of the block clears of the
-train, and at least 10 min. The chart of the Train page has the same rule. The signal behind stayed at stop for something else, so the clear is not the rear. This does not
-change the records and the join rules.
+A block clear before the head is always `late`. A block clear after the head is `late` when its delay is long. The delay must be more than 3 times
+the median delay of the block clears of the train, and at least 10 min. The chart of the Train page has the same rule. The signal behind stayed at
+stop for something else, so the clear is not the rear. This does not change the records and the join rules.
 
 **`trains`** has one entry for each record in `passages`: `id`, `anchor_ms`, `direction`, `lead` (`radio_id`, `number`, `railroad`), `locos`, `unit_addr`,
 `sources`, `late_after_s`.
@@ -506,7 +509,8 @@ There are no CORS headers, so a page of a different site cannot use this path.
 | `limit` | all | 100 by default, at most 500 |
 | `before` | all | The `next_before` of the previous page |
 | `since`, `until` | all | In ms |
-| `unit`, `pass` | EOT, HOT | |
+| `unit` | EOT, HOT, test channels (`probe`) | The EOT unit address. For `probe`: the address as decoded |
+| `pass` | EOT, HOT | The ID of a pass: the frames of one unit |
 | `train` | DPU | The id of the first message of a DPU train |
 | `addr` | DPU | |
 | `type` | ITC | Link types, as numbers or names such as `cntl`, `wayside` |
