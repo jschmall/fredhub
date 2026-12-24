@@ -18,7 +18,8 @@ the rail line geometry from OpenStreetMap (Overpass JSON, the same source the hu
    nearer crossing).
 
 Input TSV (header row, `#` lines skipped): `wiu_address` or `wiu`, `milepost` (a leading `~` is
-allowed), optional `name`, `status`, `milepost_error_mi`, `switches`, `signals`, `layout_status`.
+allowed), optional `name`, `status`, `milepost_error_mi`, `switches`, `signals`, `layout_status`,
+`signal_directions` (goes to the output as it is; without the column, the output has none).
 Output TSV: the hub's wayside import format (`fredhub --import-waysides FILE`), plus a report
 of every crossing on stderr or in `--report`.
 
@@ -424,7 +425,7 @@ def main():
         o = {"wiu": wiu, "name": r.get("name", ""), "subdivision": a.subdivision_name, "milepost": "",
              "lat": "", "lon": "", "position_source": "", "position_confidence": "", "position_error_m": "",
              "switches": r.get("switches", ""), "signals": r.get("signals", ""),
-             "layout_status": r.get("layout_status", ""), "notes": ""}
+             "layout_status": r.get("layout_status", ""), "signal_directions": r.get("signal_directions", ""), "notes": ""}
         try:
             mp = float(mps.lstrip("~"))
         except ValueError:
@@ -455,6 +456,9 @@ def main():
         out.append(o)
     cols = ["wiu", "name", "subdivision", "milepost", "lat", "lon", "position_source", "position_confidence",
             "position_error_m", "switches", "signals", "layout_status", "notes"]
+    # an empty column would delete the values in the hub
+    if "signal_directions" in head:
+        cols.insert(-1, "signal_directions")
     with open(a.output, "w") as f:
         f.write("# fredhub wayside import; made by scripts/wayside-positions.py from the FRA crossing inventory"
                 + (" and milepost points" if a.mileposts else "") + " and OpenStreetMap\n")

@@ -559,3 +559,32 @@ fn prod_waysides() {
         eprintln!("wrote {}", dir.join("history.json").display());
     }
 }
+
+#[test]
+fn a_signal_with_its_own_direction_moves_to_the_other_half() {
+    let mut d = fixture();
+    let (a, b) = (T0 + 3_600_000, T0 + 3_600_000 + 60_000);
+    let before = history(&d, None, a, b);
+    // the fixture's train drops signal 2 of the first site at `a`
+    assert_eq!(
+        before["waysides"][0]["segments"][0]["rising"],
+        "restricting"
+    );
+    assert_eq!(before["waysides"][0]["segments"][0]["falling"], "clear");
+    d.import_waysides(
+        &format!("wiu\tsignal_directions\n{}\t1=rising;2=falling\n", W[0]),
+        2,
+    )
+    .unwrap();
+    let after = history(&d, None, a, b);
+    assert_eq!(
+        after["waysides"][0]["signals"],
+        json!([{"n": 1, "facing": "rising"}, {"n": 2, "facing": "falling"}])
+    );
+    assert_eq!(after["waysides"][0]["segments"][0]["rising"], "clear");
+    assert_eq!(
+        after["waysides"][0]["segments"][0]["falling"],
+        "restricting"
+    );
+    assert_eq!(after["waysides"][1], before["waysides"][1]);
+}

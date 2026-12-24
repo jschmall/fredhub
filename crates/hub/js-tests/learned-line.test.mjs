@@ -36,7 +36,8 @@ test("two parts, and signals that do not agree with the import", () => {
   const h = L.learnedHtml(answer({ ...line, parts: [{ ...part, differs: [{ wiu: "x", name: "CP Hilltop", n: 2, learned: "falling", imported: "rising", trains: 12 }] }, part] }));
   assert.match(h, /how these 2 parts connect/);
   assert.match(h, /fredhub uses the imported ones/);
-  assert.match(h, /CP Hilltop, signal 2: the trains show the other direction \(12 trains\)/);
+  assert.match(h, /CP Hilltop, signal 2: the trains show the other direction \(12 trains\)\. To use it: <code>2=falling<\/code>/);
+  assert.match(h, /<code>signal_directions<\/code>/);
 });
 
 test("the lines file gets first_signal only when it is known", () => {

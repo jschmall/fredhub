@@ -171,7 +171,8 @@ Fields and the decoder each needs (the UI hides a field whose decoders are not l
 only. `line` (`railroad`, `line`, `rising`, `falling`, `first_signal`, `equations` as `{back, ahead}`, `status`),
 `station` (`milepost`, `mp_cont` continuous, `off_m`), `station_label`, `approach_max_mi`, and `waysides` with a
 milepost in continuous milepost order: `wiu`, `name`, `group`, `milepost`, `mp_cont`, `lat`, `lon`,
-`position_error_m`, `signals` (`n`, `facing` `rising` / `falling` by the line's `first_signal` rule, `code`,
+`position_error_m`, `signal_directions` (the imported exceptions: `n`, `facing`; null without them), `signals` (`n`, `facing` `rising` /
+`falling` by the line's `first_signal` rule and the exceptions, `code`,
 `aspect`, `c`; from the imported layout without codes while not heard), `switches`, `status`, `since_ms`,
 `last_ms`. `line.name` is the most common subdivision of its waysides, or null. `more`: the same objects (`line`, `station`,
 `approach_max_mi`, `waysides`) for each other line that the station is on, the nearest first
@@ -208,7 +209,7 @@ change lists). Answer: `line` (`key`, `label` = the waysides' most common subdiv
 `since_ms`, `until_ms`, `late_clear` (the rule's `factor` and `min_s`), and:
 - `waysides`, in continuous milepost order (no milepost last): `wiu`, `name`, `milepost`, `mp_cont`, `group`,
   `last_ms`, `since_ms`, `changes` (in the range), `changes_24h` (the 24 h before `until`), `signals` (`n`, `facing`
-  by the line's `first_signal` rule; null without line data), `segments` (the lane: stretches with the same signal
+  by the line's `first_signal` rule and the imported exceptions; null without line data), `segments` (the lane: stretches with the same signal
   codes, `start_ms`, `end_ms`, `heard`, `rising` / `falling` = the most restrictive aspect class of the signals
   facing that way, `all`, `codes`; a change of switches only does not start one), and unless `changes=0` `before`
   (the last change before the range) and `history` (the changes in the range, newest first, the same objects in

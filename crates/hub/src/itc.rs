@@ -1027,7 +1027,8 @@ pub fn change_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 const WS_COLS: &str =
     "wiu, railroad, line, grp, ss, subdivision, name, milepost, lat, lon, first_ms,
     last_ms, messages, link_type, status, devices, layout_c, since_ms, changes, position_source,
-    position_confidence, position_error_m, imported_ms, layout, layout_override, layout_override_c";
+    position_confidence, position_error_m, imported_ms, layout, layout_override, layout_override_c,
+    signal_directions";
 
 fn wayside_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let devices: Option<String> = r.get(15)?;
@@ -1058,6 +1059,9 @@ fn wayside_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "layout": r.get::<_, Option<String>>(23)?.as_deref().and_then(parse_layout),
         "layout_override": r.get::<_, Option<String>>(24)?.as_deref().and_then(parse_layout)
             .map(|l| json!({"switches": l.switches, "signals": l.signals, "c": r.get::<_, Option<String>>(25).ok().flatten()})),
+        "signal_directions": r.get::<_, Option<String>>(26)?
+            .and_then(|d| crate::train_model::parse_signal_directions(&d).ok())
+            .map(|d| d.iter().map(|(i, up)| json!({"n": i + 1, "facing": crate::train_model::way(*up)})).collect::<Vec<_>>()),
     }))
 }
 
@@ -1671,6 +1675,9 @@ fn wayside(
     ))
 }
 
+/// The most signals that an import can give one wayside.
+pub const MAX_SIGNALS: usize = 12;
+
 /// One row of a wayside import: `None` = column absent (leave as is), `Some(None)` = empty
 /// cell (clear).
 fn cell<'a>(f: &[&'a str], col: Option<usize>) -> Option<Option<&'a str>> {
@@ -1680,10 +1687,11 @@ fn cell<'a>(f: &[&'a str], col: Option<usize>) -> Option<Option<&'a str>> {
 impl Db {
     /// Read a wayside TSV (see docs/technical/itc.md): `wiu` (or `wiu_address`), and any of `name`,
     /// `subdivision`, `milepost`, `lat`, `lon`, `position_source`, `position_confidence`,
-    /// `position_error_m`, `switches`, `signals`, `layout_status`. An empty cell clears the
-    /// field, an absent column leaves it. A wayside not heard yet gets a row. A changed layout
-    /// re-reads that wayside's history. Returns (rows applied, waysides new to the hub, rows
-    /// skipped).
+    /// `position_error_m`, `switches`, `signals`, `layout_status`, `signal_directions`. An empty
+    /// cell clears the field, an absent column leaves it. A wayside not heard yet gets a row. A
+    /// changed layout re-reads that wayside's history, changed signal directions build all train
+    /// records again. A bad `signal_directions` cell refuses the whole file. Returns (rows
+    /// applied, waysides new to the hub, rows skipped).
     pub fn import_waysides(&mut self, tsv: &str, now_ms: i64) -> Result<(usize, usize, usize)> {
         let mut lines = tsv
             .lines()
@@ -1705,8 +1713,10 @@ impl Db {
         let real = ["milepost", "lat", "lon", "position_error_m"];
         let (csw, csig, cls) = (col("switches"), col("signals"), col("layout_status"));
         let tx = self.conn.transaction()?;
+        let cdir = col("signal_directions");
+        let mut turned = false;
         let (mut ok, mut new, mut skip) = (0, 0, 0);
-        'rows: for l in lines {
+        'rows: for (n, l) in lines.enumerate() {
             let f: Vec<&str> = l.split('\t').collect();
             let wiu = f.get(cw).map(|s| s.trim()).unwrap_or("");
             if wiu.len() != 12 || !wiu.starts_with('7') || !wiu.bytes().all(|b| b.is_ascii_digit())
@@ -1714,6 +1724,16 @@ impl Db {
                 skip += 1;
                 continue;
             }
+            let directions = match cell(&f, cdir) {
+                Some(Some(s)) => {
+                    let d = crate::train_model::parse_signal_directions(s)
+                        .map_err(|e| anyhow::anyhow!("row {}: signal_directions {e}", n + 1))?;
+                    let text = crate::train_model::signal_directions_text(&d);
+                    Some(Some(text).filter(|t| !t.is_empty()))
+                }
+                Some(None) => Some(None),
+                None => None,
+            };
             let mut reals = Vec::new();
             for k in real {
                 let v = cell(&f, col(k));
@@ -1739,7 +1759,7 @@ impl Db {
             let layout: Option<Option<Layout>> =
                 match (cell(&f, csw).flatten(), cell(&f, csig).flatten()) {
                     (Some(a), Some(b)) => match (a.parse::<usize>(), b.parse::<usize>()) {
-                        (Ok(a), Ok(b)) if a <= 8 && (1..=12).contains(&b) => {
+                        (Ok(a), Ok(b)) if a <= 8 && (1..=MAX_SIGNALS).contains(&b) => {
                             Some(Some(Layout::new(a, b)))
                         }
                         _ => {
@@ -1805,11 +1825,20 @@ impl Db {
                     redecode_wayside(&tx, wiu)?;
                 }
             }
+            if let Some(d) = directions {
+                turned |= tx.execute(
+                    "UPDATE itc_waysides SET signal_directions = ?2 WHERE wiu = ?1 AND signal_directions IS NOT ?2",
+                    params![wiu, d],
+                )? > 0;
+            }
             tx.execute(
                 "UPDATE itc_waysides SET imported_ms = ?2 WHERE wiu = ?1",
                 params![wiu, now_ms],
             )?;
             ok += 1;
+        }
+        if turned {
+            crate::train_model::line_data_changed(&tx)?;
         }
         tx.commit()?;
         Ok((ok, new, skip))
