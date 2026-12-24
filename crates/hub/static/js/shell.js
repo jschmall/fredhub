@@ -95,3 +95,8 @@ export function renderConn(up) {
     el.textContent = `${connUp == null ? "Connects…" : connUp ? "Connected" : "Not connected"} · ${t}`;
   });
 }
+
+/** The version of the hub, in the sidebar and the "More" sheet; empty if the hub gives none. */
+export function renderVersion(ver) {
+  document.querySelectorAll("[data-ver]").forEach((el) => { el.textContent = ver ? `v${ver}` : ""; });
+}
