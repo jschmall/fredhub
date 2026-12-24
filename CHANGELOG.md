@@ -12,6 +12,22 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ## [Unreleased]
 
 ### Added
+- Rail information: one signal can have its own direction. Use the new optional column `signal_directions` in the file for signal sites,
+  for example `2=falling`. The other signals follow `first_signal`, as before. Files without the column work as before and do not delete
+  the value. The export has the column if a site uses it. After a change, fredhub builds all trains again.
+- Signals, "Learned from the trains": a signal that does not agree with your files shows the value for this column.
+- Hub API: `signal_directions` (`n`, `facing`) for each site in `/api/itc/waysides` and `/api/itc/line`.
+- **Database:** new column `signal_directions` in the table `itc_waysides`. A rollback to 0.33.0 or 0.32.0 is possible. They do not use the
+  value, and all signals follow `first_signal` again.
+
+### Fixed
+- Live: a signal site that sent its first message while the page was open could show its signals for the wrong direction until a reload.
+
+## [0.33.0] - 2026-12-24
+
+fredhub shows trains from the signals also on lines without imported rail information, from what it learns from the trains.
+
+### Added
 - Live, Trains and the train page show trains from the signals also on a line without rail information, from what fredhub learns from
   the trains. The direction is "towards" a signal site, because the signals do not show north or south. It is estimated. Such a train has no
   mile markers, speed, length or arrival time. It needs some days of trains, and a railroad with known signal codes (today: Union Pacific).
@@ -20,19 +36,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   gets its time at the receiver, its rear device and its locomotives (marked "possible"). Until then, the rear device can be a second train in the list.
 - Hub API: a train record on such a line has `line.learned`, `line.minutes_left` and `direction.towards` (`wiu`, `name`), and `direction.value` is
   null. New codes in `none`: `no_mileposts`, `no_compass`, `place_not_known`, `too_far_time`. Records of the last day get them, older ones do not change.
-- Rail information: one signal can have its own direction. Use the new optional column `signal_directions` in the file for signal sites,
-  for example `2=falling`. The other signals follow `first_signal`, as before. Files without the column work as before and do not delete
-  the value. The export has the column if a site uses it. After a change, fredhub builds all trains again.
-- Signals, "Learned from the trains": a signal that does not agree with your files shows the value for this column.
-- Hub API: `signal_directions` (`n`, `facing`) for each site in `/api/itc/waysides` and `/api/itc/line`.
-- **Database:** new column `signal_directions` in the table `itc_waysides`. A rollback to 0.32.0 is possible. 0.32.0 does not use the
-  value, and all signals follow `first_signal` again.
 
 ### Changed
 - Trains page: the direction filter is hidden when no train in the list has a north, south, east or west direction and no rail information is imported.
-
-### Fixed
-- Live: a signal site that sent its first message while the page was open could show its signals for the wrong direction until a reload.
 
 ## [0.32.0] - 2026-12-23
 
@@ -1274,7 +1280,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/jschmall/fredhub/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/jschmall/fredhub/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/jschmall/fredhub/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/jschmall/fredhub/compare/v0.29.0...v0.30.0
