@@ -144,7 +144,7 @@ const FRAGMENT_GAP_MS: i64 = crate::equipment::FRAGMENT_GAP_MS;
 
 // ---------------------------------------------------------------- inputs
 
-/// A railroad line's data (from `itc_lines`).
+/// A railroad line's data (from `itc_lines`, or a data pack: the view `lines_used`).
 #[derive(Debug, Clone, Default)]
 pub struct Line {
     pub railroad: i64,
@@ -2022,6 +2022,18 @@ fn one_line(inp: &Inputs, s: &StationOnLine, states: &HashMap<String, Value>) ->
     })
 }
 
+/// The records depend on the line data: the model loop, or the next start, builds them all again.
+pub fn rebuild_all_later(tx: &rusqlite::Connection) -> Result<()> {
+    tx.execute("DELETE FROM train_model WHERE key = 'version'", [])?;
+    // a rebuild that is running now has read the old line data (see `line_imports`)
+    tx.execute(
+        "INSERT INTO train_model (key, value) VALUES ('line_imports', 1)
+         ON CONFLICT (key) DO UPDATE SET value = value + 1",
+        [],
+    )?;
+    Ok(())
+}
+
 impl Db {
     /// Import line data (see [`parse_lines`]). Returns the number of lines.
     pub fn import_lines(&mut self, tsv: &str, now_ms: i64) -> Result<usize> {
@@ -2049,14 +2061,7 @@ impl Db {
                 ],
             )?;
         }
-        // the records depend on the line data: build them all again
-        tx.execute("DELETE FROM train_model WHERE key = 'version'", [])?;
-        // a rebuild that is running now has read the old line data (see `line_imports`)
-        tx.execute(
-            "INSERT INTO train_model (key, value) VALUES ('line_imports', 1)
-             ON CONFLICT (key) DO UPDATE SET value = value + 1",
-            [],
-        )?;
+        rebuild_all_later(&tx)?;
         tx.commit()?;
         Ok(rows.len())
     }
@@ -2064,7 +2069,7 @@ impl Db {
     /// Waysides with their line and position, as the model uses them.
     pub fn model_waysides(&self) -> Result<Vec<Wayside>> {
         let mut st = self.conn.prepare(
-            "SELECT wiu, railroad, line, grp, name, milepost, lat, lon, position_error_m, layout FROM itc_waysides",
+            "SELECT wiu, railroad, line, grp, name, milepost, lat, lon, position_error_m, layout FROM sites_used",
         )?;
         let v = st
             .query_map([], |r| {
@@ -2151,7 +2156,7 @@ impl Db {
 
     pub fn itc_lines(&self) -> Result<Vec<Line>> {
         let mut st = self.conn.prepare(
-            "SELECT railroad, line, rising, falling, first_signal, equations, status FROM itc_lines",
+            "SELECT railroad, line, rising, falling, first_signal, equations, status FROM lines_used",
         )?;
         let rows = st.query_map([], |r| {
             let eq: Option<String> = r.get(5)?;

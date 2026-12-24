@@ -284,7 +284,8 @@ pub fn parse_line(s: &str) -> Option<(Option<i64>, i64)> {
 impl Db {
     /// Every line with waysides (heard or imported), most waysides first: `key`
     /// ("railroad:line"), `railroad`, `line`, `waysides`, `label` (the waysides' most common
-    /// subdivision, else "line N"), `line_data` (imported) and `station` (the station's line).
+    /// subdivision, else "line N"), `line_data` (imported), `line_pack` (that is
+    /// from a data pack) and `station` (the station's line).
     pub fn wayside_lines(&self, station: Option<(f64, f64)>) -> Result<Vec<Value>> {
         let lines = self.itc_lines()?;
         let inp = Inputs {
@@ -296,9 +297,9 @@ impl Db {
         let st = station_on_line(&inp).map(|s| (lines[s.line].railroad, lines[s.line].line));
         let mut q = self.conn.prepare_cached(
             "SELECT railroad, line, COUNT(*),
-                (SELECT subdivision FROM itc_waysides w2 WHERE w2.railroad = w.railroad AND w2.line = w.line
+                (SELECT subdivision FROM sites_used w2 WHERE w2.railroad = w.railroad AND w2.line = w.line
                    AND subdivision IS NOT NULL AND subdivision != '' GROUP BY subdivision ORDER BY COUNT(*) DESC LIMIT 1)
-             FROM itc_waysides w WHERE railroad IS NOT NULL AND line IS NOT NULL
+             FROM sites_used w WHERE railroad IS NOT NULL AND line IS NOT NULL
              GROUP BY railroad, line ORDER BY COUNT(*) DESC, railroad, line",
         )?;
         let rows = q
@@ -311,13 +312,18 @@ impl Db {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let packs: HashSet<(i64, i64)> = self
+            .conn
+            .prepare_cached("SELECT railroad, line FROM lines_used WHERE pack")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
         let mut out: Vec<Value> = rows
             .into_iter()
             .map(|(rr, l, n, sub)| {
                 let data = lines.iter().find(|x| x.railroad == rr && x.line == l);
                 json!({"key": format!("{rr}:{l}"), "railroad": rr, "line": l, "waysides": n,
                     "label": sub.unwrap_or_else(|| format!("line {l}")),
-                    "line_data": data.is_some(), "station": st == Some((rr, l)),
+                    "line_data": data.is_some(), "line_pack": packs.contains(&(rr, l)), "station": st == Some((rr, l)),
                     "rising": data.map(|d| d.rising.clone()), "falling": data.map(|d| d.falling.clone())})
             })
             .collect();
@@ -346,7 +352,7 @@ impl Db {
                 let Some((rr, l)) = self
                     .conn
                     .query_row(
-                        "SELECT railroad, line FROM itc_waysides WHERE wiu = ?1",
+                        "SELECT railroad, line FROM sites_used WHERE wiu = ?1",
                         [w],
                         |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)),
                     )
@@ -396,7 +402,7 @@ impl Db {
 
         // the line's waysides (or the one asked for), in continuous milepost order
         let mut st = self.conn.prepare_cached(
-            "SELECT wiu, name, milepost, grp, last_ms, since_ms, devices FROM itc_waysides
+            "SELECT wiu, name, milepost, grp, last_ms, since_ms, devices FROM sites_used
              WHERE railroad IS ?1 AND line IS ?2",
         )?;
         type Row = (

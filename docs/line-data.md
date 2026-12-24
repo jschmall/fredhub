@@ -11,7 +11,8 @@ signal sites from the trains after some days. Then it shows the trains, with a d
 **Confirmed on one Union Pacific line only.** On other railroads the codes of the signals have no known meaning, so
 fredhub cannot find trains from them yet, also with line data: see [itc-railroads.md](technical/itc-railroads.md).
 
-There is no finished data to download yet. To try it on your line now, you make two text files:
+There is no finished data to download yet. If another person gives you a [data pack](#data-packs) of your line, import it. Else you make two
+text files:
 
 | File | One row for each | Tells fredhub |
 |---|---|---|
@@ -150,7 +151,8 @@ copy, to edit it, or to give it to someone. The other hub reads them with the im
 - Not in the files: your position, the name of your station, trains, times, and signal sites that you heard but did not import.
 - The `evidence` note of the line is only in the file **Directions with your note**. If you import a file without the note, fredhub
   deletes the note of that line.
-- An approximate milepost loses its `~`: fredhub does not store it.
+- An approximate milepost keeps its `~`, if you imported it with a version after 0.32.0. Older versions did not store it: import the file again.
+- The values of an installed [data pack](#data-packs) are not in the files.
 - A column that is empty for all sites is not in the file. An empty cell in another column deletes that value in the hub that imports the file.
 
 **Before you give the files to someone:** read them. They have the names and sources that you wrote, and they show a line near you. If
@@ -162,6 +164,39 @@ Over HTTP, without a token:
 ```sh
 curl -OJ 'http://<hub>:8080/api/itc/waysides/export?line=802:999'
 curl -OJ 'http://<hub>:8080/api/itc/lines/export?line=802:999'          # &notes=1 adds the note
+```
+
+## Data packs
+
+A data pack is one JSON file with the mile markers, positions and directions of one line, made by another person. There is no public
+collection of packs yet. The file format is in [data-packs.md](technical/data-packs.md#the-pack).
+
+**Import:** open **Signals**, **Rail information**, **Data packs**. Select the file, type the import token (`FREDHUB_INGEST_TOKEN`) and select
+**Check the file**. The page shows what changes. Then select **Install**. Without the token, use the command:
+
+```sh
+docker compose cp pack.json fredhub:/tmp/
+docker compose exec fredhub fredhub --import-pack /tmp/pack.json
+docker compose restart fredhub
+```
+
+- **Your own values always come first**, for each value: a name, a milepost, a position, the number of switches and signals. The directions
+  of a line are one value. A pack never changes what you imported. The page lists where the two are different.
+- What fredhub learns from the trains comes after the pack.
+- Approximate mileposts have a `~` on the Signals page. A value that the pack marks as `unknown` is not used.
+- fredhub builds the trains again after a change, from the signal data that it still has.
+- **A new revision** replaces the installed one. fredhub refuses an older revision: remove the pack first.
+- **Remove:** on the same page, or `fredhub --remove-pack 999:1` (railroad and line). Your own values stay.
+- fredhub checks the file first. If one value is not correct, it imports nothing and tells you where the error is.
+
+fredhub cannot check that a position or a direction is true. Use a pack only from a person that you trust.
+
+Over HTTP, with the token:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" --data-binary @pack.json 'http://<hub>:8080/api/itc/packs/import?check=1'   # only a check
+curl -H "Authorization: Bearer $TOKEN" --data-binary @pack.json http://<hub>:8080/api/itc/packs/import
+curl -H "Authorization: Bearer $TOKEN" -X POST 'http://<hub>:8080/api/itc/packs/remove?line=999:1'
 ```
 
 ## Locomotive numbers

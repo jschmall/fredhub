@@ -20,9 +20,18 @@ changed setting) and **Update** (something to do). Entries use the file names an
   gets its time at the receiver, its rear device and its locomotives (marked "possible"). Until then, the rear device can be a second train in the list.
 - Hub API: a train record on such a line has `line.learned`, `line.minutes_left` and `direction.towards` (`wiu`, `name`), and `direction.value` is
   null. New codes in `none`: `no_mileposts`, `no_compass`, `place_not_known`, `too_far_time`. Records of the last day get them, older ones do not change.
+- Signals page: **Data packs**, in **Rail information**, imports a file with the mile markers, positions and directions of one line that another person
+  made. It shows what changes before you install it, and it can remove the pack. What you imported yourself always comes first and does not
+  change. It needs `FREDHUB_INGEST_TOKEN`. There is no public collection of packs yet. See [Data packs](docs/line-data.md#data-packs).
+- The commands `fredhub --import-pack FILE` and `--remove-pack RAILROAD:LINE` do the same.
+- Hub API: `GET /api/itc/packs`, `POST /api/itc/packs/import` and `POST /api/itc/packs/remove`. `/api/itc/waysides` has `from_pack` and `milepost_c`, and the
+  `lines` of `/api/itc/waysides/history` have `line_pack`.
+- **Database:** two new tables, `packs` and `pack_sites`, and a new column, `itc_waysides.milepost_c`. A rollback is possible: 0.32.0 ignores them and keeps
+  your imported values. Remove the packs first, else older trains can keep values from a pack.
 
 ### Changed
 - Trains page: the direction filter is hidden when no train in the list has a north, south, east or west direction and no rail information is imported.
+- Signals page and **Export a line**: an approximate mile marker keeps its `~`. For mile markers that you imported before, import the file again.
 
 ## [0.32.0] - 2026-12-23
 

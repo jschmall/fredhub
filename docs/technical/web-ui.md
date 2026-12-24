@@ -264,6 +264,8 @@ the fields in the [matrix](#field--source-matrix). Links to a mockup show the la
   `/api/itc/lines/learned` (`inferred`), loaded only while the card is open.
   Trains on such a line have the direction "Towards CP Hilltop", or "Towards site 799900204003" when the site has no name (`towards` in `js/words.js`).
   **Export a line** downloads the imported data of a line (`js/line-export.js`, `/api/itc/waysides/export`, `/api/itc/lines/export`).
+  **Data packs** lists the installed packs and imports or removes one (`js/packs.js`, `/api/itc/packs`). It asks for the import token, does not store it, and
+  shows the answer of a check before **Install**. The text of a pack comes from outside: the module escapes all of it.
 - ITC off: the last known states, faint, with the time.
 
 ### Train-control radio
