@@ -1,5 +1,6 @@
 //! SQLite storage and train-pass detection.
 
+use crate::hot_repeat::probable_repeat_of;
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -133,6 +134,9 @@ pub struct Frame {
     pub unit_addr: i64,
     pub pass_id: i64,
     pub new_pass: bool,
+    /// HOT: the id of the message that this one probably repeats (see [`crate::hot_repeat`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probable_repeat_of: Option<i64>,
     pub msg: Value,
 }
 
@@ -321,6 +325,7 @@ impl Db {
                 | OpenFlags::SQLITE_OPEN_URI,
         )?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        crate::pack::views(&conn)?;
         Ok(Some(Self { conn, pass_gap_ms }))
     }
 
@@ -337,6 +342,7 @@ impl Db {
         )?;
         conn.execute_batch(crate::train_model::SCHEMA)?;
         conn.execute_batch(crate::setup::SCHEMA)?;
+        conn.execute_batch(crate::pack::SCHEMA)?;
         // Columns added after the first release (CREATE TABLE IF NOT EXISTS keeps old tables as they were).
         let mut added = Vec::new();
         for (table, col, def) in [
@@ -355,6 +361,8 @@ impl Db {
             ("itc_waysides", "layout", "TEXT"),
             ("itc_waysides", "layout_override", "TEXT"),
             ("itc_waysides", "layout_override_c", "TEXT"),
+            ("itc_waysides", "signal_directions", "TEXT"),
+            ("itc_waysides", "milepost_c", "TEXT"),
             ("itc_wayside_changes", "prev_ms", "INTEGER"),
             ("itc_wayside_changes", "burst_n", "INTEGER"),
             ("itc_wayside_changes", "burst_ms", "INTEGER"),
@@ -393,6 +401,7 @@ impl Db {
         }
         conn.execute_batch(crate::itc_store::INDEXES)?;
         conn.execute_batch(crate::itc::INDEXES)?;
+        crate::pack::views(&conn)?;
         Ok(Db { conn, pass_gap_ms })
     }
 
@@ -464,6 +473,7 @@ impl Db {
                     msg["freq_quality"].as_f64()],
         )?;
         let id = tx.last_insert_rowid();
+        let probable_repeat_of = probable_repeat_of(&tx, id, ts_ms, unit, &msg)?;
         tx.commit()?;
         Ok(Frame {
             id,
@@ -471,6 +481,7 @@ impl Db {
             unit_addr: unit,
             pass_id,
             new_pass,
+            probable_repeat_of,
             msg,
         })
     }
@@ -627,13 +638,16 @@ impl Db {
         ))?;
         let rows = st.query_map(p, |r| {
             let msg: String = r.get(4)?;
+            let msg = serde_json::from_str(&msg).unwrap_or(Value::Null);
+            let (id, ts_ms, unit_addr) = (r.get(0)?, r.get(1)?, r.get(2)?);
             Ok(Frame {
-                id: r.get(0)?,
-                ts_ms: r.get(1)?,
-                unit_addr: r.get(2)?,
+                id,
+                ts_ms,
+                unit_addr,
                 pass_id: r.get(3)?,
                 new_pass: false,
-                msg: serde_json::from_str(&msg).unwrap_or(Value::Null),
+                probable_repeat_of: probable_repeat_of(&self.conn, id, ts_ms, unit_addr, &msg)?,
+                msg,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

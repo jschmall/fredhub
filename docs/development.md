@@ -36,6 +36,13 @@ scripts/check-changelog.py                         # CHANGELOG.md, the version t
 scripts/test_github_releases.py                    # tests of the script that makes the GitHub releases
 ```
 
+With [just](https://just.systems/), one command runs the checks for each change: formatting, clippy, Rust tests, browser code and changelog.
+It stops at the first check that fails:
+
+```sh
+just check
+```
+
 If Rust is not on your computer, write `scripts/cargo.sh` in place of `cargo`. This script starts `cargo` in a container (`rust:1-bookworm`).
 Its cache is in `~/.cache/fredhub-cargo`. To use a different folder, set `FREDHUB_CARGO_CACHE`. The script does not operate with rootless Docker.
 

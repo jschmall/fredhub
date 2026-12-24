@@ -256,7 +256,9 @@ twice goes into `itc_known_bases`. The prefix 48 counts as a base too.
   [line-data.md](../line-data.md).
   - The file is a TSV keyed by `wiu` (or `wiu_address`), with any of these columns: `name`, `subdivision`, `milepost` (a leading `~` is allowed),
     `lat`, `lon`, `position_source`, `position_confidence`, `position_error_m`, `switches` + `signals` (both, or both empty to drop the
-    override) and `layout_status` (`confirmed` or `inferred`, default inferred).
+    override), `layout_status` (`confirmed` or `inferred`, default inferred) and `signal_directions`.
+  - `signal_directions` has the signals that do not follow `first_signal`, for example `2=falling;4=rising`. If a cell is not correct, the hub
+    refuses the file. If a value changes, the hub builds all train records again.
   - An empty cell clears the field, a missing column leaves it. The hub skips other columns (`notes`) and `#` lines.
   - A wayside not heard yet gets a row. One heard but not in the file keeps empty fields.
   - The file is site data: keep it out of the repository.
@@ -273,9 +275,12 @@ twice goes into `itc_known_bases`. The prefix 48 counts as a base too.
   - `fetch-rail-data.py sidings DIR --waysides FILE` lists NTAD siding ends with estimated mileposts against the control points of an import file.
     This is a check for missing or misplaced control points. NTAD nodes are topology, not waysides.
 - **Lines** (`itc_lines`): per railroad and line, what rising group numbers mean (north, ...), which way signal 1
-  faces, milepost equations, from `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token), a
+  faces (the other signals face the other way, except those in `signal_directions` of a wayside), milepost equations, from
+  `fredhub --import-lines FILE` or `POST /api/itc/lines/import` (ingest token), a
   TSV with `railroad line rising falling first_signal [equations status evidence]`. Site data: keep it out of the
   repository. The train model reads it ([architecture.md](architecture.md#train-model)).
+- **Data packs** (`packs`, `pack_sites`): the same data from another person, for one line, in tables of its own ([data-packs.md](data-packs.md)).
+  The hub reads waysides and lines through the views `sites_used` and `lines_used`. For each value, it uses the import first, then the pack.
 - **Map**: each wayside with a position is a point on the map, with a popup (name, milepost, devices, last change). Its color comes from its signals
   (proceed, restricting, stop, dark, unknown, not heard). The points are hidden while no ITC decoder is live. The parser reads no holds,
   direction or speed, so none are stored.

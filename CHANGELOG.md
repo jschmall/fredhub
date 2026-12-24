@@ -12,6 +12,37 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ## [Unreleased]
 
 ### Added
+- Rail information: one signal can have its own direction. Use the new optional column `signal_directions` in the file for signal sites,
+  for example `2=falling`. The other signals follow `first_signal`, as before. Files without the column work as before and do not delete
+  the value. The export has the column if a site uses it. After a change, fredhub builds all trains again.
+- Signals, "Learned from the trains": a signal that does not agree with your files shows the value for this column.
+- Hub API: `signal_directions` (`n`, `facing`) for each site in `/api/itc/waysides` and `/api/itc/line`.
+- **Database:** new column `signal_directions` in the table `itc_waysides`. A rollback to 0.33.0 or 0.32.0 is possible. They do not use the
+  value, and all signals follow `first_signal` again.
+- Message log, **Front devices**: the mark "probably a repeat" on a status request that came approximately 1.1 seconds after the same request.
+  A radio repeater probably sent it. This is not confirmed. All messages stay in the list, and the counts do not change.
+- Hub API: HOT messages in `/api/raw/hot`, `/api/live` and the messages of a visit have `probable_repeat_of` (the `id` of the message
+  before) when they are probably a repeat.
+- Signals page: **Data packs**, in **Rail information**, imports a file with the mile markers, positions and directions of one line that another person
+  made. The file can also have `signal_directions` for a site. It shows what changes before you install it, and it can remove the pack. What you imported yourself always comes first and does not
+  change. It needs `FREDHUB_INGEST_TOKEN`. There is no public collection of packs yet. See [Data packs](docs/line-data.md#data-packs).
+- The commands `fredhub --import-pack FILE` and `--remove-pack RAILROAD:LINE` do the same.
+- Hub API: `GET /api/itc/packs`, `POST /api/itc/packs/import` and `POST /api/itc/packs/remove`. `/api/itc/waysides` has `from_pack` and `milepost_c`, and the
+  `lines` of `/api/itc/waysides/history` have `line_pack`.
+- **Database:** two new tables, `packs` and `pack_sites`, and a new column, `itc_waysides.milepost_c`. A rollback is possible: 0.33.0 and 0.32.0 ignore them and keep
+  your imported values. Remove the packs first, else older trains can keep values from a pack.
+
+### Changed
+- Signals page and **Export a line**: an approximate mile marker keeps its `~`. For mile markers that you imported before, import the file again.
+
+### Fixed
+- Live: a signal site that sent its first message while the page was open could show its signals for the wrong direction until a reload.
+
+## [0.33.0] - 2026-12-24
+
+fredhub shows trains from the signals also on lines without imported rail information, from what it learns from the trains.
+
+### Added
 - Live, Trains and the train page show trains from the signals also on a line without rail information, from what fredhub learns from
   the trains. The direction is "towards" a signal site, because the signals do not show north or south. It is estimated. Such a train has no
   mile markers, speed, length or arrival time. It needs some days of trains, and a railroad with known signal codes (today: Union Pacific).
@@ -1264,7 +1295,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/jschmall/fredhub/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/jschmall/fredhub/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/jschmall/fredhub/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/jschmall/fredhub/compare/v0.29.0...v0.30.0

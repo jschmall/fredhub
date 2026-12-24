@@ -285,6 +285,8 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   `/api/itc/lines/learned` (`inferred`), loaded only while the card is open.
   Trains on such a line have the direction "Towards CP Hilltop", or "Towards site 799900204003" when the site has no name (`towards` in `js/words.js`).
   **Export a line** downloads the imported data of a line (`js/line-export.js`, `/api/itc/waysides/export`, `/api/itc/lines/export`).
+  **Data packs** lists the installed packs and imports or removes one (`js/packs.js`, `/api/itc/packs`). It asks for the import token, does not store it, and
+  shows the answer of a check before **Install**. The text of a pack comes from outside: the module escapes all of it.
 - ITC off: the last known states, faint, with the time.
 
 ### Train-control radio
@@ -317,7 +319,7 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   Train-control radio (ITC), Test channels.
 - **ITC**: filter by type and channel, search by radio ID, site ID or address. A row opens to the parsed fields and the payload in hex, with the address
   bytes marked.
-- A HOT row opens to its codes and parity.
+- A HOT row opens to its codes and parity. A status request that is probably a second copy has the mark "probably a repeat".
 - The pages go by ID (`before`), newest first. "Show new messages" adds messages as they arrive, at most 10 rows a second.
 
 ### Setup

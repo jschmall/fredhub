@@ -7,12 +7,14 @@ mod dpu;
 mod equipment;
 mod fair;
 mod guard;
+mod hot_repeat;
 mod ingest;
 mod itc;
 mod itc_stats;
 mod itc_store;
 mod learn_line;
 mod line_export;
+mod pack;
 mod raw;
 mod receivers;
 mod serve;
@@ -141,13 +143,19 @@ struct Args {
     import_locos: Option<String>,
     /// Read a TSV of waysides (column wiu; optional name, subdivision, milepost, lat, lon,
     /// position_source, position_confidence, position_error_m, switches, signals,
-    /// layout_status) into the database, then exit.
+    /// layout_status, signal_directions) into the database, then exit.
     #[arg(long, value_name = "FILE")]
     import_waysides: Option<String>,
     /// Read a TSV of railroad line data (columns railroad, line, rising, falling, first_signal;
     /// optional equations, status, evidence) into the database, then exit.
     #[arg(long, value_name = "FILE")]
     import_lines: Option<String>,
+    /// Read a rail data pack (the JSON file of one line) into the database, then exit.
+    #[arg(long, value_name = "FILE")]
+    import_pack: Option<String>,
+    /// Remove the rail data pack of a line, then exit. What you imported yourself stays.
+    #[arg(long, value_name = "RAILROAD:LINE")]
+    remove_pack: Option<String>,
     /// Probe the running hub's /healthz on --http and exit 0 if it answers (container healthcheck).
     #[arg(long)]
     healthcheck: bool,
@@ -541,6 +549,31 @@ async fn main() -> Result<()> {
         println!("fredhub: imported {path}: {n} lines");
         return Ok(());
     }
+    if let Some(path) = &args.import_pack {
+        let file = std::fs::read_to_string(path).with_context(|| format!("read {path}"))?;
+        let v = db
+            .import_pack(&file, chrono::Utc::now().timestamp_millis(), false)
+            .with_context(|| format!("import {path}"))?;
+        println!(
+            "fredhub: installed {path}: {}, revision {}, {} signal sites; {} of your values differ and stay",
+            v["name"].as_str().unwrap_or(""),
+            v["revision"],
+            v["sites"],
+            v["differences"].as_array().map_or(0, Vec::len)
+        );
+        return Ok(());
+    }
+    if let Some(line) = &args.remove_pack {
+        let Some((Some(rr), l)) = waysides_page::parse_line(line) else {
+            anyhow::bail!("--remove-pack: railroad:line, for example 999:1");
+        };
+        anyhow::ensure!(
+            db.remove_pack(rr, l)?.is_some(),
+            "there is no data pack for railroad {rr}, line {l}"
+        );
+        println!("fredhub: removed the data pack of railroad {rr}, line {l}");
+        return Ok(());
+    }
     let fixed = setup::given_keys(&matches, &args);
     let setup = setup::Setup::load(&mut db, args, &fixed)?;
     let args = setup.args.clone();
@@ -739,6 +772,12 @@ fn app(state: St) -> Router {
             "/api/itc/waysides/import",
             post(api_itc_waysides_import).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
+        .route("/api/itc/packs", get(api_itc_packs))
+        .route(
+            "/api/itc/packs/import",
+            post(api_itc_packs_import).layer(DefaultBodyLimit::max(pack::MAX_BODY)),
+        )
+        .route("/api/itc/packs/remove", post(api_itc_packs_remove))
         .route("/api/itc/locos/{radio}", get(api_itc_loco))
         .route("/api/itc/visits", get(api_itc_visits))
         .route("/api/itc/line", get(api_itc_line))
@@ -2413,9 +2452,17 @@ async fn api_itc_waysides_import(
         return r;
     }
     let now = chrono::Utc::now().timestamp_millis();
-    let r = with_writer(&st, move |db| db.import_waysides(&body, now)).await;
+    let r = with_writer(&st, move |db| {
+        let n = db.import_waysides(&body, now)?;
+        Ok((n, db.train_model_current()?))
+    })
+    .await;
     match r {
-        Ok((ok, new, skip)) => {
+        Ok(((ok, new, skip), current)) => {
+            if !current {
+                // other signal directions: the records are built again by the model loop
+                st.trains_ready.store(false, Ordering::Release);
+            }
             *st.learned.lock().unwrap() = None;
             Json(serde_json::json!({"imported": ok, "new": new, "skipped": skip})).into_response()
         }
@@ -2437,6 +2484,78 @@ async fn api_itc_lines_import(State(st): State<St>, headers: HeaderMap, body: St
             *st.learned.lock().unwrap() = None;
             Json(serde_json::json!({"imported": n})).into_response()
         }
+        Err(e) => bad_request(&e.to_string()),
+    }
+}
+
+/// The installed data packs. `import`: whether the hub takes one over HTTP (it has a token).
+async fn api_itc_packs(State(st): State<St>) -> ApiResult<Json<Value>> {
+    let packs = st.read().packs()?;
+    Ok(Json(
+        serde_json::json!({"import": !st.ingest_token.is_empty(), "packs": packs}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct PackImportQuery {
+    /// 1: only tell what an import would change.
+    check: Option<u8>,
+}
+
+/// The values that the hub uses for a line changed: the records are built again by the model loop.
+fn line_values_changed(st: &St) {
+    st.trains_ready.store(false, Ordering::Release);
+    *st.learned.lock().unwrap() = None;
+}
+
+/// Install a data pack (as --import-pack). Needs the ingest token, also for a check.
+async fn api_itc_packs_import(
+    State(st): State<St>,
+    Query(q): Query<PackImportQuery>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    if let Some(r) = import_auth(&st, &headers) {
+        return r;
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    let check = q.check == Some(1);
+    match with_writer(&st, move |db| db.import_pack(&body, now, check)).await {
+        Ok(v) => {
+            if !check {
+                line_values_changed(&st);
+            }
+            Json(v).into_response()
+        }
+        // with the place in the file
+        Err(e) => bad_request(&format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct PackRemoveQuery {
+    /// "railroad:line"
+    line: String,
+}
+
+/// Remove the data pack of a line (as --remove-pack). Needs the ingest token.
+async fn api_itc_packs_remove(
+    State(st): State<St>,
+    Query(q): Query<PackRemoveQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = import_auth(&st, &headers) {
+        return r;
+    }
+    let Some((Some(rr), l)) = waysides_page::parse_line(&q.line) else {
+        return bad_request("line: railroad:line");
+    };
+    match with_writer(&st, move |db| db.remove_pack(rr, l)).await {
+        Ok(Some(v)) => {
+            line_values_changed(&st);
+            Json(v).into_response()
+        }
+        Ok(None) => (StatusCode::NOT_FOUND, "no data pack for this line").into_response(),
         Err(e) => bad_request(&e.to_string()),
     }
 }
@@ -3552,6 +3671,77 @@ pub(crate) mod tests {
         ] {
             assert_eq!(get(true, line, None).await.0, want, "{line}");
             assert_eq!(get(false, line, None).await.0, want, "{line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pack_routes_need_the_token() {
+        use super::{Query, State, StatusCode};
+        use std::sync::atomic::Ordering;
+        let pack = serde_json::json!({
+            "format": 1, "kind": "line", "revision": 1, "license": "ODbL-1.0", "railroad": 999, "line": 1,
+            "name": "Example", "area": [40, -101, 41, -100], "sources": {"s": "made up"},
+            "sites": [{"wiu": "799900101003", "milepost": {"value": 1, "confidence": "inferred", "source": "s"}}],
+        })
+        .to_string();
+        let auth = |t: &str| {
+            let mut h = super::HeaderMap::new();
+            h.insert("authorization", format!("Bearer {t}").parse().unwrap());
+            h
+        };
+        let import = |st: &super::St, h, check, body: &str| {
+            let q = Query(super::PackImportQuery { check });
+            super::api_itc_packs_import(State(st.clone()), q, h, body.to_owned())
+        };
+        let remove = |st: &super::St, h, line: &str| {
+            let q = Query(super::PackRemoveQuery { line: line.into() });
+            super::api_itc_packs_remove(State(st.clone()), q, h)
+        };
+        // no token on the hub: the import is off
+        let off = state("");
+        assert_eq!(
+            import(&off, auth(""), None, &pack).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            remove(&off, auth(""), "999:1").await.status(),
+            StatusCode::NOT_FOUND
+        );
+        let st = state("secret");
+        for h in [super::HeaderMap::new(), auth("wrong")] {
+            for check in [None, Some(1)] {
+                let r = import(&st, h.clone(), check, &pack).await;
+                assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+            }
+            let r = remove(&st, h, "999:1").await;
+            assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        }
+        let list = |st: &super::St| {
+            let st = State(st.clone());
+            async move { super::api_itc_packs(st).await.ok().unwrap().0 }
+        };
+        assert_eq!(list(&off).await["import"], false);
+        st.trains_ready.store(true, Ordering::Release);
+        let r = import(&st, auth("secret"), Some(1), &pack).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(st.trains_ready.load(Ordering::Acquire));
+        assert_eq!(
+            list(&st).await,
+            serde_json::json!({"import": true, "packs": []})
+        );
+        let r = import(&st, auth("secret"), None, &pack).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(!st.trains_ready.load(Ordering::Acquire));
+        assert_eq!(list(&st).await["packs"][0]["name"], "Example");
+        let r = import(&st, auth("secret"), None, "{}").await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        for (line, want) in [
+            ("1", StatusCode::BAD_REQUEST),
+            ("999:2", StatusCode::NOT_FOUND),
+            ("999:1", StatusCode::OK),
+            ("999:1", StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(remove(&st, auth("secret"), line).await.status(), want);
         }
     }
 

@@ -312,13 +312,17 @@ export function sideAspect(w, facing) {
   return sigs.map(aspectClass).reduce((a, b) => (RANK[b] > RANK[a] ? b : a));
 }
 
+/** The direction of signal `n` of a site that had no signals yet: its own one from the import, else the rule of the line. */
+const importedFacing = (line, w, n) => (w.signal_directions || []).find((d) => d.n === n)?.facing
+  || ((n === 1) === (line.line?.first_signal === "rising") ? "rising" : "falling");
+
 /** Apply a `wayside` live message to the line: new codes for its signals, in device order. */
 export function applyWayside(line, m) {
   const w = (line?.waysides || []).find((x) => x.wiu === m?.wiu);
   if (!w || !Array.isArray(m.devices)) return false;
   const sigs = m.devices.filter((d) => d.device === "signal");
   sigs.forEach((d, i) => {
-    const s = w.signals[i] || (w.signals[i] = { n: i + 1, facing: w.signals[0]?.facing === "rising" ? "falling" : "rising" });
+    const s = w.signals[i] || (w.signals[i] = { n: i + 1, facing: importedFacing(line, w, i + 1) });
     s.code = d.code ?? null;
     s.aspect = d.aspect ?? null;
     s.c = d.c ?? null;

@@ -4,7 +4,7 @@
 //! line in one call (instead of one `/api/itc/waysides/{wiu}` call per wayside), with what the
 //! page draws from them:
 //! - per wayside its aspect `segments` over the range: the most restrictive aspect of the
-//!   signals facing each way (the line data's `first_signal` rule) and of all its signals;
+//!   signals facing each way (the imported line data) and of all its signals;
 //! - the trains that passed (`passages`): head and block clear at each wayside, from the stored
 //!   records. A block clear more than 3 times the median delay of the train's clears after the
 //!   head (at least 10 min) is `late`: the signal behind stayed at stop for something else (a
@@ -13,7 +13,7 @@
 
 use crate::db::Db;
 use crate::itc::CHANGE_COLS;
-use crate::train_model::{station_on_line, station_on_lines, Inputs, Line};
+use crate::train_model::{station_on_line, station_on_lines, way, Inputs, Line};
 use anyhow::Result;
 use fredhub_core::itc::codes;
 use rusqlite::{params, OptionalExtension};
@@ -81,16 +81,10 @@ fn worst(it: impl Iterator<Item = &'static str>) -> Option<&'static str> {
     })
 }
 
-/// Which way signal `i` (from 0) of a wayside faces: signal 1 the line's `first_signal`
-/// direction, the others the other way (the rule of the wayside tracks). None without line data.
-pub fn facing(line: Option<&Line>, i: usize) -> Option<&'static str> {
-    line.map(|l| {
-        if (i == 0) == l.first_signal_rising {
-            "rising"
-        } else {
-            "falling"
-        }
-    })
+/// Which way signal `i` (from 0) of a wayside faces ([`Line::signal_rising`], as the wayside
+/// tracks use it). None without line data.
+pub fn facing(line: Option<&Line>, wiu: &str, i: usize) -> Option<&'static str> {
+    line.map(|l| way(l.signal_rising(wiu, i)))
 }
 
 /// One device of a stored change, as much as the lanes need (borrowed from the stored text).
@@ -116,7 +110,7 @@ pub struct LaneState {
 
 impl LaneState {
     /// From a change's stored `devices` text (None: not heard yet).
-    pub fn of(devices: Option<&str>, line: Option<&Line>) -> LaneState {
+    pub fn of(devices: Option<&str>, line: Option<&Line>, wiu: &str) -> LaneState {
         let devs: Vec<Dev> = devices
             .and_then(|d| serde_json::from_str(d).ok())
             .unwrap_or_default();
@@ -129,7 +123,7 @@ impl LaneState {
             worst(
                 cls.iter()
                     .enumerate()
-                    .filter(|(i, _)| facing(line, *i) == Some(f))
+                    .filter(|(i, _)| facing(line, wiu, *i) == Some(f))
                     .map(|(_, c)| *c),
             )
         };
@@ -158,6 +152,7 @@ pub fn segments(
     since: i64,
     until: i64,
     line: Option<&Line>,
+    wiu: &str,
 ) -> Vec<Value> {
     let mut out: Vec<(i64, i64, LaneState)> = Vec::new();
     let push = |out: &mut Vec<(i64, i64, LaneState)>, start: i64, end: i64, st: &LaneState| {
@@ -171,13 +166,13 @@ pub fn segments(
     };
     // a wayside shows few states, again and again: read each text once
     let mut seen: HashMap<&str, LaneState> = HashMap::new();
-    let mut cur = LaneState::of(before, line);
+    let mut cur = LaneState::of(before, line, wiu);
     let mut start = since;
     for &(ts, devices) in changes {
         let ts = ts.clamp(since, until);
         let next = seen
             .entry(devices)
-            .or_insert_with(|| LaneState::of(Some(devices), line))
+            .or_insert_with(|| LaneState::of(Some(devices), line, wiu))
             .clone();
         if next == cur {
             continue;
@@ -284,7 +279,8 @@ pub fn parse_line(s: &str) -> Option<(Option<i64>, i64)> {
 impl Db {
     /// Every line with waysides (heard or imported), most waysides first: `key`
     /// ("railroad:line"), `railroad`, `line`, `waysides`, `label` (the waysides' most common
-    /// subdivision, else "line N"), `line_data` (imported) and `station` (the station's line).
+    /// subdivision, else "line N"), `line_data` (imported), `line_pack` (that is
+    /// from a data pack) and `station` (the station's line).
     pub fn wayside_lines(&self, station: Option<(f64, f64)>) -> Result<Vec<Value>> {
         let lines = self.itc_lines()?;
         let inp = Inputs {
@@ -296,9 +292,9 @@ impl Db {
         let st = station_on_line(&inp).map(|s| (lines[s.line].railroad, lines[s.line].line));
         let mut q = self.conn.prepare_cached(
             "SELECT railroad, line, COUNT(*),
-                (SELECT subdivision FROM itc_waysides w2 WHERE w2.railroad = w.railroad AND w2.line = w.line
+                (SELECT subdivision FROM sites_used w2 WHERE w2.railroad = w.railroad AND w2.line = w.line
                    AND subdivision IS NOT NULL AND subdivision != '' GROUP BY subdivision ORDER BY COUNT(*) DESC LIMIT 1)
-             FROM itc_waysides w WHERE railroad IS NOT NULL AND line IS NOT NULL
+             FROM sites_used w WHERE railroad IS NOT NULL AND line IS NOT NULL
              GROUP BY railroad, line ORDER BY COUNT(*) DESC, railroad, line",
         )?;
         let rows = q
@@ -311,13 +307,18 @@ impl Db {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let packs: HashSet<(i64, i64)> = self
+            .conn
+            .prepare_cached("SELECT railroad, line FROM lines_used WHERE pack")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
         let mut out: Vec<Value> = rows
             .into_iter()
             .map(|(rr, l, n, sub)| {
                 let data = lines.iter().find(|x| x.railroad == rr && x.line == l);
                 json!({"key": format!("{rr}:{l}"), "railroad": rr, "line": l, "waysides": n,
                     "label": sub.unwrap_or_else(|| format!("line {l}")),
-                    "line_data": data.is_some(), "station": st == Some((rr, l)),
+                    "line_data": data.is_some(), "line_pack": packs.contains(&(rr, l)), "station": st == Some((rr, l)),
                     "rising": data.map(|d| d.rising.clone()), "falling": data.map(|d| d.falling.clone())})
             })
             .collect();
@@ -346,7 +347,7 @@ impl Db {
                 let Some((rr, l)) = self
                     .conn
                     .query_row(
-                        "SELECT railroad, line FROM itc_waysides WHERE wiu = ?1",
+                        "SELECT railroad, line FROM sites_used WHERE wiu = ?1",
                         [w],
                         |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)),
                     )
@@ -396,7 +397,7 @@ impl Db {
 
         // the line's waysides (or the one asked for), in continuous milepost order
         let mut st = self.conn.prepare_cached(
-            "SELECT wiu, name, milepost, grp, last_ms, since_ms, devices FROM itc_waysides
+            "SELECT wiu, name, milepost, grp, last_ms, since_ms, devices FROM sites_used
              WHERE railroad IS ?1 AND line IS ?2",
         )?;
         type Row = (
@@ -464,20 +465,21 @@ impl Db {
                 since,
                 until,
                 ldata,
+                w,
             );
             // as many signals as the wayside has shown in the range or before (else now)
             let n_sig = segs
                 .iter()
                 .map(|s| s["codes"].as_array().map_or(0, Vec::len))
                 .chain(std::iter::once(
-                    LaneState::of(devices.as_deref(), None).codes.len(),
+                    LaneState::of(devices.as_deref(), None, w).codes.len(),
                 ))
                 .max()
                 .unwrap_or(0);
             let v = json!({
                 "wiu": w, "name": name, "milepost": mp, "mp_cont": cont(*mp).map(r2), "group": grp,
                 "last_ms": last, "since_ms": since_ms, "changes": history.len(), "changes_24h": n24,
-                "signals": (0..n_sig).map(|i| json!({"n": i + 1, "facing": facing(ldata, i)})).collect::<Vec<_>>(),
+                "signals": (0..n_sig).map(|i| json!({"n": i + 1, "facing": facing(ldata, w, i)})).collect::<Vec<_>>(),
                 "segments": segs,
             });
             let (before, history) = if with_changes {
@@ -513,11 +515,7 @@ impl Db {
         });
         let mut line_v = info;
         if let Some(l) = ldata {
-            line_v["first_signal"] = json!(if l.first_signal_rising {
-                "rising"
-            } else {
-                "falling"
-            });
+            line_v["first_signal"] = json!(way(l.first_signal_rising));
             line_v["status"] = json!(l.status);
         }
         line_v["station_mp_cont"] = json!(station_mp);

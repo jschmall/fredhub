@@ -20,7 +20,7 @@
 | [technical/protocols.md](technical/protocols.md) | EOT, HOT and DPU on the air |
 | [technical/itc.md](technical/itc.md) | ITC (220 MHz) on the air, in fredd and in the hub |
 | [technical/itc-railroads.md](technical/itc-railroads.md) | Signal codes: what is known for each railroad |
-| [technical/data-packs.md](technical/data-packs.md) | **Plan**, mostly not built: rail data that people can share |
+| [technical/data-packs.md](technical/data-packs.md) | Rail data that people can share: the file format, which value wins, and the plan for the rest |
 | [technical/messages.md](technical/messages.md) | The JSON messages of fredd |
 | [technical/http-api.md](technical/http-api.md) | The HTTP API and the live WebSocket |
 | [technical/metrics.md](technical/metrics.md) | Prometheus metrics |

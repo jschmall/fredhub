@@ -18,6 +18,7 @@ import { copyFrom } from "../copy.js";
 import { railHtml, railRows, railSummary } from "../rail-info.js";
 import { firstSignals, learnedHtml } from "../learned-line.js";
 import { exportHtml, exportRows } from "../line-export.js";
+import { checkHtml, packsHtml, refusal } from "../packs.js";
 import {
   RANGES, FILTERS, rangeOf, view, notLiveText, lanesModel, lanesSvg, lanesLegend, tableRows, filterRows,
   filterCounts, tableHtml, detailHtml,
@@ -58,6 +59,82 @@ async function loadLearned() {
   if (!el?.querySelector("#ws-rail")?.open) return;
   try { learned = await api("api/itc/lines/learned"); learnedErr = null; } catch (e) { learnedErr = e; }
   if (onScreen()) drawRail();
+}
+
+let packs = null; // /api/itc/packs
+let packFile = null; // the text of the checked file
+
+/** The installed data packs and the import form: drawn when the card opens and after a change, so that an input stays. */
+async function loadPacks(text = "") {
+  try { packs = await api("api/itc/packs"); } catch (e) { if (onScreen()) el.querySelector("#ws-packs").innerHTML = errorHtml(e); return; }
+  if (!onScreen()) return;
+  const token = el.querySelector("#pk-form")?.elements.token.value || "";
+  el.querySelector("#ws-packs").innerHTML = packsHtml(packs);
+  const form = el.querySelector("#pk-form");
+  if (form) form.elements.token.value = token;
+  packFile = null;
+  packSay(text);
+}
+
+function packSay(text, bad = false) {
+  const msg = el.querySelector("#pk-msg");
+  if (msg) { msg.className = bad ? "bad" : ""; msg.textContent = text; }
+}
+
+/** Send to the hub with the token of the form; the answer, or null after a text about the refusal. */
+async function packSend(path, body) {
+  const input = el.querySelector("#pk-form").elements.token;
+  const token = input.value.trim();
+  if (!/^[\x21-\x7e]+$/.test(token)) { packSay(token ? refusal(401) : "Type the import token.", true); input.focus(); return null; }
+  const buttons = [...el.querySelectorAll("#ws-packs button")];
+  buttons.forEach((b) => { b.disabled = true; });
+  packSay("Please wait…");
+  try {
+    const r = await fetch(path, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
+    if (!onScreen()) return null;
+    if (!r.ok) { packSay(refusal(r.status, r.status === 400 ? await r.text() : ""), true); return null; }
+    packSay("");
+    return await r.json();
+  } catch (_) {
+    if (onScreen()) packSay("fredhub did not answer.", true);
+    return null;
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
+function packReset() {
+  packFile = null;
+  const box = el.querySelector("#pk-check");
+  if (box) { box.hidden = true; box.innerHTML = ""; }
+}
+
+async function packCheck(form) {
+  packReset();
+  const file = form.elements.file.files[0];
+  if (!file) { packSay("Select a file.", true); return; }
+  const text = await file.text();
+  const c = await packSend("api/itc/packs/import?check=1", text);
+  if (!c) return;
+  packFile = text;
+  const box = el.querySelector("#pk-check");
+  box.innerHTML = `${checkHtml(c)}<p class="links"><button type="button" class="btn" data-pack-install>Install</button></p>`;
+  box.hidden = false;
+}
+
+async function packInstall() {
+  const a = packFile && await packSend("api/itc/packs/import", packFile);
+  if (a) await packDone("The pack is installed.");
+}
+
+async function packRemove(line) {
+  if (await packSend(`api/itc/packs/remove?line=${encodeURIComponent(line)}`)) await packDone("The pack is removed.");
+}
+
+async function packDone(text) {
+  await loadPacks(text);
+  loadLearned();
+  await load().then(draw, showError);
 }
 
 /** Put the detail in a box; its open folds stay open. */
@@ -192,6 +269,9 @@ function bind() {
   el.addEventListener("click", (e) => {
     const c = e.target.closest("button[data-copy]");
     if (c) return copyFrom(el, c);
+    if (e.target.closest("button[data-pack-install]")) return packInstall();
+    const pr = e.target.closest("button[data-pack-remove]");
+    if (pr) return packRemove(pr.dataset.packRemove);
     if (e.target.closest("button[data-more]")) { moreOpen = !moreOpen; if (!moreOpen && FILTERS.find((f) => f.key === st.f)?.more) return setState({ ...st, f: "24h" }); return draw(); }
     const b = e.target.closest("button[data-f]");
     if (b) return setState({ ...st, f: b.dataset.f });
@@ -206,6 +286,8 @@ function bind() {
     if (narrow()) { location.hash = `#/wayside/${encodeURIComponent(wiu)}`; return; }
     setState({ ...st, wiu: st.wiu === wiu && pick.tagName === "g" ? null : wiu });
   });
+  el.addEventListener("submit", (e) => { if (e.target.id === "pk-form") { e.preventDefault(); packCheck(e.target); } });
+  el.addEventListener("change", (e) => { if (e.target.name === "file") { packReset(); packSay(""); } });
   el.addEventListener("input", (e) => {
     if (e.target.id !== "ws-q") return;
     clearTimeout(typing);
@@ -247,13 +329,15 @@ export async function renderWaysides(page, q = {}) {
       <div class="body scroll" id="ws-lanes"><p class="muted">Please wait…</p></div>
       <div class="body" id="ws-legend" style="padding-top:0"></div></section>
     <details class="card fold" id="ws-rail"><summary>Rail information <span class="right"></span></summary><div id="ws-rail-body"></div>
+      <div class="body su-help rail-todo"><h3>Data packs</h3><div id="ws-packs"></div></div>
       <div class="body su-help rail-todo learned"><h3>Learned from the trains</h3><div id="ws-learned-body"></div></div></details>
     <p class="trains-hidden muted" id="ws-hidden"></p>
     <p class="muted" style="font-size:12px">The railroad does not publish its signal codes. fredhub estimated their meaning from train movements. A meaning can be incorrect.</p>
   </div>`;
   railShown = learnedShown = "";
   bind();
-  el.querySelector("#ws-rail").addEventListener("toggle", loadLearned);
+  el.querySelector("#ws-packs").innerHTML = packsHtml(null);
+  el.querySelector("#ws-rail").addEventListener("toggle", (e) => { loadLearned(); if (e.target.open) loadPacks(); });
   draw1 = () => draw();
   await load();
   if (!page.isConnected) return; // another page is open now

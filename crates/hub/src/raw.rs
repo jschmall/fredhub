@@ -266,7 +266,7 @@ impl Where {
 
 impl Db {
     /// EOT or HOT frames, newest first: `{id, ts_ms, unit_addr, pass_id, msg}` as on the live
-    /// socket.
+    /// socket, for HOT also `probable_repeat_of` when it applies.
     fn raw_frames(&self, kind: &str, q: &RawQuery, limit: i64) -> Result<Vec<Value>> {
         let mut w = Where::default();
         w.add("kind = ?", kind.to_owned());
@@ -282,11 +282,17 @@ impl Db {
         ))?;
         let rows = st.query_map(rusqlite::params_from_iter(&w.params), |r| {
             let msg: String = r.get(4)?;
-            Ok(json!({
-                "id": r.get::<_, i64>(0)?, "ts_ms": r.get::<_, i64>(1)?,
-                "unit_addr": r.get::<_, i64>(2)?, "pass_id": r.get::<_, i64>(3)?,
-                "msg": serde_json::from_str::<Value>(&msg).unwrap_or(Value::Null),
-            }))
+            let msg = serde_json::from_str::<Value>(&msg).unwrap_or(Value::Null);
+            let (id, ts_ms, unit) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            let repeat = crate::hot_repeat::probable_repeat_of(&self.conn, id, ts_ms, unit, &msg)?;
+            let mut v = json!({
+                "id": id, "ts_ms": ts_ms, "unit_addr": unit, "pass_id": r.get::<_, i64>(3)?,
+                "msg": msg,
+            });
+            if let Some(first) = repeat {
+                v["probable_repeat_of"] = first.into();
+            }
+            Ok(v)
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }

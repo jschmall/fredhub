@@ -1,12 +1,28 @@
-# Rail data packs: plan
+# Rail data packs
 
-> **A plan, not a description of the program.** Only the [export of one line](../line-data.md#export-a-line) is built. The rest waits for the
-> [open choices](#open-choices). It belongs to step 3 of the [roadmap](../roadmap.md).
+> **Partly built.** The [export of one line](../line-data.md#export-a-line) and the [import of a pack file](../line-data.md#data-packs) work. The
+> rest is a plan. The import uses the recommended answers of the [open choices](#open-choices); each of them can still change. It belongs to step 3 of
+> the [roadmap](../roadmap.md). The format can change until the first pack is published.
 
 **Goal.** A person installs fredhub, and it gets the signal sites, directions and signal codes of the lines nearby without files made
 by hand. A person who made such files can give them to others. A value that the user corrected is never replaced.
 
-## What exists today
+## What the import does
+
+Code: `crates/hub/src/pack.rs`. API: [http-api.md](http-api.md#data-packs).
+
+- **Tables:** `packs` (one row for each line, with the directions and the original file) and `pack_sites` (the values that can be used). A pack
+  writes to no other table, except that the stored signal history is read again when the number of switches or signals changes. The import of
+  an approximate milepost also sets the new column `itc_waysides.milepost_c`.
+- **Views:** `sites_used` and `lines_used` select the value to use. They are temporary, made for each connection. All readers of waysides and lines
+  use them. The export reads the tables, so it never gives away the values of a pack.
+- **Trains:** when a value changes, the hub builds the train records again, as after an import of lines.
+- **`signal_directions`** of a site is one value. If you imported one for the site, the hub uses only yours. The hub keeps the value of the pack in
+  the form of the import file (`2=falling;4=rising`). An empty list means that all signals of the site follow `first_signal`.
+- **An older version** ignores both tables and the column. Trains and signal states that were calculated with a pack can stay until they are
+  calculated again, so remove the packs before you go back to an older version.
+
+## What existed before the import
 
 | Data | Where it is | Evidence and confidence today |
 |---|---|---|
@@ -42,10 +58,25 @@ files stay the way to edit and import by hand. This example is made up:
   "sites": [
     { "wiu": "799900101003",
       "milepost": { "value": 100.2, "confidence": "inferred", "source": "s1", "error": 0.1 },
-      "position": { "value": [40.1, -100.2], "confidence": "inferred", "source": "s1", "error_m": 60 } }
+      "position": { "value": [40.1, -100.2], "confidence": "inferred", "source": "s1", "error_m": 60 },
+      "name": { "value": "CP Example", "confidence": "confirmed", "source": "s1" },
+      "layout": { "value": { "switches": 1, "signals": 3 }, "confidence": "confirmed", "source": "s1" },
+      "signal_directions": { "value": [{ "n": 2, "facing": "falling" }], "confidence": "inferred", "source": "s2" } }
   ]
 }
 ```
+
+| Field | Rule |
+|---|---|
+| `format`, `kind`, `revision`, `license`, `railroad`, `line`, `name`, `area`, `sources`, `sites` | Necessary. `area` is south, west, north, east |
+| `rising`, `falling`, `first_signal` | All three, or none. `rising` and `falling` are one word in small letters. The meaning is that of [lines.tsv](../line-data.md#4-describe-the-line) |
+| `equations` | Optional: `"value": [{ "back": 120.5, "ahead": 118.25 }]` |
+| `wiu` | 12 digits. The railroad and the line in it are those of the pack. Each site is there once |
+| `milepost`, `position`, `name`, `layout`, `signal_directions` | Optional. A position is in the `area` |
+| `signal_directions` | Only the signals that do not follow the rule of `first_signal`: number (1 to 12) and `rising` or `falling` |
+| `confidence`, `source` | Necessary for each value. `source` is a key of `sources` |
+
+Limits: 2 MB, 2,000 sites, 200 characters for a text. A text has no `<`, `>` or invisible characters.
 
 - **Format version.** `format` goes up only when an old reader would read the file incorrectly. A hub refuses a higher `format` and says that it
   needs an update. It ignores fields that it does not know. `revision` counts the changes of the data.
@@ -122,7 +153,7 @@ way, or left it empty, the export cannot know it.
 
 ## Open choices
 
-Each has a recommendation. None is decided.
+Each has a recommendation. None is decided. The import uses the recommendations of 2 to 7.
 
 | # | Choice | Options | Recommendation |
 |---|---|---|---|
@@ -139,6 +170,6 @@ Each has a recommendation. None is decided.
 
 1. Export of one line. **Built.**
 2. After choices 1 and 2: the format description, and the script that makes and checks a pack.
-3. After choices 4 to 7: storage, the order of values, and import of a pack file.
+3. After choices 4 to 7: storage, the order of values, and import of a pack file. **Built**, before the choices are final, and before step 2.
 4. After choices 3 and 8: the list of packs, selection by location, the download button.
 5. Signal codes in packs, after the first evidence for a second railroad.

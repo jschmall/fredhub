@@ -7,7 +7,7 @@ use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
 
 /// The columns of a signal site after `wiu`, as `import_waysides` reads them.
-const SITE_COLS: [&str; 11] = [
+const SITE_COLS: [&str; 12] = [
     "name",
     "subdivision",
     "milepost",
@@ -19,6 +19,7 @@ const SITE_COLS: [&str; 11] = [
     "switches",
     "signals",
     "layout_status",
+    "signal_directions",
 ];
 
 /// A cell of the file: no tab or line end can be inside it.
@@ -33,7 +34,7 @@ impl Db {
     pub fn export_waysides(&self, railroad: i64, line: i64) -> Result<Option<String>> {
         let mut st = self.conn.prepare(
             "SELECT wiu, name, subdivision, milepost, lat, lon, position_source, position_confidence,
-                position_error_m, layout_override, layout_override_c
+                position_error_m, layout_override, layout_override_c, signal_directions, milepost_c
              FROM itc_waysides WHERE railroad = ?1 AND line = ?2 ORDER BY grp, wiu",
         )?;
         let rows: Vec<(String, Vec<String>)> = st
@@ -51,7 +52,11 @@ impl Db {
                 let cells = vec![
                     text(1)?,
                     text(2)?,
-                    num(3)?,
+                    // approximate
+                    match r.get::<_, Option<String>>(12)? {
+                        Some(_) => format!("~{}", num(3)?),
+                        None => num(3)?,
+                    },
                     num(4)?,
                     num(5)?,
                     text(6)?,
@@ -60,6 +65,7 @@ impl Db {
                     switches.to_owned(),
                     signals.to_owned(),
                     text(10)?,
+                    text(11)?,
                 ];
                 Ok((r.get(0)?, cells))
             })?
@@ -190,6 +196,43 @@ mod tests {
     }
 
     #[test]
+    fn signal_directions_survive_export_and_import() {
+        let mut a = db();
+        a.import_waysides(SITES, 1).unwrap();
+        a.import_lines(LINE, 1).unwrap();
+        // a file from before the column: no value, and no such column in the export
+        assert!(sites(&a).iter().all(|w| w["signal_directions"].is_null()));
+        let old = a.export_waysides(802, 999).unwrap().unwrap();
+        assert!(!old.contains("signal_directions"), "{old}");
+        a.import_waysides(
+            "wiu\tsignal_directions\n780299901203\t 4 = rising ; 2=falling;\n",
+            2,
+        )
+        .unwrap();
+        let w = a.export_waysides(802, 999).unwrap().unwrap();
+        assert!(w.contains("\tlayout_status\tsignal_directions\n"), "{w}");
+        assert!(w.contains("\tconfirmed\t2=falling;4=rising\n"), "{w}");
+        let mut b = db();
+        b.import_waysides(&w, 3).unwrap();
+        b.import_lines(&a.export_line(802, 999, true).unwrap().unwrap(), 3)
+            .unwrap();
+        assert_eq!(b.export_waysides(802, 999).unwrap().unwrap(), w);
+        let of = |d: &Db| d.itc_lines().unwrap().remove(0);
+        let l999 = a.itc_lines().unwrap().into_iter().find(|l| l.line == 999);
+        assert_eq!(l999.unwrap().exceptions, of(&b).exceptions);
+        assert_eq!(
+            of(&b).exceptions["780299901203"],
+            [(1, false), (3, true)].into()
+        );
+        // the old file again changes nothing here; an empty cell deletes
+        b.import_waysides(&old, 4).unwrap();
+        assert_eq!(b.export_waysides(802, 999).unwrap().unwrap(), w);
+        b.import_waysides("wiu\tsignal_directions\n780299901203\t\n", 5)
+            .unwrap();
+        assert_eq!(b.export_waysides(802, 999).unwrap().unwrap(), old);
+    }
+
+    #[test]
     fn only_imported_values_of_that_line_are_exported() {
         let mut d = db();
         assert_eq!(d.export_waysides(802, 999).unwrap(), None);
@@ -231,6 +274,33 @@ mod tests {
             .unwrap()
             .unwrap()
             .contains("Hilltop"));
+    }
+
+    #[test]
+    fn an_approximate_milepost_keeps_its_mark() {
+        let mut d = db();
+        d.import_waysides(SITES, 1).unwrap();
+        assert!(d
+            .export_waysides(802, 999)
+            .unwrap()
+            .unwrap()
+            .contains("\t~101.5\t"));
+        // a new import without it is exact
+        d.import_waysides("wiu\tmilepost\n780299901203\t101.5\n", 2)
+            .unwrap();
+        let w = d.itc_waysides().unwrap();
+        let w = w.iter().find(|w| w["wiu"] == "780299901203").unwrap();
+        assert_eq!(w["milepost_c"], Value::Null);
+        // a file without the column changes nothing
+        d.import_waysides("wiu\tmilepost\n780299901203\t~102\n", 3)
+            .unwrap();
+        d.import_waysides("wiu\tname\n780299901203\tCP 12\n", 4)
+            .unwrap();
+        assert!(d
+            .export_waysides(802, 999)
+            .unwrap()
+            .unwrap()
+            .contains("\t~102"));
     }
 
     #[test]

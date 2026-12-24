@@ -59,8 +59,8 @@ A railroad is **done** when every common code has a name that the evidence below
 - [ ] Read ITCMon's wayside files (`wius/rrr/rrrddd.json`), so people can use what they already have. Check its license first.
 - [x] Learn wayside order, signal facing and train direction from train movements (next section).
 - [x] Use what is learned in the train model, for lines without line data ([below](#trains-on-a-learned-line)).
-- [ ] Facing per signal in the line data. The import has one rule for a line (signal 1 one way, the others the other way). On the
-  confirmed line one signal of a site with four signals does not follow it.
+- [x] Direction of one signal in the line data: [`signal_directions`](../line-data.md#one-signal-with-a-different-direction). The import has one rule
+  for a line (signal 1 one way, the others the other way). On the confirmed line, one signal of a site with four signals does not follow it.
 
 ## Learned from the trains
 
