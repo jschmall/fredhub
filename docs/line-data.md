@@ -9,7 +9,7 @@ train positions, arrival times, compass direction, length or speed from signals.
 signal sites from the trains after some days. Then it shows the trains, with a direction "towards" a signal site.
 
 **Confirmed on one Union Pacific line only.** On other railroads the codes of the signals have no known meaning, so
-fredhub cannot find trains from them yet, also with line data: see [itc-railroads.md](technical/itc-railroads.md).
+fredhub cannot find trains from them yet, also with line data. See [itc-railroads.md](technical/itc-railroads.md).
 
 There is no finished data to download yet. If another person gives you a [data pack](#data-packs) of your line, import it. Else you make two
 text files:
@@ -50,7 +50,7 @@ Run the ITC receiver for some days. The **Signals** page lists each wayside that
 You need the milepost of each wayside. Sources: a public track chart or timetable, or the sign on the signal, if you can read it
 from a public place. Stay off railroad property. An approximate milepost is better than none: write `~` before it.
 
-Make `waysides-in.tsv` (tabs between the columns; this example is made up):
+Make `waysides-in.tsv` with tabs between the columns. This example is made up:
 
 ```
 wiu	name	milepost
@@ -64,9 +64,13 @@ trains pass. It needs at least 5 trains at a steady speed.
 ## 3. Calculate the positions
 
 If you know the latitude and longitude of each wayside, write them in the file yourself and go to step 4. Else two scripts
-calculate them from public data in the United States: road crossings and mileposts from the FRA (Federal Railroad
-Administration), the rail network from the BTS, and the shape of the track from OpenStreetMap. They need Python 3 and no
-other package.
+calculate them from public data in the United States:
+
+- road crossings and mileposts from the FRA (Federal Railroad Administration)
+- the rail network from the BTS
+- the shape of the track from OpenStreetMap
+
+The scripts need Python 3 and no other package.
 
 ```sh
 scripts/fetch-rail-data.py fetch --railroad UP --state 99 --subdivision example --out rail-data
@@ -77,7 +81,7 @@ scripts/wayside-positions.py --railroad UP --state 99 --subdivision example --os
 - `--state` is the two-digit FIPS code of the state. `--subdivision` is text in the name of the subdivision.
 - `--equation BACK=AHEAD` (more than once if necessary): a milepost equation, a place where the numbers jump. For example
   `120.50=118.25`.
-- `--mileposts-subdiv REGEX` keeps only the FRA mileposts of your subdivision; `--mileposts-for approx` uses them only for
+- `--mileposts-subdiv REGEX` keeps only the FRA mileposts of your subdivision. `--mileposts-for approx` uses them only for
   waysides with a `~`.
 - The result has an estimated error for each wayside. Check some of them on a map.
 - `scripts/fetch-rail-data.py sidings rail-data --waysides waysides.tsv` compares the ends of sidings with your control points. It
@@ -171,8 +175,8 @@ the ITC receiver must be on. The map also needs the EOT and HOT receivers. `http
 
 ## Export a line
 
-Open **Signals**, **Rail information**, **Export a line**. It downloads what you imported for one line, as the same two files: to keep a
-copy, to edit it, or to give it to someone. The other hub reads them with the import above.
+Open **Signals**, **Rail information**, **Export a line**. It downloads what you imported for one line, as the same two files. Use them to
+keep a copy, to edit it, or to give it to someone. The other hub reads them with the import above.
 
 - Not in the files: your position, the name of your station, trains, times, and signal sites that you heard but did not import.
 - The `evidence` note of the line is only in the file **Directions with your note**. If you import a file without the note, fredhub

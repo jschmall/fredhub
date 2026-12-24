@@ -1,6 +1,6 @@
 # Prometheus metrics
 
-`GET /metrics` on the port of the web page (8080), text format 0.0.4. The hub also reports for its decoders; fredd has no
+`GET /metrics` on the port of the web page (8080), text format 0.0.4. The hub also reports for its decoders. fredd has no
 metrics page of its own.
 
 ```yaml
@@ -26,7 +26,7 @@ scrape_configs:
 ## Decoders
 
 Each has the label `decoder`: one series for each channel of each fredd. The values come from the last
-[stats message](messages.md#stats); a value that a decoder does not send is left out. The counters are gauges, and start at 0 when
+[stats message](messages.md#stats). A value that a decoder does not send is left out. The counters are gauges, and start at 0 when
 fredd starts.
 
 | Metric | Meaning |

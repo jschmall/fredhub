@@ -63,7 +63,7 @@ An empty default means "not set". For on/off settings of fredd, `true`, `1`, `on
 | `FREDD_STATUS_FILE` | none; `/run/fredd/status.json` in the image | File with the last report, for the health check of the container |
 | `FREDD_WATCHDOG_S` | `30` | Exit when the decoder makes no progress for this number of seconds; the container then starts fredd again. `0` = off. Not for `wav:` and `stdin:` |
 
-If a SoapySDR stream stops, fredd first opens it again without an exit: after 5, 10, 20, 40 and then 60 seconds, at most 10 times.
+If a SoapySDR stream stops, fredd first opens it again without an exit. It tries after 5, 10, 20, 40 and then 60 seconds, at most 10 times.
 
 ### Inputs
 
