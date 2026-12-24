@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-24
+
+fredhub shows trains from the signals also on lines without imported rail information, from what it learns from the trains.
+
 ### Added
 - Live, Trains and the train page show trains from the signals also on a line without rail information, from what fredhub learns from
   the trains. The direction is "towards" a signal site, because the signals do not show north or south. It is estimated. Such a train has no
@@ -1264,7 +1268,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/jschmall/fredhub/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/jschmall/fredhub/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/jschmall/fredhub/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/jschmall/fredhub/compare/v0.29.0...v0.30.0
