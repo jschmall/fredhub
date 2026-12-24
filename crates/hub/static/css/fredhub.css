@@ -275,6 +275,7 @@ svg text { font-family: system-ui, sans-serif; }
   .more-sheet .nav a { min-height: 44px; }
   .more-sheet .foot { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 0; font-size: 12px; color: var(--muted);
     border-top: 1px solid var(--line); margin-top: 6px; }
+  .more-sheet [data-ver]:empty { display: none; }
   #mapbox { height: 240px; min-height: 0; }
 }
 /* Live (0.13.0) */

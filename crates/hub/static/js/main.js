@@ -8,7 +8,7 @@ import { redirectFor, resolve } from "./router.js";
 import { fromConfig, applyDecoder, tick } from "./sources.js";
 import { sources, config } from "./store.js";
 import { initTheme } from "./theme.js";
-import { buildShell, setActive, setTitle, setIntro, renderSources, renderConn } from "./shell.js";
+import { buildShell, setActive, setTitle, setIntro, renderSources, renderConn, renderVersion } from "./shell.js";
 import { initTips } from "./tips.js";
 import { PAGES } from "./pages.js";
 import { every, whenShown } from "./hidden.js";
@@ -58,7 +58,7 @@ async function loadConfig() {
     setSpeedUnits(c.speed_units);
     setStationLabel(c.station_label);
     const ver = c.version ?? (await api("api/stats").catch(() => ({}))).version; // hubs before 0.12.0
-    document.getElementById("ver").textContent = ver ? `v${ver}` : "";
+    renderVersion(ver);
     sources.set(fromConfig(c));
     return true;
   } catch (_) { return false; }

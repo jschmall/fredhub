@@ -14,6 +14,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Added
 - Hub API: `clear_rear` for each entry of `passages` in `/api/itc/waysides/history`. It tells if the signal change is the rear of the train.
   It is null for an old record without this value.
+- On a phone, the **More** menu shows the version of fredhub.
 
 ### Fixed
 - Signals: the rear line of a train had signal changes that are not the rear of that train. They now have a dashed marker apart from the line.
