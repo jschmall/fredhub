@@ -174,11 +174,18 @@ fn the_end_with_the_higher_groups_is_last() {
         first_signal_rising: true,
         equations: vec![],
         status: "inferred".into(),
-        learned: None,
+        ..Default::default()
     };
     assert_eq!(against(&sites, p, &line), vec![]);
     line.first_signal_rising = false;
     assert_eq!(against(&sites, p, &line).len(), p.facing.len());
+    // a signal with its own direction is compared with that one
+    let (&(w, i), &(up, _)) = p.facing.iter().next().unwrap();
+    line.exceptions
+        .insert(sites[w].wiu.clone(), [(i, up)].into());
+    let left = against(&sites, p, &line);
+    assert_eq!(left.len(), p.facing.len() - 1);
+    assert!(left.iter().all(|x| (x.0, x.1) != (w, i)));
 }
 
 #[test]
@@ -552,7 +559,7 @@ fn prod_learn() {
                 let m: Vec<f64> = part.order.iter().filter_map(|o| mp(&cut[o.0])).collect();
                 bad += m.windows(2).filter(|w| w[1] < w[0]).count();
                 for (node, f) in &part.facing {
-                    if f.0 == ((node.1 == 0) == line.first_signal_rising) {
+                    if f.0 == line.signal_rising(&sites[node.0].wiu, node.1) {
                         ok += 1;
                     } else {
                         wrong += 1;

@@ -95,8 +95,32 @@ scripts/wayside-positions.py --railroad UP --state 99 --subdivision example --os
 | `position_source`, `position_confidence`, `position_error_m` | Where the position comes from, and its error in meters |
 | `switches`, `signals` | Number of each, when the automatic detection is wrong. Give both, or leave both empty |
 | `layout_status` | `confirmed` or `inferred` (default) for these two numbers |
+| `signal_directions` | Only for signals that do not follow the rule of the line. See the next section |
 
 An empty cell deletes the value in the hub. A column that is not in the file does not change it.
+
+### One signal with a different direction
+
+The file for lines has one rule for all signals of a line (`first_signal`, step 4). At some sites, one signal does not follow this rule.
+An example is a site with two signals for each direction. Give this signal its own direction in the column `signal_directions` of the signal site file.
+
+This example is made up:
+
+```
+wiu	name	signal_directions
+780299910003	CP Hilltop	2=falling
+780299910403	CP Example	2=falling;4=rising
+```
+
+- Write the number of the signal, `=`, and the direction. Put `;` between two signals.
+- The number is the number on the **Signals** page, from 1 to 12.
+- The direction is `rising` or `falling`, as in the file for lines. It is the direction of the trains that the signal is for.
+- Write only the signals that do not follow the rule. The other signals of the site follow `first_signal`.
+- The value has an effect only if the line is in the file for lines.
+- If a cell has an error, fredhub refuses the full file. The message shows the row and the cause.
+
+To find such signals, open **Signals** and select **Rail information**. **Learned from the trains** shows each signal
+that does not agree with your files, with the value for this column. This is an estimate. Look at the number of trains first.
 
 ## 4. Describe the line
 
@@ -111,7 +135,7 @@ railroad	line	rising	falling	first_signal	equations	status
 |---|---|
 | `railroad`, `line` | The `RRR` and `LLL` parts of the wayside number |
 | `rising`, `falling` | Direction names. `rising`: where a train goes when the group numbers get higher |
-| `first_signal` | `rising` or `falling`: the direction of the trains that signal 1 is for. The other signals are for the other direction |
+| `first_signal` | `rising` or `falling`: the direction of the trains that signal 1 is for. The other signals are for the other direction. For exceptions, use [`signal_directions`](#one-signal-with-a-different-direction) |
 | `equations` | Optional: `back=ahead`, with `;` between them |
 | `status` | Optional: `confirmed` or `inferred` (default) |
 | `evidence` | Optional: a note |
@@ -130,7 +154,8 @@ docker compose exec fredhub fredhub --import-lines /tmp/lines.tsv
 docker compose restart fredhub
 ```
 
-After the restart, fredhub builds all trains again from the stored data. You can import a corrected file at any time.
+After the restart, fredhub builds all trains again from the stored data. It does this after an import of lines, and after a change of
+`signal_directions`. You can import a corrected file at any time.
 
 Without a restart, over HTTP, when `FREDHUB_INGEST_TOKEN` is set:
 

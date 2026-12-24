@@ -23,7 +23,7 @@
 //!    close together that share almost no trains (a branch), the one with fewer trains has no place.
 
 use crate::db::Db;
-use crate::train_model::{self, Change, Inputs, Line, Wayside};
+use crate::train_model::{self, way, Change, Inputs, Line, Wayside};
 use anyhow::Result;
 use fredhub_core::itc::codes::{self, Class};
 use rusqlite::params;
@@ -682,7 +682,7 @@ pub fn against(sites: &[Site], part: &Part, line: &Line) -> Vec<(usize, usize, b
     }
     part.facing
         .iter()
-        .filter(|(n, (up, _))| (n.1 == 0) != (*up == line.first_signal_rising))
+        .filter(|(n, (up, _))| *up != line.signal_rising(&sites[n.0].wiu, n.1))
         .map(|(n, (up, _))| (n.0, n.1, *up))
         .collect()
 }
@@ -842,7 +842,6 @@ fn line_json(railroad: i64, line: i64, sites: &[Site], data: Option<&Line>) -> V
     let learned = learned.unwrap_or_default();
     let name = |w: usize| sites[w].name.clone();
     let changes = changes_of(sites);
-    let way = |up: bool| if up { "rising" } else { "falling" };
     let parts: Vec<Value> = learned
         .parts
         .iter()

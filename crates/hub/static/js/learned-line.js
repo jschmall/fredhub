@@ -25,9 +25,9 @@ export function partHtml(p) {
     + `<td data-l="To ${esc(last)}">${signalsHtml(w, "rising")}</td><td data-l="To ${esc(first)}">${signalsHtml(w, "falling")}</td>`
     + `<td data-l="Direction unknown">${unknown(w) || `<span class="muted">—</span>`}</td></tr>`).join("");
   const trains = (p.trains || []).slice(0, 5).map((t) => `<li>${esc(fmtDate(t.start_ms))}, ${esc(fmtHm(t.start_ms))} to ${esc(fmtHm(t.end_ms))}: towards ${esc(t.direction === "rising" ? last : first)}, past ${count(t.waysides, "signal site")}</li>`).join("");
-  const differs = (p.differs || []).map((d) => `<li>${esc(shortSite(d))}, signal ${esc(d.n)}: the trains show the other direction (${count(d.trains, "train")})</li>`).join("");
+  const differs = (p.differs || []).map((d) => `<li>${esc(shortSite(d))}, signal ${esc(d.n)}: the trains show the other direction (${count(d.trains, "train")}). To use it: <code>${esc(d.n)}=${esc(d.learned)}</code></li>`).join("");
   return `<p><b>${count(p.waysides.length, "signal site")} in order</b>, from ${esc(first)} to ${esc(last)}. ${count(p.trains_rising + p.trains_falling, "train")}: ${p.trains_rising} towards ${esc(last)}, ${p.trains_falling} towards ${esc(first)}.</p>`
-    + (differs ? `<p class="bad">Not the same as the imported directions. fredhub uses the imported ones:</p><ul>${differs}</ul>` : "")
+    + (differs ? `<p class="bad">Not the same as the imported directions. fredhub uses the imported ones. To change one signal, write the value below in the column <code>signal_directions</code> of the file for signal sites:</p><ul>${differs}</ul>` : "")
     + (trains ? `<p>Newest trains:</p><ul>${trains}</ul>` : "")
     + `<div class="scroll learned-sites"><table class="cards"><thead><tr><th>Signal site</th><th>Minutes from the first</th><th>Signals for trains to ${esc(last)}</th><th>Signals for trains to ${esc(first)}</th><th>Direction unknown</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
