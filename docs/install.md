@@ -41,7 +41,7 @@ You can mix them. ITC always needs a dongle and a fredd of its own.
 2. Set `FREDD_ENABLED: "false"` for each service that has no dongle, or delete the service. A disabled container keeps
    running and shows as "Disabled" on the Receivers page.
 
-fredd selects the center frequency and the sample rate. With other channels the center can be different; the log shows
+fredd selects the center frequency and the sample rate. With other channels, the center can be different. The log shows
 it at the start. If the channels do not fit in one SDR, fredd stops, and the log tells you what to change.
 
 ### Dongle serial numbers
@@ -114,8 +114,8 @@ and set `FREDD_OUTPUT: "json:udp:<hub address>:5550"` there. UDP port 5550 has n
 
 ## Your position
 
-Open the page **Setup** and save your position (decimal degrees; west is negative), or set `FREDHUB_LAT` and `FREDHUB_LON` in the compose
-file. It is for the map, the distance to the track and the Doppler speed. The page asks for a
+Open the page **Setup** and save your position in decimal degrees. West is negative. You can also set
+`FREDHUB_LAT` and `FREDHUB_LON` in the compose file. The position is for the map, the distance to the track and the Doppler speed. The page asks for a
 [setup code](configuration.md#the-page-setup) from the log. It can also save the name of the place, the time zone and the speed units. This sends your position to other servers: see [privacy](configuration.md#map-and-privacy).
 
 ## Update
@@ -171,4 +171,4 @@ docker compose cp ./fredhub-backup/. fredhub:/data
 docker compose start fredhub
 ```
 
-Back up `docker-compose.yml` too. `docker compose down` keeps the volume; `docker compose down -v` **deletes the history**.
+Back up `docker-compose.yml` too. `docker compose down` keeps the volume. `docker compose down -v` **deletes the history**.

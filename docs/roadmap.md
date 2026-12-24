@@ -1,18 +1,18 @@
 # Roadmap
 
-The goal: a person anywhere in the United States can install fredhub, find out what they can hear, and get correct pages
+The goal: a person anywhere in the United States can install fredhub and find out what they can hear. They get correct pages
 without a change to the code. Where a signal or a railroad is not supported, the page says so.
 This page is the plan for that work. To help, [send a report](https://github.com/jschmall/fredhub/issues/new/choose) of what you hear in your area.
 
 Today EOT, HOT and DPU should work in most places. The ITC part (positions, arrival times, direction, length) depends on the
-IDs and codes of one railroad, and on rail information that is made by hand ([line-data.md](line-data.md)). Gathering it for
+IDs and codes of one railroad. It also depends on rail information that is made by hand ([line-data.md](line-data.md)). Gathering it for
 more lines and railroads is a work in progress: until it is ready, expect delays, gaps and mistakes. Nothing below is done, unless it has a mark.
 
 ## Step 1: radio IDs (wrong data, first)
 
 fredhub names the owner of a radio only for these ID prefixes: `48` = base (radio tower), `49` = Union Pacific locomotive, `83` = Amtrak locomotive,
 `4c21` = Union Pacific wayside. Other prefixes probably exist: one example, `38282d`, is in the README of OpenITC (not confirmed on
-the air). Bases and locomotives are now found without the prefix; the open points are below.
+the air). Bases and locomotives are now found without the prefix. The open points are below.
 
 Code: `by_prefix`, `radio_kind`, `packet_radios` and `loco_end` in `crates/core/src/itc/link.rs`, `known_base` and `is_loco_prefix` in
 `crates/hub/src/itc.rs`.
@@ -44,7 +44,7 @@ The [plan for data packs](technical/data-packs.md) has the format, the order of 
   Signals shows them. Tested on one line only
 - [x] Use a learned line on Live and Trains when no line data is imported. Tested on one line only, with its import removed
 - [x] Import a [data pack](line-data.md#data-packs) of one line from a file: directions and wayside positions, each value with evidence and
-  confidence; local corrections always win
+  confidence. Local corrections always win
 - [ ] Code tables in a data pack
 - [ ] Load a pack by location, from a public collection
 - [x] [Export a line](line-data.md#export-a-line), so that users can contribute
@@ -58,7 +58,7 @@ The [plan for data packs](technical/data-packs.md) has the format, the order of 
 - [x] Speed limits in the model: trains up to 125 mph between waysides, when more than one leg is fast (tested with made-up trains only). The
   Doppler limit stays at about 100 mph: trains with a rear device are slower ([architecture](technical/architecture.md))
 - [x] Test the OpenStreetMap query in a large city. New York (8.2 MB, 7,535 tracks) and Chicago (8.6 MB, 9,379 tracks) work. The
-  public server was full (HTTP 502) for 5 of 9 requests; fredhub tries again by itself
+  public server was full (HTTP 502) for 5 of 9 requests. fredhub tries again by itself
 
 ## Step 5: other people can run it
 
