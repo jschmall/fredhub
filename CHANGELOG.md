@@ -20,6 +20,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
   gets its time at the receiver, its rear device and its locomotives (marked "possible"). Until then, the rear device can be a second train in the list.
 - Hub API: a train record on such a line has `line.learned`, `line.minutes_left` and `direction.towards` (`wiu`, `name`), and `direction.value` is
   null. New codes in `none`: `no_mileposts`, `no_compass`, `place_not_known`, `too_far_time`. Records of the last day get them, older ones do not change.
+- Message log, **Front devices**: the mark "probably a repeat" on a status request that came approximately 1.1 seconds after the same request.
+  A radio repeater probably sent it. This is not confirmed. All messages stay in the list, and the counts do not change.
+- Hub API: HOT messages in `/api/raw/hot`, `/api/live` and the messages of a visit have `probable_repeat_of` (the `id` of the message
+  before) when they are probably a repeat.
 
 ### Changed
 - Trains page: the direction filter is hidden when no train in the list has a north, south, east or west direction and no rail information is imported.

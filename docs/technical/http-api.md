@@ -321,5 +321,7 @@ Stored frames, messages and packets: `GET /api/raw/{eot,hot,dpu,itc,probe}`, new
 `cntl`, `wayside`), `channel` (MHz such as `220.1375`, Hz, or an ITC channel number) and `id` (a radio ID, WIU or
 address in an ITC packet). A search of ITC packets by `id` or `channel` without `since` looks at one day for each page. So a page can
 have few or no items and still have a `next_before`: go on until it is `null`. For a type with few stored packets, one page looks at all
-of them. The live socket sends stored ITC packets only when asked: `/api/live?topics=itc_packet`,
+of them. A HOT message has `probable_repeat_of` when it is probably a second copy from a repeater. The value is the `id` of the message
+before it. This is inferred, and the field is absent for all other messages ([rule](protocols.md#hot-frame)). `/api/live` and `/api/passes/{id}` send the
+same field. The live socket sends stored ITC packets only when asked: `/api/live?topics=itc_packet`,
 optionally with `type=` and `channel=` (as above), so a client gets only the packets it shows.
