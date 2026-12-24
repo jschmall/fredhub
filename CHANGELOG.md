@@ -16,6 +16,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
   It is null for an old record without this value.
 - On a phone, the **More** menu shows the version of fredhub.
 
+### Changed
+- **Setting:** `docker-compose.example.yml` now sets `FREDD_ITC_ADD_CHANNELS: "true"` on `fredd-itc`. A new installation also decodes the
+  ITC channels that the radio towers name, if the dongle can receive them. The default of fredd is still `false`.
+  If you have an installation and want this, add the line to the `fredd-itc` service in your own compose file.
+
 ### Fixed
 - Signals: the rear line of a train had signal changes that are not the rear of that train. They now have a dashed marker apart from the line.
   The table of the trains that passed shows "Not the rear of this train, not used" for them.
