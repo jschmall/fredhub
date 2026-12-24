@@ -22,28 +22,42 @@ How the program works: [architecture.md](technical/architecture.md). Rules for t
 
 ## Build and test
 
-No Rust on your computer is necessary: `scripts/cargo.sh` runs cargo in a container (`rust:1-bookworm`), with its cache in
-`~/.cache/fredhub-cargo` (`FREDHUB_CARGO_CACHE` changes that).
+Use `cargo` if Rust is on your computer. The oldest version that can compile fredhub is `rust-version` in the root `Cargo.toml`.
+Install the components `rustfmt` and `clippy` too.
 
 ```sh
-fixtures/fetch.sh                                  # once: a public EOT recording (GPL, never commit it)
-scripts/cargo.sh fmt --all --check
-scripts/cargo.sh clippy --workspace --all-targets -- -D warnings
-scripts/cargo.sh test --release --workspace
+fixtures/fetch.sh                                  # one time: a public EOT recording (GPL, never commit it)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --release --workspace
 scripts/js-test.sh                                 # browser code; Node 20 or its container
 scripts/test_check_changelog.py                    # tests of the next script
 scripts/check-changelog.py                         # CHANGELOG.md, the version tags and Cargo.toml agree
 scripts/test_github_releases.py                    # tests of the script that makes the GitHub releases
 ```
 
-Try the decoder with the recording:
+If Rust is not on your computer, write `scripts/cargo.sh` in place of `cargo`. This script starts `cargo` in a container (`rust:1-bookworm`).
+Its cache is in `~/.cache/fredhub-cargo`. To use a different folder, set `FREDHUB_CARGO_CACHE`. The script does not operate with rootless Docker.
+
+Use the decoder with the recording:
 
 ```sh
-scripts/cargo.sh run --release -q -p fredd -- -i wav:fixtures/thirdparty/demo3eot.wav
+cargo run --release -q -p fredd -- -i wav:fixtures/thirdparty/demo3eot.wav
 ```
 
-Some tests need private recordings and print `SKIP` without them. `FREDHUB_DOCKER_ARGS` gives options to the container, for example a
-volume and a variable. [itc.md](technical/itc.md#tests) lists the ITC tests; `FREDHUB_DPU_SAMPLES` is the folder for the DPU tests.
+Some tests use private recordings. If a recording is not there, its test prints `SKIP`. A variable gives the folder or the file to the test.
+[itc.md](technical/itc.md#tests) lists the variables for ITC. `FREDHUB_DPU_SAMPLES` is the folder for the DPU tests. Use an absolute path:
+
+```sh
+FREDHUB_DPU_SAMPLES=/path/to/samples cargo test --release --workspace -- --nocapture
+```
+
+The container cannot see your folders or your variables. Give them to `scripts/cargo.sh` with `FREDHUB_DOCKER_ARGS`:
+
+```sh
+FREDHUB_DOCKER_ARGS="-v /path/to/samples:/dpu:ro -e FREDHUB_DPU_SAMPLES=/dpu" \
+  scripts/cargo.sh test --release --workspace -- --nocapture
+```
 
 ## Web pages
 
@@ -61,12 +75,21 @@ Shared words are in `crates/hub/static/js/words.js`. After a change there, or in
 
 ```sh
 mkdir -p target
-FREDHUB_DOCKER_ARGS="-e FREDHUB_DEMO_DB=/src/target/demo.sqlite -e FREDHUB_DEMO_NOW=$(date +%s%3N)" \
-  scripts/cargo.sh test -p fredhub demo_db -- --ignored    # a database with made-up trains
-scripts/cargo.sh build --release -p fredhub
-FREDHUB_DB=target/demo.sqlite target/release/fredhub       # needs a system with glibc 2.36 or later
-scripts/demo-feed.py --hub 127.0.0.1:5550                  # made-up live messages
+FREDHUB_DEMO_DB="$PWD/target/demo.sqlite" FREDHUB_DEMO_NOW=$(date +%s%3N) \
+  cargo test -p fredhub demo_db -- --ignored               # a database with made-up trains
+cargo build --release -p fredhub
+FREDHUB_DB=target/demo.sqlite target/release/fredhub       # stays in this terminal
+scripts/demo-feed.py --hub 127.0.0.1:5550                  # made-up live messages, in a second terminal
 ```
+
+With `scripts/cargo.sh`, the repository is the folder `/src` in the container. Thus the first command is different:
+
+```sh
+FREDHUB_DOCKER_ARGS="-e FREDHUB_DEMO_DB=/src/target/demo.sqlite -e FREDHUB_DEMO_NOW=$(date +%s%3N)" \
+  scripts/cargo.sh test -p fredhub demo_db -- --ignored
+```
+
+A program from this container starts only on a system with glibc 2.36 or later.
 
 `scripts/itc-replay.py` sends a file of decoded ITC packets to a hub, and `scripts/itc-feed.py` the log of OpenITC's `monitor`.
 
@@ -170,23 +193,34 @@ If you are not sure, ask: must a person who updates know this, or can that perso
 
 ## Releases
 
-- [Semantic versioning](https://semver.org/) (0.x), one version for all crates: `version` in the root `Cargo.toml`.
+- fredhub uses [semantic versioning](https://semver.org/) (0.x). All crates have one version: `version` in the root `Cargo.toml`.
 - The JSON `schema` number changes only when the message format breaks.
+- Only the owner of the repository merges to `main` and makes version tags. All other persons prepare the release on a branch.
 
-1. Compare `git log vLAST..HEAD` with `## [Unreleased]`: each visible change has an entry.
-2. In `CHANGELOG.md`, put `## [X.Y.Z] - YYYY-MM-DD` below `## [Unreleased]`, so that the entries belong to the version. Below the
-   new heading, write one plain sentence that says what the version brings.
-3. At the end of the file, add the compare link of the version, and let the `[Unreleased]` link start at `vX.Y.Z`.
-4. Set the version in `Cargo.toml` and `Cargo.lock`, and in the `image:` lines of `docker-compose.example.yml`. People who take
-   the new example file can start it only after the workflow has published the images.
-5. Renew the Debian date of the images ([Images](#images)), build both and run `scripts/test-fredd-image.sh` and
-   `scripts/test-fredhub-image.sh`.
-6. Run the [tests](#build-and-test), with `scripts/check-changelog.py`.
-7. Commit "Release X.Y.Z", and make the annotated tag `vX.Y.Z`.
-8. Run `scripts/check-changelog.py` again, then push the branch and the tag. Never move or delete a tag that is pushed.
-   The tag also starts [the images](#published-images) on GitHub.
+Prepare the release on a branch:
 
-GitHub then makes the release of the tag, with its text from the changelog: `.github/workflows/releases.yml` runs
-`scripts/github-releases.py`. To see the text before, use `scripts/github-releases.py --show X.Y.Z`. If a release is missing (GitHub
-starts nothing when more than three tags arrive together), open Actions > releases > Run workflow on GitHub: `list` shows what is
-missing, `make` makes it. A release that exists does not change by itself: after a correction in the changelog, edit it on GitHub.
+1. Compare `git log vLAST..HEAD` with `## [Unreleased]`. Make sure that each visible change has an entry.
+2. In `CHANGELOG.md`, put `## [X.Y.Z] - YYYY-MM-DD` below `## [Unreleased]`. The entries then belong to the version.
+3. Below the new heading, write one sentence that tells what the version brings.
+4. At the end of the file, add the compare link of the version. Change the `[Unreleased]` link to start at `vX.Y.Z`.
+5. Set the version in `Cargo.toml`, in `Cargo.lock`, and in the `image:` lines of `docker-compose.example.yml`.
+6. Renew the Debian date of the images ([Images](#images)). Build the two images.
+7. Run `scripts/test-fredd-image.sh` and `scripts/test-fredhub-image.sh` on the new images.
+8. Run the [tests](#build-and-test), with `scripts/check-changelog.py`.
+9. Commit "Release X.Y.Z". Push the branch and open a pull request.
+
+The owner then publishes the release:
+
+1. Merge the pull request.
+2. Make the annotated tag `vX.Y.Z` on the "Release X.Y.Z" commit in `main`, and push it. Do this immediately after the merge. The new
+   `docker-compose.example.yml` works only after the workflow publishes the images.
+3. Run `git fetch --tags`, then `scripts/check-changelog.py` again.
+
+Never move or delete a tag that is pushed. The tag also starts [the images](#published-images) on GitHub.
+
+GitHub then makes the release of the tag, with its text from the changelog. `.github/workflows/releases.yml` runs
+`scripts/github-releases.py` for this. To read the text before the release, use `scripts/github-releases.py --show X.Y.Z`.
+
+GitHub starts nothing when more than three tags arrive together. If a release is missing, open Actions > releases > Run workflow on
+GitHub. `list` shows the missing releases, and `make` makes them. A release that exists does not change automatically. After a correction in the changelog,
+edit the release on GitHub.

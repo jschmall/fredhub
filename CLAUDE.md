@@ -4,8 +4,8 @@ Rust workspace: `crates/core` (DSP + EOT/HOT protocols, no I/O), `crates/fredd` 
 `crates/hub` (web hub binary `fredhub`). Documents: `docs/README.md` (index);
 architecture and frame formats are in `docs/technical/`, old plans in `docs/archive/`.
 
-- No local Rust toolchain is assumed: `scripts/cargo.sh <args>` runs cargo in the `rust:1-bookworm` image
-  (cache in `~/.cache/fredhub-cargo`). Example: `scripts/cargo.sh test --release --workspace`.
+- Build and test with plain `cargo`. Example: `cargo test --release --workspace`. On a computer without Rust, `scripts/cargo.sh <args>`
+  runs cargo in the `rust:1-bookworm` image (cache in `~/.cache/fredhub-cargo`); it does not work with rootless Docker.
 - `fixtures/fetch.sh` downloads third-party samples into `fixtures/thirdparty/` (gitignored, never commit:
   GPL source, this repo is MIT). Tests that need them print SKIP when absent.
 - License MIT. Do not copy code from PyEOT (GPL) or EOTDecode (its decoder files are PyEOT-derived);
@@ -21,11 +21,13 @@ architecture and frame formats are in `docs/technical/`, old plans in `docs/arch
   - Groups: Added, Changed, Deprecated, Removed, Fixed, Security. No others ("Docs" is not a group).
   - Marks at the start of an entry: `**Breaking:**`, `**Database:**` (say if a rollback is possible), `**Setting:**`, `**Update:**`.
   - Plain words, short sentences. No private issue numbers (`#8`), no site details, no guesses.
-- Release: heading `## [X.Y.Z] - YYYY-MM-DD` with one summary sentence, compare link at the end of the file, bump `Cargo.toml`
-  (and `Cargo.lock`), renew `DEBIAN` and `SNAPSHOT` in `docker/Dockerfile` together (`docs/development.md`, "Images"), run
-  `scripts/test-fredd-image.sh` and `scripts/test-fredhub-image.sh` on the new images, run the tests and
-  `scripts/check-changelog.py`, commit "Release X.Y.Z", annotated tag `vX.Y.Z`,
-  push branch and tag to `origin` (Forgejo). Never move or delete a pushed tag.
+- Only the owner merges to `main` and makes tags. Never push to `main`, never merge, never create a tag.
+- Release, only when the owner asks (all steps: `docs/development.md`, "Releases"). On a branch: heading `## [X.Y.Z] - YYYY-MM-DD` with one
+  summary sentence, compare link at the end of the file, version in `Cargo.toml`, `Cargo.lock` and the `image:` lines of
+  `docker-compose.example.yml`, renew `DEBIAN` and `SNAPSHOT` in `docker/Dockerfile` together (`docs/development.md`, "Images"), run
+  `scripts/test-fredd-image.sh` and `scripts/test-fredhub-image.sh` on the new images, run the tests and `scripts/check-changelog.py`,
+  commit "Release X.Y.Z", push the branch to `origin` (Forgejo) and open a pull request there. After the merge, ask the owner for the
+  annotated tag `vX.Y.Z` and give the commit. Never move or delete a pushed tag.
 - The JSON `schema` number changes only when the message format breaks.
 
 ## Publishing
