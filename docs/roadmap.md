@@ -77,16 +77,22 @@ The [plan for data packs](technical/data-packs.md) has the format, the order of 
 One receiver site cannot prove steps 1 and 3 for other railroads. Recordings from another region are necessary:
 the [ITC capture kit](https://github.com/jschmall/itc-capture) makes them.
 
+## New features, in this order
+
+The maintainer agreed to this order. No date is set. The other open items on this page have no place in this order.
+
+1. [ ] Parked trains: show a train that does not move for a long time as parked, with an option to hide it (issue 35)
+2. [ ] Crossing names: show the name of the road crossing or street for a train with a known location, on Live (issue 33)
+3. [ ] Train playback: a page with a map that shows the trains of the last 24 hours again (issue 31)
+4. [ ] Railroad themes: the colors of large railroads, in addition to light and dark (issue 34). Seven railroads, listed in the
+   issue. Colors only, no logos. The colors of signals and warnings stay the same in each theme
+
 ## Other open work
 
-- [ ] Train playback: a page with a map that shows the trains of the last 24 hours again (issue 31). First, find out if the stored data is sufficient
 - [ ] Small leftovers of finished work (issue 41)
 
 ## Later, not decided
 
-- The name of the road crossing or street for a train with a known location, on Live (issue 33)
-- Color themes of the large railroads, in addition to light and dark (issue 34)
-- Trains that do not move for a long time: show them as parked, with an option to hide them (issue 35)
 - Sharing between hubs. This needs a policy first: opt-in, delay, and hidden receiver positions
 - Work with ITCMon / ITC Watch servers (check the license first)
 - Transit feeds (BART, MTA) as an internet layer, marked as not received by radio
