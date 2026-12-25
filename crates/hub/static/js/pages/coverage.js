@@ -3,7 +3,7 @@
 
 import { errorHtml, esc } from "../fmt.js";
 import { config } from "../store.js";
-import { parsePosition, parseZip, queryUrl, railroadsNear, resultHtml, zipPosition, zipUrl } from "../coverage-model.js";
+import { addressPosition, isAddress, parsePosition, parseZip, queryUrl, railroadsNear, resultHtml, zipPosition, zipUrl } from "../coverage-model.js";
 
 const MAX_PAGES = 6; // 2,000 lines each; New York needs one
 
@@ -31,6 +31,12 @@ async function zipCode(zip) {
   return zipPosition((await ask().catch(ask)).features);
 }
 
+/** The hub asks the Census Bureau: its address service does not answer a page. */
+async function address(text) {
+  const r = await fetch("api/place", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: text.trim() }), signal: AbortSignal.timeout(30_000) });
+  return addressPosition(r.status, r.ok ? await r.json() : null);
+}
+
 /** The place of this phone or computer, as text for the field. */
 const browserPosition = () => new Promise((done, fail) => {
   navigator.geolocation.getCurrentPosition(({ coords: c }) => done(`${c.latitude.toFixed(4)}, ${c.longitude.toFixed(4)}`), fail, { timeout: 20_000, maximumAge: 60_000 });
@@ -44,10 +50,10 @@ export function renderCoverage(el) {
   }
   const own = c?.lat != null && c?.lon != null ? `${c.lat}, ${c.lon}` : "";
   const geo = window.isSecureContext && "geolocation" in navigator; // browsers give a location to a secure page only
-  el.innerHTML = `<section class="card"><form class="filters" id="cov-form"><label for="cov-pos">Position or ZIP code</label>
+  el.innerHTML = `<section class="card"><form class="filters" id="cov-form"><label for="cov-pos">Position, address or ZIP code</label>
 <input class="input" id="cov-pos" autocomplete="off" placeholder="40.00, -100.00" value="${esc(own)}"><button class="btn">Check this place</button>${geo ? `<button type="button" class="btn" id="cov-geo">Use my location</button>` : ""}</form>
-<p class="card-intro cov-foot">${geo ? "The buttons send" : "The button sends"} the position to the public rail map of the U.S. Department of Transportation, on a server of Esri. A ZIP code goes to the U.S. Census Bureau first.
-fredhub does not store them.${geo ? "" : " To use the location of this phone or computer, open fredhub with an address that starts with https."}</p></section>
+<p class="card-intro cov-foot">${geo ? "The buttons send" : "The button sends"} the position to the public rail map of the U.S. Department of Transportation, on a server of Esri. A ZIP code or an address goes to the U.S. Census Bureau first,
+and your fredhub passes on the address. It does not store them.${geo ? "" : " To use the location of this phone or computer, open fredhub with an address that starts with https."}</p></section>
 <div id="cov-out" aria-live="polite"></div>`;
   const out = el.querySelector("#cov-out");
   let run = 0;
@@ -58,9 +64,10 @@ fredhub does not store them.${geo ? "" : " To use the location of this phone or 
   async function answer(text) {
     const zip = parseZip(text);
     let pos;
-    try { pos = zip ? await zipCode(zip) : parsePosition(text); } catch (err) { return failed(err, "The Census Bureau did not answer. Try again in one minute, or write a position."); }
+    try { pos = zip ? await zipCode(zip) : isAddress(text) ? await address(text) : parsePosition(text); } catch (err) { return failed(err, "The Census Bureau did not answer. Try again in one minute, or write a position."); }
     if (pos.error) return note(pos.error);
-    const about = zip ? `<p class="muted cov-src">This is for the middle of ZIP code ${zip} (${pos.lat.toFixed(2)}, ${pos.lon.toFixed(2)}). At your place, the distances can be some miles different.</p>` : "";
+    const about = zip ? `<p class="muted cov-src">This is for the middle of ZIP code ${zip} (${pos.lat.toFixed(2)}, ${pos.lon.toFixed(2)}). At your place, the distances can be some miles different.</p>`
+      : pos.matched ? `<p class="muted cov-src">This is for ${esc(pos.matched)}.</p>` : "";
     try { return about + resultHtml(railroadsNear(pos, await features(pos))); } catch (err) { return failed(err, "The rail map did not answer. Try again in one minute."); }
   }
   /** Only the newest question gets its answer on the page. */

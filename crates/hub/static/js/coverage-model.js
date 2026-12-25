@@ -53,13 +53,21 @@ export const RAILROADS = {
   SMRT: { name: "SMART", itc: "no", passenger: true },
   UTF: { name: "FrontRunner", itc: "no", passenger: true },
 };
+/**
+ * Train-control radio on one line. Canada: "BNSF is currently the only railroad operating with PTC in Canada"
+ * (BNSF, 2025-12-09), so `none` for the others. Mexico: no source, so unknown.
+ */
+function lineItc(owner, country) {
+  if (country === "CA" && owner !== "BNSF") return "none";
+  return country === "MX" ? "unknown" : RAILROADS[owner]?.itc || "unknown";
+}
 const nameOf = (mark) => RAILROADS[mark]?.name || mark;
 
 /** A position from text: "41.86, -87.95", "41.86 N 87.95 W". { lat, lon } or { error }. `world`: also outside the rail map. */
 export function parsePosition(text, { world = false } = {}) {
   const m = String(text ?? "").trim().toUpperCase()
     .match(/^([+-]?\d+(?:\.\d+)?)\s*°?\s*([NS])?[\s,;]+([+-]?\d+(?:\.\d+)?)\s*°?\s*([EW])?$/);
-  if (!m) return { error: `Write the latitude and the longitude as two numbers${world ? "" : ", or a ZIP code"}. For example: 40.00, -100.00.` };
+  if (!m) return { error: `Write the latitude and the longitude as two numbers${world ? "" : ", a ZIP code, or an address in the United States"}. For example: 40.00, -100.00.` };
   const side = (v, s, minus) => (s ? Math.abs(+v) * (s === minus ? -1 : 1) : +v);
   const lat = side(m[1], m[2], "S"), lon = side(m[3], m[4], "W");
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return { error: "This is not a position on the earth. Write the latitude first." };
@@ -80,12 +88,23 @@ export function zipPosition(features) {
   return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : { error: "The Census Bureau has no area for this ZIP code. Write a position, or a different ZIP code near you." };
 }
 
+/** Is this text a street address? Only when it is no position and no ZIP code. */
+export const isAddress = (text) => /\p{L}{2}/u.test(text) && !parseZip(text) && !!parsePosition(text, { world: true }).error;
+/** The answer of the hub for an address (/api/place), as { lat, lon, matched } or { error }. */
+export function addressPosition(status, body) {
+  if (status === 200) return body;
+  if (status === 404) return { error: "The Census Bureau does not know this address. Write the number, the street, the city and the state. Or write the ZIP code." };
+  if (status === 429) return { error: "fredhub looks for a different address now. Try again in some seconds." };
+  if (status === 400) return { error: "This address is too long." };
+  throw new Error(`address: ${status}`);
+}
+
 /** The address of one page of the answer: main lines within SEARCH_MI, simplified to about 50 m. */
 export function queryUrl({ lat, lon }, offset = 0) {
   return `${NTAD_URL}?${new URLSearchParams({
     where: "NET='M'", geometry: `${lon.toFixed(4)},${lat.toFixed(4)}`, geometryType: "esriGeometryPoint",
     inSR: "4326", outSR: "4326", distance: String(Math.round(SEARCH_MI * M_PER_MI)), units: "esriSRUnit_Meter",
-    outFields: ["RROWNER1", "RROWNER2", "RROWNER3", ...TENANTS, "PASSNGR", "SUBDIV"].join(","),
+    outFields: ["RROWNER1", "RROWNER2", "RROWNER3", ...TENANTS, "PASSNGR", "SUBDIV", "COUNTRY"].join(","),
     geometryPrecision: "4", maxAllowableOffset: "0.0005", orderByFields: "OBJECTID", resultOffset: String(offset), f: "json",
   })}`;
 }
@@ -117,18 +136,21 @@ export function railroadsNear(pos, features) {
     const transit = a.PASSNGR === "R"; // rapid transit and light rail
     const freight = !transit && [...owners, ...tenants].some((m) => !RAILROADS[m]?.passenger);
     for (const o of owners) {
-      const r = by.get(o) || { mark: o, name: nameOf(o), mi: Infinity, freightMi: Infinity, line: null, tenants: new Set(), transit: true };
+      const r = by.get(o) || { mark: o, name: nameOf(o), mi: Infinity, freightMi: Infinity, line: null, tenants: new Set(), transit: true, itcs: {} };
       if (mi < r.mi) { r.mi = mi; r.line = String(a.SUBDIV ?? "").trim() || null; }
       r.transit &&= transit;
+      const itc = lineItc(o, String(a.COUNTRY ?? "").trim());
+      r.itcs[itc] = Math.min(r.itcs[itc] ?? Infinity, mi);
       if (freight) r.freightMi = Math.min(r.freightMi, mi);
       tenants.forEach((t) => r.tenants.add(t));
       by.set(o, r);
     }
   }
-  return [...by.values()].sort((a, b) => a.mi - b.mi).map((r) => ({
-    ...r, tenants: [...r.tenants].sort(),
-    itc: r.transit ? "no" : RAILROADS[r.mark]?.itc || "unknown", codes: !!RAILROADS[r.mark]?.codes,
-  }));
+  // `itc`: the best of its lines here, `itcMi`: how far that line is, `notCanada`: it has other lines here, in Canada, without the radio
+  return [...by.values()].sort((a, b) => a.mi - b.mi).map(({ itcs, ...r }) => {
+    const itc = r.transit ? "no" : ["yes", "some", "unknown", "no", "none"].find((k) => itcs[k] != null);
+    return { ...r, tenants: [...r.tenants].sort(), itc, itcMi: r.transit ? r.mi : itcs[itc], notCanada: !r.transit && itc !== "none" && itcs.none != null, codes: !!RAILROADS[r.mark]?.codes };
+  });
 }
 
 /** "0.4 miles", "12 miles". */
@@ -150,14 +172,15 @@ export function hear(list) {
   const dpu = train("Only some trains have remote locomotives.");
   if (dpu.v === "likely") dpu.v = "possible";
 
-  const first = (k, mi) => list.find((r) => r.itc === k && r.mi <= mi);
-  const yes = first("yes", I.possible), some = first("some", I.possible), what = first("unknown", I.possible), no = first("no", Infinity);
+  const first = (k, mi) => list.filter((r) => r.itc === k && r.itcMi <= mi).sort((a, b) => a.itcMi - b.itcMi)[0];
+  const yes = first("yes", I.possible), some = first("some", I.possible), what = first("unknown", I.possible), no = first("no", Infinity), none_ = first("none", Infinity);
   let itc;
-  if (yes) itc = yes.mi <= I.likely ? { v: "likely", text: `${place(yes)} This railroad uses the radio, but not on each line.` }
-    : { v: "possible", text: `${place(yes)} You need a good antenna in a high place.` };
-  else if (some) itc = { v: "possible", text: `${place(some)} This railroad uses the radio on some lines only.` };
-  else if (what) itc = { v: "unknown", text: `${place(what)} fredhub does not know if this railroad uses the radio.` };
-  else if (no) itc = { v: "no", text: `${place(no)} It uses a different system, and fredhub cannot read it.` };
+  if (yes) itc = yes.itcMi <= I.likely ? { v: "likely", text: `${place(yes, yes.itcMi)} This railroad uses the radio, but not on each line.` }
+    : { v: "possible", text: `${place(yes, yes.itcMi)} You need a good antenna in a high place.` };
+  else if (some) itc = { v: "possible", text: `${place(some, some.itcMi)} This railroad uses the radio on some lines only.` };
+  else if (what) itc = { v: "unknown", text: `${place(what, what.itcMi)} fredhub does not know if this railroad uses the radio.` };
+  else if (no) itc = { v: "no", text: `${place(no, no.itcMi)} It uses a different system, and fredhub cannot read it.` };
+  else if (none_) itc = { v: "no", text: `${place(none_, none_.itcMi)} In Canada, only BNSF uses this radio.` };
   else itc = { v: "no", text: none };
   return { eot, hot, dpu, itc };
 }
@@ -175,7 +198,7 @@ export function signalNotes(list) {
 }
 
 export const VERDICT = { likely: "Likely", possible: "Possible", unlikely: "Not likely", no: "No", unknown: "Unknown" };
-const ITC_WORD = { yes: "Yes", some: "On some lines", no: "Different system", unknown: "Unknown" };
+const ITC_WORD = { yes: "Yes", some: "On some lines", no: "Different system", none: "Not in Canada", unknown: "Unknown" };
 
 /** One sentence for the top of the result. */
 export function summary(list) {
@@ -192,7 +215,7 @@ export function resultHtml(list) {
   const rx = Object.keys(RECEIVERS).map((k) => `<li><span class="chip cov-${h[k].v}">${VERDICT[h[k].v]}</span><div><b>${esc(rxName(k))}</b><span>${esc(h[k].text)}</span></div></li>`).join("");
   const rows = list.map((r) => `<tr class="row"><td class="c1"><b>${esc(r.name)}</b>${r.name === r.mark ? "" : ` <span class="faint">${esc(r.mark)}</span>`}</td>
 <td data-l="Nearest main line">${esc(milesText(r.mi))}${r.line ? ` <span class="faint">${esc(r.line)}</span>` : ""}</td>
-<td data-l="Train-control radio">${esc(ITC_WORD[r.itc])}</td>
+<td data-l="Train-control radio">${esc(ITC_WORD[r.itc])}${r.notCanada ? ", but not in Canada" : ""}</td>
 <td class="wrap" data-l="Other railroads on its lines">${r.tenants.length ? esc(r.tenants.map(nameOf).join(", ")) : "—"}</td></tr>`).join("");
   const notes = signalNotes(list).map((t) => `<li>${esc(t)}</li>`).join("");
   return `<section class="card"><h2>What you can hear</h2><p class="card-intro cov-sum">${esc(summary(list))}</p><ul class="cov-rx">${rx}</ul>

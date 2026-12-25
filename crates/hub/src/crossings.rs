@@ -229,7 +229,7 @@ pub struct Source {
 
 /// An error of a request without its address: the box around the receiver is in it, and the log
 /// is a text that people send to others.
-fn no_address(e: ureq::Error) -> anyhow::Error {
+pub(crate) fn no_address(e: ureq::Error) -> anyhow::Error {
     match e {
         ureq::Error::Status(code, _) => anyhow::anyhow!("status code {code}"),
         ureq::Error::Transport(t) => anyhow::anyhow!("{}", t.kind()),

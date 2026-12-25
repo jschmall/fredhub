@@ -16,6 +16,7 @@ mod itc_store;
 mod learn_line;
 mod line_export;
 mod pack;
+mod place;
 mod playback;
 mod raw;
 mod receivers;
@@ -784,6 +785,10 @@ fn app(state: St) -> Router {
         )
         .route("/api/tracks", get(api_tracks))
         .route("/api/crossings", get(api_crossings))
+        .route(
+            "/api/place",
+            post(place::api_place).layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
         .route("/api/trains", get(api_trains))
         .route("/api/trains/lookup", get(api_train_lookup))
         .route("/api/trains/active", get(api_trains_active))

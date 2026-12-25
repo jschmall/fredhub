@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RAILROADS, hear, milesTo, parsePosition, parseZip, queryUrl, railroadsNear, resultHtml, signalNotes, summary, zipPosition, zipUrl } from "../static/js/coverage-model.js";
+import { RAILROADS, addressPosition, hear, isAddress, milesTo, parsePosition, parseZip, queryUrl, railroadsNear, resultHtml, signalNotes, summary, zipPosition, zipUrl } from "../static/js/coverage-model.js";
 
 const P = { lat: 40, lon: -100 };
 /** A north-south line `mi` miles east of P. */
@@ -59,6 +59,35 @@ test("train-control radio: a railroad without a source is unknown, a different s
   assert.equal(hear(near(line(1, "AMTK"))).itc.v, "possible");
   assert.equal(hear(near(line(1, "XR"), line(9, "NS"))).itc.v, "likely"); // the known one decides
   for (const r of Object.values(RAILROADS)) assert.ok([undefined, "yes", "some", "no"].includes(r.itc) && r.name);
+});
+
+test("in Canada, only BNSF has the train-control radio; a line in the United States still counts", () => {
+  const ca = { COUNTRY: "CA" };
+  for (const m of ["CN", "CPKC", "XR"]) {
+    const h = hear(near(line(1, m, ca))).itc;
+    assert.equal(h.v, "no", m);
+    assert.match(h.text, /In Canada, only BNSF/);
+  }
+  assert.match(resultHtml(near(line(1, "CN", ca))), />Not in Canada</);
+  assert.deepEqual(signalNotes(near(line(1, "CN", ca))), []);
+  assert.equal(hear(near(line(1, "CN", ca))).eot.v, "likely"); // its trains still have rear devices
+  assert.equal(hear(near(line(1, "BNSF", ca))).itc.v, "likely");
+  // near the border: the distance is that of the line with the radio
+  const both = near(line(1, "CN", ca), line(18, "CN", { COUNTRY: "US" }));
+  assert.equal(both.length, 1);
+  assert.equal(hear(both).itc.v, "possible");
+  assert.match(hear(both).itc.text, /18 miles away/);
+  assert.match(resultHtml(both), />Yes, but not in Canada</);
+  assert.equal(hear(near(line(1, "CPKC", { COUNTRY: "MX" }))).itc.v, "unknown");
+});
+
+test("an address: what is one, and the answers of the hub", () => {
+  for (const t of ["1 Main St, Example City, IL", "Hilltop"]) assert.ok(isAddress(t), t);
+  for (const t of ["60601", "40, -100", "40N 100W", "95, -100", "", "40"]) assert.ok(!isAddress(t), t);
+  assert.deepEqual(addressPosition(200, { ...P, matched: "1 MAIN ST" }), { ...P, matched: "1 MAIN ST" });
+  assert.match(addressPosition(404).error, /does not know this address/);
+  assert.match(addressPosition(429).error, /Try again/);
+  assert.throws(() => addressPosition(502));
 });
 
 test("rapid transit has no freight trains; a freight line next to it still counts", () => {
