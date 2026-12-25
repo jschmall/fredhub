@@ -121,7 +121,7 @@ No message after some trains passed? See [troubleshooting](docs/troubleshooting.
 
 ## Documents
 
-- [Install](docs/install.md) · [Configuration](docs/configuration.md) · [The pages](docs/pages.md) · [Troubleshooting](docs/troubleshooting.md)
+- [Install](docs/install.md) · [Configuration](docs/configuration.md) · [The pages](docs/pages.md) · [Railroads](docs/railroads.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Development](docs/development.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [All documents](docs/README.md)
 
 ## How to help

@@ -20,7 +20,7 @@ export const CROSSING_KEY = `<span class="k-cross"><i></i>Crossing Vehicle</span
  * many crossings of a city street have it too.
  */
 const ROAD_KIND = {
-  L: "Local city street", LS: "Local city street", LR: "Local road", LOCAL: "Local road", C: "County road", CR: "County road",
+  L: "Local city street", LS: "Local city street", LR: "Local road", LOCAL: "Local road", C: "County road", CR: "County road", "CO RD": "County road",
   SR: "State road", SH: "State road", US: "U.S. route", I: "Interstate", TL: "Toll road", FM: "Farm to market road",
 };
 const NO_ROAD = /^(na|n\/a|tbd|none|unknown|not applicable|not (yet )?(reported|provided|assigned) by state|[0-]*)$/i;

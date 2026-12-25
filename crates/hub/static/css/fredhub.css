@@ -645,7 +645,7 @@ table.cards tr.more { display: table-row; }
 .chip.cov-likely { border-color: color-mix(in srgb, var(--passing) 60%, var(--line)); color: var(--passing); background: var(--passing-bg); }
 .chip.cov-possible { border-color: color-mix(in srgb, var(--passing) 40%, var(--line)); color: var(--passing); }
 .cov-src { font-size: 12px; margin: 0; }
-#cov-out td.wrap { white-space: normal; }
+#cov-out :is(td.c1, td.wrap) { white-space: normal; }
 #cov-out tbody tr.row:hover td { background: none; cursor: auto; }
 
 /* Setup (#/setup) */
