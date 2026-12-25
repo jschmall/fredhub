@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-25
+
+fredhub plays the trains of the last 24 hours again, shows parked trains and rail crossings on Live, and can have the colors of a railroad.
+
 ### Added
 - **Railroad colors**: the pages can have the colors of Amtrak, BNSF, CN, CPKC, CSX, Norfolk Southern or Union Pacific. Select the railroad
   below the light and dark switch, or on a phone in **More**. Each railroad has a light and a dark version. The colors of signals, states and
@@ -1366,7 +1370,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/jschmall/fredhub/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/jschmall/fredhub/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/jschmall/fredhub/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/jschmall/fredhub/compare/v0.32.0...v0.33.0
