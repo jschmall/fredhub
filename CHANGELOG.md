@@ -39,6 +39,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub API: `/api/crossings`, the rail crossings near the receiver.
 - Hub API: `parked` (`since_ms`, `last_ms`) for a parked train in `/api/trains/active` and in `active` of `/api/trains/{id}`.
   `was_parked` (`since_ms`, `last_ms`, `heard_ms`) for a train that moves again.
+- `scripts/data-pack.py` makes a rail data pack from the two exported files of a line, and does a check of a pack. The check finds wrong numbers,
+  positions out of the area, mileposts that are not in order, values without a source, and text that looks like an email or an internal address.
+  See "Make a data pack" in `docs/line-data.md`. There is no public collection of packs yet.
 
 ### Changed
 - The message at the top of the pages, for a receiver that does not report, now says that the map **of Live** is off. The map of Playback stays on.

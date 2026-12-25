@@ -11,3 +11,4 @@ check:
     cargo test --release --workspace
     scripts/js-test.sh
     scripts/check-changelog.py
+    scripts/test_data_pack.py

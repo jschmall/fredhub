@@ -229,6 +229,40 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @pack.json http://<hub>:808
 curl -H "Authorization: Bearer $TOKEN" -X POST 'http://<hub>:8080/api/itc/packs/remove?line=999:1'
 ```
 
+### Make a data pack
+
+`scripts/data-pack.py` makes a pack from the two files of [Export a line](#export-a-line). It needs only Python 3, and it sends nothing.
+
+**A pack can show where you live.** The line passes near your receiver, and each signal site has a position. A long line tells less than the
+five sites around a house. Read the pack before you give it to someone. If you are not sure, do not give it.
+
+1. Export the line. Remove the rows that are not for others from the file of the signal sites.
+2. Select a license for the pack. The script has no default. If the positions come from OpenStreetMap, its license (ODbL 1.0) can apply to the pack.
+   See [Licenses of the source data](technical/data-packs.md#licenses-of-the-source-data).
+3. Make the pack. This example is made up:
+
+   ```sh
+   scripts/data-pack.py make --waysides waysides.tsv --lines lines.tsv --license 'ODbL-1.0' \
+       --source milepost='FRA crossing inventory' --source line='Order of the codes behind 12 trains' \
+       --source 'Signs at the track' -o pack.json
+   ```
+
+4. Read the errors and the warnings. If there is an error, the script writes no file. Correct the TSV file and make the pack again.
+5. Open `pack.json` and read all names and sources.
+
+| Option | Meaning |
+|---|---|
+| `--source TEXT` | Where the values come from. Write `KIND=` before the text for one kind: `name`, `milepost`, `position`, `layout`, `signal_directions` or `line`. A position keeps the text of its column `position_source` |
+| `--confirmed name,milepost` | You state that these values are confirmed. See the [meaning of the word](technical/data-packs.md#the-pack). A milepost with `~` is never confirmed. Without this option, they are `inferred` |
+| `--revision N` | 1 for the first pack. Add 1 for each change |
+| `--name`, `--line`, `--area` | Only necessary if the script asks for them |
+| `--any-order` | Mileposts out of order give a warning, not an error. Use this only if the group numbers of the line are not in the order of the track |
+
+The note of the line (`evidence`) and signal sites without a value do not go into the pack.
+
+**Do a check of a pack** that you received or changed: `scripts/data-pack.py check pack.json`. The check cannot tell if a position is true.
+It finds only typical private text, so it does not replace step 5.
+
 ## Locomotive numbers
 
 fredhub learns the number of a locomotive when it hears a message that has it. No import is necessary. If you already have a list,

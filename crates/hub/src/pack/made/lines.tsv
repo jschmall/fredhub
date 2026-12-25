@@ -1,0 +1,3 @@
+# fredhub: railroad 999, line 1. Import with --import-lines. (made up)
+railroad	line	rising	falling	first_signal	equations	status
+999	1	north	south	falling	120.5=118.25	confirmed
