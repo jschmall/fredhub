@@ -81,7 +81,7 @@ the [ITC capture kit](https://github.com/jschmall/itc-capture) makes them.
 
 The maintainer agreed to this order. No date is set. The other open items on this page have no place in this order.
 
-1. [ ] Parked trains: show a train that does not move for a long time as parked, with an option to hide it (issue 35)
+1. [x] Parked trains: show a train that does not move for a long time as parked, with an option to hide it (issue 35)
 2. [ ] Rail crossings on the map: a layer of the Live map with public road and rail crossings, with an option to hide it (issue 44).
    The data comes from the US Department of Transportation. Crossing names (issue 33) use the same data
 3. [ ] Crossing names: show the name of the road crossing or street for a train with a known location, on Live (issue 33)

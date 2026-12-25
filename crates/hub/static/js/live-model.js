@@ -79,6 +79,10 @@ export function applyLive(s, m) {
       if (t.unit_addr === e.unit_addr) {
         if (Number.isFinite(e.pressure_psig)) t.last_pressure = e.pressure_psig;
         t.live_motion = !!e.motion;
+        if (e.motion && t.parked) { // it moves: back in the list at once, before the hub's update
+          t.was_parked = t.parked;
+          delete t.parked;
+        }
         t.live_eot_ms = m.ts_ms;
         hit = true;
       }
@@ -88,8 +92,18 @@ export function applyLive(s, m) {
   return false;
 }
 
-/** Active trains in page order: the newest evidence first. Trains the hub holds back (`hidden`: too far out, not getting closer) are left out. */
-export const trainList = (s) => [...s.trains.values()].filter((t) => !t.hidden).sort((a, b) => (b.last_ms ?? 0) - (a.last_ms ?? 0));
+/**
+ * Active trains in page order: the newest evidence first, parked trains last. Trains the hub holds back
+ * (`hidden`: too far out, not getting closer) are left out, and with `parked: false` the parked trains.
+ */
+export const trainList = (s, { parked = true } = {}) => [...s.trains.values()].filter((t) => !t.hidden && (parked || !t.parked))
+  .sort((a, b) => !!a.parked - !!b.parked || (b.last_ms ?? 0) - (a.last_ms ?? 0));
+
+/** The button that hides or shows the parked trains: its text, or "" when no train is parked. */
+export function parkedButton(s, shown) {
+  const n = [...s.trains.values()].filter((t) => t.parked && !t.hidden).length;
+  return n ? `${shown ? "Hide" : "Show"} ${count(n, "parked train")}` : "";
+}
 
 /** The trains held back, for the line under "Passing now". */
 export const heldList = (s) => [...s.trains.values()].filter((t) => t.hidden);
@@ -119,7 +133,7 @@ export function diagramLabel(t, src) {
   const { lead } = trainName(t, src);
   const name = lead?.number ? plainRoad(lead) : trainPhrase(t.direction);
   const v = t.speeds?.wayside?.mph;
-  return v != null ? `${name} · ${Math.round(v)} mph` : name;
+  return v != null && !t.parked ? `${name} · ${Math.round(v)} mph` : name;
 }
 
 const miles = (v, d = 1) => `${num(v, d)} ${num(v, d) === "1" ? "mile" : "miles"}`;
@@ -144,17 +158,19 @@ export function movesAway(t) {
   return !!first && (first.milepost - mp) * (t.position.rising_mileposts ? 1 : -1) > 0;
 }
 
-/** The state that the page shows: approaching, passing, leaving, nearby, away or heard. */
+/** The state that the page shows: parked, approaching, passing, leaving, nearby, away or heard. */
 export function stateOf(t) {
+  if (t.parked) return "parked";
   if (movesAway(t)) return "away";
   if (t.nearby) return "nearby"; // stopped near the station after it passed
+  if (t.was_parked && t.state === "heard" && t.clear_ms != null) return "nearby"; // passed, was parked, moves again
   if (t.state === "passing" && t.head_ms == null) return "heard"; // on a line without the station
   return STATES[t.state] ? t.state : "heard";
 }
 
 /** Counts for the header chips. */
 export function counts(s) {
-  const c = { approaching: 0, passing: 0, leaving: 0, nearby: 0, away: 0, heard: 0 };
+  const c = { approaching: 0, passing: 0, leaving: 0, nearby: 0, parked: 0, away: 0, heard: 0 };
   for (const t of s.trains.values()) {
     const k = t.hidden ? "held" : stateOf(t); // held: not shown (too far out, not getting closer)
     c[k] = (c[k] || 0) + 1;
@@ -242,18 +258,23 @@ export function stateParts(t, src) {
   } else if (k === "away") {
     const p = placeOn(t), c = p.cont ?? p.mp, d = t.position?.mp_cont != null ? Math.abs(t.position.mp_cont - c) : null;
     out.push(d != null ? `It is ${miles(d)} from ${at}.` : "", "fredhub did not hear it pass.");
-  } else if (k === "leaving" && t.clear_ms != null && t.eot?.closest && src.visible("eot")) {
+  } else if ((k === "leaving" || (k === "nearby" && !t.nearby)) && t.clear_ms != null && t.eot?.closest && src.visible("eot")) {
     out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}.`);
-  } else if ((k === "passing" || k === "leaving") && t.head_ms != null && itc) {
+  } else if ((k === "passing" || k === "leaving" || (k === "nearby" && !t.nearby)) && t.head_ms != null && itc) {
     out.push(`The front passed ${at} at ${fmtHm(t.head_ms)}.`);
-  } else if (k === "nearby" && src.visible("eot")) {
+  } else if (k === "nearby" && t.nearby && src.visible("eot")) {
     out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}, then the train stopped at ${fmtHm(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtHm(t.nearby.last_ms)}.`);
+  } else if (k === "parked") {
+    if (src.visible("eot")) out.push(`The rear device reports no motion since ${fmtHm(t.parked.since_ms)}.`);
+    if (itc && t.position?.milepost != null) out.push(`The front is near mile marker ${num(t.position.milepost, 0)}.`);
+    if (itc) out.push(lastSite(t));
   } else if (k === "heard") {
     if (itc) out.push(lastSite(t));
     if (itc && t.position?.milepost != null) out.push(`Near mile marker ${num(t.position.milepost, 0)}.`);
     const eot = t.eot && src.visible("eot"), dpu = !eot && t.dpu && src.visible("dpu");
     if (eot || dpu) out.push(`fredhub hears the ${eot ? "rear device" : "remote locomotives"} of this train.`, `First heard: ${fmtHm(eot ? t.eot.start_ms : t.dpu.start_ms)}.`);
   }
+  if (t.was_parked && k !== "parked" && src.visible("eot")) out.push(`The train was parked until ${fmtHm(t.was_parked.last_ms)}.`);
   return { key: k, badge: stateBadge(STATES[k] ? k : "heard"), line: out.filter(Boolean).join(" ") };
 }
 
@@ -366,14 +387,14 @@ export function cardHtml(t, src, { fresh = false, tech = false } = {}) {
   const fact = (label, body) => facts.push(`<div><small>${label}</small><b>${body}</b></div>`);
   if (locos) fact("Locomotives", locos);
   const speed = t.speeds?.wayside?.mph != null, length = t.length?.block?.miles != null;
-  if (f.speed && speed) fact("Speed", `about ${speedHtml(t, src)}`);
+  if (f.speed && speed && !t.parked) fact("Speed", `about ${speedHtml(t, src)}`);
   if (f.length && length) fact("Length", lengthHtml(t));
   if (f.speed && st.key === "approaching" && !t.line?.learned && !(speed && length)) {
     const what = !speed && !length ? "the speed and the length" : speed ? "the length" : "the speed";
     notes.push(`fredhub measures ${what} when the train passes ${esc(stationName())}.`);
   }
   const e = f.eot ? eotParts(t) : null;
-  if (e?.motion) notes.push(e.motion);
+  if (e?.motion && !t.parked) notes.push(e.motion);
   const rows = techRows(t, src);
   return `<article class="tc${fresh ? " arrive" : ""} st-${esc(st.key)}" data-id="${esc(t.id)}">
     <div class="hd">${dirTile}<div class="who">${esc(phraseOf(t, f))}</div><div class="right">${st.badge}</div></div>
@@ -393,7 +414,7 @@ export function tableHtml(trains, src, { fresh = new Set() } = {}) {
     ["Train", (t) => `<b>${esc(phraseOf(t, f))}</b>`, "c1"],
     ["Position", (t) => { const s = stateParts(t, src); return `${s.badge} <span class="st-line">${s.line}</span>`; }, "wrap"],
     f.locos && ["Locomotives", (t) => locosText(t, src) || noneMark("not_heard_yet"), "", "Locomotives"],
-    f.speed && ["Speed", (t) => speedHtml(t, src), "", "Speed"],
+    f.speed && ["Speed", (t) => (t.parked ? noneMark("parked") : speedHtml(t, src)), "", "Speed"],
     f.length && ["Length", (t) => lengthHtml(t), "", "Length"],
   ].filter(Boolean);
   const head = cols.map(([h]) => `<th>${h}</th>`).join("") + "<th></th>";

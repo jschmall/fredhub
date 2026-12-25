@@ -210,7 +210,10 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - First the direction and the state. Then one or two sentences that tell where the train is and when it arrives.
   - Then locomotives, speed and length. Then what the rear of the train does.
   - "Technical details" has the rest: mile markers, brake air pressure, front device, remote locomotives, signal sites passed.
-- **States**: On the way, Here now, Just passed and Position unknown come from the API `state`. The page makes "Moves away" itself. In that case the
+- **Parked trains** come last. A button in the header of "Trains now" hides them on the list, the map and the track diagram (`parkedButton`; the
+  browser keeps the choice as `fredhub-live-parked`). The number in the page header stays. An EOT message with motion makes the train a usual one at once. A parked train has no speed.
+  A train that moves again (`was_parked`) stays while fredhub hears its rear device. It shows as "Still nearby" if it passed the receiver before.
+- **States**: On the way, Here now, Just passed and Position unknown come from the API `state`, and Parked from `parked`. The page makes "Moves away" itself. In that case the
   API says `passing`, but the first signal site of the train is already past the receiver.
 - **Track diagram** (full width): the line as a straight line in mile-marker order. The receiver is a dashed line, the signals for each direction are
   above and below, and the trains are bars. "Reverse" exchanges its ends. With more than one line near the receiver (`more` of
