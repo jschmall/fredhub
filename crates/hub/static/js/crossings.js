@@ -23,9 +23,11 @@ export function crossingPopup(c) {
 /** Draw the crossings into a Leaflet layer group: one canvas under the rail, so 2,000 of them stay fast. */
 export function drawCrossings(L, group, list, pane) {
   const renderer = L.canvas({ pane, tolerance: 6 });
+  // the box moves clear of the buttons at the top right, where there is room for that
+  const opts = { autoPanPaddingBottomRight: group._map?.getSize().x > 500 ? [130, 5] : [5, 5] };
   group.clearLayers();
   for (const c of list) {
     L.circleMarker([c.lat, c.lon], { renderer, pane, radius: 4.5, color: "#1f2937", weight: 1.5, fillColor: c.road ? "#fde047" : "#ffffff", fillOpacity: 1 })
-      .bindTooltip(esc(crossingName(c))).bindPopup(() => crossingPopup(c)).addTo(group);
+      .bindTooltip(esc(crossingName(c))).bindPopup(() => crossingPopup(c), opts).addTo(group);
   }
 }

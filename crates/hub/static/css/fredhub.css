@@ -351,6 +351,7 @@ path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
 .map-key span { display: inline-flex; align-items: center; gap: 4px; }
 .map-key .k-base { color: var(--src-itc); }
 .map-key .k-cross { display: none; } .with-crossings .map-key .k-cross { display: inline-flex; }
+.with-crossings .map-key { gap: 8px; }
 .map-key .k-cross i { width: 9px; height: 9px; border-radius: 50%; background: #fde047; border: 1.5px solid #1f2937; }
 /* ITC base stations: symbol, "show all bases" button, beacon ring (lost with legacy.css in 0.20.0, #4) */
 .beacon { color: var(--src-itc); }

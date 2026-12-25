@@ -316,7 +316,7 @@ function addControls(map) {
   const k = L.control({ position: "bottomleft" });
   k.onAdd = () => {
     const div = L.DomUtil.create("div", "map-key");
-    div.innerHTML = MAP_KEY.map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ${MAP_KEY_BASE}</span><span class="k-cross"><i></i> Rail crossing</span>`;
+    div.innerHTML = MAP_KEY.map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ${MAP_KEY_BASE}</span><span class="k-cross"><i></i> Crossing</span>`;
     return div;
   };
   k.addTo(map);
