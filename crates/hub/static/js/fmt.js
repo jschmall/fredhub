@@ -203,6 +203,7 @@ export const REASONS = {
   too_far_time: "This page shows trains that are about 20 minutes away or less.",
   too_far: "This page shows trains up to 15 miles away.",
   moved_after_stop: "The train moved after a long stop, and fredhub did not hear it pass a signal since then.",
+  front_without_rear: "A signal changed while the rear device of the train did not move. The change can be from a different train.",
   not_closing: "It does not come nearer.",
   no_handover_near_head: "No locomotive radio matches the time of this train.",
   eot_joined_early: "fredhub did not hear the rear device pass the station.",

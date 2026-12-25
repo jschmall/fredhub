@@ -260,6 +260,9 @@ device. The train stays until `heard_ms` is 10 minutes old, also if its front pa
 - A train that had passed goes to `state` `heard` 5 minutes after `clear_ms`. A train that had not passed can be `approaching` again.
 - The time of the stop does not move `position` on. If the train does not pass the next signal site in the time that it needs plus 10 minutes, there
   is no `position`, and `none.position` is `moved_after_stop`.
+- `none.position` is `front_without_rear` when the last signal of the train changed while its rear stood still, more than 5 minutes after the rear
+  stopped. That signal can be from a different train. The next signal after the stop gives a `position` again.
+- `heard_ms` does not mean that the train is near. A repeater can send the messages of a rear device on from many miles away.
 - A stop of less than 30 minutes does not change when a train leaves the list.
 
 `eot.kind` is `idle` if less than 10% of the messages have motion. But if two messages 30 seconds or more apart have motion, with no message

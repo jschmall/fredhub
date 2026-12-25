@@ -417,12 +417,45 @@ fn a_train_that_stopped_before_the_station_goes_on_from_there() {
     // the device is not heard for 10 minutes: gone
     r["was_parked"]["heard_ms"] = json!(go + 50 * MIN);
     assert!(activate(&r, &geo(&full), go + 60 * MIN).is_none());
-    // a signal changed during the stop: not parked then, but it stays when it moves again
+    // a signal changed during the stop: it stays when it moves again, but that signal does not place it
     r["was_parked"] = json!({"since_ms": stop - 60 * MIN, "last_ms": go, "heard_ms": go});
-    assert_eq!(
-        activate(&r, &geo(&full), go).unwrap()["state"],
-        "approaching"
-    );
+    let a = activate(&r, &geo(&full), go).unwrap();
+    assert_eq!(a["state"], "heard");
+    assert!(a["position"].is_null());
+}
+
+#[test]
+fn a_front_that_went_on_without_the_rear_gives_no_place() {
+    // the train passed the station; its rear stood while signals further on changed
+    let mut full = tm::inputs(vec![]);
+    tm::run(&mut full, false, 30.0, T, 150);
+    let now = T + 20 * MIN;
+    let mut r = records(&known(&full, now)).remove(0);
+    let last = heads(&r).max().unwrap();
+    assert!(last > T + 6 * MIN, "a signal after the station");
+    let stop = |since: i64, last: i64, heard: i64| json!({"since_ms": since, "last_ms": last, "heard_ms": heard});
+    let no_place = |a: &Value| {
+        assert_eq!(a["state"], "heard");
+        assert_eq!(a["none"]["position"], "front_without_rear");
+        assert!(a["position"].is_null() && a["near"].is_null() && a["rear_position"].is_null());
+    };
+    // the front passed its last signal before the stop, or in its first minutes: the place stays
+    for since in [last + MIN, last - 4 * MIN] {
+        r["was_parked"] = stop(since, now - MIN, now);
+        let a = activate(&r, &geo(&full), now).unwrap();
+        assert!(a["position"].is_object(), "{a:#?}");
+    }
+    // during the stop: that front is not with this rear device
+    r["was_parked"] = stop(last - 6 * MIN, now - MIN, now);
+    no_place(&activate(&r, &geo(&full), now).unwrap());
+    // the same while it stands again after an earlier stop, also when that is not long yet
+    r["was_parked"] = stop(T - 90 * MIN, T - 50 * MIN, now);
+    r["parked"] = json!({"since_ms": last - 6 * MIN, "last_ms": now});
+    no_place(&activate(&r, &geo(&full), now).unwrap());
+    // the next signal after the stop: the front and the rear are together again
+    r["parked"] = Value::Null;
+    r["was_parked"] = stop(last - 40 * MIN, last - MIN, now);
+    assert!(activate(&r, &geo(&full), now).unwrap()["position"].is_object());
 }
 
 #[test]
@@ -796,6 +829,11 @@ fn prod_live() {
             "hidden": r["hidden"], "parked": r["parked"], "was_parked": r["was_parked"], "head_ms": r["head_ms"],
             "clear_ms": r["clear_ms"], "mp": r["position"]["mp_cont"], "err": r["position"]["error_mi"],
             "dir": r["direction"]["value"], "eta": r["eta_s"], "last": r["last_ms"],
+            "none": r["none"]["position"], "closest": r["eot"]["closest"]["ms"], "notes": r["notes"],
+            // miles from the station, and the signals that the front passed: time, milepost
+            "away": r["position"]["mp_cont"].as_f64().and_then(|m| g.stations.first().map(|s| m - s.mp)),
+            "heads": r["waysides"].as_array().into_iter().flatten()
+                .map(|w| json!([w["head_ms"], w["milepost"]])).collect::<Vec<_>>(),
         })).collect::<Vec<_>>()})
     };
     let lines: Vec<String> = std::thread::scope(|s| {
