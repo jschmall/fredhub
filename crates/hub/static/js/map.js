@@ -8,6 +8,7 @@ import { sources, config } from "./store.js";
 import { api, onReconnect } from "./api.js";
 import { every } from "./hidden.js";
 import { loadTracks } from "./tracks.js";
+import { CROSSING_CREDIT, crossingsOn, drawCrossings, keepCrossings } from "./crossings.js";
 import { esc, num, ago, fmtHm as clock, hasStationLabel, stationName } from "./fmt.js";
 import { SIGNALS, count, signalLabel } from "./words.js";
 
@@ -45,7 +46,7 @@ export const SATELLITE = {
   url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
   attribution: 'Imagery &copy; <a href="https://www.esri.com/">Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community',
 };
-export const M = { map: null, groups: {}, kind: null, note: "", line: null, sat: false };
+export const M = { map: null, groups: {}, kind: null, note: "", notes: {}, line: null, sat: false };
 export const baseKinds = () => Object.keys(TILES).filter((k) => !TILES[k].needsKey || cfg.carto_key);
 export const isDark = () => document.documentElement.dataset.dark === "1";
 export const $mapbox = document.getElementById("mapbox");
@@ -69,8 +70,12 @@ export async function initMap() {
   M.satLayer = L.tileLayer(SATELLITE.url, { maxZoom: 19, maxNativeZoom: SATELLITE.maxNativeZoom, attribution: SATELLITE.attribution });
   M.sat = localStorage.getItem("fredhub-satellite") === "1";
   (M.sat ? M.satLayer : M.groups[M.kind]).addTo(map);
+  map.createPane("crossings").style.zIndex = 404; // a canvas: under what the user can select
   map.createPane("rail").style.zIndex = 405;
   map.createPane("bands").style.zIndex = 420;
+  M.crossings = L.layerGroup([], { attribution: CROSSING_CREDIT });
+  M.crossOn = crossingsOn();
+  if (M.crossOn) showCrossings();
   M.rail = L.layerGroup().addTo(map);
   M.monitored = L.layerGroup().addTo(map);
   M.beacons = L.layerGroup().addTo(map);
@@ -95,9 +100,22 @@ export async function initMap() {
 /** OpenStreetMap track kinds in words. */
 const TRACK = { main: "Main line", branch: "Branch line", industrial: "Industrial track", siding: "Siding", yard: "Yard track", spur: "Side track", crossover: "Crossover" };
 
-/** A problem with the railway lines, under the map; empty when there is none. */
-function setNote(text) {
-  M.note = text;
+/** The crossings layer, on. The hub can still be waiting for the list: then the next look, a minute later, asks again. */
+async function showCrossings() {
+  M.crossings.addTo(M.map);
+  if (M.crossList) return;
+  try {
+    M.crossList = (await api("api/crossings")).crossings;
+    drawCrossings(L, M.crossings, M.crossList, "crossings");
+  } catch (_) { /* see the note */ }
+  if (M.crossOn) setNote(!M.crossList ? "The rail crossings are not on the map yet. fredhub tries again automatically." : M.crossList.length ? "" : "The inventory has no open public rail crossings near here.", "crossings");
+}
+every(() => { if (M.map && M.crossOn && !M.crossList) showCrossings(); }, 60000);
+
+/** A problem with the railway lines or the crossings, under the map; empty when there is none. */
+function setNote(text, of = "rail") {
+  M.notes[of] = text;
+  text = M.note = [M.notes.rail, M.notes.crossings].filter(Boolean).join(" ");
   document.querySelectorAll(".mapnote").forEach((el) => { el.textContent = text; });
 }
 
@@ -257,13 +275,18 @@ function addControls(map) {
   c.onAdd = () => {
     const div = L.DomUtil.create("div", "map-ctl");
     div.innerHTML = `<span class="seg"><button type="button" data-k="map">Map</button><button type="button" data-k="sat">Satellite</button></span>`
-      + `<span class="seg"><button type="button" data-k="bases" aria-pressed="false">Radio towers</button></span>`;
+      + `<span class="seg"><button type="button" data-k="bases" aria-pressed="false">Radio towers</button></span>`
+      + `<span class="seg"><button type="button" data-k="cross" aria-pressed="false">Rail crossings</button></span>`;
     const sync = () => {
       div.querySelector('[data-k="map"]').classList.toggle("on", !M.sat);
       div.querySelector('[data-k="sat"]').classList.toggle("on", M.sat);
       const b = div.querySelector('[data-k="bases"]');
       b.classList.toggle("on", M.basesOn);
       b.setAttribute("aria-pressed", String(M.basesOn));
+      const x = div.querySelector('[data-k="cross"]');
+      x.classList.toggle("on", M.crossOn);
+      x.setAttribute("aria-pressed", String(M.crossOn));
+      map.getContainer().classList.toggle("with-crossings", M.crossOn); // its entry in the key
     };
     L.DomEvent.disableClickPropagation(div);
     div.addEventListener("click", (e) => {
@@ -279,6 +302,10 @@ function addControls(map) {
         M.basesOn = !M.basesOn;
         localStorage.setItem("fredhub-bases", M.basesOn ? "1" : "0");
         if (M.basesOn) M.beacons.addTo(map); else M.beacons.remove();
+      } else if (k === "cross") {
+        M.crossOn = !M.crossOn;
+        keepCrossings(M.crossOn);
+        if (M.crossOn) showCrossings(); else { M.crossings.remove(); setNote("", "crossings"); }
       }
       sync();
     });
@@ -289,7 +316,7 @@ function addControls(map) {
   const k = L.control({ position: "bottomleft" });
   k.onAdd = () => {
     const div = L.DomUtil.create("div", "map-key");
-    div.innerHTML = MAP_KEY.map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ${MAP_KEY_BASE}</span>`;
+    div.innerHTML = MAP_KEY.map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ${MAP_KEY_BASE}</span><span class="k-cross"><i></i> Rail crossing</span>`;
     return div;
   };
   k.addTo(map);

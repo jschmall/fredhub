@@ -15,6 +15,13 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Live page: a train whose rear device reports no motion for 30 minutes shows as **Parked**. It stays on the list, on the map and on the track
   diagram while fredhub hears the device. When it moves, it is a usual train again, also when parked trains are hidden.
 - Live page: a button in **Trains now** hides or shows the parked trains. The browser keeps the choice. They show at first.
+- Live page: a new button **Rail crossings** on the map shows the road crossings near the receiver and along your line, with the street, the town and
+  the crossing number. The layer is off at first. The data is the public crossing inventory of the Federal Railroad Administration: only
+  open, public crossings at road level. Some crossings have no position there, and some positions are not exact.
+- **Setting:** with a position and the map on, the hub now asks a server of the U.S. government (`data.transportation.gov`) for the crossings, once a
+  month and when your line changes. That server sees the approximate area. `FREDHUB_MAP=off` stops this too. The new optional setting
+  `FREDHUB_CROSSINGS_URL` is the address of the server.
+- Hub API: `/api/crossings`, the rail crossings near the receiver.
 - Hub API: `parked` (`since_ms`, `last_ms`) for a parked train in `/api/trains/active` and in `active` of `/api/trains/{id}`.
 
 ### Changed

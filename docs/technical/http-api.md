@@ -28,6 +28,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/itc/stats` | [Network stats](#itc-network-stats) |
 | `/api/raw/{kind}` | [Message log](#message-log) |
 | `/api/tracks` | Rail lines around the station (OpenStreetMap) and the nearest ones |
+| `/api/crossings` | [Rail crossings](#rail-crossings) around the station and along its line |
 | `/api/live` | WebSocket with [live messages](#live-websocket) |
 | `POST /api/ingest` | Take one ITC beacon: [messages.md](messages.md#itc-base-station-beacons). Needs the token |
 | `/api/itc/waysides/export?line=`, `/api/itc/lines/export?line=` | [One line](../line-data.md#export-a-line) (`railroad:line`) as the import files (TSV); `notes=1` adds the `evidence` note. 404: nothing imported |
@@ -278,6 +279,16 @@ Each wayside has `wiu`, `name`, `group`, `milepost`, `mp_cont`, `lat`, `lon`, `p
 - `signal_directions`: the exceptions from the import or a data pack (`n`, `facing`). It is null without them
 - `signals`: `n`, `facing`, `code`, `aspect`, `c`. `facing` is `rising` or `falling`, by the `first_signal` rule of the line and the exceptions. While the
   wayside is not heard, the signals come from the imported layout, without codes
+
+### Rail crossings
+
+`/api/crossings` has `fetched_ms`, `radius_m` and `crossings`: the open, public crossings at grade of the FRA inventory that have a position. It is 404
+until the hub has the list, without a position, and with `FREDHUB_MAP=off`. Each crossing has:
+
+- `id`: the DOT crossing number
+- `lat`, `lon`, `estimated` (the inventory says that the position is an estimate, or does not say that it is measured)
+- `street`, `highway`, `city`, `railroad`: as in the inventory, with usual capital letters. Each can be null
+- `road`: false for a path or a station crossing for people on foot
 
 ### Learned lines
 
