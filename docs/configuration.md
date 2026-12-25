@@ -111,8 +111,9 @@ You can also save these settings on the page **Setup** (`#/setup`), without a ch
 | `FREDHUB_MAP` | `on` | `off`: no map, and no request to other servers |
 | `FREDHUB_MAP_TILES` | `carto` with a key, else `osm` | First map background: `carto`, `osm` or `esri`. Each user can change it on the map |
 | `FREDHUB_CARTO_KEY` | | Key for CARTO maps (free at carto.com/basemaps/apikey). Without it, CARTO is not available. Browsers can see this key: restrict it to the address of your hub in the CARTO dashboard |
-| `FREDHUB_TRACKS_RADIUS_M` | `25000` | Search radius for rail lines around the station, meters (1000-100000). With line data, fredhub also gets the rail within 2 km of your line, for its full length |
+| `FREDHUB_TRACKS_RADIUS_M` | `25000` | Search radius for rail lines and rail crossings around the station, meters (1000-100000). With line data, fredhub also gets the rail and the crossings within 2 km of your line, for its full length |
 | `FREDHUB_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Server for the rail lines (Overpass API) |
+| `FREDHUB_CROSSINGS_URL` | `https://data.transportation.gov/resource/m2f8-22s6.json` | Server for the rail crossings: the crossing inventory of the Federal Railroad Administration |
 
 ### Network
 
@@ -178,6 +179,8 @@ database. It cannot change other settings.
 - With a position and `FREDHUB_MAP=on`, the hub sends your position (and the positions of the signal sites of your line) to the
   Overpass server. It does this once a month, and again when your line data changes. The answer stays in
   `railways.json`, next to the database.
+- In the same way, the hub gets the rail crossings from a server of the U.S. government (`data.transportation.gov`). It sends areas with rounded
+  corners, not your position: a box with sides of about 60 km around you, and small boxes along your line. The answer stays in `crossings.json`.
 - Each browser loads map images of your area from OpenStreetMap, OpenRailwayMap, Esri or CARTO.
 - The page **What can I hear?** sends a position to the rail map of the U.S. Department of Transportation (on a server of Esri).
   The browser sends it, and only when you select the button.

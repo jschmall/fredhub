@@ -101,6 +101,51 @@ test("a train that stopped after it passed: Still nearby, with the times", () =>
   assert.match(p.line, /The rear passed .* at .*, then the train stopped at .*\. Last heard nearby: /);
 });
 
+test("a parked train: its state, last on the list, hidden with the button, back when it moves", () => {
+  const t = { ...passing(), id: 77, state: "heard", unit_addr: 24680, last_ms: NOW, parked: { since_ms: NOW - 42 * MIN, last_ms: NOW } };
+  assert.equal(L.stateOf(t), "parked");
+  assert.equal(L.stateOf({ ...t, nearby: { stopped_ms: NOW, last_ms: NOW } }), "parked");
+  const p = L.stateParts(t, src(ALL4));
+  assert.match(p.badge, />Parked</);
+  assert.match(p.line, /The rear device reports no motion since \d+:\d\d [AP]M\./);
+  assert.doesNotMatch(L.stateParts(t, src(["itc"])).line, /rear device/);
+  assert.doesNotMatch(L.cardHtml(t, src(ALL4)), /The rear of the train (moves|does not move)/);
+  assert.match(L.tableHtml([t], src(["eot"])), />Parked</);
+  // the speed is from before it stopped
+  for (const h of [L.cardHtml(t, src(ALL4)), L.tableHtml([t], src(ALL4)), L.diagramLabel(t, src(ALL4))]) assert.doesNotMatch(h, /mph/);
+  const s = L.fromActive({ trains: [t, { ...passing(), last_ms: NOW - 5 * MIN }] });
+  assert.equal(L.counts(s).parked, 1);
+  assert.deepEqual(L.trainList(s).map((x) => x.id), [41, 77]); // last, also with the newest message
+  assert.deepEqual(L.trainList(s, { parked: false }).map((x) => x.id), [41]);
+  assert.equal(L.parkedButton(s, true), "Hide 1 parked train");
+  assert.equal(L.parkedButton(s, false), "Show 1 parked train");
+  const eot = (motion) => ({ ts_ms: NOW, msg: { type: "eot", eot: { unit_addr: 24680, motion, pressure_psig: 88 } } });
+  L.applyLive(s, eot(false));
+  assert.equal(L.stateOf(s.trains.get(77)), "parked");
+  L.applyLive(s, eot(true));
+  assert.equal(L.stateOf(s.trains.get(77)), "nearby"); // it had passed the station
+  assert.equal(L.trainList(s, { parked: false }).length, 2);
+  assert.equal(L.parkedButton(s, false), "");
+});
+
+test("a train that was parked and moves again stays, and says until when it was parked", () => {
+  const was = { since_ms: NOW - 60 * MIN, last_ms: NOW - 20 * MIN };
+  const t = { ...passing(), state: "heard", was_parked: was, clear_ms: NOW - 70 * MIN, head_ms: NOW - 72 * MIN };
+  const p = L.stateParts(t, src(ALL4));
+  assert.equal(p.key, "nearby");
+  assert.match(p.line, /passed .* at \d+:\d\d [AP]M\. The train was parked until \d+:\d\d [AP]M\.$/);
+  assert.doesNotMatch(L.stateParts(t, src(["itc"])).line, /parked/);
+  // it had not passed: it is on its way, or its place is not known
+  const on = { ...t, state: "approaching", clear_ms: null, head_ms: null, at_station: null, eot: { ...t.eot, closest: null } };
+  assert.equal(L.stateOf(on), "approaching");
+  assert.match(L.stateParts(on, src(ALL4)).line, /was parked until/);
+  assert.equal(L.stateOf({ ...on, state: "heard", position: null }), "heard");
+  // the message with motion comes before the hub's update
+  const s = L.fromActive({ trains: [{ ...t, was_parked: undefined, unit_addr: 24680, parked: was }] });
+  L.applyLive(s, { ts_ms: NOW, msg: { type: "eot", eot: { unit_addr: 24680, motion: true, pressure_psig: 88 } } });
+  assert.equal(L.stateOf([...s.trains.values()][0]), "nearby");
+});
+
 test("a length that is too long for a train is not reliable", () => {
   const t = (miles, error_miles) => L.lengthHtml({ ...passing(), length: { block: { miles, error_miles, source: "itc", confidence: "estimated" } } });
   assert.match(t(7.2, 0.5), /Not reliable/);
@@ -139,7 +184,7 @@ test("reducer: new, update, leave, loco numbers and EOT frames", () => {
   assert.equal(L.applyLive(st, { kind: "train", event: "new", id: 41, record: passing() }), true);
   assert.ok(st.fresh.has(41));
   assert.deepEqual(L.trainList(st).map((t) => t.id), [41, 42]); // newest evidence first
-  assert.deepEqual(L.counts(st), Object.assign({ approaching: 1, passing: 1, leaving: 0, nearby: 0, away: 0, heard: 0 }));
+  assert.deepEqual(L.counts(st), Object.assign({ approaching: 1, passing: 1, leaving: 0, nearby: 0, parked: 0, away: 0, heard: 0 }));
   const upd = { ...approaching(), state: "passing", last_ms: NOW };
   L.applyLive(st, { kind: "train", event: "update", id: 42, record: upd });
   assert.equal(st.trains.get(42).state, "passing");
@@ -252,4 +297,23 @@ test("a train on a line without line data: towards a signal site, no compass, no
   assert.match(L.directionHtml(t), /Towards CP &lt;Hilltop&gt;/);
   assert.match(L.directionHtml({ direction: null }), /Unknown/);
   assert.match(L.heldHtml([{ ...t, hidden: "too_far_time" }], src(ALL4)), /Not shown: a train towards CP &lt;Hilltop&gt;\. This page shows trains that are about 20 minutes away/);
+});
+
+test("the street at the front of a train", () => {
+  const all = src(ALL4), line = (t, st = all) => L.stateParts(t, st).line;
+  const now = { street: "Main St", city: "Example City", crossing: "000001A", ms: null };
+  const past = { ...now, ms: NOW - 5 * MIN };
+  assert.match(line({ ...approaching(), near: now }), /The front is near Main St\./);
+  assert.match(line({ ...approaching(), near: past }), /The front was near Main St at [\d:]+ [AP]M\./);
+  assert.doesNotMatch(line(approaching()), /near/);
+  assert.match(line({ ...approaching(), near: { ...now, street: "A <b> St" } }), /A &lt;b&gt; St/);
+  // from before the train passed the receiver: old news
+  assert.doesNotMatch(line({ ...passing(), near: past }), /near/);
+  assert.match(line({ ...passing(), near: now }), /The front passed .* near Main St\./);
+  // parked: one sentence with the mile marker
+  const p = { ...passing(), state: "heard", parked: { since_ms: NOW - 42 * MIN, last_ms: NOW } };
+  assert.match(line({ ...p, near: now }), /The front is near Main St, at about mile marker 112\./);
+  assert.match(line(p), /The front is near mile marker 112\./);
+  assert.doesNotMatch(line({ ...p, near: now }, src(["eot"])), /Main St/);
+  assert.match(L.tableHtml([{ ...approaching(), near: now }], all), /near Main St/);
 });

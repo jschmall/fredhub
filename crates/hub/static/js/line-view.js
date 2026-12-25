@@ -58,9 +58,9 @@ export const trainsFor = (line, facing) => {
   return n ? `${n}bound trains` : `trains to the ${facing === "rising" ? "higher" : "lower"} mile markers`;
 };
 
-/** The key of the signal colors, with the meaning of each in a text box. `keys`: which to show. */
-export const signalKey = (keys = ["clear", "approach", "diverging", "restricting", "stop", "dark", "unknown"]) =>
-  `<div class="sig-key">${keys.map((k) => `<span${tip(SIGNALS[k].text, { word: "signal" })}><span class="asp ${k}"></span>${SIGNALS[k].label}</span>`).join("")}</div>`;
+/** The key of the signal colors, with the meaning of each in a text box. `keys`: which to show, `more`: other entries. */
+export const signalKey = (keys = ["clear", "approach", "diverging", "restricting", "stop", "dark", "unknown"], more = "") =>
+  `<div class="sig-key">${keys.map((k) => `<span${tip(SIGNALS[k].text, { word: "signal" })}><span class="asp ${k}"></span>${SIGNALS[k].label}</span>`).join("")}${more}</div>`;
 
 /**
  * What the Live page shows now. The map and train cards: full view (ITC, EOT and HOT live) with a

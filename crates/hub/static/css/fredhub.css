@@ -165,7 +165,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .state.approaching { color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
 .state.passing { color: var(--passing); background: var(--passing-bg); }
 .state.passing::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--passing); animation: pulse 1.6s infinite; }
-.state.leaving, .state.nearby { color: var(--muted); background: var(--panel-2); }
+.state.leaving, .state.nearby, .state.parked { color: var(--muted); background: var(--panel-2); }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* the live train card */
@@ -353,6 +353,13 @@ path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
   font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: nowrap; white-space: nowrap; }
 .map-key span { display: inline-flex; align-items: center; gap: 4px; }
 .map-key .k-base { color: var(--src-itc); }
+.map-key .k-cross, .sig-key .k-cross { display: none; }
+.with-crossings .map-key .k-cross, .live-map:has(.with-crossings) .sig-key .k-cross { display: inline-flex; }
+.with-crossings .map-key { gap: 8px; }
+.k-cross i { width: 9px; height: 9px; border-radius: 50%; background: #fde047; border: 1.5px solid #1f2937; } .k-cross i.foot { background: #fff; }
+.leaflet-container.box-open .leaflet-control-container { visibility: hidden; }
+/* the boxes of the map are white in dark mode too */
+.leaflet-popup { --text: #15191e; --muted: #5b6674; --faint: #5b6674; --line: #dfe3e8; --accent: #c2410c; }
 /* ITC base stations: symbol, "show all bases" button, beacon ring (lost with legacy.css in 0.20.0, #4) */
 .beacon { color: var(--src-itc); }
 .beacon svg { position: relative; z-index: 1; display: block; width: 20px; height: 20px; }
@@ -396,7 +403,7 @@ svg.ld { display: block; width: 100%; height: auto; }
 .ld-train.stub rect { fill-opacity: .45; }
 .ld-train .ld-err { stroke: var(--text); stroke-opacity: .35; stroke-width: 1.5; }
 .ld .ld-lbl { font-size: 11px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
-.ld-flip { font: inherit; font-size: 11.5px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 6px; padding: 1px 8px; cursor: pointer; margin-left: 8px; }
+.ld-flip { font: inherit; font-size: 11.5px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 6px; padding: 1px 8px; cursor: pointer; margin-left: 8px; white-space: nowrap; }
 @media (max-width: 760px) {
   .strip-card { display: none; }
   .live-grid #mapbox { height: 240px; }
