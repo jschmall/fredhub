@@ -206,7 +206,9 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - signal sites (two halves, one for each direction)
   - the receiver
   - each train as a band from front to rear, with an arrow and its first locomotive number
-  - with **Rail crossings** on: a dot for each crossing (`js/crossings.js`, one canvas). It is off at first; the browser keeps the choice
+  - with **Rail crossings** on: a dot for each crossing (`js/crossings.js`, one canvas). It is off at first; the browser keeps the choice.
+    The dots are above the rail lines, but their canvas takes no events. The map finds the crossing at the pointer, so a click on the line there
+    opens the box of the crossing. The box shows the kind of road in words, from the FRA Crossing Inventory Guide. It shows no placeholder (`NA`, `TBD`)
 
   The controls are Map / Satellite, Radio towers and Rail crossings. A key has the signal names and the crossing dots; on a phone it is under
   the map. On a narrow map, the controls hide while a box is open.

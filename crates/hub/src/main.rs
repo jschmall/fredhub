@@ -201,9 +201,8 @@ struct AppState {
     received: AtomicU64,
     rejected: AtomicU64,
     /// How many messages are stored, as of the last question for it ([`stored`]).
-    counts: Mutex<counts::Counts>,
-    /// How often old data was deleted: then `counts` starts again.
-    deletes: AtomicU64,
+    /// Fair: a delete in many steps must not keep a request waiting to its end.
+    counts: FairMutex<counts::Counts>,
     /// Latest stats message per decoder (keyed by station, else input), with receive time.
     decoders: Mutex<receivers::Receivers>,
     cfg: Config,
@@ -604,8 +603,7 @@ async fn main() -> Result<()> {
         live,
         received: AtomicU64::new(0),
         rejected: AtomicU64::new(0),
-        counts: Mutex::default(),
-        deletes: AtomicU64::new(0),
+        counts: FairMutex::new(Default::default()),
         decoders: Mutex::default(),
         cfg: cfg.clone(),
         setup,
@@ -678,6 +676,16 @@ async fn main() -> Result<()> {
     let sock =
         std::net::UdpSocket::bind(&args.udp).with_context(|| format!("bind udp {}", args.udp))?;
     let threads = ingest::start(sock, &state).context("start to receive")?;
+    {
+        // count the stored messages now, so that the first request does not wait for all of it
+        let st = state.clone();
+        std::thread::spawn(move || {
+            let mut c = st.counts.lock().unwrap();
+            if let Err(e) = st.read().count(&mut c) {
+                eprintln!("fredhub: count of the stored messages failed: {e}");
+            }
+        });
+    }
     if args.retention_days > 0 {
         let (st, days) = (state.clone(), args.retention_days);
         std::thread::spawn(move || prune_loop(st, days));
@@ -1262,15 +1270,33 @@ fn parse(line: &str) -> Option<Incoming> {
     }
 }
 
+/// Delete old messages with `delete`, and keep the numbers of [`stored`] right: to count all messages
+/// again takes seconds in a large database.
+fn delete_old<T>(
+    st: &AppState,
+    delete: impl FnOnce(&mut Db) -> Result<(counts::Deleted, T)>,
+) -> Result<T> {
+    // the same order of the locks as in `stored`
+    let mut c = st.counts.lock().unwrap();
+    // most of the counting, while new messages can be stored
+    st.read().count(&mut c)?;
+    let mut db = st.db.lock().unwrap();
+    let r = db.count(&mut c).and_then(|_| {
+        let (deleted, t) = delete(&mut db)?;
+        db.count_deleted(&mut c, &deleted)?;
+        Ok(t)
+    });
+    if r.is_err() {
+        *c = Default::default(); // not known what is gone: count again
+    }
+    r
+}
+
 fn prune_loop(st: St, days: i64) {
     loop {
         let cutoff = chrono::Utc::now().timestamp_millis() - days * 86_400_000;
-        let r = {
-            let mut db = st.db.lock().unwrap();
-            db.prune(cutoff)
-                .and_then(|_| db.prune_train_records(cutoff))
-        };
-        st.deletes.fetch_add(1, Ordering::AcqRel);
+        let r = delete_old(&st, |db| Ok((db.prune(cutoff)?, ())))
+            .and_then(|_| st.db.lock().unwrap().prune_train_records(cutoff));
         if let Err(e) = r {
             eprintln!("fredhub: prune failed: {e}");
         }
@@ -1306,7 +1332,17 @@ fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
         let mut prune = itc_store::ItcPrune::new(cutoff, raw, from);
         let r = loop {
             // new messages are stored between the steps
-            let step = st.db.lock().unwrap().prune_itc_step(&mut prune);
+            let step = delete_old(&st, |db| {
+                let more = db.prune_itc_step(&mut prune)?;
+                let itc = std::mem::take(&mut prune.by_type);
+                Ok((
+                    counts::Deleted {
+                        itc,
+                        ..Default::default()
+                    },
+                    more,
+                ))
+            });
             match step {
                 Ok(true) => continue,
                 Ok(false) => {}
@@ -1322,7 +1358,6 @@ fn prune_itc_loop(st: St, days: i64, raw_days: i64) {
         if prune.deleted > 100_000 {
             eprintln!("fredhub: {} old ITC packets deleted", prune.deleted);
         }
-        st.deletes.fetch_add(1, Ordering::AcqRel);
         if let Err(e) = r {
             eprintln!("fredhub: ITC prune failed: {e}");
         }
@@ -1394,15 +1429,13 @@ async fn api_unit(
 
 /// How many messages are stored, and the ITC packets of each link type.
 async fn stored(st: &St) -> Result<(db::Totals, Vec<(i64, i64)>)> {
-    // the first time, and after a delete, it counts every stored message: not on a thread that
-    // serves the other pages
+    // the first time it counts every stored message: not on a thread that serves the other pages
     let st = st.clone();
     tokio::task::spawn_blocking(move || {
         // the lock first, so that each count reads a newer state of the database than the last one
         let mut c = st.counts.lock().unwrap();
-        let deletes = st.deletes.load(Ordering::Acquire);
         let db = st.read();
-        db.count(&mut c, deletes)?;
+        db.count(&mut c)?;
         Ok((db.totals_with(&c)?, c.itc_types()))
     })
     .await?
@@ -3134,8 +3167,7 @@ pub(crate) mod tests {
             live: super::broadcast::channel(16).0,
             received: Default::default(),
             rejected: Default::default(),
-            counts: Default::default(),
-            deletes: Default::default(),
+            counts: super::FairMutex::new(Default::default()),
             decoders: Default::default(),
             cfg: Config::from_args(&args).unwrap(),
             setup: super::setup::tests::setup(&args),

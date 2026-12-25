@@ -1,8 +1,8 @@
 //! How many messages are stored, for `/api/stats` and `/metrics`.
 //!
 //! To count all of them reads a whole index, which takes a second with some million ITC packets. So
-//! the numbers are kept: the next question counts only the messages stored since the last one. After a
-//! delete of old data they are counted again. Nothing of this is in the database.
+//! the numbers are kept: the next question counts only the messages stored since the last one, and a
+//! delete of old data takes its messages off ([`Db::count_deleted`]). Nothing of this is in the database.
 
 use crate::db::{Db, Totals, CORROBORATED};
 use anyhow::Result;
@@ -27,12 +27,21 @@ impl<K> Default for Counted<K> {
 
 #[derive(Debug, Clone, Default)]
 pub struct Counts {
-    /// The number of deletes when they were counted.
-    deletes: u64,
     frames: Counted<String>,
     probes: Counted<i64>,
     dpu: Counted<i64>,
     itc: Counted<i64>,
+}
+
+/// What a delete of old data removed.
+#[derive(Debug, Default)]
+pub struct Deleted {
+    pub passes: usize,
+    pub frames: BTreeMap<String, i64>,
+    pub probes: i64,
+    pub dpu: i64,
+    /// ITC packets by link type.
+    pub itc: BTreeMap<i64, i64>,
 }
 
 impl Counts {
@@ -43,19 +52,41 @@ impl Counts {
 }
 
 impl Db {
-    /// Bring `c` up to date with this state of the database. `deletes`: how often old data was
-    /// deleted; another number than before counts everything again.
-    pub fn count(&self, c: &mut Counts, deletes: u64) -> Result<()> {
-        if c.deletes != deletes {
-            *c = Counts {
-                deletes,
-                ..Default::default()
-            };
-        }
+    /// Bring `c` up to date with this state of the database.
+    pub fn count(&self, c: &mut Counts) -> Result<()> {
         self.count_table(&mut c.frames, "frames", "kind")?;
         self.count_table(&mut c.probes, "probe_frames", "0")?;
         self.count_table(&mut c.dpu, "dpu_messages", "0")?;
         self.count_table(&mut c.itc, "itc_packets", "link_type")
+    }
+
+    /// Take the deleted messages off. `c` must have been up to date just before the delete, with no
+    /// message stored in between.
+    pub fn count_deleted(&self, c: &mut Counts, d: &Deleted) -> Result<()> {
+        self.uncount(&mut c.frames, "frames", &d.frames)?;
+        self.uncount(&mut c.probes, "probe_frames", &[(0, d.probes)].into())?;
+        self.uncount(&mut c.dpu, "dpu_messages", &[(0, d.dpu)].into())?;
+        self.uncount(&mut c.itc, "itc_packets", &d.itc)
+    }
+
+    fn uncount<K: Ord>(
+        &self,
+        c: &mut Counted<K>,
+        table: &str,
+        deleted: &BTreeMap<K, i64>,
+    ) -> Result<()> {
+        for (k, n) in deleted {
+            if let Some(have) = c.by.get_mut(k) {
+                *have -= n;
+            }
+        }
+        c.by.retain(|_, n| *n > 0);
+        // the newest messages can be gone too: their ids are used again
+        let last: Option<i64> =
+            self.conn
+                .query_row(&format!("SELECT MAX(id) FROM {table}"), [], |r| r.get(0))?;
+        c.last = last.unwrap_or(i64::MIN);
+        Ok(())
     }
 
     fn count_table<K: Ord + rusqlite::types::FromSql>(
@@ -116,14 +147,14 @@ impl Db {
     #[cfg(test)]
     pub fn totals(&self) -> Result<Totals> {
         let mut c = Counts::default();
-        self.count(&mut c, 0)?;
+        self.count(&mut c)?;
         self.totals_with(&c)
     }
 
     #[cfg(test)]
     pub fn itc_type_counts(&self) -> Result<Vec<(i64, i64)>> {
         let mut c = Counts::default();
-        self.count(&mut c, 0)?;
+        self.count(&mut c)?;
         Ok(c.itc_types())
     }
 }
@@ -174,14 +205,35 @@ mod tests {
                 } else {
                     (step - 5) * 10_000
                 };
-                db.prune(to).unwrap();
-                db.prune_itc(to, to).unwrap();
+                db.count(&mut c).unwrap();
+                let d = db.prune(to).unwrap();
+                db.count_deleted(&mut c, &d).unwrap();
+                let mut p = crate::itc_store::ItcPrune::new(to, to, i64::MIN);
+                loop {
+                    let more = db.prune_itc_step(&mut p).unwrap();
+                    let itc = std::mem::take(&mut p.by_type);
+                    let d = Deleted {
+                        itc,
+                        ..Default::default()
+                    };
+                    db.count_deleted(&mut c, &d).unwrap();
+                    if !more {
+                        break;
+                    }
+                }
                 deletes += 1;
+                // right without counting again
+                assert_eq!(
+                    json!(db.totals_with(&c).unwrap()),
+                    json!(db.totals().unwrap()),
+                    "step {step}"
+                );
+                assert_eq!(c.itc_types(), db.itc_type_counts().unwrap());
             }
             if step % 3 > 0 {
                 continue;
             }
-            db.count(&mut c, deletes).unwrap();
+            db.count(&mut c).unwrap();
             let all = db.totals().unwrap();
             assert_eq!(
                 json!(db.totals_with(&c).unwrap()),

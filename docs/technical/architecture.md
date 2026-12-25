@@ -309,8 +309,8 @@ through one more read-only connection. It takes the main one only to store the r
   `/api/units` took median 112 ms and max 250 ms through the main connection. Through the pool, they took median 2.2 ms and max 3.8 ms.
 - Everything that one page reads through a connection is of one state of the database (a read transaction).
 - `/api/stats` and `/metrics` need the number of stored messages. `counts.rs` keeps the numbers in memory, and counts only the messages that
-  are new since the last request. The first request counts all of them, and so does the first one after old data is deleted. This count
-  runs on a thread for slow work, so it does not delay the other pages.
+  are new since the last request. The hub counts all of them one time, on a thread at the start. When it deletes old data, it subtracts the
+  deleted messages. A count runs on a thread for slow work, so it does not delay the other pages.
 
 The hub deletes old ITC packets in steps of 5,000. The main connection is free between the steps, so the hub stores new messages in the
 meantime.

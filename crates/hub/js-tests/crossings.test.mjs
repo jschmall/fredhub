@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CROSSING_KEY, crossingName, crossingPopup, crossingsOn, drawCrossings, keepCrossings } from "../static/js/crossings.js";
+import { CROSSING_KEY, crossingAt, crossingName, crossingPopup, crossingsOn, drawCrossings, keepCrossings, roadKind, selectCrossings } from "../static/js/crossings.js";
 
 const C = { id: "000001A", lat: 40.6, lon: -100.5, street: "Main St", highway: "Local", city: "Example City", railroad: "XR", road: true, estimated: false };
 
@@ -30,7 +30,7 @@ test("the box of a crossing: only what the inventory has, and safe text", () => 
 
 test("drawing again replaces the crossings", () => {
   const group = { layers: [], clearLayers() { this.layers = []; } };
-  const L = { canvas: (o) => o, circleMarker: (at, o) => ({ at, o, bindTooltip() { return this; }, bindPopup() { return this; }, addTo(g) { g.layers.push(this); } }) };
+  const L = { canvas: (o) => o, circleMarker: (at, o) => ({ at, o, addTo(g) { g.layers.push(this); } }) };
   drawCrossings(L, group, [C, { ...C, road: false }], "crossings");
   drawCrossings(L, group, [C], "crossings");
   assert.equal(group.layers.length, 1);
@@ -39,4 +39,37 @@ test("drawing again replaces the crossings", () => {
 
 test("the key tells what the two dots are", () => {
   assert.match(CROSSING_KEY, /<i><\/i>Crossing<.*<i class="foot"><\/i>Crossing for people on foot</);
+});
+
+test("the kind of road in words; no placeholder and no raw code of the inventory", () => {
+  for (const s of ["L", "Ls", "LS", "Ls0000", "Ls 0000", "L-"]) assert.equal(roadKind(s), "Local city street", s);
+  assert.equal(roadKind("Lr"), "Local road");
+  assert.equal(roadKind("CR"), "County road");
+  for (const s of [null, "", "Na", "N/A", "Tbd", "None", "0", "0000", "Not Yet Reported By State", "Not Provided By State"]) assert.equal(roadKind(s), "", String(s));
+  for (const s of ["CR 19", "CR 100", "FM1187", "US 90", "City St", "St", "Ls-99"]) assert.equal(roadKind(s), s);
+  assert.doesNotMatch(crossingPopup({ ...C, highway: "Na" }), /Road</);
+});
+
+test("the nearest crossing in reach is the one at the pointer", () => {
+  const list = [{ x: 0, y: 0 }, { x: 8, y: 0 }], to = (c) => c;
+  assert.equal(crossingAt(list, { x: 0, y: 0 }, to), list[0]);
+  assert.equal(crossingAt(list, { x: 5, y: 0 }, to), list[1]);
+  assert.equal(crossingAt(list, { x: 30, y: 0 }, to), null);
+});
+
+test("a click on the rail line over a crossing opens the box of the crossing; a marker keeps its click", () => {
+  const on = {}, opened = [];
+  const box = { setLatLng() { return this; }, setContent(h) { this.html = h; return this; }, addTo() { return this; }, remove() {}, openOn() { opened.push(this.html); } };
+  const map = { on: (k, f) => { on[k] = f; }, latLngToContainerPoint: () => ({ x: 50, y: 50 }), getSize: () => ({ x: 900 }), getContainer: () => ({ classList: { toggle() {} } }) };
+  let list = [C];
+  selectCrossings({ tooltip: () => ({ ...box }), popup: () => ({ ...box }) }, map, () => list);
+  const click = (x, inside) => on.click({ containerPoint: { x, y: 50 }, originalEvent: { target: { closest: () => inside } } });
+  click(50, null);
+  assert.equal(opened.length, 1);
+  assert.match(opened[0], /Main St/);
+  click(50, {});
+  click(80, null);
+  list = []; // the layer is off
+  click(50, null);
+  assert.equal(opened.length, 1);
 });

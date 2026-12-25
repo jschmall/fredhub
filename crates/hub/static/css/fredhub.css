@@ -359,6 +359,7 @@ path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
 .with-crossings .map-key .k-cross, .live-map:has(.with-crossings) .sig-key .k-cross { display: inline-flex; }
 .with-crossings .map-key { gap: 8px; }
 .k-cross i { width: 9px; height: 9px; border-radius: 50%; background: #fde047; border: 1.5px solid #1f2937; } .k-cross i.foot { background: #fff; }
+.leaflet-container.at-crossing { cursor: pointer; } .at-crossing .rail-lbl { display: none; }
 .leaflet-container.box-open .leaflet-control-container { visibility: hidden; }
 /* the boxes of the map are white in dark mode too */
 .leaflet-popup { --text: #15191e; --muted: #5b6674; --faint: #5b6674; --line: #dfe3e8; --accent: #c2410c; }

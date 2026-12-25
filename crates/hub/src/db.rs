@@ -1,5 +1,6 @@
 //! SQLite storage and train-pass detection.
 
+use crate::counts::Deleted;
 use crate::hot_repeat::probable_repeat_of;
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -909,27 +910,34 @@ impl Db {
     }
 
     /// Delete frames and passes that ended before `cutoff_ms`.
-    pub fn prune(&mut self, cutoff_ms: i64) -> Result<usize> {
+    pub fn prune(&mut self, cutoff_ms: i64) -> Result<Deleted> {
+        let mut d = Deleted::default();
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "DELETE FROM frames WHERE pass_id IN (SELECT id FROM passes WHERE end_ms < ?1)",
-            params![cutoff_ms],
-        )?;
-        let n = tx.execute("DELETE FROM passes WHERE end_ms < ?1", params![cutoff_ms])?;
-        tx.execute(
+        {
+            let mut st = tx.prepare(
+                "DELETE FROM frames WHERE pass_id IN (SELECT id FROM passes WHERE end_ms < ?1)
+                 RETURNING kind",
+            )?;
+            let mut rows = st.query(params![cutoff_ms])?;
+            while let Some(r) = rows.next()? {
+                *d.frames.entry(r.get(0)?).or_default() += 1;
+            }
+        }
+        d.passes = tx.execute("DELETE FROM passes WHERE end_ms < ?1", params![cutoff_ms])?;
+        d.probes = tx.execute(
             "DELETE FROM probe_frames WHERE ts_ms < ?1",
             params![cutoff_ms],
-        )?;
-        tx.execute(
+        )? as i64;
+        d.dpu = tx.execute(
             "DELETE FROM dpu_messages WHERE ts_ms < ?1",
             params![cutoff_ms],
-        )?;
+        )? as i64;
         tx.execute(
             "DELETE FROM itc_bases WHERE last_ms < ?1",
             params![cutoff_ms],
         )?;
         tx.commit()?;
-        Ok(n)
+        Ok(d)
     }
 }
 
@@ -1013,7 +1021,7 @@ mod tests {
         assert_eq!(db.pass_frames(a1.pass_id).unwrap().len(), 2);
         let page2: Vec<i64> = db.passes_page(2, 2).unwrap().iter().map(|p| p.id).collect();
         assert_eq!(page2, vec![a1.pass_id]);
-        assert_eq!(db.prune(100_000).unwrap(), 2);
+        assert_eq!(db.prune(100_000).unwrap().passes, 2);
         assert_eq!(db.totals().unwrap().frames, 1);
     }
 
