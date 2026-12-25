@@ -34,9 +34,10 @@ scripts/js-test.sh                                 # browser code; Node 20 or it
 scripts/test_check_changelog.py                    # tests of the next script
 scripts/check-changelog.py                         # CHANGELOG.md, the version tags and Cargo.toml agree
 scripts/test_github_releases.py                    # tests of the script that makes the GitHub releases
+scripts/test_data_pack.py                          # tests of the script that makes data packs
 ```
 
-With [just](https://just.systems/), one command runs the checks for each change: formatting, clippy, Rust tests, browser code and changelog.
+With [just](https://just.systems/), one command runs the checks for each change: formatting, clippy, Rust tests, browser code, changelog and the data pack script.
 It stops at the first check that fails:
 
 ```sh

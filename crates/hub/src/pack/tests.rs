@@ -549,3 +549,49 @@ fn a_file_is_opened_again() {
     drop((d, r));
     let _ = std::fs::remove_file(&path);
 }
+
+/// The pack that `scripts/data-pack.py` makes from the two files of a line (scripts/test_data_pack.py
+/// makes the same file) gives another hub the values that an import of the two files gives.
+#[test]
+fn a_pack_of_the_script_gives_the_values_of_its_files() {
+    let mut files = db();
+    let n = files.import_waysides(include_str!("made/waysides.tsv"), 1);
+    assert_eq!(n.unwrap(), (4, 4, 0));
+    let n = files.import_lines(include_str!("made/lines.tsv"), 1);
+    assert_eq!(n.unwrap(), 1);
+    let mut other = db();
+    let r = other.import_pack(include_str!("made/pack.json"), 1, false);
+    let r = r.unwrap();
+    assert_eq!((&r["sites"], &r["not_used"]), (&json!(4), &json!(0)));
+    // in the hub that has the files, no value is different
+    let r = files.import_pack(include_str!("made/pack.json"), 1, true);
+    assert_eq!(r.unwrap()["differences"], json!([]));
+    let values = |d: &Db| -> Vec<Value> {
+        let keys = [
+            "wiu",
+            "name",
+            "subdivision",
+            "milepost",
+            "lat",
+            "lon",
+            "position_source",
+            "position_error_m",
+            "layout",
+            "signal_directions",
+        ];
+        d.itc_waysides()
+            .unwrap()
+            .iter()
+            .map(|w| json!(keys.map(|k| w[k].clone())))
+            .collect()
+    };
+    assert_eq!(values(&other), values(&files));
+    let line = |d: &Db| {
+        let l = d.itc_lines().unwrap().remove(0);
+        format!(
+            "{} {} {} {:?} {:?}",
+            l.rising, l.falling, l.first_signal_rising, l.equations, l.exceptions
+        )
+    };
+    assert_eq!(line(&other), line(&files));
+}

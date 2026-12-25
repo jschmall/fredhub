@@ -1,0 +1,22 @@
+{
+ "format": 1,
+ "kind": "line",
+ "revision": 3,
+ "license": "ODbL-1.0",
+ "attribution": ["© OpenStreetMap contributors"],
+ "railroad": 999,
+ "line": 1,
+ "name": "Example Subdivision",
+ "area": [40.05, -100.25, 40.22, -100.15],
+ "sources": {"s1": "Made up for the tests", "s2": "fra-crossings+osm", "s3": "by hand", "s4": "Order of 12 made-up trains"},
+ "rising": {"value": "north", "confidence": "confirmed", "source": "s4"},
+ "falling": {"value": "south", "confidence": "confirmed", "source": "s4"},
+ "first_signal": {"value": "falling", "confidence": "confirmed", "source": "s4"},
+ "equations": {"value": [{"back": 120.5, "ahead": 118.25}], "confidence": "confirmed", "source": "s4"},
+ "sites": [
+  {"wiu": "799900100103", "milepost": {"value": 116.5, "confidence": "inferred", "source": "s1"}, "position": {"value": [40.1, -100.2], "confidence": "inferred", "source": "s2", "error_m": 60}, "name": {"value": "CP Example", "confidence": "confirmed", "source": "s1"}, "layout": {"value": {"switches": 1, "signals": 3}, "confidence": "confirmed", "source": "s1"}, "signal_directions": {"value": [{"n": 2, "facing": "falling"}], "confidence": "inferred", "source": "s1"}},
+  {"wiu": "799900100203", "milepost": {"value": 118, "confidence": "inferred", "source": "s1"}, "position": {"value": [40.12, -100.2], "confidence": "inferred", "source": "s2", "error_m": 40.25}},
+  {"wiu": "799900100303", "milepost": {"value": 119.25, "confidence": "inferred", "source": "s1"}, "position": {"value": [40.17, -100.2], "confidence": "confirmed", "source": "s3"}, "name": {"value": "CP Hilltop", "confidence": "confirmed", "source": "s1"}, "layout": {"value": {"switches": 0, "signals": 2}, "confidence": "inferred", "source": "s1"}},
+  {"wiu": "799900100403", "milepost": {"value": 120.3, "confidence": "inferred", "source": "s1"}, "name": {"value": "Signal 1203", "confidence": "confirmed", "source": "s1"}}
+ ]
+}

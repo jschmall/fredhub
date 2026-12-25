@@ -11,6 +11,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- `scripts/data-pack.py` makes a rail data pack from the two exported files of a line, and does a check of a pack. The check finds wrong numbers,
+  positions out of the area, mileposts that are not in order, values without a source, and text that looks like an email or an internal address.
+  See "Make a data pack" in `docs/line-data.md`. There is no public collection of packs yet.
+
 ## [0.35.0] - 2026-12-24
 
 fredhub shows which signal changes are not the rear of the train, and a new installation also decodes the ITC channels that the radio towers name.

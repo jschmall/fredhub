@@ -1,7 +1,7 @@
 # Rail data packs
 
-> **Partly built.** The [export of one line](../line-data.md#export-a-line) and the [import of a pack file](../line-data.md#data-packs) work. The
-> rest is a plan. The owner approved the import with the recommendations of [choices](#choices) 2 to 7. Choices 1 and 8 are open. This work belongs to
+> **Partly built.** The [export of one line](../line-data.md#export-a-line), the [script that makes a pack](../line-data.md#make-a-data-pack)
+> and the [import of a pack file](../line-data.md#data-packs) work. The rest is a plan. The owner approved the import with the recommendations of [choices](#choices) 2 to 7. Choices 1 and 8 are open. This work belongs to
 > step 3 of the [roadmap](../roadmap.md). The format can change until the first pack is published.
 
 **Goal.** A person installs fredhub, and it gets the signal sites, directions and signal codes of the lines nearby without files made
@@ -110,15 +110,17 @@ local ones stay.
 
 1. The user downloads the line from **Signals**, **Rail information** (built), reads the files, and removes what is not for others.
 2. The user sends them. fredhub never sends them by itself.
-3. A script makes the pack file and does a check of it:
+3. `scripts/data-pack.py` makes the pack file and does a check of it ([guide](../line-data.md#make-a-data-pack)):
    - numbers
    - positions in the area
    - mileposts in order
    - a source for each value
    - no text that looks like an email or an internal address
 
-   The script is not built (issue 37 in the list of the maintainer). The import already refuses incorrect numbers, positions out of the area
-   and values without a source.
+   The import also refuses incorrect numbers, positions out of the area and values without a source. The order of the mileposts and the
+   private text are only in the script. The script also refuses fields that the format does not have, because such a field can have
+   private text. It gives a warning when two sites are farther apart than their mileposts, or when a source names OpenStreetMap and the
+   license is not ODbL.
 4. A person reviews it. A value becomes `confirmed` only with the evidence above. Two contributors who used the same source are one source.
 
 **A contribution can show where the person lives**, because the line passes near the receiver, and the account that sends it has a
@@ -177,7 +179,7 @@ pack is published.
 ## Order of work
 
 1. Export of one line. **Built.**
-2. The script that makes a pack and does a check of it. Not built. It does not need choices 1 and 8.
+2. The script that makes a pack and does a check of it. **Built.** It has no default license, because choice 1 is open.
 3. Storage, the order of values, and import of a pack file, with choices 2 to 7. **Built**, before step 2.
 4. After choices 1 and 8: the list of packs, selection by location, the download button.
 5. Signal codes in packs, after the first evidence for a second railroad.
