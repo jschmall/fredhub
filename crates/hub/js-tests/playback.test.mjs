@@ -161,3 +161,13 @@ test("the track diagram marks estimates", () => {
   assert.match(d(7), /pb-tail/);
   assert.match(d(1), /4 signal sites and 1 train\./);
 });
+
+test("the diagram does not cut off a name at its ends", () => {
+  const anchor = (trains, min) => {
+    const p = P.prepare(answer({ trains }));
+    return /class="ld-lbl"[^>]*text-anchor="(\w+)"/.exec(P.diagramSvg(p, P.trainsAt(p, T0 + min * MIN), T0 + min * MIN))[1];
+  };
+  assert.deepEqual([anchor([NORTH], 0), anchor([NORTH], 7)], ["start", "end"]);
+  const south = { ...NORTH, points: [pt(3, 0), pt(1, 8)], rear: [] };
+  assert.deepEqual([anchor([south], 0), anchor([south], 6)], ["end", "start"]);
+});

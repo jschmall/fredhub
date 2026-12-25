@@ -213,8 +213,11 @@ export function diagramSvg(p, now, t) {
   for (const { train, place } of now.placed) {
     const hx = x(place.head), y = place.rising ? mid - 12 : mid + 12, d = place.rising ? 1 : -1;
     const tail = place.rear != null ? `<line class="pb-tail" x1="${x(place.rear)}" x2="${hx}" y1="${y}" y2="${y}"/>` : "";
+    // the name is behind the train, or ahead of it where the end of the diagram would cut it off
+    const name = `${trainLabel(train)}${place.sure ? "" : " (estimated)"}`;
+    const end = place.rising ? hx > name.length * 7 : hx > w - name.length * 7;
     out.push(`<g class="pb-train ${place.sure ? "sure" : "est"}">${tail}<path d="M${hx} ${y - 7} l${10 * d} 7 l${-10 * d} 7z"/>`
-      + `<text class="ld-lbl" x="${hx - 8 * d}" y="${place.rising ? y - 9 : y + 18}" text-anchor="${place.rising ? "end" : "start"}">${esc(trainLabel(train))}${place.sure ? "" : " (estimated)"}</text></g>`);
+      + `<text class="ld-lbl" x="${end ? hx - 8 : hx + 8}" y="${place.rising ? y - 9 : y + 18}" text-anchor="${end ? "end" : "start"}">${esc(name)}</text></g>`);
   }
   const names = [p.line.falling, p.line.rising].map((n) => esc(cap(n || "")));
   const aria = `Track diagram at ${fmtTime(t)}. ${count(ws.length, "signal site")} and ${count(now.placed.length, "train")}. The list has the same trains.`;
