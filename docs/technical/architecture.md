@@ -357,6 +357,17 @@ The map routes the station's line over these ways between neighboring waysides (
 projection around the station and the point-to-segment distance. Main = `usage=main` without `service`. A later step can fit the Doppler
 curve along the real track shape instead of a straight line, and place trains on the map.
 
+#### Rail crossings
+
+`crossings.rs` gets the crossings of the FRA Highway-Rail Crossing Inventory (dataset `m2f8-22s6`, public domain) for the same two areas, and keeps
+them in `crossings.json`. It asks with `within_box` only: a filter on `latitude` gave an answer that was cut off, with HTTP 200.
+
+- One box holds the circle around the station, with its corners rounded outward to 0.1 deg. More boxes of about 0.25 deg follow the line.
+- For each box, it asks for the number of rows first. An answer with a different number is an error.
+- The server is often busy (HTTP 503) and needs up to 18 s. Each request gets 3 tries, one request at a time. After a failure, the hub tries again
+  after 2, 5, 15, 60 min, then each 4 hours. The old list stays until a complete new one is there.
+- It keeps open, public crossings at grade with a position. About 1 of 6 rows in the inventory has no position.
+
 ### Containers
 
 Both images build on Debian trixie slim, fixed to one day: the image by its digest, the packages by a date of snapshot.debian.org.
