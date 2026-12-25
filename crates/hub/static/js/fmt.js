@@ -201,7 +201,7 @@ export const REASONS = {
   no_compass: "The signals do not show the compass direction.",
   place_not_known: "fredhub does not know yet where trains on this rail line pass the station.",
   too_far_time: "This page shows trains that are about 20 minutes away or less.",
-  too_far: "This page shows trains up to 15 miles away.",
+  too_far: "This page shows trains up to {miles} miles away.",
   moved_after_stop: "The train moved after a long stop, and fredhub did not hear it pass a signal since then.",
   front_without_rear: "A signal changed while the rear device of the train did not move. The change can be from a different train.",
   not_closing: "It does not come nearer.",
@@ -218,7 +218,10 @@ export const REASONS = {
   no_milepost: "The mile marker of this signal site is unknown.",
   no_dpu_state: "fredhub heard no status from this locomotive.",
 };
-export const reasonText = (code) => withStation(REASONS[code] || `${cap(words(code))}.`);
+let maxMiles = 15;
+/** How far out Live shows trains: FREDHUB_LIVE_DISTANCE_MI (/api/config `approach_max_mi`). A hub before 0.37.0 does not send it. */
+export function setMaxMiles(n) { maxMiles = n > 0 ? n : 15; }
+export const reasonText = (code) => withStation((REASONS[code] || `${cap(words(code))}.`).replace("{miles}", String(maxMiles)));
 
 const NO_LABEL = "the receiver";
 let stationLabel = NO_LABEL;

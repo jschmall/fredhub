@@ -102,6 +102,7 @@ You can also save these settings on the page **Setup** (`#/setup`), without a ch
 | `FREDHUB_PASS_GAP` | `120` | Seconds without a message that end a pass (a group of messages from one EOT device) |
 | `FREDHUB_TRAIN_GAP` | `15` | Minutes: passes of one device that are closer together are the same train |
 | `FREDHUB_TRACK_DISTANCE_M` | | Distance from the antenna to the track, meters, for the Doppler speed. Empty: the main lines of OpenStreetMap near you. Leave it empty when trains use more than one line near you: one distance is wrong for the others |
+| `FREDHUB_LIVE_DISTANCE_MI` | `15` | Miles (1-100): Live shows a train that comes nearer from this distance on, for example `30`. The track diagram has the same range. It needs [rail information](pages.md) for your line. Without that, Live shows a train that is 20 minutes away or less |
 | `FREDHUB_ITC_VISIT_GAP` | `10` | Minutes: ITC messages of one locomotive that are closer together are one visit |
 
 ### Map

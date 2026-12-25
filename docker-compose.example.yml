@@ -121,6 +121,7 @@ services:
     environment:
       FREDHUB_PASS_GAP: "120"
       FREDHUB_RETENTION_DAYS: "365"
+      FREDHUB_LIVE_DISTANCE_MI: "${FREDHUB_LIVE_DISTANCE_MI:-15}"   # miles: how far away Live shows a train. You can set it in .env
       # The page Setup (http://<host>:8080/#/setup) can save these: position, name, time zone, map on or off, speed units.
       # A value here wins, and the page cannot change it.
       # FREDHUB_LAT: "45.0000"          # your antenna position: map + nearest track (sent to OpenStreetMap)

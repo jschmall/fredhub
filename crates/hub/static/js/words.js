@@ -61,7 +61,7 @@ export const WORDS = {
 
   "on-the-way": { topic: "time", name: "On the way", old: "Approaching, soon",
     text: "The train comes nearer. Its front has not passed the receiver yet.",
-    more: "The Live page shows trains up to 15 miles away. It does not show a train that is more than 3 miles away and does not come nearer.",
+    more: "The Live page shows trains up to 15 miles away, if your fredhub has no other distance set (FREDHUB_LIVE_DISTANCE_MI). It does not show a train that is more than 3 miles away and does not come nearer.",
     pages: "Live, Trains, Train details" },
   "here-now": { topic: "time", name: "Here now", old: "Passing, now",
     text: "The front of the train passed the receiver. The rear has not passed yet.",

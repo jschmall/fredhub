@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CROSSING_KEY, crossingAt, crossingName, crossingPopup, crossingsOn, drawCrossings, keepCrossings, roadKind, selectCrossings } from "../static/js/crossings.js";
+import { CROSSING_KEY, crossingAt, crossingName, crossingPopup, crossingRadius, crossingsOn, drawCrossings, keepCrossings, roadKind, selectCrossings, sizeCrossings } from "../static/js/crossings.js";
 
 const C = { id: "000001A", lat: 40.6, lon: -100.5, street: "Main St", highway: "Local", city: "Example City", railroad: "XR", road: true, estimated: false };
 
@@ -37,8 +37,18 @@ test("drawing again replaces the crossings", () => {
   assert.equal(group.layers[0].o.pane, "crossings");
 });
 
+test("the dots grow when the map zooms in, and do not shrink below their first size", () => {
+  assert.equal(crossingRadius(12), 4.5);
+  assert.equal(crossingRadius(8), 4.5);
+  assert.ok(crossingRadius(16) > crossingRadius(14));
+  assert.ok(crossingRadius(19) >= 2 * crossingRadius(12));
+  const dots = [{ setRadius(r) { this.r = r; } }];
+  sizeCrossings({ eachLayer: (f) => dots.forEach(f) }, 16);
+  assert.equal(dots[0].r, crossingRadius(16));
+});
+
 test("the key tells what the two dots are", () => {
-  assert.match(CROSSING_KEY, /<i><\/i>Crossing<.*<i class="foot"><\/i>Crossing for people on foot</);
+  assert.match(CROSSING_KEY, /<i><\/i>Crossing Vehicle<.*<i class="foot"><\/i>Crossing Pedestrian</);
 });
 
 test("the kind of road in words; no placeholder and no raw code of the inventory", () => {
@@ -60,9 +70,9 @@ test("the nearest crossing in reach is the one at the pointer", () => {
 test("a click on the rail line over a crossing opens the box of the crossing; a marker keeps its click", () => {
   const on = {}, opened = [];
   const box = { setLatLng() { return this; }, setContent(h) { this.html = h; return this; }, addTo() { return this; }, remove() {}, openOn() { opened.push(this.html); } };
-  const map = { on: (k, f) => { on[k] = f; }, latLngToContainerPoint: () => ({ x: 50, y: 50 }), getSize: () => ({ x: 900 }), getContainer: () => ({ classList: { toggle() {} } }) };
+  const map = { on: (k, f) => { on[k] = f; }, latLngToContainerPoint: () => ({ x: 50, y: 50 }), getSize: () => ({ x: 900 }), getZoom: () => 12, getContainer: () => ({ classList: { toggle() {} } }) };
   let list = [C];
-  selectCrossings({ tooltip: () => ({ ...box }), popup: () => ({ ...box }) }, map, () => list);
+  selectCrossings({ tooltip: () => ({ ...box, options: {} }), popup: () => ({ ...box }) }, map, () => list);
   const click = (x, inside) => on.click({ containerPoint: { x, y: 50 }, originalEvent: { target: { closest: () => inside } } });
   click(50, null);
   assert.equal(opened.length, 1);

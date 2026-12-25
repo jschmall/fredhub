@@ -351,13 +351,16 @@ path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
 .map-ctl .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; overflow: hidden; box-shadow: var(--shadow); }
 .map-ctl button { font: inherit; font-size: 12px; border: 0; background: none; color: var(--muted); padding: 5px 10px; cursor: pointer; min-height: 30px; }
 .map-ctl button.on { background: var(--panel-2); color: var(--text); font-weight: 650; }
+.map-ctl.below { flex-direction: row; flex-wrap: wrap; padding-top: 8px; }
 .map-key { background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px;
   font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: nowrap; white-space: nowrap; }
 .map-key span { display: inline-flex; align-items: center; gap: 4px; }
 .map-key .k-base { color: var(--src-itc); }
 .map-key .k-cross, .sig-key .k-cross { display: none; }
 .with-crossings .map-key .k-cross, .live-map:has(.with-crossings) .sig-key .k-cross { display: inline-flex; }
-.with-crossings .map-key { gap: 8px; }
+/* two more entries: a second line where the map is narrow, clear of the (i) button */
+.with-crossings .leaflet-bottom.leaflet-left { right: 44px; }
+.with-crossings .map-key { gap: 3px 8px; flex-wrap: wrap; }
 .k-cross i { width: 9px; height: 9px; border-radius: 50%; background: #fde047; border: 1.5px solid #1f2937; } .k-cross i.foot { background: #fff; }
 .leaflet-container.at-crossing { cursor: pointer; } .at-crossing .rail-lbl { display: none; }
 .leaflet-container.box-open .leaflet-control-container { visibility: hidden; }
@@ -411,6 +414,7 @@ svg.ld { display: block; width: 100%; height: auto; }
   .strip-card { display: none; }
   .live-grid #mapbox { height: 240px; }
   .map-key { display: none; }
+  .map-ctl.below button { min-height: 38px; padding: 5px 14px; }
   .live-map .sig-key { display: flex; padding: 8px 4px 0; }
 }
 

@@ -147,6 +147,64 @@ fn a_train_that_stopped_here_stays_until_it_is_not_heard() {
     assert!(state(&r, T + 35 * MIN).is_none());
 }
 
+/// The same with signal sites (issue: it was gone from 5 minutes after the rear passed until it
+/// counted as parked, 30 minutes after the stop).
+#[test]
+fn a_train_with_signals_that_stopped_here_stays_until_it_is_parked() {
+    let mut full = northbound();
+    let mut e = tm::eot(12345, T + 150_000);
+    e.train.end_ms = T + 60 * MIN;
+    full.eot.push(e);
+    // the head stops 3.5 min after it passed the station, before the next signals
+    let stop = T + 210_000;
+    full.changes.retain(|c| c.ts_ms <= stop);
+    let base = records(&full).remove(0);
+    assert!(base["eot"].is_object() && !base["waysides"].as_array().unwrap().is_empty());
+    let g = geo(&full);
+    let state = |r: &Value, now| activate(r, &g, now);
+    // heard, but not near the receiver: it leaves as before
+    assert!(state(&base, T + 20 * MIN).is_none());
+    // `nearby` and `parked` at `now`, as the hub reads them from the frames
+    let standing = |now: i64| {
+        let mut r = base.clone();
+        r["nearby"] = json!({"stopped_ms": stop, "last_ms": now});
+        r["parked"] = json!({"since_ms": stop, "last_ms": now});
+        r
+    };
+    let mut place = None;
+    for m in 5..=33 {
+        let now = T + m * MIN;
+        let a = state(&standing(now), now).unwrap_or_else(|| panic!("gone after {m} min"));
+        assert_eq!(a["state"], "heard", "{m}");
+        assert_eq!(a["nearby"]["stopped_ms"].as_i64(), Some(stop));
+        assert!(a["parked"].is_null() && a["leave_ms"].is_null(), "{m}");
+        // it stands: its place does not move on
+        let mp = a["position"]["mp_cont"].as_f64().expect("a place");
+        assert_eq!(*place.get_or_insert(mp), mp, "{m}");
+    }
+    // then it is parked, at the same place
+    let now = stop + STILL_MS;
+    let a = state(&standing(now), now).unwrap();
+    assert_eq!(a["parked"]["since_ms"].as_i64(), Some(stop));
+    assert_eq!(a["position"]["mp_cont"].as_f64(), place);
+
+    // it moves again after 10 minutes: on the list, but its place is not known
+    let now = T + 15 * MIN;
+    let mut r = standing(now);
+    r["parked"] = Value::Null;
+    let a = state(&r, now).expect("it is heard near the receiver");
+    assert_eq!(a["none"]["position"], "moved_after_stop");
+    assert!(a["position"].is_null());
+    // ... until it passes a signal: then it is a train that left
+    let ws = r["waysides"].as_array_mut().unwrap();
+    ws.last_mut().unwrap()["head_ms"] = json!(now - MIN);
+    assert!(state(&r, now).is_none());
+    // and not heard near the receiver for 10 minutes: gone
+    let mut r = standing(T + 10 * MIN);
+    r["parked"] = Value::Null;
+    assert!(state(&r, T + 20 * MIN).is_none());
+}
+
 /// From stored messages: the live list works out `nearby` itself.
 #[test]
 fn live_list_keeps_a_stopped_train() {
@@ -168,7 +226,13 @@ fn live_list_keeps_a_stopped_train() {
     let now = T + 31 * MIN;
     let full = crate::train_model::Update::Full;
     crate::train_model::update(&db, full, now, 15 * MIN, &[], None).unwrap();
-    let live = |now| db.lock().unwrap().live_now(now, None, None).unwrap().0;
+    let live = |now| {
+        db.lock()
+            .unwrap()
+            .live_now(now, None, None, crate::active::APPROACH_MAX_MI)
+            .unwrap()
+            .0
+    };
     let a = live(now);
     assert_eq!(a.len(), 1, "{a:#?}");
     assert_eq!(a[0]["nearby"]["stopped_ms"].as_i64(), Some(T + 14 * MIN));
@@ -191,7 +255,12 @@ fn standing(stop: i64, minutes: i64, skip: std::ops::Range<i64>, motion_at: i64)
     let now = T + minutes * MIN + 10_000;
     let full = crate::train_model::Update::Full;
     crate::train_model::update(&db, full, now, 30 * MIN, &[], None).unwrap();
-    let live = db.lock().unwrap().live_now(now, None, None).unwrap().0;
+    let live = db
+        .lock()
+        .unwrap()
+        .live_now(now, None, None, crate::active::APPROACH_MAX_MI)
+        .unwrap()
+        .0;
     live
 }
 
@@ -236,7 +305,12 @@ fn device(minutes: i64, motion: impl Fn(i64) -> bool) -> Vec<Value> {
     let now = T + minutes * MIN + 10_000;
     let full = crate::train_model::Update::Full;
     crate::train_model::update(&db, full, now, 30 * MIN, &[], None).unwrap();
-    let live = db.lock().unwrap().live_now(now, None, None).unwrap().0;
+    let live = db
+        .lock()
+        .unwrap()
+        .live_now(now, None, None, crate::active::APPROACH_MAX_MI)
+        .unwrap()
+        .0;
     live
 }
 
@@ -570,7 +644,14 @@ fn fast_update_keeps_the_record_and_its_id() {
     let all = d.train_records(0, 10).unwrap();
     let t = all.iter().find(|r| r["waysides"].is_array()).unwrap();
     assert!(t["length"]["block"]["miles"].is_f64());
-    let (trains, _) = d.live_now(T + 6 * MIN, full.station, None).unwrap();
+    let (trains, _) = d
+        .live_now(
+            T + 6 * MIN,
+            full.station,
+            None,
+            crate::active::APPROACH_MAX_MI,
+        )
+        .unwrap();
     // no line data in this database: no position, but the state from the head time
     assert_eq!(trains.len(), 1);
     assert_eq!(trains[0]["state"], "leaving");
@@ -646,6 +727,15 @@ fn a_train_far_out_is_hidden_until_it_comes_closer() {
     assert_eq!(a["hidden"], "too_far");
     assert_eq!(a["none"]["position"], "too_far");
     assert!(a["distance_mi"].as_f64().unwrap() > APPROACH_MAX_MI);
+    // shown with FREDHUB_LIVE_DISTANCE_MI=30, and not with 20
+    let wide = |mi: f64| {
+        let mut g = geo(&full);
+        g.max_mi = mi;
+        let recs = records(&known(&full, T - 37 * MIN));
+        active(&recs, &g, T - 37 * MIN)[0]["hidden"].clone()
+    };
+    assert!(wide(30.0).is_null());
+    assert_eq!(wide(20.0), "too_far");
     // 10 mi out: shown
     let a = at(&full, T - 15 * MIN, T - 15 * MIN).unwrap();
     assert_eq!(a["state"], "approaching");

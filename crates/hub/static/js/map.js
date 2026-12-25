@@ -4,11 +4,12 @@
 // a band from rear to head with an arrow and a label. One long-lived Leaflet map, moved into the
 // page's slot (showMap) and parked when the page goes.
 import { addCreditsToggle } from "./map-credits.js";
+import { doubleTapZoom } from "./double-tap.js";
 import { sources, config } from "./store.js";
 import { api, onReconnect } from "./api.js";
 import { every } from "./hidden.js";
 import { loadTracks } from "./tracks.js";
-import { CROSSING_CREDIT, crossingsOn, drawCrossings, keepCrossings, selectCrossings } from "./crossings.js";
+import { CROSSING_CREDIT, CROSSING_KEY, crossingsOn, drawCrossings, keepCrossings, selectCrossings, sizeCrossings } from "./crossings.js";
 import { esc, num, ago, fmtHm as clock, hasStationLabel, stationName } from "./fmt.js";
 import { SIGNALS, count, signalLabel } from "./words.js";
 
@@ -78,6 +79,8 @@ export async function initMap() {
   M.crossings = L.layerGroup([], { attribution: CROSSING_CREDIT });
   M.crossOn = crossingsOn();
   selectCrossings(L, map, () => (M.crossOn && M.crossList) || []);
+  map.on("zoomend", () => sizeCrossings(M.crossings, map.getZoom()));
+  doubleTapZoom(L, map);
   if (M.crossOn) showCrossings();
   M.rail = L.layerGroup().addTo(map);
   M.monitored = L.layerGroup().addTo(map);
@@ -109,7 +112,7 @@ async function showCrossings() {
   if (M.crossList) return;
   try {
     M.crossList = (await api("api/crossings")).crossings;
-    drawCrossings(L, M.crossings, M.crossList, "crossings");
+    drawCrossings(L, M.crossings, M.crossList, "crossings", M.map.getZoom());
   } catch (_) { /* see the note */ }
   if (M.crossOn) setNote(!M.crossList ? "The rail crossings are not on the map yet. fredhub tries again automatically." : M.crossList.length ? "" : "The inventory has no open public rail crossings near here.", "crossings");
 }
@@ -199,7 +202,7 @@ export function addBeaconButton() {
     L.DomEvent.disableClickPropagation(div);
     L.DomEvent.on(a, "click", (e) => {
       L.DomEvent.preventDefault(e);
-      if (!M.basesOn) document.querySelector('.map-ctl [data-k="bases"]')?.click();
+      if (!M.basesOn) M.layers.querySelector('[data-k="bases"]').click();
       M.map.fitBounds([[cfg.lat, cfg.lon], ...[...beacons.values()].map((x) => x.marker.getLatLng())], { padding: [40, 40] });
     });
     return div;
@@ -272,54 +275,61 @@ export async function loadWaysides() {
   }
 }
 
-// ---- controls: Map / Satellite, Radio towers on/off, a compact aspect legend
+// ---- controls: Map / Satellite on the map, Radio towers and Rail crossings under it, a compact aspect legend
+const seg = (...buttons) => `<span class="seg">${buttons.map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join("")}</span>`;
+/** Give the buttons of `div` their state now and after each click. `on[k]()`: is it on, `click[k]()`: change it. */
+function wireButtons(div, on, click) {
+  const sync = () => div.querySelectorAll("[data-k]").forEach((b) => {
+    b.classList.toggle("on", on[b.dataset.k]());
+    b.setAttribute("aria-pressed", String(on[b.dataset.k]()));
+  });
+  div.addEventListener("click", (e) => { const f = click[e.target?.dataset?.k]; if (f) { f(); sync(); } });
+  sync();
+}
+function setSatellite(map, sat) {
+  if (sat === M.sat) return;
+  M.sat = sat;
+  localStorage.setItem("fredhub-satellite", sat ? "1" : "0");
+  if (sat) { M.groups[M.kind].remove(); M.satLayer.addTo(map); } else { M.satLayer.remove(); M.groups[M.kind].addTo(map); }
+}
+/** The buttons for the layers. They are not on the map, where they cover much of it on a phone. */
+function layerButtons(map) {
+  const div = document.createElement("div");
+  div.className = "map-ctl below";
+  div.innerHTML = seg(["bases", "Radio towers"]) + seg(["cross", "Rail crossings"]);
+  const inKey = () => map.getContainer().classList.toggle("with-crossings", M.crossOn); // its entries in the key
+  wireButtons(div, { bases: () => M.basesOn, cross: () => M.crossOn }, {
+    bases() {
+      M.basesOn = !M.basesOn;
+      localStorage.setItem("fredhub-bases", M.basesOn ? "1" : "0");
+      if (M.basesOn) M.beacons.addTo(map); else M.beacons.remove();
+    },
+    cross() {
+      M.crossOn = !M.crossOn;
+      keepCrossings(M.crossOn);
+      if (M.crossOn) showCrossings(); else { M.crossings.remove(); setNote("", "crossings"); }
+      inKey();
+    },
+  });
+  inKey();
+  return div;
+}
 function addControls(map) {
   const c = L.control({ position: "topright" });
   c.onAdd = () => {
     const div = L.DomUtil.create("div", "map-ctl");
-    div.innerHTML = `<span class="seg"><button type="button" data-k="map">Map</button><button type="button" data-k="sat">Satellite</button></span>`
-      + `<span class="seg"><button type="button" data-k="bases" aria-pressed="false">Radio towers</button></span>`
-      + `<span class="seg"><button type="button" data-k="cross" aria-pressed="false">Rail crossings</button></span>`;
-    const sync = () => {
-      div.querySelector('[data-k="map"]').classList.toggle("on", !M.sat);
-      div.querySelector('[data-k="sat"]').classList.toggle("on", M.sat);
-      const b = div.querySelector('[data-k="bases"]');
-      b.classList.toggle("on", M.basesOn);
-      b.setAttribute("aria-pressed", String(M.basesOn));
-      const x = div.querySelector('[data-k="cross"]');
-      x.classList.toggle("on", M.crossOn);
-      x.setAttribute("aria-pressed", String(M.crossOn));
-      map.getContainer().classList.toggle("with-crossings", M.crossOn); // its entry in the key
-    };
+    div.innerHTML = seg(["map", "Map"], ["sat", "Satellite"]);
     L.DomEvent.disableClickPropagation(div);
-    div.addEventListener("click", (e) => {
-      const k = e.target?.dataset?.k;
-      if (k === "map" || k === "sat") {
-        const sat = k === "sat";
-        if (sat !== M.sat) {
-          M.sat = sat;
-          localStorage.setItem("fredhub-satellite", sat ? "1" : "0");
-          if (sat) { M.groups[M.kind].remove(); M.satLayer.addTo(map); } else { M.satLayer.remove(); M.groups[M.kind].addTo(map); }
-        }
-      } else if (k === "bases") {
-        M.basesOn = !M.basesOn;
-        localStorage.setItem("fredhub-bases", M.basesOn ? "1" : "0");
-        if (M.basesOn) M.beacons.addTo(map); else M.beacons.remove();
-      } else if (k === "cross") {
-        M.crossOn = !M.crossOn;
-        keepCrossings(M.crossOn);
-        if (M.crossOn) showCrossings(); else { M.crossings.remove(); setNote("", "crossings"); }
-      }
-      sync();
-    });
-    sync();
+    wireButtons(div, { map: () => !M.sat, sat: () => M.sat }, { map: () => setSatellite(map, false), sat: () => setSatellite(map, true) });
     return div;
   };
   c.addTo(map);
+  M.layers = layerButtons(map);
+  $mapbox.after(M.layers);
   const k = L.control({ position: "bottomleft" });
   k.onAdd = () => {
     const div = L.DomUtil.create("div", "map-key");
-    div.innerHTML = MAP_KEY.map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ${MAP_KEY_BASE}</span><span class="k-cross"><i></i> Crossing</span>`;
+    div.innerHTML = MAP_KEY.map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ${MAP_KEY_BASE}</span>${CROSSING_KEY}`;
     return div;
   };
   k.addTo(map);
@@ -392,6 +402,7 @@ export async function showMap(slot) {
     return;
   }
   slot.appendChild($mapbox);
+  if (M.layers) slot.appendChild(M.layers);
   $mapbox.classList.remove("hidden");
   const note = document.createElement("div");
   note.className = "mapnote";

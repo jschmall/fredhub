@@ -3,7 +3,7 @@
 // pages subscribe to the live socket messages they use.
 
 import { api, connectLive, onLive, onLiveState } from "./api.js";
-import { esc, setZone, setSpeedUnits, setStationLabel, withStation } from "./fmt.js";
+import { esc, setZone, setSpeedUnits, setMaxMiles, setStationLabel, withStation } from "./fmt.js";
 import { redirectFor, resolve } from "./router.js";
 import { fromConfig, applyDecoder, tick } from "./sources.js";
 import { sources, config } from "./store.js";
@@ -58,6 +58,7 @@ async function loadConfig() {
     setZone(c.timezone);
     setSpeedUnits(c.speed_units);
     setStationLabel(c.station_label);
+    setMaxMiles(c.approach_max_mi);
     const ver = c.version ?? (await api("api/stats").catch(() => ({}))).version; // hubs before 0.12.0
     renderVersion(ver);
     sources.set(fromConfig(c));
