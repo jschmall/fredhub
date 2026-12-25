@@ -3,7 +3,7 @@ import { esc, num, fmtTime as clock } from "./fmt.js";
 import { count } from "./words.js";
 
 /** Sender of a burst (`via`): colour and name. */
-const SENDERS = { direct: ["var(--src-eot)", "From the train"], repeater: ["var(--accent)", "From a repeater"], unknown: ["var(--muted)", "Unknown sender"] };
+const SENDERS = { direct: ["var(--src-eot)", "From the train"], repeater: ["var(--passing)", "From a repeater"], unknown: ["var(--muted)", "Unknown sender"] };
 const sender = (b) => SENDERS[b.via] || SENDERS.unknown;
 /** Scatter of bursts over time: y = field, colour = sender. */
 export function burstChart(bursts, field, label, fit) {

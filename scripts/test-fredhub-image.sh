@@ -35,7 +35,7 @@ before=$(messages)
 [ "$before" -gt 0 ] || fail "no messages in the database"
 docker exec "$name" sh -c 'test "$(stat -c %u /data/fredhub.sqlite)" = 0' || fail "the database does not belong to root"
 docker exec "$name" sh -c 'cd /usr/share/doc && test -s fredhub/LICENSE && test -s fredhub/NOTICE.md && test -s fredhub/LICENSES.md &&
-  test -s fredhub/leaflet.txt && grep -q "^rusqlite " fredhub/rust-libraries.txt && test -s tini/copyright' || fail "a licence text is missing"
+  test -s fredhub/leaflet.txt && test "$(grep -c "^== " fredhub/fonts.txt)" = 7 && grep -q "^rusqlite " fredhub/rust-libraries.txt && test -s tini/copyright' || fail "a licence text is missing"
 stop
 start
 after=$(messages)

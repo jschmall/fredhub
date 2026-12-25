@@ -12,6 +12,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ## [Unreleased]
 
 ### Added
+- **Railroad colors**: the pages can have the colors of Amtrak, BNSF, CN, CPKC, CSX, Norfolk Southern or Union Pacific. Select the railroad
+  below the light and dark switch, or on a phone in **More**. Each railroad has a light and a dark version. The colors of signals, states and
+  the map do not change. The standard look stays the default, and each browser keeps its own choice. fredhub is not affiliated with any railroad.
 - New page **Playback**: it shows the trains of one rail line in the last 24 hours again, on a map and a track diagram. It has play, pause, four speeds and a
   time bar. You can use it with a keyboard and on a phone.
   - A train has the mark "Measured" only when its front passes a signal site. Between two signal sites, the mark is "Estimated".

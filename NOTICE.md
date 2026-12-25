@@ -38,6 +38,9 @@ fredhub is an independent implementation. No code from the projects below is inc
 
 - **Leaflet** 1.9.4 (BSD-2-Clause), https://leafletjs.com: the map page. Included unmodified in
   `crates/hub/static/vendor/leaflet/` with its license.
+- **Fonts** (SIL Open Font License 1.1), from https://github.com/google/fonts: Archivo, Michroma, Montserrat, Open Sans, Oswald, Raleway and
+  Roboto Condensed, for the headings with railroad colors. They are in `crates/hub/static/vendor/fonts/` with their licenses. Raleway is
+  complete and unmodified; the other files have only the Latin characters and one weight. `scripts/build-fonts.py` makes them.
 - **Highway-Rail Crossing Inventory** of the Federal Railroad Administration, U.S. Department of Transportation (public domain),
   https://data.transportation.gov/d/m2f8-22s6: rail crossings fetched at run time.
 - **OpenStreetMap** data (ODbL), © OpenStreetMap contributors, https://www.openstreetmap.org/copyright:

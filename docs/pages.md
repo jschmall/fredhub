@@ -110,3 +110,15 @@ nearest main line and its name. The backgrounds are OpenStreetMap, Esri (gray) a
 OpenStreetMap dark style is the light one with inverted colors. Settings and privacy: [configuration.md](configuration.md#map-and-privacy).
 
 The theme of the pages follows your system, or you select light or dark. The map follows the theme.
+
+### Railroad colors
+
+The pages can have the colors of a railroad: Amtrak, BNSF, CN, CPKC, CSX, Norfolk Southern or Union Pacific. Select it in the list
+**Railroad colors** below the light and dark switch. On a phone, the list is in **More**. Select **fredhub (standard)** to go back.
+
+- The choice applies to this browser only. Light and dark stay a separate choice.
+- The top of the menu, the open page in the menu, the links and the headings change.
+- The colors of signals, trains, receivers and the map are the same for each railroad.
+- Some colors are approximate. [Railroad colors](technical/web-ui.md#railroad-colors) gives the source of each color.
+
+fredhub is not affiliated with any railroad. The names are trademarks of their owners.

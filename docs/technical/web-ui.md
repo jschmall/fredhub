@@ -59,10 +59,10 @@ Navigation, in four groups:
 - the **receiver status**: one text, "All receivers are on", or how many do not report. Its box names them
 - "Map off" while the map is off
 - the connection state with the time
-- the theme switch
+- the theme switch, and the list of [railroad colors](#railroad-colors)
 
 **Phone** (< 760 px): a top bar with the brand and the receiver status, and a **bottom tab bar** with Live, Trains, Equipment, Signals and More.
-More has the other pages and the theme switch.
+More has the other pages, the theme switch and the list of railroad colors.
 
 **Old routes** still work:
 
@@ -368,7 +368,8 @@ Files: `js/playback-model.js` (rules, no DOM), `js/playback-map.js`, `js/pages/p
 ### Type
 
 - **Font**: system UI stack (`system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`), 14 px base, line height 1.45. Tabular numbers everywhere
-  (`font-variant-numeric: tabular-nums`). No web fonts (offline, no extra requests).
+  (`font-variant-numeric: tabular-nums`). No web fonts in the standard look.
+  With railroad colors, the headings use a font that the hub itself sends. No page loads a font from another server.
 - **Road numbers**: weight 750, the railroad initials smaller and muted (`XR 4417`). Sizes: 30 px (Train hero), 26 px (Live card), 17 px (lists), 14 px
   (inline).
 - **Titles and labels**: page title 20 px / 650, section headers 14 px / 600, labels 11–12 px muted, group labels 11 px upper case with letter spacing.
@@ -383,11 +384,62 @@ Tokens are CSS custom properties, set once for light and once for dark (`data-th
 | `--bg` / `--panel` / `--panel-2` | `#f4f5f7` / `#ffffff` / `#f0f2f5` | `#0e1114` / `#161a1f` / `#1d2228` | page, cards, table day rows |
 | `--text` / `--muted` / `--faint` | `#15191e` / `#5b6674` / `#8a94a1` | `#e7eaee` / `#9aa5b1` / `#6c7682` | text levels |
 | `--line` | `#dfe3e8` | `#2a3038` | borders |
-| `--accent` | `#c2410c` | `#fb923c` | brand, active nav, the passing train |
+| `--accent` | `#c2410c` | `#fb923c` | brand, active nav, links. Railroad colors change it |
+| `--passing` | `#c2410c` | `#fb923c` | the passing train and other states that are orange. Railroad colors do not change it |
 | `--ok` / `--warn` / `--bad` / `--info` | `#15803d` / `#b45309` / `#b91c1c` / `#1d4ed8` | `#4ade80` / `#fbbf24` / `#f87171` / `#93c5fd` | health, disagree, errors, approaching |
 | Source `eot` / `hot` / `dpu` / `itc` | `#1d4ed8` / `#0f766e` / `#a16207` / `#7c3aed` | `#7aa7ff` / `#2dd4bf` / `#f5c04a` / `#b79cff` | source chips and column groups |
 
-The accent stays the orange of fredhub. ITC keeps the violet that bases already use on the map.
+In the standard look, the accent is the orange of fredhub. ITC keeps the violet that bases already use on the map.
+
+### Railroad colors
+
+The user can select the colors of a railroad. This choice is separate from light and dark. `data-railroad` on `<html>` has the code, and
+`localStorage` keeps it as `fredhub-railroad`. If the value is missing or not in the list, the page has the standard look.
+`?railroad=up` in the address shows a railroad and does not save it.
+
+- `css/railroads.css` has the tokens. `js/first.js` sets the attribute before the first paint, and `js/railroads.js` makes the list.
+- A railroad changes only the header, the open page in the menu, the accent, the headings, and the page background and text.
+  Use `--accent` only for links and controls. For a color that has a meaning, use a different token, for example `--passing`.
+- Names only, no logos. The text "Not affiliated with any railroad" stays below the list.
+- `js-tests/railroads.test.mjs` does a check of the contrast, the tokens, the lists of codes and the font licenses.
+
+A maximum of four colors comes from each railroad. "Official" means a document or the website of the railroad, read in December 2026.
+"Approximate" means that there is no official source.
+
+| Railroad | Color | Value | Source |
+|---|---|---|---|
+| Amtrak | Amtrak Blue | `#00537e` | Official: *Paint Scheme and Logo Branding Guide*, December 2017, PMS 302 |
+| Amtrak | Amtrak Red | `#ef3824` | Official: the same guide, PMS 485 |
+| Amtrak | Midnight Blue | `#14243b` | Approximate |
+| BNSF | Orange, black | `#f85d13`, `#2b2926` | Official: [Brand Quick Reference Guide](https://www.bnsf.com/brand2k5/pdf/bnsf-brand-quick-reference-guide.pdf), December 2020 |
+| BNSF | Yellow | `#f7b512` | Official: the same guide, PMS 1235 |
+| CN | Red | `#ed1c24` | [Summary of the CN guide](https://brand-genome.github.io/brands/canadien-national-railway/) by another author, PMS 485 |
+| CN | Black, white | `#000000`, `#ffffff` | The same summary |
+| CPKC | Red, gold | `#c8102e`, `#c9a227` | Approximate |
+| CPKC | Black | `#000000` | Approximate |
+| CSX | Blue | `#003462` | Official: the primary color in the style sheet of [csx.com](https://www.csx.com/) |
+| CSX | Yellow | `#f9a01b` | Official: the secondary color in the same style sheet |
+| Norfolk Southern | Black, white | `#000000`, `#ffffff` | The logos on [norfolksouthern.com](https://www.norfolksouthern.com/). No public guide found |
+| Union Pacific | Yellow, blue, red | `#ffcc00`, `#003399`, `#c61010` | Official: the brand colors in the style sheet of [up.com](https://www.up.com/) |
+| Union Pacific | Harbormist Gray | `#a3a8aa` | Approximate |
+
+These colors are our choice, and do not come from a railroad: the gray line of Norfolk Southern (`#8a8d8f`), the accents of the dark
+versions that are not in the table, the darker CN red for small text (`#c4141b`), and all `--accent-bg` colors.
+
+The fonts are free fonts that look similar, or that a railroad names. All have the SIL Open Font License 1.1.
+
+| Railroad | Font | Reason |
+|---|---|---|
+| Amtrak | Open Sans | Similar to Frutiger, which its guide names |
+| BNSF | Archivo | Our choice. Its guide names Univers and Helvetica, which are not free |
+| CN | Raleway | The summary of its guide names it |
+| CPKC | Montserrat | Our choice. No source names the font of CPKC |
+| CSX | Michroma | Our choice, similar to its logo |
+| Norfolk Southern | Roboto Condensed | Our choice |
+| Union Pacific | Oswald | Our choice, similar to its lettering |
+
+`scripts/build-fonts.py` makes the files in `vendor/fonts`. The license does not permit a changed file with the name "Raleway".
+Thus that file is complete and larger than the other files.
 
 ### Signal aspects
 
@@ -414,7 +466,7 @@ The pages say so in the key and in the text boxes.
 - **Wayside**: a 12 × 24 px symbol. The upper half = signals facing the rising direction, the lower half = the other way. Each half shows the most
   restrictive aspect of that side. A popup lists every device.
 - **Base**: the existing tower symbol in ITC violet, the coverage ring dashed at 6% fill, the beacon ping animation.
-- **Train**: a 9 px band along the line from head to rear (accent for passing, `--info` for approaching, muted for leaving), an arrow at the head, and a
+- **Train**: a 9 px band along the line from head to rear (`--passing` for passing, `--info` for approaching, muted for leaving), an arrow at the head, and a
   label card with direction arrow, lead road number and `+n`.
 - **Station**: a ring with a dot, label "station". The real name stays out of the repository. The instance can show a configured name.
 
@@ -431,7 +483,7 @@ The pages say so in the key and in the text boxes.
 
 ### Accessibility
 
-- Text contrast is ≥ 4.5:1 in both themes, also for muted text.
+- Text contrast is ≥ 4.5:1 in both themes, also for muted text. A test calculates it for each railroad.
 - State is never by color alone: shapes for aspects and confidence, text for states.
 - The keyboard focus is visible.
 - Charts have `aria-label` and a table as an alternative ("Show as table").
