@@ -1,8 +1,8 @@
 # Rail data packs
 
 > **Partly built.** The [export of one line](../line-data.md#export-a-line) and the [import of a pack file](../line-data.md#data-packs) work. The
-> rest is a plan. The import uses the recommended answers of the [open choices](#open-choices). Each of them can still change. It belongs to step 3 of
-> the [roadmap](../roadmap.md). The format can change until the first pack is published.
+> rest is a plan. The owner approved the import with the recommendations of [choices](#choices) 2 to 7. Choices 1 and 8 are open. This work belongs to
+> step 3 of the [roadmap](../roadmap.md). The format can change until the first pack is published.
 
 **Goal.** A person installs fredhub, and it gets the signal sites, directions and signal codes of the lines nearby without files made
 by hand. A person who made such files can give them to others. A value that the user corrected is never replaced.
@@ -110,12 +110,15 @@ local ones stay.
 
 1. The user downloads the line from **Signals**, **Rail information** (built), reads the files, and removes what is not for others.
 2. The user sends them. fredhub never sends them by itself.
-3. A script makes the pack file and checks it:
+3. A script makes the pack file and does a check of it:
    - numbers
    - positions in the area
    - mileposts in order
    - a source for each value
    - no text that looks like an email or an internal address
+
+   The script is not built (issue 37 in the list of the maintainer). The import already refuses incorrect numbers, positions out of the area
+   and values without a source.
 4. A person reviews it. A value becomes `confirmed` only with the evidence above. Two contributors who used the same source are one source.
 
 **A contribution can show where the person lives**, because the line passes near the receiver, and the account that sends it has a
@@ -155,25 +158,26 @@ The program does not store OpenStreetMap data in `itc_waysides` by itself. It mo
 code). An export names OpenStreetMap when the source column has `osm`, as the script writes it. If the user wrote the source in another
 way, or left it empty, the export cannot know it.
 
-## Open choices
+## Choices
 
-Each has a recommendation. None is decided. The import uses the recommendations of 2 to 7.
+The owner approved the import, which uses the recommendations of 2 to 7. **Choices 1 and 8 are open.** The owner must decide them before the first
+pack is published.
 
-| # | Choice | Options | Recommendation |
-|---|---|---|---|
-| 1 | Where do packs live, and with which license? | a) In this repository, MIT. b) In a repository of their own, ODbL. c) As b, but calculate the positions from NTAD geometry, which has no such condition | **b.** It is correct with positions from OpenStreetMap, and data can change without a release. c is possible later: nobody has measured its position error |
-| 2 | File format | a) JSON, one file for each line. b) The two TSV files with more columns. c) A SQLite file | **a.** Evidence for each value makes TSV wide. Git cannot show the changes of c |
-| 3 | How does a pack get to a hub? | a) In the image. b) The user imports a file. c) A button downloads all packs. d) Automatic updates | **b first, then c.** One download of everything does not tell the server which line is near. d would rebuild the trains without a question |
-| 4 | Where does the hub keep pack values? | a) New tables beside the old ones. b) A source column in the old tables. c) Only files, read at each start | **a.** Existing data stays as it is and becomes "local". An older version ignores the new tables, so a rollback works. The code that reads sites must change in one place: a view |
-| 5 | Pack or learned value first? | a) Pack. b) Learned. c) Learned only before an `inferred` value | **a.** It gives the same result on each hub, and the difference is shown. Look again when learning has worked on a second line |
-| 6 | Are `inferred` values used? | a) Yes, and marked. b) Only `confirmed` | **a.** Almost all values are inferred today. b would show nothing |
-| 7 | Keep the `~` of a milepost? | a) A new column for the milepost's confidence. b) No | **a**, together with choice 4. It is a database change |
-| 8 | Which line is first? | a) The confirmed line of the maintainer. b) A line of another person who agrees. c) Wait for several lines | **c, or b.** A single published line shows the area of its receiver. Only the owner of the data can decide a |
+| # | State | Choice | Options | Recommendation |
+|---|---|---|---|---|
+| 1 | **Open** | Where do packs live, and with which license? | a) In this repository, MIT. b) In a repository of their own, ODbL. c) As b, but calculate the positions from NTAD geometry, which has no such condition | **b.** It is correct with positions from OpenStreetMap, and data can change without a release. c is possible later: nobody has measured its position error |
+| 2 | Used | File format | a) JSON, one file for each line. b) The two TSV files with more columns. c) A SQLite file | **a.** Evidence for each value makes TSV wide. Git cannot show the changes of c |
+| 3 | Used: b. The button (c) is not built | How does a pack get to a hub? | a) In the image. b) The user imports a file. c) A button downloads all packs. d) Automatic updates | **b first, then c.** One download of everything does not tell the server which line is near. d would rebuild the trains without a question |
+| 4 | Used | Where does the hub keep pack values? | a) New tables beside the old ones. b) A source column in the old tables. c) Only files, read at each start | **a.** Existing data stays as it is and becomes "local". An older version ignores the new tables, so a rollback works. The code that reads sites must change in one place: a view |
+| 5 | Used | Pack or learned value first? | a) Pack. b) Learned. c) Learned only before an `inferred` value | **a.** It gives the same result on each hub, and the difference is shown. Look again when learning has worked on a second line |
+| 6 | Used | Are `inferred` values used? | a) Yes, and marked. b) Only `confirmed` | **a.** Almost all values are inferred today. b would show nothing |
+| 7 | Used | Keep the `~` of a milepost? | a) A new column for the milepost's confidence. b) No | **a**, together with choice 4. It is a database change |
+| 8 | **Open** | Which line is first? | a) The confirmed line of the maintainer. b) A line of another person who agrees. c) Wait for several lines | **c, or b.** A single published line shows the area of its receiver. Only the owner of the data can decide a |
 
 ## Order of work
 
 1. Export of one line. **Built.**
-2. After choices 1 and 2: the format description, and the script that makes and checks a pack.
-3. After choices 4 to 7: storage, the order of values, and import of a pack file. **Built**, before the choices are final, and before step 2.
-4. After choices 3 and 8: the list of packs, selection by location, the download button.
+2. The script that makes a pack and does a check of it. Not built. It does not need choices 1 and 8.
+3. Storage, the order of values, and import of a pack file, with choices 2 to 7. **Built**, before step 2.
+4. After choices 1 and 8: the list of packs, selection by location, the download button.
 5. Signal codes in packs, after the first evidence for a second railroad.
