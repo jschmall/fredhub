@@ -22,6 +22,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/itc/visits` | Locomotive visits |
 | `/api/itc/waysides`, `/api/itc/waysides/{wiu}` | Waysides now; one with its changes |
 | `/api/itc/waysides/history` | [All waysides of a line over time](#wayside-history) |
+| `/api/playback?line=&since=&until=` | [Trains and signals of one line for a day](#playback) |
 | `/api/itc/line` | [The station's line](#line-geometry) |
 | `/api/itc/lines/learned` | [What the trains show about each line](#learned-lines) |
 | `/api/itc/packets` | Stored ITC packets |
@@ -369,6 +370,36 @@ Cost on a copy of live wayside data (in memory):
 | 7 days (15,071 changes, the day repeated) | 94 ms | 82 ms |
 
 The 51 calls for each WIU of that day take 22 ms.
+
+### Playback
+
+`/api/playback` has what the page Playback shows: the stored trains and signal changes of one line. It has only times that fredhub stored, and no
+calculated positions between them.
+
+| Parameter | Value |
+|---|---|
+| `line` | `railroad:line` as in `lines[].key`. Default: the line of the station, or else the line with the most signal sites. Unknown line: 404 |
+| `until` | End, Unix time in ms. Default: now |
+| `since` | Start. Default and minimum: 24 hours before `until`. After `until`: 400 |
+
+| Field | Content |
+|---|---|
+| `since_ms`, `until_ms`, `data_from_ms` | The range, and the time of the first data of the hub (null: no data) |
+| `line` | The line of this answer, with its directions and mile equations. Null: the hub heard no signal site |
+| `lines` | All lines that you can request |
+| `waysides` | Signal sites: name, milepost, position, `last_ms`, and `states`: a list of `[ms, rising, falling, all]`. The first state is the one at the start |
+| `trains` | `id`, `class` (`train` or `dpu_only`), `direction`, `lead`, `locos`, `unit_addr` |
+| `trains[].heard` | The times when a receiver heard the train: `source`, `start_ms`, `end_ms` |
+| `trains[].points` | The front passed the site `wiu` at `ms`. `sure`: the hub knows this time within 8 s and did not correct it |
+| `trains[].rear` | The rear was at the site `wiu` at `ms` |
+| `other_lines`, `others` | Counts of the trains on other lines, and of the records that are not in `trains`, by class |
+| `itc_gaps` | Times without ITC reception, as `[from, to]` |
+| `truncated` | `trains`: more than 500 trains, the oldest are not there. `signals`: a site had more than 2,000 changes, the oldest are not there |
+
+The meanings of the signal states are inferred, as on the other pages. A code without a known meaning is `unknown`.
+
+Cost on a copy of a real database (506 MB, 59 signal sites, 40 trains, 1,665 states in 24 hours): 13 to 89 ms, 131 kB, or 27 kB with gzip. The request uses a
+read-only connection, so it does not stop the storage of new messages.
 
 ## Train-control radio (ITC)
 

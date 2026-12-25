@@ -354,6 +354,8 @@ export const PAGE_WORDS = {
     text: "The trains that are near now, a map, a track diagram and the trains that passed today." },
   trains: { name: "Trains", href: "#/trains", intro: "Each row is one train that fredhub heard.",
     text: "A list of trains with their time, direction, locomotives, speed and length." },
+  playback: { name: "Playback", href: "#/playback", intro: "The trains of the last 24 hours again, on a map. Places between two signal sites are estimates.",
+    text: "Shows where the trains of one rail line were in the last 24 hours, with a time bar and four speeds." },
   train: { name: "Train details", old: "Train", intro: "",
     text: "All data about one train. Select a train on a different page to open this page." },
   equipment: { name: "Equipment", href: "#/equipment/locos", intro: "Locomotives and rear devices that fredhub heard.",

@@ -115,8 +115,8 @@ export function bannerText(s, fmt = (ms) => new Date(ms).toISOString()) {
   const what = d.filter((k) => s.src[k].last_ms != null).map((k) => `${cap(RX(k))} sent no report after ${fmt(s.src[k].last_ms)}.`);
   if (never.length) what.push(`${cap(list(never.map(RX)))} sent no report after fredhub started.`);
   // the track diagram stays while ITC is live (open question 2): only the map goes
-  return isLive(s, "itc") ? `The map is off. ${what.join(" ")} The map comes back automatically.`
-    : `The map and the track diagram are off. ${what.join(" ")} They come back automatically.`;
+  return isLive(s, "itc") ? `The map of Live is off. ${what.join(" ")} The map comes back automatically.`
+    : `The map and the track diagram of Live are off. ${what.join(" ")} They come back automatically.`;
 }
 
 /** A small observable store around the state, for the shell and the pages. */

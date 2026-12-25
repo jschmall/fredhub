@@ -11,6 +11,18 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- New page **Playback**: it shows the trains of one rail line in the last 24 hours again, on a map and a track diagram. It has play, pause, four speeds and a
+  time bar. You can use it with a keyboard and on a phone.
+  - A train has the mark "Measured" only when its front passes a signal site. Between two signal sites, the mark is "Estimated".
+    fredhub then assumes a constant speed.
+  - Before the first signal site of a train and after the last one, the page shows no place.
+  - A list has the trains that fredhub heard without a place at that time.
+- Hub API: `/api/playback` has the trains and signals of one line for 24 hours or less. See [Playback](docs/technical/http-api.md#playback).
+
+### Changed
+- The message at the top of the pages, for a receiver that does not report, now says that the map **of Live** is off. The map of Playback stays on.
+
 ## [0.35.0] - 2026-12-24
 
 fredhub shows which signal changes are not the rear of the train, and a new installation also decodes the ITC channels that the radio towers name.

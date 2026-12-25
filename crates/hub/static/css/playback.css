@@ -1,0 +1,48 @@
+/* The Playback page. The colors are the tokens of fredhub.css. A measured place is a full shape, an estimated
+   one has a dashed outline and no fill, so the difference does not depend on color. */
+.pb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px 6px; }
+.pb-play { min-width: 76px; font-weight: 650; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
+.pb-time { font-size: 17px; min-width: 15em; }
+.pb-side { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.pb-line { color: var(--muted); font-size: 13px; } .pb-line .input { min-width: 0; max-width: 220px; }
+.pb .btn:disabled { opacity: .5; cursor: default; }
+.pb-bar { padding: 0 14px 10px; }
+.pb-bar input { display: block; width: 100%; margin: 6px 0 2px; accent-color: var(--accent); }
+.pb-bar input:focus-visible, .pb-list a:focus-visible, .pb select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pb-strip { display: block; width: 100%; height: 12px; background: var(--panel-2); border-radius: 3px; }
+.pb-strip .busy { fill: var(--src-itc); }
+.pb-strip .gap { fill: var(--faint); opacity: .45; }
+.pb-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 3px; }
+.pb-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+.pb-grid.nomap { grid-template-columns: minmax(0, 1fr); }
+.pb-mapcard { overflow: hidden; } .pb-map { height: 470px; }
+.pb .small { font-size: 12.5px; } .pb .small p { margin: 6px 0 0; } .pb .small p:first-child { margin-top: 0; }
+.pb-list h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 14px 0 2px; } .pb-list h3:first-child { margin-top: 0; }
+.pb-list ul { list-style: none; margin: 0; padding: 0; } .pb-list li { padding: 8px 0; border-bottom: 1px solid var(--line); } .pb-list li:last-child { border-bottom: 0; }
+.pb-list .body { min-height: 90px; } .pb-list .body > p { margin: 0; }
+.pb-top { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; } .pb-top a { font-weight: 700; } .pb-top .pb-mark { margin-left: auto; }
+.pb-text { font-size: 13px; color: var(--muted); }
+.pb-mark { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 0 7px; border-radius: 4px; border: 1px solid var(--accent); }
+.pb-mark.sure { background: var(--accent); color: var(--panel); }
+.pb-mark.est { border-style: dashed; color: var(--accent); }
+.pb-mark.none { border-color: var(--line); color: var(--muted); }
+/* the map */
+.pb-head i { display: block; width: 18px; height: 18px; margin: 2px; background: var(--accent); clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%); }
+.pb-head.est { border: 2px dashed var(--accent); border-radius: 50%; background: color-mix(in srgb, var(--panel) 88%, transparent); }
+.pb-head.est i { width: 12px; height: 12px; margin: 3px; }
+path.pb-band { stroke: var(--accent); stroke-opacity: .6; stroke-dasharray: 5 4; fill: none; }
+.leaflet-tooltip.pb-lbl { background: var(--panel); color: var(--text); border: 1.5px solid var(--accent); border-radius: 6px; font-weight: 700; font-size: 12.5px; padding: 2px 7px; box-shadow: var(--shadow); }
+.leaflet-tooltip.pb-lbl.est { border-style: dashed; } .leaflet-tooltip.pb-lbl::before { display: none; }
+/* the track diagram */
+.pb-train path { fill: var(--accent); stroke: var(--accent); stroke-width: 1.5; }
+.pb-train.est path { fill: var(--panel); stroke-dasharray: 3 2; }
+.pb-train .pb-tail { stroke: var(--accent); stroke-width: 6; stroke-opacity: .6; stroke-dasharray: 5 4; }
+@media (max-width: 1100px) { .pb-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  .pb-map { height: 280px; }
+  .pb-play { min-height: 40px; } .pb .seg button, .pb-side .btn, .pb-side .input { min-height: 40px; }
+  .pb-bar input { height: 32px; }
+  .pb-time { flex: 1 1 100%; order: 3; font-size: 16px; } .pb-side { order: 4; margin-left: 0; width: 100%; }
+  .pb-top a { min-height: 24px; }
+  .pb-diagram svg.ld { min-width: 900px; }
+}

@@ -15,6 +15,7 @@ mod itc_store;
 mod learn_line;
 mod line_export;
 mod pack;
+mod playback;
 mod raw;
 mod receivers;
 mod serve;
@@ -786,6 +787,7 @@ fn app(state: St) -> Router {
         .route("/api/itc/waysides/history", get(api_itc_wayside_history))
         .route("/api/itc/waysides/{wiu}", get(api_itc_wayside))
         .route("/api/itc/packets", get(api_itc_packets))
+        .route("/api/playback", get(api_playback))
         .route("/api/itc/stats", get(api_itc_stats))
         .route("/api/raw/{kind}", get(api_raw))
         .route(
@@ -2346,6 +2348,36 @@ async fn api_itc_wayside_history(
     )?;
     Ok(match h {
         Some(h) => Json(h).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
+}
+
+#[derive(Deserialize)]
+struct PlaybackQuery {
+    line: Option<String>,
+    since: Option<i64>,
+    until: Option<i64>,
+}
+
+/// The Playback page: trains and signals of one line, at most a day (`playback`). It reads through a
+/// read-only connection on a thread of its own, so messages are stored and pages answered meanwhile.
+async fn api_playback(State(st): State<St>, Query(q): Query<PlaybackQuery>) -> ApiResult<Response> {
+    let until = q
+        .until
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+    let first = until.saturating_sub(playback::MAX_RANGE_MS);
+    let since = q.since.unwrap_or(first).max(first);
+    if since > until {
+        return Ok(bad_request("since: before until"));
+    }
+    let station = st.cfg.lat.zip(st.cfg.lon);
+    let v = tokio::task::spawn_blocking(move || {
+        st.read().playback(q.line.as_deref(), station, since, until)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(match v {
+        Some(v) => Json(v).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     })
 }
