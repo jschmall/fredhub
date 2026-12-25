@@ -227,6 +227,15 @@ pub struct Source {
     pub corridor: CorridorFn,
 }
 
+/// An error of a request without its address: the box around the receiver is in it, and the log
+/// is a text that people send to others.
+fn no_address(e: ureq::Error) -> anyhow::Error {
+    match e {
+        ureq::Error::Status(code, _) => anyhow::anyhow!("status code {code}"),
+        ureq::Error::Transport(t) => anyhow::anyhow!("{}", t.kind()),
+    }
+}
+
 impl Source {
     /// The cached crossings, if they are for this position and radius.
     pub fn load_cache(&self) -> Option<Crossings> {
@@ -237,7 +246,7 @@ impl Source {
         same.then_some(c)
     }
 
-    /// One request, with some tries: the server is often busy.
+    /// One request, with some tries: the server is often busy. Its error does not tell the area.
     fn get(&self, params: &[(&str, &str)], pause: Duration) -> Result<Vec<Value>> {
         let mut wait = pause;
         for n in 1.. {
@@ -250,7 +259,7 @@ impl Source {
             // an answer that is cut off is an error here: it is no JSON
             let r = q
                 .call()
-                .map_err(anyhow::Error::from)
+                .map_err(no_address)
                 .and_then(|r| r.into_json::<Vec<Value>>().map_err(anyhow::Error::from));
             match r {
                 Err(_) if n < TRIES => std::thread::sleep(wait),

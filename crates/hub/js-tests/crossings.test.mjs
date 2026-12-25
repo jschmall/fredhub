@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { crossingName, crossingPopup, crossingsOn, drawCrossings, keepCrossings } from "../static/js/crossings.js";
+import { CROSSING_KEY, crossingName, crossingPopup, crossingsOn, drawCrossings, keepCrossings } from "../static/js/crossings.js";
 
 const C = { id: "000001A", lat: 40.6, lon: -100.5, street: "Main St", highway: "Local", city: "Example City", railroad: "XR", road: true, estimated: false };
 
@@ -35,4 +35,8 @@ test("drawing again replaces the crossings", () => {
   drawCrossings(L, group, [C], "crossings");
   assert.equal(group.layers.length, 1);
   assert.equal(group.layers[0].o.pane, "crossings");
+});
+
+test("the key tells what the two dots are", () => {
+  assert.match(CROSSING_KEY, /<i><\/i>Crossing<.*<i class="foot"><\/i>Crossing for people on foot</);
 });

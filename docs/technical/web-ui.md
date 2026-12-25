@@ -206,7 +206,8 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - each train as a band from front to rear, with an arrow and its first locomotive number
   - with **Rail crossings** on: a dot for each crossing (`js/crossings.js`, one canvas). It is off at first; the browser keeps the choice
 
-  The controls are Map / Satellite, Radio towers and Rail crossings. A key has the signal names.
+  The controls are Map / Satellite, Radio towers and Rail crossings. A key has the signal names and the crossing dots; on a phone it is under
+  the map. On a narrow map, the controls hide while a box is open.
 - **Trains now** (right): one card for each train.
   - First the direction and the state. Then one or two sentences that tell where the train is and when it arrives.
     With `near`, one more sentence names the street: "The front is near …", or "The front was near … at" the time of the last signal.
@@ -214,6 +215,7 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - "Technical details" has the rest: mile markers, brake air pressure, front device, remote locomotives, signal sites passed.
 - **Parked trains** come last. A button in the header of "Trains now" hides them on the list, the map and the track diagram (`parkedButton`; the
   browser keeps the choice as `fredhub-live-parked`). The number in the page header stays. An EOT message with motion makes the train a usual one at once. A parked train has no speed.
+  A train that moves again (`was_parked`) stays while fredhub hears its rear device. It shows as "Still nearby" if it passed the receiver before.
 - **States**: On the way, Here now, Just passed and Position unknown come from the API `state`, and Parked from `parked`. The page makes "Moves away" itself. In that case the
   API says `passing`, but the first signal site of the train is already past the receiver.
 - **Track diagram** (full width): the line as a straight line in mile-marker order. The receiver is a dashed line, the signals for each direction are

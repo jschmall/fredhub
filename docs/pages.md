@@ -45,7 +45,7 @@ Write a position and select the button. You do not need a receiver, so you can u
 - **The map on Live** shows only while the EOT, HOT *and* ITC receivers are all on, and it needs your position. Otherwise Live shows
   a table. The track diagram needs only ITC, your position and rail information for your line.
 - **Parked trains:** Live shows a train as "Parked" when its rear device reports no motion for 30 minutes. A button in "Trains now" hides
-  these trains. A hidden train comes back when it moves. fredhub knows this only from the rear device, not from signals. A rear device that is not
+  these trains. A hidden train comes back when it moves, and it stays until fredhub does not hear its rear device for 10 minutes. fredhub knows this only from the rear device, not from signals. A rear device that is not
   on a train can also show as parked.
 - **Rail crossings:** the button on the map of Live shows the open public crossings at road level, from the inventory of the Federal Railroad
   Administration. A crossing can be missing (about 1 of 6 has no position in the inventory) or can have a wrong position or street name.

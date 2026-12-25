@@ -859,23 +859,51 @@ impl Db {
         Ok(out)
     }
 
-    /// The newest EOT frames of a unit in a time range without motion between them, (first, last)
-    /// time. Copies of a repeater count: they have the same data. Not over a silence longer than
-    /// `gap_ms`: the unit could have moved. None when the newest frame reports motion.
-    pub fn still(&self, unit: i64, from: i64, to: i64, gap_ms: i64) -> Result<Option<(i64, i64)>> {
+    /// When an EOT unit stood still in a time range. Copies of a repeater count: they have the same
+    /// data. A silence longer than `gap_ms` ends a standstill: the unit could have moved.
+    pub fn still(&self, unit: i64, from: i64, to: i64, gap_ms: i64, min_ms: i64) -> Result<Still> {
         let mut st = self.conn.prepare_cached(
             "SELECT ts_ms, motion FROM frames
              WHERE unit_addr = ?1 AND ts_ms BETWEEN ?2 AND ?3 AND kind IS NOT 'hot'
              ORDER BY ts_ms DESC, id DESC",
         )?;
         let mut rows = st.query(params![unit, from, to])?;
-        let mut out: Option<(i64, i64)> = None;
-        while let Some(r) = rows.next()? {
-            let (ts, motion): (i64, Option<i64>) = (r.get(0)?, r.get(1)?);
-            if motion.unwrap_or(0) != 0 || out.is_some_and(|(first, _)| first - ts > gap_ms) {
-                break;
+        let mut out = Still::default();
+        // the run of frames without motion that the walk back in time is in: (first, last) time
+        let mut run: Option<(i64, i64)> = None;
+        let mut newest = true;
+        loop {
+            let row = rows.next()?;
+            let f: Option<(i64, bool)> = match row {
+                Some(r) => Some((r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0) != 0)),
+                None => None,
+            };
+            if let Some((ts, _)) = f {
+                out.heard_ms.get_or_insert(ts);
             }
-            out = Some((ts, out.map_or(ts, |o| o.1)));
+            if let (Some((first, last)), Some((ts, false))) = (run, f) {
+                if first - ts <= gap_ms {
+                    run = Some((ts, last));
+                    continue;
+                }
+            }
+            // the run ends here
+            if let Some(r) = run.take() {
+                if newest {
+                    out.now = Some(r);
+                } else if r.1 - r.0 >= min_ms {
+                    out.before = Some(r);
+                }
+            }
+            match f {
+                None => break,
+                Some(_) if out.before.is_some() => break,
+                Some((ts, false)) => {
+                    newest = newest && out.heard_ms == Some(ts);
+                    run = Some((ts, ts));
+                }
+                Some(_) => newest = false,
+            }
         }
         Ok(out)
     }
@@ -905,6 +933,17 @@ impl Db {
     }
 }
 
+/// The standstills of a rear device, see [`Db::still`]. Each is the (first, last) time.
+#[derive(Debug, Default, PartialEq)]
+pub struct Still {
+    /// The newest EOT frame.
+    pub heard_ms: Option<i64>,
+    /// The one that the newest frame is in, however short.
+    pub now: Option<(i64, i64)>,
+    /// The latest one before that, of `min_ms` or longer.
+    pub before: Option<(i64, i64)>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -912,6 +951,32 @@ mod tests {
 
     fn msg(unit: i64, p: i64, motion: bool) -> Value {
         json!({"schema":1,"type":"eot","station":"test","eot":{"unit_addr":unit,"pressure_psig":p,"motion":motion}})
+    }
+
+    #[test]
+    fn standstills_of_a_unit() {
+        let min = 60_000;
+        let still = |frames: &[(i64, bool)]| {
+            let mut db = Db::open(":memory:", 120_000).unwrap();
+            for (t, m) in frames {
+                db.insert(t * min, msg(7, 80, *m)).unwrap();
+            }
+            let s = db.still(7, 0, 1_000 * min, 10 * min, 30 * min).unwrap();
+            let m = |r: Option<(i64, i64)>| r.map(|r| (r.0 / min, r.1 / min));
+            (s.heard_ms.map(|t| t / min), m(s.now), m(s.before))
+        };
+        let run = |a: i64, b: i64, m: bool| (a..=b).step_by(5).map(move |t| (t, m));
+        assert_eq!(still(&[]), (None, None, None));
+        // stands now, and stood long before that
+        let mut f: Vec<_> = run(5, 45, false).chain([(50, true)]).collect();
+        assert_eq!(still(&f), (Some(50), None, Some((5, 45))));
+        f.extend(run(55, 65, false));
+        assert_eq!(still(&f), (Some(65), Some((55, 65)), Some((5, 45))));
+        // a silence ends a standstill; a short one is not kept
+        let f: Vec<_> = run(5, 40, false).chain(run(60, 80, false)).collect();
+        assert_eq!(still(&f), (Some(80), Some((60, 80)), Some((5, 40))));
+        let f: Vec<_> = run(5, 25, false).chain([(30, true)]).collect();
+        assert_eq!(still(&f), (Some(30), None, None));
     }
 
     #[test]
