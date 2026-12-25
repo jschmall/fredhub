@@ -222,6 +222,56 @@ fn a_rear_device_without_motion_for_30_minutes_is_parked() {
     assert_eq!(a[0]["parked"]["since_ms"].as_i64(), Some(T + 30 * MIN));
 }
 
+/// The live list at the last minute for a rear device that passes at minute 5 and says each minute whether it moves.
+fn device(minutes: i64, motion: impl Fn(i64) -> bool) -> Vec<Value> {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    for i in 0..=minutes {
+        // strongest when it passes, then far weaker: `nearby` does not keep it
+        let rf = if i == 5 { -10.0 } else { -45.0 };
+        let msg = json!({"type": "eot", "freq_offset_hz": 100.0, "rf_dbfs": rf, "repeater": false,
+            "eot": {"unit_addr": 12345, "pressure_psig": 80, "motion": motion(i)}});
+        db.insert(T + i * MIN, msg).unwrap();
+    }
+    let db = std::sync::Mutex::new(db);
+    let now = T + minutes * MIN + 10_000;
+    let full = crate::train_model::Update::Full;
+    crate::train_model::update(&db, full, now, 30 * MIN, &[], None).unwrap();
+    let live = db.lock().unwrap().live_now(now, None).unwrap().0;
+    live
+}
+
+#[test]
+fn a_train_that_moves_again_stays_while_it_is_heard() {
+    // it passed at minute 5, stands from 10 to 49, then moves
+    let a = device(75, |i| !(10..50).contains(&i));
+    assert_eq!(a.len(), 1, "{a:#?}");
+    assert!(a[0]["parked"].is_null());
+    assert_eq!(a[0]["state"], "heard");
+    assert_eq!(a[0]["was_parked"]["since_ms"].as_i64(), Some(T + 10 * MIN));
+    assert_eq!(a[0]["was_parked"]["last_ms"].as_i64(), Some(T + 49 * MIN));
+    assert!(a[0]["leave_ms"].is_null());
+    // a train that stood for less than 30 minutes, or not at all, leaves as before
+    assert!(device(75, |i| !(10..35).contains(&i)).is_empty());
+    assert!(device(75, |_| true).is_empty());
+}
+
+#[test]
+fn a_long_stop_does_not_undo_that_a_train_moved() {
+    // 10 of 131 messages with motion
+    let a = device(130, |i| i < 10);
+    assert_eq!(a.len(), 1, "{a:#?}");
+    assert_eq!(a[0]["eot"]["kind"], "train");
+    assert_eq!(a[0]["parked"]["since_ms"].as_i64(), Some(T + 10 * MIN));
+    // one message with motion after the stop does not take an idle device off the list
+    let a = device(130, |i| i == 129);
+    assert_eq!(a[0]["eot"]["kind"], "idle");
+    assert!(a[0]["parked"].is_null() && a[0]["was_parked"].is_object());
+    // single messages with motion are no movement
+    let a = device(130, |i| i == 20 || i == 60);
+    assert_eq!(a[0]["eot"]["kind"], "idle");
+    assert_eq!(device(130, |_| false)[0]["eot"]["kind"], "idle");
+}
+
 #[test]
 fn a_parked_train_stays_where_it_stopped() {
     // southbound at 30 mph, 2 mi out at T - 4 min; the rear device stands from then on
@@ -251,6 +301,47 @@ fn a_parked_train_stays_where_it_stopped() {
     // the device is not heard for 10 minutes: gone
     r["parked"] = json!({"since_ms": stop, "last_ms": now - 10 * MIN});
     assert!(state(&r).is_none());
+}
+
+#[test]
+fn a_train_that_stopped_before_the_station_goes_on_from_there() {
+    // southbound at 30 mph, past the last signal before the station when it stops for 45 minutes
+    let mut full = tm::inputs(vec![]);
+    tm::run(&mut full, false, 30.0, T, 150);
+    let stop = T - 100_000;
+    let before = at(&full, stop, stop).unwrap();
+    let mut r = records(&known(&full, stop)).remove(0);
+    let go = stop + 45 * MIN;
+    let mut state = |now: i64| {
+        r["was_parked"] = json!({"since_ms": stop, "last_ms": go, "heard_ms": now});
+        activate(&r, &geo(&full), now)
+    };
+    // the time of the stop does not count: a quarter mile in 30 seconds
+    let a = state(go + 30_000).unwrap();
+    assert_eq!(a["state"], "approaching");
+    let mi = |r: &Value| r["distance_mi"].as_f64().unwrap();
+    assert!((mi(&before) - mi(&a) - 0.25).abs() < 0.11, "{a:#?}");
+    assert!(a["eta_s"].as_f64().unwrap() > 40.0 && a["hidden"].is_null());
+    assert_eq!(a["was_parked"]["last_ms"].as_i64(), Some(go));
+    // it passes the station after the stop, not during it
+    let a = state(go + 3 * MIN).unwrap();
+    assert_eq!(a["state"], "passing");
+    let head = a["head_ms"].as_i64().unwrap();
+    assert!((head - (T + 45 * MIN)).abs() < MIN, "{}", head - go);
+    // no signal change where one was due: the place is not known, but the train is heard
+    let a = state(go + 60 * MIN).unwrap();
+    assert_eq!(a["state"], "heard");
+    assert_eq!(a["none"]["position"], "moved_after_stop");
+    assert!(a["position"].is_null() && a["eta_s"].is_null() && a["leave_ms"].is_null());
+    // the device is not heard for 10 minutes: gone
+    r["was_parked"]["heard_ms"] = json!(go + 50 * MIN);
+    assert!(activate(&r, &geo(&full), go + 60 * MIN).is_none());
+    // a signal changed during the stop: not parked then, but it stays when it moves again
+    r["was_parked"] = json!({"since_ms": stop - 60 * MIN, "last_ms": go, "heard_ms": go});
+    assert_eq!(
+        activate(&r, &geo(&full), go).unwrap()["state"],
+        "approaching"
+    );
 }
 
 #[test]
@@ -542,65 +633,106 @@ fn a_train_on_the_second_line_approaches() {
     assert_eq!(at(T + MIN)["state"], "passing");
 }
 
-/// The parked trains of a private database (FREDHUB_PARKED_DB: a copy, it is opened for writing),
-/// each 5 minutes of its last FREDHUB_PARKED_DAYS (2). FREDHUB_STATION=lat,lon as for `prod_copy`.
-/// FREDHUB_PARKED_OUT: a folder for `trains-active.json`, the newest list with a parked train.
+/// What the live list showed on a private copy of a database, step by step: each record is built
+/// from the data up to that time only, as in a running hub. No hub, no network.
+/// `FREDHUB_PARKED_DB=copy.sqlite FREDHUB_STATION=lat,lon FREDHUB_PARKED_OUT=file.jsonl`, and
+/// `FREDHUB_PARKED_DAYS` (7), `FREDHUB_PARKED_STEP_S` (300). One line for each step, for a comparison
+/// of two versions; the output has real units and places.
 #[test]
 #[ignore]
-fn prod_parked() {
-    let Ok(path) = std::env::var("FREDHUB_PARKED_DB") else {
-        eprintln!("SKIP: FREDHUB_PARKED_DB not set");
+fn prod_live() {
+    use std::io::Write;
+    let var = |k: &str| std::env::var(k).ok();
+    let (Some(path), Some(out)) = (var("FREDHUB_PARKED_DB"), var("FREDHUB_PARKED_OUT")) else {
+        eprintln!("SKIP: FREDHUB_PARKED_DB or FREDHUB_PARKED_OUT not set");
         return;
     };
-    let station = std::env::var("FREDHUB_STATION").ok().and_then(|s| {
+    let station = var("FREDHUB_STATION").and_then(|s| {
         let (a, b) = s.split_once(',')?;
         a.trim().parse().ok().zip(b.trim().parse().ok())
     });
-    let days: i64 = std::env::var("FREDHUB_PARKED_DAYS")
-        .ok()
-        .and_then(|d| d.parse().ok())
-        .unwrap_or(2);
-    let db = Db::open(&path, 120_000).unwrap();
-    let end: i64 = db
+    let num = |k: &str, d: i64| var(k).and_then(|v| v.parse().ok()).unwrap_or(d);
+    let step = num("FREDHUB_PARKED_STEP_S", 300) * 1000;
+    let newest = "SELECT MAX(ts_ms) FROM frames";
+    let end: i64 = Db::open(&path, 120_000)
+        .unwrap()
         .conn
-        .query_row("SELECT MAX(ts_ms) FROM frames", [], |r| r.get(0))
+        .query_row(newest, [], |r| r.get(0))
         .unwrap();
-    let (mut seen, mut steps, mut slowest) = (std::collections::BTreeMap::new(), 0, 0.0f64);
-    let mut newest = None;
-    let mut t = end - days * 1440 * MIN;
-    while t <= end {
-        let t0 = std::time::Instant::now();
-        let (a, locos) = db.live_now(t, station).unwrap();
-        slowest = slowest.max(t0.elapsed().as_secs_f64() * 1000.0);
-        steps += 1;
-        for r in a.iter().filter(|r| r["parked"].is_object()) {
-            let k = (r["id"].as_i64(), r["parked"]["since_ms"].as_i64());
-            let e = seen.entry(k).or_insert((r.clone(), 0));
-            *e = (r.clone(), e.1 + 1);
+    let from = end - num("FREDHUB_PARKED_DAYS", 7) * 1440 * MIN;
+    let times: Vec<i64> = (from..=end).step_by(step as usize).collect();
+    let list = |db: &Db, t: i64| {
+        let mut inp = db
+            .train_inputs(t - 360 * MIN, t, 360 * MIN, 15 * MIN, &[], station)
+            .unwrap()
+            .until(t);
+        for e in &mut inp.eot {
+            let pts = db
+                .unit_points(e.train.unit_addr, e.train.start_ms, t.min(e.train.end_ms))
+                .unwrap();
+            let own: Vec<_> = pts.iter().filter(|p| !p.hot).collect();
+            let pass = crate::db::Pass {
+                id: 1,
+                unit_addr: e.train.unit_addr,
+                station: None,
+                start_ms: e.train.start_ms,
+                end_ms: pts.last().map_or(t, |p| p.ts_ms),
+                frames: own.len() as i64,
+                min_pressure: None,
+                max_pressure: None,
+                last_pressure: None,
+                moving_frames: own.iter().filter(|p| p.motion).count() as i64,
+                hot_frames: (pts.len() - own.len()) as i64,
+                clean_frames: 0,
+            };
+            e.train = trains::group(&[pass], 15 * MIN).remove(0);
+            e.train.settle(&pts);
+            let a = trains::analyse(&pts, e.train.kind, &[]);
+            (e.closest, e.fits) = (a.closest, a.fits);
         }
-        if a.iter().any(|r| r["parked"].is_object()) {
-            newest = Some(json!({"now_ms": t, "model_ready": true, "trains": a, "locos": locos}));
+        let mut recs = records(&inp);
+        for r in &mut recs {
+            db.add_nearby(r, t).unwrap();
+            db.add_parked(r, t).unwrap();
         }
-        t += 5 * MIN;
-    }
-    for (r, n) in seen.values() {
-        let p = &r["parked"];
-        eprintln!(
-            "id {} kind {} sites {} moving {}/{} still {} min, seen {n}x, position error {}",
-            r["id"],
-            r["eot"]["kind"],
-            r["waysides"].as_array().map_or(0, Vec::len),
-            r["moving_frames"],
-            r["eot_frames"],
-            (p["last_ms"].as_i64().unwrap() - p["since_ms"].as_i64().unwrap()) / MIN,
-            r["position"]["error_mi"],
-        );
-    }
-    eprintln!(
-        "{} parked stops in {steps} lists, slowest list {slowest:.0} ms",
-        seen.len()
-    );
-    if let (Ok(dir), Some(v)) = (std::env::var("FREDHUB_PARKED_OUT"), newest) {
-        std::fs::write(format!("{dir}/trains-active.json"), v.to_string()).unwrap();
-    }
+        let g = Geo::new(inp.lines, inp.waysides, station);
+        let a = active(&recs, &g, t);
+        // rear devices heard now that no active train has
+        let ids: Vec<_> = a.iter().map(|r| &r["parts"]).collect();
+        let off = recs.iter().filter(|r| {
+            let end = r["eot"]["end_ms"].as_i64();
+            end.is_some_and(|e| t - e < ACTIVE_MS) && !ids.contains(&&r["parts"])
+        });
+        let off: Vec<Value> = off
+            .map(|r| {
+                json!({"parts": r["parts"], "unit": r["unit_addr"], "kind": r["eot"]["kind"],
+                    "parked": r["parked"], "was_parked": r["was_parked"],
+                    "heads": heads(r).collect::<Vec<_>>()})
+            })
+            .collect();
+        json!({"t": t, "off": off, "trains": a.iter().map(|r| json!({
+            "parts": r["parts"], "unit": r["unit_addr"], "kind": r["eot"]["kind"], "state": r["state"],
+            "hidden": r["hidden"], "parked": r["parked"], "was_parked": r["was_parked"], "head_ms": r["head_ms"],
+            "clear_ms": r["clear_ms"], "mp": r["position"]["mp_cont"], "err": r["position"]["error_mi"],
+            "dir": r["direction"]["value"], "eta": r["eta_s"], "last": r["last_ms"],
+        })).collect::<Vec<_>>()})
+    };
+    let lines: Vec<String> = std::thread::scope(|s| {
+        let part = times.len().div_ceil(4).max(1);
+        let jobs: Vec<_> = times
+            .chunks(part)
+            .map(|c| {
+                s.spawn(|| {
+                    let db = Db::open(&path, 120_000).unwrap();
+                    c.iter()
+                        .map(|t| list(&db, *t).to_string())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    });
+    let mut f = std::fs::File::create(out).unwrap();
+    writeln!(f, "{}", lines.join("\n")).unwrap();
+    eprintln!("{} lists", lines.len());
 }

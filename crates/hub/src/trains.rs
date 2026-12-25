@@ -56,6 +56,36 @@ pub struct Train {
     pub last_pressure: Option<i64>,
 }
 
+/// Messages with motion this far apart, with no message without motion between them, are a movement.
+const MOVE_MIN_MS: i64 = 30_000;
+/// Over a longer silence, two messages are not one movement.
+const MOVE_GAP_MS: i64 = 600_000;
+
+impl Train {
+    /// An idle unit that moved is a train, however long it stood after or before: a long stop must
+    /// not take away its place and direction. Single messages with motion (a jolt, a wrong bit) are
+    /// no movement. `pts`: the unit's frames, oldest first.
+    pub fn settle(&mut self, pts: &[Point]) {
+        if self.kind != Kind::Idle || self.moving_frames == 0 {
+            return;
+        }
+        let (mut first, mut last) = (None, 0);
+        for p in pts.iter().filter(|p| !p.hot) {
+            if !p.motion {
+                first = None;
+                continue;
+            }
+            let start = first.filter(|_| p.ts_ms - last <= MOVE_GAP_MS);
+            let start = start.unwrap_or(p.ts_ms);
+            if p.ts_ms - start >= MOVE_MIN_MS {
+                self.kind = Kind::Train;
+                return;
+            }
+            (first, last) = (Some(start), p.ts_ms);
+        }
+    }
+}
+
 /// Merge passes (oldest first) of each unit whose gaps are shorter than `gap_ms`.
 pub fn group(passes: &[Pass], gap_ms: i64) -> Vec<Train> {
     let mut open: std::collections::HashMap<i64, usize> = Default::default();

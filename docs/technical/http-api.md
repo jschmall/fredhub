@@ -177,7 +177,7 @@ A record without an EOT gives the reason of the EOT for each EOT value.
 - `eot_possible` (`unit`, `start_ms`, `end_ms`, `confidence`): an EOT that joined while the train approached
 
 **`active`** is there while the train is in the active set: `state`, `position`, `rear_position`, `eta_s`, `eta_error_s`, `eta_ms`, `distance_mi`,
-`hidden`, `last_ms`, `nearby`, `parked` (as in [`/api/trains/active`](#active-trains)).
+`hidden`, `last_ms`, `nearby`, `parked`, `was_parked` (as in [`/api/trains/active`](#active-trains)).
 
 `/api/trains/{unit}/{start_ms}` (an EOT presence) was removed in 0.20.0. It answers 410 and names the lookup below.
 
@@ -239,11 +239,22 @@ stays with `state` `heard` and `nearby` (`stopped_ms`: the first burst without m
 
 **Parked.** `parked` is there when the rear device reported no motion for 30 minutes or more: `since_ms` is its first message without motion,
 `last_ms` its newest message. The train stays with `state` `heard` until `last_ms` is 10 minutes old, also when the device never moved
-(`eot.kind` `idle`). One message with motion ends it. Repeater copies count, because they have the same data. HOT commands do not count.
+(`eot.kind` `idle`). One message with motion ends `parked`. Repeater copies count, because they have the same data. HOT commands do not count.
 
 - A silence of more than 10 minutes starts the 30 minutes again, because the train can move in that time.
 - `position` is where the front was when the rear stopped. There is no `eta_s`, `leave_ms` or `hidden`.
 - A train without a rear device is never parked. Also, a train is not parked if its front passed a signal more than 5 minutes after `since_ms`.
+
+**Moves again.** After such a stop the train has `was_parked`: `since_ms` and `last_ms` of the stop, and `heard_ms`, the newest message of the rear
+device. The train stays until `heard_ms` is 10 minutes old, also if its front passed the station before the stop. It has no `leave_ms` and no `hidden`.
+
+- A train that had passed goes to `state` `heard` 5 minutes after `clear_ms`. A train that had not passed can be `approaching` again.
+- The time of the stop does not move `position` on. If the train does not pass the next signal site in the time that it needs plus 10 minutes, there
+  is no `position`, and `none.position` is `moved_after_stop`.
+- A stop of less than 30 minutes does not change when a train leaves the list.
+
+`eot.kind` is `idle` if less than 10% of the messages have motion. But if two messages 30 seconds or more apart have motion, with no message
+without motion between them, it is `train`. So a long stop does not take away the place and the direction of a train.
 
 ### Fields and the receiver each needs
 

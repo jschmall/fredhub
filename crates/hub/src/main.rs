@@ -1781,8 +1781,10 @@ impl TrainsQuery {
 
 fn train_json(db: &Db, t: &trains::Train, tracks_m: &[f64], with_bursts: bool) -> Result<Value> {
     let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
+    let mut t = t.clone();
+    t.settle(&pts);
     let a = trains::analyse(&pts, t.kind, tracks_m);
-    let mut v = serde_json::to_value(t)?;
+    let mut v = serde_json::to_value(&t)?;
     v["transmitters"] = serde_json::to_value(&a.transmitters)?;
     v["speed"] = a.doppler().json;
     if with_bursts {
