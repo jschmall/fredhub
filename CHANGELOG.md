@@ -56,6 +56,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
   reported motion.
 - Train details, **Movement of the train**: the chart did not show a signal change that is not the rear of the train, if the change was not late.
   It now has a cross, and the text below the chart tells how many there are.
+- On a phone, the map of the Live page does not show at the bottom of the other pages any more.
 
 ## [0.35.0] - 2026-12-24
 
