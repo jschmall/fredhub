@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Fixed
+- Train details, **Movement of the train**: the chart did not show a signal change that is not the rear of the train, if the change was not late.
+  It now has a cross, and the text below the chart tells how many there are.
+
 ## [0.35.0] - 2026-12-24
 
 fredhub shows which signal changes are not the rear of the train, and a new installation also decodes the ITC channels that the radio towers name.
