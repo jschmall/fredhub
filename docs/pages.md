@@ -45,7 +45,7 @@ Write a position and select the button. You do not need a receiver, so you can u
 - **The map on Live** shows only while the EOT, HOT *and* ITC receivers are all on, and it needs your position. Otherwise Live shows
   a table. The track diagram needs only ITC, your position and rail information for your line.
 - **Parked trains:** Live shows a train as "Parked" when its rear device reports no motion for 30 minutes. A button in "Trains now" hides
-  these trains. A hidden train comes back when it moves. fredhub knows this only from the rear device, not from signals. A rear device that is not
+  these trains. A hidden train comes back when it moves, and it stays until fredhub does not hear its rear device for 10 minutes. fredhub knows this only from the rear device, not from signals. A rear device that is not
   on a train can also show as parked.
 - **More than one line:** Live and Trains show when a train passes you on the nearest line, and on each other line that passes you at most
   3 miles away. Live has a track diagram for each. fredhub needs the rail information of each line. A train on a line farther away has no arrival time.

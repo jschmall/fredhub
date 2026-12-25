@@ -202,6 +202,7 @@ export const REASONS = {
   place_not_known: "fredhub does not know yet where trains on this rail line pass the station.",
   too_far_time: "This page shows trains that are about 20 minutes away or less.",
   too_far: "This page shows trains up to 15 miles away.",
+  moved_after_stop: "The train moved after a long stop, and fredhub did not hear it pass a signal since then.",
   not_closing: "It does not come nearer.",
   no_handover_near_head: "No locomotive radio matches the time of this train.",
   eot_joined_early: "fredhub did not hear the rear device pass the station.",

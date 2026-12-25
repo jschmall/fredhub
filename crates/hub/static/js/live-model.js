@@ -79,7 +79,10 @@ export function applyLive(s, m) {
       if (t.unit_addr === e.unit_addr) {
         if (Number.isFinite(e.pressure_psig)) t.last_pressure = e.pressure_psig;
         t.live_motion = !!e.motion;
-        if (e.motion) delete t.parked; // it moves: back in the list at once, before the hub's update
+        if (e.motion && t.parked) { // it moves: back in the list at once, before the hub's update
+          t.was_parked = t.parked;
+          delete t.parked;
+        }
         t.live_eot_ms = m.ts_ms;
         hit = true;
       }
@@ -160,6 +163,7 @@ export function stateOf(t) {
   if (t.parked) return "parked";
   if (movesAway(t)) return "away";
   if (t.nearby) return "nearby"; // stopped near the station after it passed
+  if (t.was_parked && t.state === "heard" && t.clear_ms != null) return "nearby"; // passed, was parked, moves again
   if (t.state === "passing" && t.head_ms == null) return "heard"; // on a line without the station
   return STATES[t.state] ? t.state : "heard";
 }
@@ -254,11 +258,11 @@ export function stateParts(t, src) {
   } else if (k === "away") {
     const p = placeOn(t), c = p.cont ?? p.mp, d = t.position?.mp_cont != null ? Math.abs(t.position.mp_cont - c) : null;
     out.push(d != null ? `It is ${miles(d)} from ${at}.` : "", "fredhub did not hear it pass.");
-  } else if (k === "leaving" && t.clear_ms != null && t.eot?.closest && src.visible("eot")) {
+  } else if ((k === "leaving" || (k === "nearby" && !t.nearby)) && t.clear_ms != null && t.eot?.closest && src.visible("eot")) {
     out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}.`);
-  } else if ((k === "passing" || k === "leaving") && t.head_ms != null && itc) {
+  } else if ((k === "passing" || k === "leaving" || (k === "nearby" && !t.nearby)) && t.head_ms != null && itc) {
     out.push(`The front passed ${at} at ${fmtHm(t.head_ms)}.`);
-  } else if (k === "nearby" && src.visible("eot")) {
+  } else if (k === "nearby" && t.nearby && src.visible("eot")) {
     out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}, then the train stopped at ${fmtHm(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtHm(t.nearby.last_ms)}.`);
   } else if (k === "parked") {
     if (src.visible("eot")) out.push(`The rear device reports no motion since ${fmtHm(t.parked.since_ms)}.`);
@@ -270,6 +274,7 @@ export function stateParts(t, src) {
     const eot = t.eot && src.visible("eot"), dpu = !eot && t.dpu && src.visible("dpu");
     if (eot || dpu) out.push(`fredhub hears the ${eot ? "rear device" : "remote locomotives"} of this train.`, `First heard: ${fmtHm(eot ? t.eot.start_ms : t.dpu.start_ms)}.`);
   }
+  if (t.was_parked && k !== "parked" && src.visible("eot")) out.push(`The train was parked until ${fmtHm(t.was_parked.last_ms)}.`);
   return { key: k, badge: stateBadge(STATES[k] ? k : "heard"), line: out.filter(Boolean).join(" ") };
 }
 

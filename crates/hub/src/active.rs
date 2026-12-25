@@ -17,6 +17,8 @@
 //! A train whose rear device reported no motion for [`STILL_MS`] is `heard` with `parked`: it stays,
 //! where it stopped, while the device is heard, also when the device never moved. Any frame with
 //! motion ends that. A train without a rear device is never parked: silence proves nothing.
+//! After such a stop (`was_parked`) the train stays too while the device is heard, also when its
+//! front passed the station before the stop. The time that it stood does not move it on.
 //!
 //! The head position is the last wayside the head passed, moved on at the speed of the last
 //! [`FIT_WAYSIDES`] waysides for at most [`EXTRAPOLATE_MI`] and never past the next wayside of
@@ -72,6 +74,9 @@ pub const LOCO_RECENT_MS: i64 = 15 * MIN;
 pub const STILL_MS: i64 = 30 * MIN;
 /// A signal change of the head this long after the rear stopped: the two do not fit one parked train.
 const STILL_HEAD_MS: i64 = 5 * MIN;
+/// A train that moves again must reach the next wayside within this time more than its old speed
+/// needs. After that its place is not known.
+const RESUME_SLACK_MS: i64 = 10 * MIN;
 /// A visit longer than this without a handover looks parked.
 const PARKED_MS: i64 = 60 * MIN;
 
@@ -253,24 +258,39 @@ fn parked_since(r: &Value, now: i64) -> Option<i64> {
         r["parked"]["since_ms"].as_i64()?,
         r["parked"]["last_ms"].as_i64()?,
     );
-    let head = r["waysides"].as_array().into_iter().flatten();
-    let head = head
-        .filter_map(|w| w["head_ms"].as_i64())
-        .filter(|h| *h <= now)
-        .max();
     (last - since >= STILL_MS
         && now - last < ACTIVE_MS
-        && head.map_or(true, |h| h <= since + STILL_HEAD_MS))
+        && !heads(r).any(|h| h <= now && h > since + STILL_HEAD_MS))
     .then_some(since)
+}
+
+fn heads(r: &Value) -> impl Iterator<Item = i64> + '_ {
+    let ws = r["waysides"].as_array().into_iter().flatten();
+    ws.filter_map(|w| w["head_ms"].as_i64())
+}
+
+/// The last stop (first, last message without motion) of a train that is not parked now, and whose
+/// rear device is heard now. Also when a signal of its track changed during the stop: in 7 days of
+/// one receiver, 4 of 27 stops had that, and the front and the rear went on together after it.
+fn parked_before(r: &Value, now: i64) -> Option<(i64, i64)> {
+    let ms = |k: &str| r["was_parked"][k].as_i64();
+    let stop = (ms("since_ms")?, ms("last_ms")?);
+    (now - ms("heard_ms")? < ACTIVE_MS).then_some(stop)
 }
 
 /// The active form of one record at `now`, or None when it is not (or no longer) active.
 pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
     let parked = parked_since(r, now);
-    if !is_train(r) && parked.is_none() {
+    let resumed = match parked {
+        None => parked_before(r, now),
+        Some(_) => None,
+    };
+    if !is_train(r) && parked.is_none() && resumed.is_none() {
         return None;
     }
-    let last = last_ms(r).max(parked.and(r["parked"]["last_ms"].as_i64()).unwrap_or(0));
+    let heard = parked.and(r["parked"]["last_ms"].as_i64());
+    let heard = heard.or(resumed.and(r["was_parked"]["heard_ms"].as_i64()));
+    let last = last_ms(r).max(heard.unwrap_or(0));
     if now - last >= ACTIVE_MS {
         return None;
     }
@@ -284,6 +304,7 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
     let head_measured = head_at.filter(|_| r["at_station"]["method"] == "interpolated");
     let closest = r["eot"]["closest"]["ms"].as_i64();
     let mut state = "heard";
+    let mut lost = false;
     let mut head_ms: Option<i64> = None;
     let mut clear_ms: Option<i64> = None;
 
@@ -306,7 +327,9 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
         let t0 = lw["head_ms"].as_i64().unwrap_or(now);
         // a parked train did not go on after it stopped
         let moved_to = parked.map_or(now, |s| s.min(now));
-        let dt_h = ((moved_to - t0).max(0) as f64) / 3_600_000.0;
+        // nor while it stood, when it moves again
+        let stood = resumed.map_or(0, |(since, last)| (last - since.max(t0)).max(0));
+        let dt_h = ((moved_to - t0 - stood).max(0) as f64) / 3_600_000.0;
         // the next wayside of the line ahead of the head
         let next = pts
             .iter()
@@ -324,6 +347,11 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
             }
             None => (0.0, MP_ERR_MI),
         };
+        // it moves again, but no signal change came where it should have been long ago
+        lost = resumed.is_some()
+            && spd.map_or(true, |(v, _)| {
+                dt_h > next / v.max(1.0) + RESUME_SLACK_MS as f64 / 3_600_000.0
+            });
         let pos = c0 + d * adv;
         let ll = lat_lon(&pts, pos);
         out["position"] = json!({
@@ -374,7 +402,12 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
                 // measured between two waysides, else when the extrapolated head reached it
                 let crossed = spd
                     .filter(|v| v.0 > 1.0)
-                    .map(|(v, _)| t0 + (((s.mp - c0) * d).max(0.0) / v * 3_600_000.0) as i64);
+                    .map(|(v, _)| t0 + (((s.mp - c0) * d).max(0.0) / v * 3_600_000.0) as i64)
+                    // the stop was before the station
+                    .map(|h| match resumed {
+                        Some((since, _)) if h > since => h + stood,
+                        _ => h,
+                    });
                 head_ms = head_measured.or(crossed).or(head_at).or(Some(t0));
                 if head_measured.is_none() {
                     out["head_method"] = json!("extrapolated");
@@ -422,9 +455,10 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
         && r["nearby"]["last_ms"]
             .as_i64()
             .is_some_and(|t| now - t < ACTIVE_MS);
-    if stays || parked.is_some() {
+    let gone = clear_ms.is_some_and(|c| now >= c + LEAVE_MS);
+    if stays || parked.is_some() || (resumed.is_some() && (gone || lost)) {
         state = "heard";
-    } else if clear_ms.is_some_and(|c| now >= c + LEAVE_MS) {
+    } else if gone {
         return None;
     }
     if let Value::Object(m) = &mut out {
@@ -433,11 +467,24 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
         }
         if parked.is_none() {
             m.remove("parked");
-        } else {
-            // it does not come nearer: no arrival, and no reason to leave it out
-            for k in ["eta_s", "eta_error_s", "eta_ms", "hidden"] {
+        }
+        if resumed.is_none() {
+            m.remove("was_parked");
+        }
+        if lost {
+            for k in ["position", "rear_position", "distance_mi"] {
                 m.remove(k);
             }
+        }
+        if parked.is_some() || lost {
+            // it does not come nearer, or nobody knows: no arrival
+            for k in ["eta_s", "eta_error_s", "eta_ms"] {
+                m.remove(k);
+            }
+        }
+        if parked.is_some() || resumed.is_some() {
+            // near enough to hear its rear device: no reason to leave it out
+            m.remove("hidden");
             if let Some(n) = m.get_mut("none").and_then(Value::as_object_mut) {
                 if n.get("position")
                     .is_some_and(|w| HELD.iter().any(|h| w == h))
@@ -446,6 +493,9 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
                 }
             }
         }
+    }
+    if lost {
+        out["none"]["position"] = json!("moved_after_stop");
     }
     // what is not measured yet, while the train is still on its way
     if state == "approaching" || state == "passing" {
@@ -460,7 +510,7 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
     out["head_ms"] = json!(head_ms);
     out["clear_ms"] = json!(clear_ms);
     out["leave_ms"] = json!(clear_ms
-        .filter(|_| !stays && parked.is_none())
+        .filter(|_| !stays && parked.is_none() && resumed.is_none())
         .map(|c| c + LEAVE_MS));
     out["last_ms"] = json!(last);
     Some(out)
@@ -636,7 +686,8 @@ impl crate::db::Db {
     }
 
     /// `parked` of a record whose rear device is heard now and does not move: `since_ms` and
-    /// `last_ms`, also when that is not long yet ([`parked_since`] decides). Not stored either.
+    /// `last_ms`, also when that is not long yet ([`parked_since`] decides). `was_parked`: the
+    /// last long stop before that, and `heard_ms`. Not stored either.
     fn add_parked(&self, r: &mut Value, now: i64) -> anyhow::Result<()> {
         let e = &r["eot"];
         if let (Some(unit), Some(from), Some(to)) = (
@@ -645,8 +696,13 @@ impl crate::db::Db {
             e["end_ms"].as_i64(),
         ) {
             if now - to < ACTIVE_MS {
-                if let Some((since, last)) = self.still(unit, from, now, ACTIVE_MS)? {
+                let s = self.still(unit, from, now, ACTIVE_MS, STILL_MS)?;
+                if let Some((since, last)) = s.now {
                     r["parked"] = json!({"since_ms": since, "last_ms": last});
+                }
+                if let Some((since, last)) = s.before {
+                    r["was_parked"] =
+                        json!({"since_ms": since, "last_ms": last, "heard_ms": s.heard_ms});
                 }
             }
         }

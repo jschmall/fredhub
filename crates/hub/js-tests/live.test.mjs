@@ -123,9 +123,27 @@ test("a parked train: its state, last on the list, hidden with the button, back 
   L.applyLive(s, eot(false));
   assert.equal(L.stateOf(s.trains.get(77)), "parked");
   L.applyLive(s, eot(true));
-  assert.equal(L.stateOf(s.trains.get(77)), "heard");
+  assert.equal(L.stateOf(s.trains.get(77)), "nearby"); // it had passed the station
   assert.equal(L.trainList(s, { parked: false }).length, 2);
   assert.equal(L.parkedButton(s, false), "");
+});
+
+test("a train that was parked and moves again stays, and says until when it was parked", () => {
+  const was = { since_ms: NOW - 60 * MIN, last_ms: NOW - 20 * MIN };
+  const t = { ...passing(), state: "heard", was_parked: was, clear_ms: NOW - 70 * MIN, head_ms: NOW - 72 * MIN };
+  const p = L.stateParts(t, src(ALL4));
+  assert.equal(p.key, "nearby");
+  assert.match(p.line, /passed .* at \d+:\d\d [AP]M\. The train was parked until \d+:\d\d [AP]M\.$/);
+  assert.doesNotMatch(L.stateParts(t, src(["itc"])).line, /parked/);
+  // it had not passed: it is on its way, or its place is not known
+  const on = { ...t, state: "approaching", clear_ms: null, head_ms: null, at_station: null, eot: { ...t.eot, closest: null } };
+  assert.equal(L.stateOf(on), "approaching");
+  assert.match(L.stateParts(on, src(ALL4)).line, /was parked until/);
+  assert.equal(L.stateOf({ ...on, state: "heard", position: null }), "heard");
+  // the message with motion comes before the hub's update
+  const s = L.fromActive({ trains: [{ ...t, was_parked: undefined, unit_addr: 24680, parked: was }] });
+  L.applyLive(s, { ts_ms: NOW, msg: { type: "eot", eot: { unit_addr: 24680, motion: true, pressure_psig: 88 } } });
+  assert.equal(L.stateOf([...s.trains.values()][0]), "nearby");
 });
 
 test("a length that is too long for a train is not reliable", () => {
