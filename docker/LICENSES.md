@@ -10,6 +10,7 @@ with their own licenses.
 | Rust libraries in fredhub | MIT, Apache-2.0, ISC and similar | `/usr/share/doc/fredhub/rust-libraries.txt` |
 | SQLite (in the library `libsqlite3-sys`) | Public domain | none needed |
 | Leaflet (the map) | BSD-2-Clause | `/usr/share/doc/fredhub/leaflet.txt` |
+| Fonts for the headings with railroad colors: Archivo, Michroma, Montserrat, Open Sans, Oswald, Raleway, Roboto Condensed | SIL Open Font License 1.1 | `/usr/share/doc/fredhub/fonts.txt` |
 | Debian system packages | many, also GPL and LGPL | `/usr/share/doc/*/copyright`, `/usr/share/common-licenses/` |
 
 ## fredd

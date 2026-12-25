@@ -11,6 +11,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- **Railroad colors**: the pages can have the colors of Amtrak, BNSF, CN, CPKC, CSX, Norfolk Southern or Union Pacific. Select the railroad
+  below the light and dark switch, or on a phone in **More**. Each railroad has a light and a dark version. The colors of signals, states and
+  the map do not change. The standard look stays the default, and each browser keeps its own choice. fredhub is not affiliated with any railroad.
+
 ## [0.35.0] - 2026-12-24
 
 fredhub shows which signal changes are not the rear of the train, and a new installation also decodes the ITC channels that the radio towers name.

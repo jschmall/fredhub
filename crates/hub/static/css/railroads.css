@@ -1,0 +1,73 @@
+/* Railroad colors: optional, on top of the light or dark tokens of fredhub.css. <html data-railroad="up"> selects a
+   railroad (js/first.js, js/railroads.js); without the attribute, no rule of this file applies.
+   Each color has its source in docs/technical/web-ui.md, "Railroad colors". Only the tokens of the shell change here:
+   the colors of states, sources, signals and the map stay the same (js-tests/railroads.test.mjs).
+     --header, --on-header   the name of the program: top of the sidebar, top bar on a phone
+     --trim                  the 4 px line under it; never for text
+     --fill, --on-fill       the entry of the open page in the navigation
+     --accent, --accent-bg   links and other small text, on the panels
+     --font                  headings */
+@font-face { font-family: "Oswald"; src: url("../vendor/fonts/oswald.woff2") format("woff2"); font-weight: 1 1000; font-display: swap; }
+@font-face { font-family: "Archivo"; src: url("../vendor/fonts/archivo.woff2") format("woff2"); font-weight: 1 1000; font-display: swap; }
+@font-face { font-family: "Michroma"; src: url("../vendor/fonts/michroma.woff2") format("woff2"); font-weight: 1 1000; font-display: swap; }
+@font-face { font-family: "Roboto Condensed"; src: url("../vendor/fonts/robotocondensed.woff2") format("woff2"); font-weight: 1 1000; font-display: swap; }
+@font-face { font-family: "Montserrat"; src: url("../vendor/fonts/montserrat.woff2") format("woff2"); font-weight: 1 1000; font-display: swap; }
+@font-face { font-family: "Raleway"; src: url("../vendor/fonts/raleway.woff") format("woff"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Open Sans"; src: url("../vendor/fonts/opensans.woff2") format("woff2"); font-weight: 1 1000; font-display: swap; }
+
+:root[data-railroad] { --bg: #f5f5f5; --text: #1a1a1a; }
+:root[data-railroad][data-dark="1"] { --bg: #0e1114; --text: #e7eaee; }
+
+:root[data-railroad="up"] { --header: #ffcc00; --on-header: #003399; --trim: #a3a8aa; --font: "Oswald";
+  --fill: #c61010; --on-fill: #ffffff; --accent: #c61010; --accent-bg: #fff7d9; }
+:root[data-railroad="up"][data-dark="1"] { --fill: #ffcc00; --on-fill: #003399; --accent: #ffcc00; --accent-bg: #2b2510; }
+
+:root[data-railroad="bnsf"] { --header: #f85d13; --on-header: #2b2926; --trim: #f7b512; --font: "Archivo";
+  --fill: #2b2926; --on-fill: #ffffff; --accent: #2b2926; --accent-bg: #feebe2; }
+:root[data-railroad="bnsf"][data-dark="1"] { --fill: #f85d13; --on-fill: #2b2926; --accent: #ff7a3a; --accent-bg: #2b1a12; }
+
+:root[data-railroad="csx"] { --header: #003462; --on-header: #f9a01b; --trim: #f9a01b; --font: "Michroma";
+  --fill: #003462; --on-fill: #f9a01b; --accent: #003462; --accent-bg: #e4ecf3; }
+:root[data-railroad="csx"][data-dark="1"] { --fill: #f9a01b; --on-fill: #003462; --accent: #f9a01b; --accent-bg: #12263a; }
+
+:root[data-railroad="ns"] { --header: #000000; --on-header: #ffffff; --trim: #8a8d8f; --font: "Roboto Condensed";
+  --fill: #000000; --on-fill: #ffffff; --accent: #000000; --accent-bg: #e6e8ea; }
+:root[data-railroad="ns"][data-dark="1"] { --fill: #ffffff; --on-fill: #000000; --accent: #ffffff; --accent-bg: #30353b; }
+
+:root[data-railroad="cpkc"] { --header: #c8102e; --on-header: #ffffff; --trim: #c9a227; --font: "Montserrat";
+  --fill: #000000; --on-fill: #ffffff; --accent: #000000; --accent-bg: #f6efda; }
+:root[data-railroad="cpkc"][data-dark="1"] { --fill: #c9a227; --on-fill: #000000; --accent: #d9b43c; --accent-bg: #2a2512; }
+
+:root[data-railroad="cn"] { --header: #000000; --on-header: #ffffff; --trim: #ed1c24; --font: "Raleway";
+  --fill: #ed1c24; --on-fill: #000000; --accent: #c4141b; --accent-bg: #fdeaeb; }
+:root[data-railroad="cn"][data-dark="1"] { --fill: #ed1c24; --on-fill: #000000; --accent: #ff6b70; --accent-bg: #30191b; }
+
+:root[data-railroad="amtrak"] { --header: #00537e; --on-header: #ffffff; --trim: #ef3824; --font: "Open Sans";
+  --fill: #14243b; --on-fill: #ffffff; --accent: #14243b; --accent-bg: #e0edf4; }
+:root[data-railroad="amtrak"][data-dark="1"] { --fill: #5ab0de; --on-fill: #14243b; --accent: #5ab0de; --accent-bg: #12293a; }
+
+/* ---------- where the tokens go ---------- */
+[data-railroad] .side .brand { margin: -16px -12px 0; padding: 16px 20px 12px; }
+[data-railroad] .side .brand, [data-railroad] .mob-top { background: var(--header); color: var(--on-header); border-bottom: 4px solid var(--trim); }
+[data-railroad] .brand span, [data-railroad] .brand small { color: inherit; }
+[data-railroad] .brand a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+/* the receiver status keeps its own colors, so it needs its own background on the top bar */
+[data-railroad] .mob-top .src { background: var(--panel); }
+[data-railroad] .nav a.on { background: var(--fill); color: var(--on-fill); }
+[data-railroad] .nav a.on svg { stroke: currentColor; }
+[data-railroad] .nav a.on .n { color: inherit; }
+[data-railroad] .nav a.on .live-dot { background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent); }
+
+[data-railroad] :is(.brand, h1, h2, h3, h4, .card > header) { font-family: var(--font), var(--font-body); font-variant-numeric: lining-nums tabular-nums; }
+[data-railroad] :is(.brand small, h2 .right, .card > header :is(.right, .muted, .btn)) { font-family: var(--font-body); font-size-adjust: none; }
+/* Oswald and Roboto Condensed are narrow, and look small in the headings of the cards */
+:is([data-railroad="up"], [data-railroad="ns"]) .card > :is(h2, header) { font-size: 15.5px; }
+/* Michroma is much wider than the other fonts */
+[data-railroad="csx"] :is(h1, h2, h3, h4, .brand, .card > header) { font-size-adjust: .48; }
+
+/* ---------- the list of railroads, under the light and dark switch ---------- */
+.railroad-pick { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.railroad-pick select { font: inherit; width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); }
+.railroad-pick select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.railroad-pick small { font-size: 11px; line-height: 1.3; }
+@media (max-width: 760px) { .railroad-pick select { min-height: 40px; font-size: 16px; } }

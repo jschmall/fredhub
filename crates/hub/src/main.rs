@@ -1424,6 +1424,8 @@ fn content_type(path: &str) -> &'static str {
         Some("png") => "image/png",
         Some("svg") => "image/svg+xml",
         Some("json") => "application/json",
+        Some("woff") => "font/woff",
+        Some("woff2") => "font/woff2",
         _ => "application/octet-stream",
     }
 }
@@ -4240,6 +4242,13 @@ pub(crate) mod tests {
             js.headers()["content-type"],
             "text/javascript; charset=utf-8"
         );
+        for (font, kind) in [
+            ("oswald.woff2", "font/woff2"),
+            ("raleway.woff", "font/woff"),
+        ] {
+            let r = static_file(&format!("vendor/fonts/{font}"), &HeaderMap::new());
+            assert_eq!(r.headers()["content-type"], kind);
+        }
         for old in [
             "vendor/leaflet.js",
             "vendor/leaflet.css",

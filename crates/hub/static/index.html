@@ -8,6 +8,7 @@
 <script src="js/first.js"></script>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="css/fredhub.css">
+<link rel="stylesheet" href="css/railroads.css">
 </head>
 <body>
 <a class="skip" href="#view">Go to the page content</a>
@@ -24,6 +25,7 @@
       <span class="mode-chip" data-mode-chip></span>
       <div class="conn wait" data-conn>Connects…</div>
       <span class="seg" data-theme-switch role="group" aria-label="Color theme"></span>
+      <label class="railroad-pick">Railroad colors <select data-railroad-pick></select><small>Not affiliated with any railroad</small></label>
     </div>
   </aside>
   <main id="view" tabindex="-1">
@@ -38,6 +40,7 @@
   <div class="foot">
     <div class="conn wait" data-conn>Connects…</div>
     <span class="seg" data-theme-switch role="group" aria-label="Color theme"></span>
+    <label class="railroad-pick">Railroad colors <select data-railroad-pick></select><small>Not affiliated with any railroad</small></label>
     <div data-ver></div>
   </div>
 </div>

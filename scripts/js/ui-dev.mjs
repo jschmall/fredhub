@@ -22,7 +22,8 @@ const hub = new URL(hubArg.endsWith("/") ? hubArg : hubArg + "/");
 const port = +(portArg || 8090);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../crates/hub/static");
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-  ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json" };
+  ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json",
+  ".woff": "font/woff", ".woff2": "font/woff2" };
 // paths of an older index.html (as the hub serves them)
 const alias = (p) => p === "/vendor/leaflet.js" ? "/vendor/leaflet/leaflet.js" : p === "/vendor/leaflet.css" ? "/vendor/leaflet/leaflet.css"
   : p.startsWith("/vendor/images/") ? "/vendor/leaflet/images/" + p.slice(15) : p;
