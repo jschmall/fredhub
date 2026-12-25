@@ -227,7 +227,7 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
 - **Track diagram** (full width): the line as a straight line in mile-marker order. The receiver is a dashed line, the signals for each direction are
   above and below, and the trains are bars. "Reverse" exchanges its ends. With more than one line near the receiver (`more` of
   `/api/itc/line`), there is one diagram for each, with the name of the line. The map draws them all.
-- **Other locomotives**: heard, but on no train. **Earlier today**: the last trains.
+- **Locomotives, train unknown**: heard, but on no train. **Earlier today**: the last trains.
 - **Map off** (ITC, EOT or HOT sends no report): the banner, and "Trains now" as a table. Columns of a receiver that sends no report are left out, and
   a line under the table names them. The track diagram stays while ITC is on.
 - **Phone**: cards first, then a 240 px map with its key below. The track diagram is hidden (too wide).
@@ -486,6 +486,12 @@ The pages say so in the key and in the text boxes.
 
 - Touch targets are at least 40 px high in the tab bar and filters. Popovers open on tap.
 - The phone layout is designed first for Live and Trains.
+- **Home Screen app**: `manifest.webmanifest` (`display: standalone`, relative paths, so that a proxy can serve fredhub below a path) and the PNG icons in `icons/`.
+  iOS uses `apple-touch-icon.png`, which must not have transparent parts. The icons are `icon.svg` on a full square, with the drawing at 86 %.
+  The link to the manifest has `crossorigin="use-credentials"`: without it, the browser sends no login of a proxy with the request.
+- **Safe areas**: the page has `viewport-fit=cover`. `--in-t`, `--in-r`, `--in-b` and `--in-l` are the areas that the phone keeps for the notch and the home bar.
+  Each bar at an edge of the screen adds them to its padding. `js/system-bar.js` gives the system bar (`theme-color`) the color of the top bar.
+- Fields have letters of 16 px on a phone, because iOS zooms in on a field with smaller letters.
 
 ### Accessibility
 

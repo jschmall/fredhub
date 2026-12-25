@@ -12,9 +12,16 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ## [Unreleased]
 
 ### Added
+- fredhub can work as an app on a phone. Add it to the Home Screen: it has an icon and opens in full screen, without the bars of the browser.
+  The pages keep clear of the notch and the home bar. It still needs a connection to your fredhub. See [App on a phone](docs/pages.md#app-on-a-phone).
 - [Railroads](docs/railroads.md): a list of the railroads that use the train-control radio, and what fredhub can read of each one today.
 
+### Changed
+- Live page: the list "Other locomotives" is now "Locomotives, train unknown". The sentence below the title is gone.
+- On a phone, the text in search and input fields is larger. Before, an iPhone zoomed in when you selected a field.
+
 ### Fixed
+- The sidebar scrolls when the screen is low, for example on a phone held sideways. Before, you could not get to its last entries.
 - Page **What can I hear?**: Conrail Shared Assets shows that it uses the train-control radio. Before, it showed "Unknown".
 - Page **What can I hear?** knows five more railroads that use the train-control radio: Belt Railway of Chicago, Brightline, Florida East Coast,
   Kansas City Terminal, and Terminal Railroad Association of St. Louis. Before, it showed only their marks, such as "BRC", and "Unknown".
