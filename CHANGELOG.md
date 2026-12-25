@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-25
+
+Live is easier to use on a phone and keeps stopped trains on the list, and "What can I hear?" takes your location, a ZIP code or a street address.
+
 ### Added
 - **Setting:** `FREDHUB_LIVE_DISTANCE_MI` sets how far away Live shows a train that comes nearer: 1 to 100 miles. The default stays 15. The track diagram
   shows the same distance. In the example compose file, you can set it in `.env`. A compose file from before this version needs the new line.
@@ -1397,7 +1401,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/jschmall/fredhub/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/jschmall/fredhub/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/jschmall/fredhub/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/jschmall/fredhub/compare/v0.33.0...v0.34.0
