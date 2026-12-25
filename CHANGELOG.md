@@ -11,6 +11,15 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Changed
+- The pages have an icon in the browser tab. Before, the browser asked for one and got an error (404).
+
+### Fixed
+- Live page, **Rail crossings**: a click on the center of a crossing opens the box with the street. Before, the rail line took the click.
+  The dots are now above the rail lines.
+- The box of a crossing shows the kind of road in words, for example "Local city street". Before, it showed codes of the inventory, such as "Ls".
+  It has no line **Road** when the inventory has no value ("NA" or "TBD").
+
 ## [0.36.0] - 2026-12-25
 
 fredhub plays the trains of the last 24 hours again, shows parked trains and rail crossings on Live, and can have the colors of a railroad.

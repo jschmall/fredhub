@@ -8,7 +8,7 @@ import { sources, config } from "./store.js";
 import { api, onReconnect } from "./api.js";
 import { every } from "./hidden.js";
 import { loadTracks } from "./tracks.js";
-import { CROSSING_CREDIT, crossingsOn, drawCrossings, keepCrossings } from "./crossings.js";
+import { CROSSING_CREDIT, crossingsOn, drawCrossings, keepCrossings, selectCrossings } from "./crossings.js";
 import { esc, num, ago, fmtHm as clock, hasStationLabel, stationName } from "./fmt.js";
 import { SIGNALS, count, signalLabel } from "./words.js";
 
@@ -72,11 +72,12 @@ export async function initMap() {
   M.satLayer = L.tileLayer(SATELLITE.url, { maxZoom: 19, maxNativeZoom: SATELLITE.maxNativeZoom, attribution: SATELLITE.attribution });
   M.sat = localStorage.getItem("fredhub-satellite") === "1";
   (M.sat ? M.satLayer : M.groups[M.kind]).addTo(map);
-  map.createPane("crossings").style.zIndex = 404; // a canvas: under what the user can select
   map.createPane("rail").style.zIndex = 405;
+  Object.assign(map.createPane("crossings").style, { zIndex: 406, pointerEvents: "none" }); // a canvas: what is under it stays selectable
   map.createPane("bands").style.zIndex = 420;
   M.crossings = L.layerGroup([], { attribution: CROSSING_CREDIT });
   M.crossOn = crossingsOn();
+  selectCrossings(L, map, () => (M.crossOn && M.crossList) || []);
   if (M.crossOn) showCrossings();
   M.rail = L.layerGroup().addTo(map);
   M.monitored = L.layerGroup().addTo(map);
@@ -134,7 +135,7 @@ export function drawTracks(t) {
   for (const [label, coords] of byLabel) {
     // sticky: the label is at the pointer, not at the middle of the shape
     L.polyline(coords, { className: "osm-rail", weight: 1.6, pane: "rail", interactive: true })
-      .bindTooltip(esc(label), { sticky: true }).addTo(M.rail);
+      .bindTooltip(esc(label), { sticky: true, className: "rail-lbl" }).addTo(M.rail);
   }
   M.railLines = t.lines;
   if (M.line) setLine(M.line);

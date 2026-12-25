@@ -310,7 +310,8 @@ until the hub has the list, without a position, and with `FREDHUB_MAP=off`. Each
 
 - `id`: the DOT crossing number
 - `lat`, `lon`, `estimated` (the inventory says that the position is an estimate, or does not say that it is measured)
-- `street`, `highway`, `city`, `railroad`: as in the inventory, with usual capital letters. Each can be null
+- `street`, `highway`, `city`, `railroad`: as in the inventory, with usual capital letters. Each can be null. `highway` can be a code or a
+  placeholder of the inventory (`LS`, `NA`, `TBD`)
 - `road`: false for a path or a station crossing for people on foot
 
 ### Learned lines
