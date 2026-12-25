@@ -54,9 +54,9 @@ test("the key tells what the two dots are", () => {
 test("the kind of road in words; no placeholder and no raw code of the inventory", () => {
   for (const s of ["L", "Ls", "LS", "Ls0000", "Ls 0000", "L-"]) assert.equal(roadKind(s), "Local city street", s);
   assert.equal(roadKind("Lr"), "Local road");
-  assert.equal(roadKind("CR"), "County road");
+  for (const s of ["CR", "Co Rd", "CO RD"]) assert.equal(roadKind(s), "County road", s);
   for (const s of [null, "", "Na", "N/A", "Tbd", "None", "0", "0000", "Not Yet Reported By State", "Not Provided By State"]) assert.equal(roadKind(s), "", String(s));
-  for (const s of ["CR 19", "CR 100", "FM1187", "US 90", "City St", "St", "Ls-99"]) assert.equal(roadKind(s), s);
+  for (const s of ["CR 19", "CR 100", "Co Rd 19", "FM1187", "US 90", "City St", "St", "Ls-99"]) assert.equal(roadKind(s), s);
   assert.doesNotMatch(crossingPopup({ ...C, highway: "Na" }), /Road</);
 });
 

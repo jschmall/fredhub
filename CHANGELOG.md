@@ -22,6 +22,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ### Fixed
 - The sidebar scrolls when the screen is low, for example on a phone held sideways. Before, you could not get to its last entries.
+- The box of a crossing says "County road" for the code "Co Rd" of the inventory. Before, it showed "Co Rd".
 - Page **What can I hear?**: Conrail Shared Assets shows that it uses the train-control radio. Before, it showed "Unknown".
 - Page **What can I hear?** knows five more railroads that use the train-control radio: Belt Railway of Chicago, Brightline, Florida East Coast,
   Kansas City Terminal, and Terminal Railroad Association of St. Louis. Before, it showed only their marks, such as "BRC", and "Unknown".
