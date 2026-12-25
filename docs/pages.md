@@ -9,6 +9,7 @@ more technical terms.
 | **Live** | The trains near you now, and the trains that passed today | Any receiver; the map and the track diagram need more, see below |
 | **Trains** | One row for each train: time, direction, locomotives, speed, length. Filters, search and a CSV file. "Show technical columns" adds the rear device, brake air pressure, front device and remote locomotives | Any receiver |
 | **Train details** | One train: a chart of its movement, and the evidence for each value | Any receiver; the chart needs ITC and rail information for the line |
+| **Playback** | The trains of one rail line in the last 24 hours again, with play, pause, speed and a time bar. See [Playback](#playback) | ITC; the map needs rail information for the line, and the position of the receiver |
 | **Equipment** | Locomotives and rear devices, each with its trains | ITC for locomotives, EOT for rear devices |
 | **Signals** | Each signal and switch now, its history, and the trains that passed it | ITC |
 | **Train-control radio** | Radio towers, channels and message rates of the 220 MHz network | ITC |
@@ -44,6 +45,13 @@ Write a position and select the button. You do not need a receiver, so you can u
   hidden. Old trains keep what was recorded.
 - **The map on Live** shows only while the EOT, HOT *and* ITC receivers are all on, and it needs your position. Otherwise Live shows
   a table. The track diagram needs only ITC, your position and rail information for your line.
+- **Parked trains:** Live shows a train as "Parked" when its rear device reports no motion for 30 minutes. A button in "Trains now" hides
+  these trains. A hidden train comes back when it moves, and it stays until fredhub does not hear its rear device for 10 minutes. fredhub knows this only from the rear device, not from signals. A rear device that is not
+  on a train can also show as parked.
+- **Rail crossings:** the button on the map of Live shows the open public crossings at road level, from the inventory of the Federal Railroad
+  Administration. A crossing can be missing (about 1 of 6 has no position in the inventory) or can have a wrong position or street name.
+- **Street of a train:** Trains now names the street of the nearest crossing, at most 0.3 miles away. fredhub knows the place of a train well only near a
+  signal. For a train between two signals, it gives the street and the time of the last signal. The inventory can have an old street name.
 - **More than one line:** Live and Trains show when a train passes you on the nearest line, and on each other line that passes you at most
   3 miles away. Live has a track diagram for each. fredhub needs the rail information of each line. A train on a line farther away has no arrival time.
 - **Rail information** (where each signal is) exists for one line today. For other lines and railroads it is a work in progress:
@@ -78,6 +86,23 @@ stops, or a train that fredhub did not hear at the nearest point.
 fredhub also holds back a device when it heard only one message from it and that message needed error correction. Most
 such messages are noise. A second message confirms the device.
 
+## Playback
+
+This page shows again what fredhub stored in the last 24 hours, for one rail line at a time. If fredhub stored less, the time bar starts at the first data.
+
+The place of a train comes from the signal sites that it passed:
+
+- **Measured**: the front of the train passed a signal site at this time.
+- **Estimated**: the train was between two signal sites. fredhub assumes a constant speed. It does not know if the train stopped there.
+- **No place**: fredhub heard the train, but no signal site shows its place at this time. The train is in the list, not on the map.
+
+The page shows no place before the first signal site of a train or after the last one. The rear of the train shows only while signal changes give it.
+
+The colored parts of the time bar are the times when a train had a place. In the gray parts, fredhub received no train-control radio. The signals then show no state.
+
+To move through the time with the keyboard, select the time bar. The arrow keys move it one minute, and Page Up and Page Down move it 10 minutes.
+To load data that is newer than the page, click **Get the newest data**.
+
 ## The map
 
 With a position, fredhub gets the rail lines around you from OpenStreetMap. The heading of Live then shows the distance to the
@@ -85,3 +110,15 @@ nearest main line and its name. The backgrounds are OpenStreetMap, Esri (gray) a
 OpenStreetMap dark style is the light one with inverted colors. Settings and privacy: [configuration.md](configuration.md#map-and-privacy).
 
 The theme of the pages follows your system, or you select light or dark. The map follows the theme.
+
+### Railroad colors
+
+The pages can have the colors of a railroad: Amtrak, BNSF, CN, CPKC, CSX, Norfolk Southern or Union Pacific. Select it in the list
+**Railroad colors** below the light and dark switch. On a phone, the list is in **More**. Select **fredhub (standard)** to go back.
+
+- The choice applies to this browser only. Light and dark stay a separate choice.
+- The top of the menu, the open page in the menu, the links and the headings change.
+- The colors of signals, trains, receivers and the map are the same for each railroad.
+- Some colors are approximate. [Railroad colors](technical/web-ui.md#railroad-colors) gives the source of each color.
+
+fredhub is not affiliated with any railroad. The names are trademarks of their owners.

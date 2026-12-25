@@ -29,7 +29,7 @@ export const PAGE_TEXTS = [
   ["Other locomotives", "Live", "Locomotives that fredhub hears but cannot match to a train."],
   ["Earlier today", "Live", "The trains that passed today."],
   ["Reverse", "Live, track diagram", "This button exchanges the two ends of the track diagram."],
-  ["Map off", "All pages", "The map operates only when the EOT, HOT, and ITC receivers send reports. Without one of them, the pages show tables."],
+  ["Map off", "All pages except Playback", "The map operates only when the EOT, HOT, and ITC receivers send reports. Without one of them, the pages show tables."],
   ["Show technical columns", "Trains", "This button adds the columns with brake air pressure, device numbers, and power."],
   ["Technical details", "Live, Train details, Equipment", "Select this text to see the values for experts."],
   ["Not reliable", "Trains, Train details", "The estimate of the length is not in the usual limits, so fredhub does not show it."],

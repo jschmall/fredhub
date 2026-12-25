@@ -49,7 +49,7 @@ export function redirectFor(hash) {
       // the DPU trains list of the page before 0.20.0
       if (query.kind === "dpu") return "#/raw/dpu?by=train";
       return null;
-    case "loco": case "waysides": case "wayside": case "itc": case "decoders": case "words": case "coverage": case "setup": return null;
+    case "loco": case "waysides": case "wayside": case "itc": case "decoders": case "words": case "coverage": case "setup": case "playback": return null;
     default: return "#/";
   }
 }
@@ -58,7 +58,7 @@ export function redirectFor(hash) {
 export const NAV_OF = {
   live: "live", trains: "trains", train: "trains", "train-lookup": "trains",
   equipment: "equipment", loco: "equipment", "eot-unit": "equipment",
-  waysides: "waysides", wayside: "waysides", itc: "itc", decoders: "decoders", raw: "raw", words: "words", coverage: "coverage", setup: "setup",
+  waysides: "waysides", wayside: "waysides", itc: "itc", decoders: "decoders", raw: "raw", words: "words", coverage: "coverage", setup: "setup", playback: "playback",
 };
 
 /**
@@ -86,6 +86,7 @@ export function resolve(hash) {
     case "words": return page("words", { key: b });
     case "coverage": return page("coverage");
     case "setup": return page("setup");
+    case "playback": return page("playback");
     case "raw": return page("raw", { kind: b });
     default: return page("live");
   }

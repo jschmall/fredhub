@@ -46,7 +46,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       mkdir -p "/out/$p"; cp /texts/* "/out/$p/"; \
       python3 /rust-notices.py "$p" "$t" > "/out/$p/rust-libraries.txt"; \
     done; \
-    cp crates/hub/static/vendor/leaflet/LICENSE /out/fredhub/leaflet.txt
+    cp crates/hub/static/vendor/leaflet/LICENSE /out/fredhub/leaflet.txt; \
+    for f in crates/hub/static/vendor/fonts/*-OFL.txt; do echo "== $(basename "$f" -OFL.txt)"; cat "$f"; echo; done > /out/fredhub/fonts.txt
 
 FROM ${DEBIAN} AS debian
 ARG SNAPSHOT=20261218T000000Z

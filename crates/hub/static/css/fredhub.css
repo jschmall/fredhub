@@ -3,6 +3,8 @@
 :root {
   --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f0f2f5; --text: #15191e; --muted: #5b6674; --faint: #8a94a1; --line: #dfe3e8;
   --accent: #c2410c; --accent-bg: #fff1e8;
+  /* the passing train and other states that are orange: the same with the colors of a railroad */
+  --passing: #c2410c; --passing-bg: #fff1e8;
   --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --info: #1d4ed8;
   /* sources */
   --src-eot: #1d4ed8; --src-hot: #0f766e; --src-dpu: #a16207; --src-itc: #7c3aed;
@@ -13,10 +15,11 @@
   --map-land: #eef0ec; --map-water: #d6e4ee; --map-rail: #b8bec6; --map-line: #6b7480; --map-road: #ffffff;
   --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
   --r: 10px;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 :root[data-dark="1"] {
   --bg: #0e1114; --panel: #161a1f; --panel-2: #1d2228; --text: #e7eaee; --muted: #9aa5b1; --faint: #6c7682; --line: #2a3038;
-  --accent: #fb923c; --accent-bg: #2a1a10;
+  --accent: #fb923c; --accent-bg: #2a1a10; --passing: #fb923c; --passing-bg: #2a1a10;
   --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --info: #93c5fd;
   --src-eot: #7aa7ff; --src-hot: #2dd4bf; --src-dpu: #f5c04a; --src-itc: #b79cff;
   --asp-clear: #4ade80; --asp-approach: #facc15; --asp-diverging: #22d3ee; --asp-restricting: #fb923c;
@@ -26,7 +29,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+body { background: var(--bg); color: var(--text); font: 14px/1.45 var(--font-body);
   font-variant-numeric: tabular-nums; }
 a { color: inherit; }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
@@ -160,9 +163,9 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 /* train state */
 .state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
 .state.approaching { color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
-.state.passing { color: var(--accent); background: var(--accent-bg); }
-.state.passing::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s infinite; }
-.state.leaving, .state.nearby { color: var(--muted); background: var(--panel-2); }
+.state.passing { color: var(--passing); background: var(--passing-bg); }
+.state.passing::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--passing); animation: pulse 1.6s infinite; }
+.state.leaving, .state.nearby, .state.parked { color: var(--muted); background: var(--panel-2); }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* the live train card */
@@ -308,18 +311,18 @@ svg text { font-family: system-ui, sans-serif; }
 .leaflet-container { font: inherit; background: var(--map-land); isolation: isolate; }
 path.osm-rail { stroke: var(--map-rail); stroke-opacity: 1; fill: none; }
 path.mon-line { stroke: var(--map-line); stroke-opacity: .95; fill: none; }
-path.station-link { stroke: var(--accent); stroke-opacity: .7; fill: none; }
+path.station-link { stroke: var(--passing); stroke-opacity: .7; fill: none; }
 path.band { stroke-opacity: .9; fill: none; }
-path.band.st-passing { stroke: var(--accent); }
+path.band.st-passing { stroke: var(--passing); }
 path.band.st-approaching { stroke: var(--info); }
 path.band.st-leaving, path.band.st-heard { stroke: var(--muted); stroke-opacity: .7; }
 path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
 .band-head i { display: block; width: 0; height: 0; margin: 1px auto 0; border-left: 7px solid transparent; border-right: 7px solid transparent;
   border-bottom: 14px solid var(--c, var(--muted)); transform-origin: 50% 60%; }
-.band-head.st-passing { --c: var(--accent); } .band-head.st-approaching { --c: var(--info); }
+.band-head.st-passing { --c: var(--passing); } .band-head.st-approaching { --c: var(--info); }
 .leaflet-tooltip.band-lbl { background: var(--panel); color: var(--text); border: 1px solid var(--c, var(--line)); border-radius: 6px;
   font-weight: 700; font-size: 12.5px; padding: 3px 7px; box-shadow: var(--shadow); }
-.leaflet-tooltip.band-lbl.st-passing { --c: var(--accent); } .leaflet-tooltip.band-lbl.st-approaching { --c: var(--info); }
+.leaflet-tooltip.band-lbl.st-passing { --c: var(--passing); } .leaflet-tooltip.band-lbl.st-approaching { --c: var(--info); }
 .leaflet-tooltip.band-lbl::before { display: none; }
 .wsym { display: flex; flex-direction: column; gap: 0; }
 .wsym .h { display: block; width: 12px; height: 12px; border-radius: 3px; transform: none; box-shadow: 0 0 0 1.5px var(--panel); }
@@ -350,6 +353,13 @@ path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
   font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: nowrap; white-space: nowrap; }
 .map-key span { display: inline-flex; align-items: center; gap: 4px; }
 .map-key .k-base { color: var(--src-itc); }
+.map-key .k-cross, .sig-key .k-cross { display: none; }
+.with-crossings .map-key .k-cross, .live-map:has(.with-crossings) .sig-key .k-cross { display: inline-flex; }
+.with-crossings .map-key { gap: 8px; }
+.k-cross i { width: 9px; height: 9px; border-radius: 50%; background: #fde047; border: 1.5px solid #1f2937; } .k-cross i.foot { background: #fff; }
+.leaflet-container.box-open .leaflet-control-container { visibility: hidden; }
+/* the boxes of the map are white in dark mode too */
+.leaflet-popup { --text: #15191e; --muted: #5b6674; --faint: #5b6674; --line: #dfe3e8; --accent: #c2410c; }
 /* ITC base stations: symbol, "show all bases" button, beacon ring (lost with legacy.css in 0.20.0, #4) */
 .beacon { color: var(--src-itc); }
 .beacon svg { position: relative; z-index: 1; display: block; width: 20px; height: 20px; }
@@ -388,12 +398,12 @@ svg.ld { display: block; width: 100%; height: auto; }
 .ld .a-unknown { fill: none; stroke: var(--asp-unknown); stroke-width: 1.5; stroke-dasharray: 2 2; }
 .ld .a-none { fill: none; stroke: var(--faint); stroke-width: 1.2; stroke-dasharray: 2 2; }
 .ld-train rect, .ld-train path { fill: var(--muted); }
-.ld-train.st-passing rect, .ld-train.st-passing path { fill: var(--accent); }
+.ld-train.st-passing rect, .ld-train.st-passing path { fill: var(--passing); }
 .ld-train.st-approaching rect, .ld-train.st-approaching path { fill: var(--info); }
 .ld-train.stub rect { fill-opacity: .45; }
 .ld-train .ld-err { stroke: var(--text); stroke-opacity: .35; stroke-width: 1.5; }
 .ld .ld-lbl { font-size: 11px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
-.ld-flip { font: inherit; font-size: 11.5px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 6px; padding: 1px 8px; cursor: pointer; margin-left: 8px; }
+.ld-flip { font: inherit; font-size: 11.5px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 6px; padding: 1px 8px; cursor: pointer; margin-left: 8px; white-space: nowrap; }
 @media (max-width: 760px) {
   .strip-card { display: none; }
   .live-grid #mapbox { height: 240px; }
@@ -620,8 +630,8 @@ table.cards tr.more { display: table-row; }
 .cov-rx div span { color: var(--muted); font-size: 13px; }
 .cov-notes li { padding: 9px 14px; font-size: 13px; border-bottom: 1px solid var(--line); }
 .cov-notes li:last-child { border-bottom: 0; }
-.chip.cov-likely { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); color: var(--accent); background: var(--accent-bg); }
-.chip.cov-possible { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); color: var(--accent); }
+.chip.cov-likely { border-color: color-mix(in srgb, var(--passing) 60%, var(--line)); color: var(--passing); background: var(--passing-bg); }
+.chip.cov-possible { border-color: color-mix(in srgb, var(--passing) 40%, var(--line)); color: var(--passing); }
 .cov-src { font-size: 12px; margin: 0; }
 #cov-out td.wrap { white-space: normal; }
 #cov-out tbody tr.row:hover td { background: none; cursor: auto; }
