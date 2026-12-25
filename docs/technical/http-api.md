@@ -220,6 +220,14 @@ earlier wayside, or build the model again. The new record can then have no part 
 speed of the last 3 waysides (`method` `extrapolated`). This is at most 3 mi, and never past the next wayside. `error_mi` is the milepost error plus the
 error from the speed. The error from the speed is at least half the distance moved on. `rear_position` is there when the length is known.
 
+**Street.** `near` is the street of the nearest [rail crossing](#rail-crossings): `street`, `city`, `crossing` (its number) and `ms`.
+
+- `ms` is null while `error_mi` of the position is at most 0.3 mi: the head is there now.
+- Else `ms` is the time of the last wayside that the head passed, and the street is the one there.
+- The crossing is at most 0.3 mi from that place. It can be on another track. A crossing for people on foot gives no name, and a row of the inventory
+  with a note in place of a street gives none.
+- Without a wayside track, without a position of that wayside, or without a crossing in reach, there is no `near`.
+
 **Passing.** A train is `passing` when that head reaches the station, or when the head time interpolated between two waysides has passed.
 `head_method` `extrapolated` says that the head time came from the moved head.
 

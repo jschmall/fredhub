@@ -209,6 +209,7 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   The controls are Map / Satellite, Radio towers and Rail crossings. A key has the signal names.
 - **Trains now** (right): one card for each train.
   - First the direction and the state. Then one or two sentences that tell where the train is and when it arrives.
+    With `near`, one more sentence names the street: "The front is near …", or "The front was near … at" the time of the last signal.
   - Then locomotives, speed and length. Then what the rear of the train does.
   - "Technical details" has the rest: mile markers, brake air pressure, front device, remote locomotives, signal sites passed.
 - **Parked trains** come last. A button in the header of "Trains now" hides them on the list, the map and the track diagram (`parkedButton`; the

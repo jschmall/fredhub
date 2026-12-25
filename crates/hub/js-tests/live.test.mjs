@@ -280,3 +280,22 @@ test("a train on a line without line data: towards a signal site, no compass, no
   assert.match(L.directionHtml({ direction: null }), /Unknown/);
   assert.match(L.heldHtml([{ ...t, hidden: "too_far_time" }], src(ALL4)), /Not shown: a train towards CP &lt;Hilltop&gt;\. This page shows trains that are about 20 minutes away/);
 });
+
+test("the street at the front of a train", () => {
+  const all = src(ALL4), line = (t, st = all) => L.stateParts(t, st).line;
+  const now = { street: "Main St", city: "Example City", crossing: "000001A", ms: null };
+  const past = { ...now, ms: NOW - 5 * MIN };
+  assert.match(line({ ...approaching(), near: now }), /The front is near Main St\./);
+  assert.match(line({ ...approaching(), near: past }), /The front was near Main St at [\d:]+ [AP]M\./);
+  assert.doesNotMatch(line(approaching()), /near/);
+  assert.match(line({ ...approaching(), near: { ...now, street: "A <b> St" } }), /A &lt;b&gt; St/);
+  // from before the train passed the receiver: old news
+  assert.doesNotMatch(line({ ...passing(), near: past }), /near/);
+  assert.match(line({ ...passing(), near: now }), /The front passed .* near Main St\./);
+  // parked: one sentence with the mile marker
+  const p = { ...passing(), state: "heard", parked: { since_ms: NOW - 42 * MIN, last_ms: NOW } };
+  assert.match(line({ ...p, near: now }), /The front is near Main St, at about mile marker 112\./);
+  assert.match(line(p), /The front is near mile marker 112\./);
+  assert.doesNotMatch(line({ ...p, near: now }, src(["eot"])), /Main St/);
+  assert.match(L.tableHtml([{ ...approaching(), near: now }], all), /near Main St/);
+});

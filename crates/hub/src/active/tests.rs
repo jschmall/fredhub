@@ -168,7 +168,7 @@ fn live_list_keeps_a_stopped_train() {
     let now = T + 31 * MIN;
     let full = crate::train_model::Update::Full;
     crate::train_model::update(&db, full, now, 15 * MIN, &[], None).unwrap();
-    let live = |now| db.lock().unwrap().live_now(now, None).unwrap().0;
+    let live = |now| db.lock().unwrap().live_now(now, None, None).unwrap().0;
     let a = live(now);
     assert_eq!(a.len(), 1, "{a:#?}");
     assert_eq!(a[0]["nearby"]["stopped_ms"].as_i64(), Some(T + 14 * MIN));
@@ -191,7 +191,7 @@ fn standing(stop: i64, minutes: i64, skip: std::ops::Range<i64>, motion_at: i64)
     let now = T + minutes * MIN + 10_000;
     let full = crate::train_model::Update::Full;
     crate::train_model::update(&db, full, now, 30 * MIN, &[], None).unwrap();
-    let live = db.lock().unwrap().live_now(now, None).unwrap().0;
+    let live = db.lock().unwrap().live_now(now, None, None).unwrap().0;
     live
 }
 
@@ -251,6 +251,87 @@ fn a_parked_train_stays_where_it_stopped() {
     // the device is not heard for 10 minutes: gone
     r["parked"] = json!({"since_ms": stop, "last_ms": now - 10 * MIN});
     assert!(state(&r).is_none());
+}
+
+/// A crossing with this street at a milepost of the test line, `north_m` beside it.
+fn street(g: &Geo, id: &str, name: &str, mp: f64, north_m: f64) -> crate::crossings::Crossing {
+    let (lat, lon) = lat_lon(&g.points(0), mp).unwrap();
+    serde_json::from_value(json!({"id": id, "lat": lat + north_m / 111_195.0, "lon": lon, "street": name,
+        "highway": null, "city": "Example City", "railroad": "XR", "road": true, "estimated": false}))
+    .unwrap()
+}
+
+#[test]
+fn a_known_place_has_the_street_of_the_nearest_crossing() {
+    let full = northbound();
+    let mut g = geo(&full);
+    let list = |g: &Geo, v: &[(&str, &str, f64, f64)]| {
+        let c = v.iter().map(|x| street(g, x.0, x.1, x.2, x.3)).collect();
+        Some(Arc::new(Crossings {
+            fetched_ms: 0,
+            radius_m: 25_000.0,
+            lat: 0.0,
+            lon: 0.0,
+            corridor: Vec::new(),
+            crossings: c,
+        }))
+    };
+    let near = |g: &Geo, now: i64| {
+        let a = active(&records(&known(&full, now)), g, now);
+        assert_eq!(a.len(), 1);
+        (a[0]["position"].clone(), a[0]["near"].clone())
+    };
+    // the head passes MP 104 at T - 4.5 min
+    let pass = T - 270_000;
+    let (at_signal, later) = (pass + 5_000, pass + 60_000);
+    assert!(near(&g, at_signal).1.is_null(), "no list, no name");
+    g.crossings = list(
+        &g,
+        &[
+            ("000001A", "Main St", 104.0, 60.0),
+            ("000002B", "Oak Ave", 104.0, 300.0),
+            ("000003C", "Mall Entrance", 104.0, 0.0),
+        ],
+    );
+    // known well: the street now
+    let (p, n) = near(&g, at_signal);
+    assert!(p["error_mi"].as_f64().unwrap() <= 0.3, "{p}");
+    assert_eq!(
+        n,
+        json!({"street": "Main St", "city": "Example City", "crossing": "000001A", "ms": null})
+    );
+    // moved on: not known well, so the street of the signal, with its time
+    let (p, n) = near(&g, later);
+    assert!(p["error_mi"].as_f64().unwrap() > 0.3, "{p}");
+    assert_eq!(n["street"], "Main St");
+    assert_eq!(n["ms"], p["wayside_ms"]);
+    // a crossing where the hub only thinks that the train is: no name
+    let mp = p["mp_cont"].as_f64().unwrap();
+    g.crossings = list(&g, &[("000004D", "Far Rd", mp, 0.0)]);
+    assert!(near(&g, later).1.is_null());
+    // too far from the signal
+    g.crossings = list(&g, &[("000005E", "Hill Rd", 104.0, 600.0)]);
+    assert!(near(&g, at_signal).1.is_null());
+    // a signal without a position of its own: its place is a guess
+    let c = list(&g, &[("000001A", "Main St", 104.0, 0.0)]);
+    let mut inp = full.clone();
+    for w in inp
+        .waysides
+        .iter_mut()
+        .filter(|w| w.milepost == Some(104.0))
+    {
+        w.lat = None;
+    }
+    let mut g2 = geo(&inp);
+    g2.crossings = c;
+    assert!(near(&g2, at_signal).1.is_null());
+    // a train that only its rear device shows has no place: no name, also with a crossing here
+    g.crossings = list(&g, &[("000006F", "Main St", 107.0, 0.0)]);
+    let r = json!({"id": 1, "kind": "train", "waysides": [], "parts": ["eot:1:1"],
+        "eot": {"kind": "train", "unit_addr": 1, "start_ms": T - MIN, "end_ms": T}});
+    let a = active(&[r], &g, T);
+    assert_eq!(a.len(), 1);
+    assert!(a[0]["position"].is_null() && a[0]["near"].is_null());
 }
 
 #[test]
@@ -365,7 +446,7 @@ fn fast_update_keeps_the_record_and_its_id() {
     let all = d.train_records(0, 10).unwrap();
     let t = all.iter().find(|r| r["waysides"].is_array()).unwrap();
     assert!(t["length"]["block"]["miles"].is_f64());
-    let (trains, _) = d.live_now(T + 6 * MIN, full.station).unwrap();
+    let (trains, _) = d.live_now(T + 6 * MIN, full.station, None).unwrap();
     // no line data in this database: no position, but the state from the head time
     assert_eq!(trains.len(), 1);
     assert_eq!(trains[0]["state"], "leaving");
@@ -570,7 +651,7 @@ fn prod_parked() {
     let mut t = end - days * 1440 * MIN;
     while t <= end {
         let t0 = std::time::Instant::now();
-        let (a, locos) = db.live_now(t, station).unwrap();
+        let (a, locos) = db.live_now(t, station, None).unwrap();
         slowest = slowest.max(t0.elapsed().as_secs_f64() * 1000.0);
         steps += 1;
         for r in a.iter().filter(|r| r["parked"].is_object()) {
