@@ -2280,9 +2280,10 @@ impl Db {
         // EOT presences, each with its bursts, transmitters, speed and closest approach
         let passes = self.whole_presences(lo, hi, gap_ms)?;
         let mut eot = Vec::new();
-        for t in trains::group(&passes, gap_ms) {
+        for mut t in trains::group(&passes, gap_ms) {
             let (transmitters, doppler, fits, closest) = if t.eot_frames > 0 {
                 let pts = self.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
+                t.settle(&pts);
                 let a = trains::analyse(&pts, t.kind, tracks_m);
                 (
                     serde_json::to_value(&a.transmitters)?,

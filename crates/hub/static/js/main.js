@@ -7,6 +7,7 @@ import { esc, setZone, setSpeedUnits, setStationLabel, withStation } from "./fmt
 import { redirectFor, resolve } from "./router.js";
 import { fromConfig, applyDecoder, tick } from "./sources.js";
 import { sources, config } from "./store.js";
+import { initRailroad } from "./railroads.js";
 import { initTheme } from "./theme.js";
 import { buildShell, setActive, setTitle, setIntro, renderSources, renderConn, renderVersion } from "./shell.js";
 import { initTips } from "./tips.js";
@@ -84,6 +85,7 @@ onLiveState((up) => { renderConn(up); if (up) loadConfig(); });
 buildShell();
 initTips();
 initTheme();
+initRailroad();
 renderConn();
 every(() => renderConn(), 1000);
 every(() => sources.set(tick(sources.get())), 10_000, { reloads: true });

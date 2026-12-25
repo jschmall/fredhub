@@ -8,7 +8,7 @@
 // is shown but has no value says why ("—" with the reason, the API's `none`, A5).
 
 import { esc, num, fmtTime, fmtHm, fmtDate, fmtValue, fmtMph, fmtErr, noneMark, srcChip, disagreeBadge, dur, reasonText, LEGEND, MAX_LENGTH_MI, METHODS, stationName, term, tip, withStation } from "./fmt.js";
-import { RECEIVERS, SIGNALS, cap, confidence, count, powerText, signalClass, shortSite, towards, trainPhrase } from "./words.js";
+import { RECEIVERS, SIGNALS, cap, confidence, count, powerText, signalClass, shortSite, towards, trainPhrase, wordText } from "./words.js";
 import { locosInOrder, roadHtml, stateBadge, stateOf } from "./live-model.js";
 import { risingMileposts } from "./trains-model.js";
 
@@ -146,6 +146,8 @@ export function chartModel(r, { now = Date.now(), withEot = true, size = CHART }
   const isLate = (c) => c.after_s < 0 || c.after_s > lateS;
   const rear = rearPoints(ws, clears.filter((c) => c.w.clear_rear ?? !isLate(c)).map((c) => c.w));
   const late = clears.filter((c) => isLate(c) && !c.w.clear_rear).map(({ w, ...c }) => c);
+  // in time, but the train model says that it is not the rear (clear_rear): marked too, so that no change is missing without a word
+  const notRear = clears.filter((c) => !isLate(c) && c.w.clear_rear === false).map(({ w, ...c }) => c);
   const stMp = r.at_station?.station_mp_cont ?? r.at_station?.station_milepost ?? null;
   const ext = { head: null, rear: null, station: null };
   const a = r.active;
@@ -165,8 +167,8 @@ export function chartModel(r, { now = Date.now(), withEot = true, size = CHART }
   const c = r.eot?.closest;
   const eot = withEot && c?.ms != null && stMp != null ? { ms: c.ms, mp: stMp, err_s: c.error_s ?? 0, method: c.method, unit: r.unit_addr } : null;
 
-  const times = [...head, ...rear].map((p) => p.ms);
-  const mps = [...head, ...rear, ...late].map((p) => p.mp);
+  const times = [...head, ...rear, ...notRear].map((p) => p.ms);
+  const mps = [...head, ...rear, ...late, ...notRear].map((p) => p.mp);
   for (const e of [ext.head, ext.rear]) if (e) { times.push(e.ms); mps.push(e.mp - e.err_mi, e.mp + e.err_mi); }
   if (ext.station) times.push(ext.station.ms - ext.station.err_s * 1000, ext.station.ms + ext.station.err_s * 1000);
   if (eot) times.push(eot.ms - eot.err_s * 1000, eot.ms + eot.err_s * 1000);
@@ -183,6 +185,7 @@ export function chartModel(r, { now = Date.now(), withEot = true, size = CHART }
   const m = {
     size, x0, x1, y0, y1, sx, sy,
     head: head.map(pt), rear: rear.map(pt), late: late.map(pt).map((p) => ({ ...p, x: Math.max(l, Math.min(p.x, w - R)) })), late_s: lateS,
+    notRear: notRear.map(pt),
     station: stMp != null ? { mp: stMp, milepost: r.at_station?.station_milepost ?? stMp, y: +sy(stMp).toFixed(1) } : null,
     eot: eot && { ...pt(eot), xa: +sx(eot.ms - eot.err_s * 1000).toFixed(1), xb: +sx(eot.ms + eot.err_s * 1000).toFixed(1) },
     now: a ? { ms: now, x: +sx(now).toFixed(1) } : null,
@@ -278,6 +281,7 @@ export function chartSvg(m, { stationLabel = "the receiver", label = "Movement o
   }
   body += m.head.map((p) => `<circle class="tp-hd" cx="${p.x}" cy="${p.y}" r="4" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(siteName(p))}: the front passed at ${esc(fmtTime(p.ms))}</title></circle>`).join("");
   body += m.late.map((p) => `<circle class="tp-late" cx="${p.x}" cy="${p.y}" r="3" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(mile(p))}: the signal changed ${esc(dur(p.after_s * 1000))} after the front passed. This is too late for the rear of this train.</title></circle>`).join("");
+  body += m.notRear.map((p) => `<path class="tp-notrear" d="M${p.x - 4} ${p.y - 4}l8 8m0 -8l-8 8" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(mile(p))}: the signal changed back at ${esc(fmtTime(p.ms))}. This is not the rear of this train.</title></path>`).join("");
   body += m.rear.map((p) => `<circle class="tp-rr" cx="${p.x}" cy="${p.y}" r="3.5" data-ms="${p.ms}" data-mp="${p.mp}"><title>${esc(mile(p))}: the rear passed at ${esc(fmtTime(p.ms))}. The signal behind the train, at mile ${esc(num(p.signal.milepost, 1))}, changed back at this time.</title></circle>`).join("");
   if (m.eot) {
     body += `<line class="tp-eot-err" x1="${m.eot.xa}" x2="${m.eot.xb}" y1="${m.eot.y}" y2="${m.eot.y}"/>`
@@ -291,6 +295,7 @@ export function chartSvg(m, { stationLabel = "the receiver", label = "Movement o
 export function chartLegend(m) {
   const items = [`<span><b class="k-hd">●</b> The front passed</span>`, `<span><b class="k-rr">○</b> The rear passed</span>`, `<span>Shaded area: the train</span>`];
   if (m.late.length) items.push(`<span class="term"${tip("The signal changed too late for the rear of this train.", { word: "late-change" })}><b class="k-late">◌</b> ${count(m.late.length, "late signal change")}, not used</span>`);
+  if (m.notRear.length) items.push(`<span class="term"${tip(wordText("not-rear"), { word: "not-rear" })}><b class="k-notrear">✕</b> ${count(m.notRear.length, "signal change")}, not the rear of the train, not used</span>`);
   if (Object.keys(m.ext).length) items.push(`<span><b class="k-ext">╌</b> Estimated, with the possible error</span>`);
   if (m.eot) items.push(`<span><b class="k-eot">◆</b> The rear device was nearest to ${esc(stationName())}</span>`);
   return `<div class="legend">${items.join("")}</div>`;

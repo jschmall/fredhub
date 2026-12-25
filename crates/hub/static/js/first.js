@@ -8,6 +8,10 @@
   var r = document.documentElement;
   r.dataset.theme = t;
   r.dataset.dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches) ? "1" : "0";
+  // the colors of a railroad (or ?railroad=); a value that is not in the list gives the look of fredhub
+  var known = /^(amtrak|bnsf|cn|cpkc|csx|ns|up)$/, c = new URLSearchParams(location.search).get("railroad");
+  if (c === null) try { c = localStorage.getItem("fredhub-railroad"); } catch (e) { /* no storage */ }
+  if (known.test(c || "")) r.dataset.railroad = c;
   // errors are also written to <html data-js-errors>, for the headless smoke test (scripts/js-test.sh)
   var note = function (m) { r.dataset.jsErrors = (r.dataset.jsErrors ? r.dataset.jsErrors + " | " : "") + m; };
   addEventListener("error", function (e) { note(e.message || "error"); });

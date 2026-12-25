@@ -44,10 +44,10 @@ test("a decoder goes silent after the live window, not at once", () => {
   s = S.tick(s, NOW + 4 * MIN + 1);
   assert.equal(s.mode, "table");
   assert.equal(s.src.hot.since_ms, NOW - MIN + 5 * MIN); // when its stats grew too old
-  assert.match(S.bannerText(s, (ms) => String(ms)), /^The map and the track diagram are off\. The rear device receiver \(EOT\) sent no report after \d+\. The front device receiver \(HOT\) .* They come back automatically\.$/);
+  assert.match(S.bannerText(s, (ms) => String(ms)), /^The map and the track diagram of Live are off\. The rear device receiver \(EOT\) sent no report after \d+\. The front device receiver \(HOT\) .* They come back automatically\.$/);
   // ITC live: the line diagram stays, only the map goes
   const s2 = S.fromConfig({ now_ms: 1000, source_live_ms: 300000, sources: { itc: { live: true, last_ms: 900 }, eot: { live: true, last_ms: 900 } } }, 1000);
-  assert.match(S.bannerText(s2), /^The map is off\. The front device receiver \(HOT\) sent no report after fredhub started\. The map comes back automatically\.$/);
+  assert.match(S.bannerText(s2), /^The map of Live is off\. The front device receiver \(HOT\) sent no report after fredhub started\. The map comes back automatically\.$/);
   assert.equal(S.statusText(s), "4 receivers do not report");
 });
 
@@ -82,5 +82,5 @@ test("a hub before 0.12.0 (no now_ms, since_ms, dpu_bands) still works", () => {
   assert.equal(s.mode, "full");
   assert.deepEqual(s.bands, {});
   assert.equal(S.bannerText(S.fromConfig({ sources: {} })),
-    "The map and the track diagram are off. The rear device receiver (EOT), the front device receiver (HOT) and the train-control receiver (ITC) sent no report after fredhub started. They come back automatically.");
+    "The map and the track diagram of Live are off. The rear device receiver (EOT), the front device receiver (HOT) and the train-control receiver (ITC) sent no report after fredhub started. They come back automatically.");
 });
