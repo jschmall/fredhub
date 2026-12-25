@@ -259,6 +259,8 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - The shaded area covers only the time when the rear is known.
   - A clear more than 3 × the median delay (at least 10 min) after the front is drawn apart at its own signal, as a "late signal change". It is not
     used.
+  - Each other clear that is not the rear (`clear_rear` is false) has a cross at its own signal and time. The key gives their number and says that they
+    are not used. An old record without `clear_rear` has no crosses.
   - Extrapolated parts are dashed, with their error.
 - **Sections after the chart**: **Locomotives**, **Direction** (the evidence), **Rear of the train** (brake air pressure chart, rear device, speed from
   the rear device), front device and remote locomotives, **Signal sites passed**, how fredhub matched the parts, and why values are missing.

@@ -267,6 +267,13 @@ test("no rear point where the rear is not known", () => {
   cp.waysides.forEach((w, i) => { if (w.clear_ms != null) w.clear_rear = i !== 1; });
   const m = P.chartModel(cp, { now: NOW });
   assert.deepEqual([m.rear.map((p) => p.mp), m.late.length], [[118, 114, 112, 110], 0]);
+  // it has a mark at its own signal and time, and the key says so in words
+  const w = cp.waysides[1];
+  assert.deepEqual(m.notRear.map((p) => [p.wiu, p.ms, p.mp]), [[w.wiu, w.clear_ms, w.mp_cont]]);
+  const svg = P.chartSvg(m);
+  assert.equal((svg.match(/class="tp-notrear"/g) || []).length, 1);
+  assert.match(svg, /Mile 118: the signal changed back at [^<]*\. This is not the rear of this train\./);
+  assert.match(P.chartLegend(m), /✕<\/b> 1 signal change, not the rear of the train, not used/);
   // held by something else, but not late: the rear was at the site after it before that
   const held = full();
   held.waysides[1].clear_ms = held.waysides[2].clear_ms + 30_000;
@@ -275,6 +282,28 @@ test("no rear point where the rear is not known", () => {
   const early = full();
   early.waysides[1].clear_ms = early.waysides[2].head_ms - 1000;
   assert.equal(P.chartModel(early, { now: NOW }).rear.length, 4);
+});
+
+test("each signal change that the train model rejected has one mark, late or not", () => {
+  const r = full();
+  r.waysides.forEach((w) => { if (w.clear_ms != null) w.clear_rear = true; });
+  const none = P.chartModel(r, { now: NOW });
+  assert.equal(none.notRear.length, 0);
+  assert.doesNotMatch(P.chartSvg(none) + P.chartLegend(none), /notrear/);
+  r.waysides[1].clear_ms = r.waysides[1].head_ms + 3 * 3_600_000; // late
+  for (const i of [1, 4]) r.waysides[i].clear_rear = false;
+  const m = P.chartModel(r, { now: NOW });
+  assert.deepEqual([m.late.map((p) => p.wiu), m.notRear.map((p) => p.wiu)], [[r.waysides[1].wiu], [r.waysides[4].wiu]]);
+  const inside = ({ x, y }) => x >= m.size.l && x <= m.size.w - m.size.r && y >= m.size.t && y <= m.size.h - m.size.b;
+  assert.ok(m.notRear.every(inside));
+  // the last signal of the train: no point after it, so the time axis must have room for the mark
+  const last = full();
+  Object.assign(last.waysides[5], { clear_ms: last.waysides[5].head_ms + 9 * MIN, clear_rear: false });
+  const l = P.chartModel(last, { now: NOW });
+  assert.equal(l.notRear.length, 1);
+  assert.ok(l.x1 > last.waysides[5].clear_ms);
+  // an old record without clear_rear: as before
+  assert.equal(P.chartModel(full(), { now: NOW }).notRear.length, 0);
 });
 
 test("extrapolated parts are drawn apart, with their error", () => {
@@ -355,6 +384,8 @@ test("the replay_train record renders: chart points match waysides[]", { skip: !
   head.forEach((p, i) => { assert.equal(p.ms, ws[i].head_ms); assert.equal(p.mp, ws[i].mp_cont ?? ws[i].milepost); });
   // a clear that is the rear is drawn at the next site; one that came too late, apart at its own
   const late = pts("tp-late");
+  const rejected = ws.filter((w) => w.clear_ms != null && w.clear_rear === false).length;
+  assert.equal(late.length + (svg.match(/class="tp-notrear"/g) || []).length, rejected, "each rejected change has a mark");
   const cl = ws.filter((w) => w.clear_ms != null);
   const next = (w) => ws[ws.indexOf(w) + 1];
   const onLine = cl.filter((w) => w.clear_rear && next(w) && Math.abs(next(w).group - w.group) === 1 && w.clear_ms >= next(w).head_ms)
