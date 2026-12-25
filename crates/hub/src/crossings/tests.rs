@@ -69,9 +69,9 @@ fn boxes_around_the_station_and_along_the_line() {
         }
     );
     assert_eq!(
-        areas(40.65, -100.55, 25_000.0, &[]),
+        areas(40.58, -100.58, 25_000.0, &[]),
         a,
-        "the same box for a place 5 km away"
+        "the same box for a place 6 km away"
     );
     // a line inside the box needs no more
     let near = [[40.5, -100.5], [40.7, -100.5]];
