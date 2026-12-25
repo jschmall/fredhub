@@ -21,8 +21,8 @@ page does not know the railroad by a mark.
 |---|---|---|---|---|
 | Union Pacific | `UP` | Known | Confirmed on one line. Some code names are inferred, and some codes have no known meaning | 1 |
 | BNSF Railway | `BNSF` | Not yet | Also uses ITC in Canada | 1, 4 |
-| Canadian National | `CN` | Not yet | In the United States only | 1, 4 |
-| Canadian Pacific Kansas City | `CPKC` | Not yet | Not in Canada. Mexico is unknown. The two old railroads (CP and KCS) can have different codes | 1, 4 |
+| Canadian National | `CN` | Not yet | Not in service in Canada | 1, 4 |
+| Canadian Pacific Kansas City | `CPKC` | Not yet | Not in service in Canada. Mexico is unknown. The two old railroads (CP and KCS) can have different codes | 1, 4 |
 | CSX | `CSXT` | Not yet | | 1 |
 | Norfolk Southern | `NS` | Not yet | | 1 |
 | Alaska Railroad | `ARR` | Not yet | | 1 |
