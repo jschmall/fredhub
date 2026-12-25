@@ -30,7 +30,11 @@ The trains, lines and places in these pictures are made up. Map © OpenStreetMap
 
 ## What can I hear?
 
-Write a position and select the button. You do not need a receiver, so you can use the page before you buy one. It does not store the position.
+Write a position or a ZIP code of the United States, and select **Check this place**. Or select **Use my location**. You do not need a receiver, so you
+can use the page before you buy one. It does not store the position.
+
+- **Use my location** shows only when the address of your fredhub starts with `https`. Browsers do not give a location to other pages.
+- For a ZIP code, the page uses the middle of its area. Thus the distances can be some miles different from those at your place.
 
 - The rail lines are the main lines of the North American Rail Network (U.S. Department of Transportation), up to 25 miles away.
 - "Likely" and "possible" come from the distance only: 3 and 10 miles for the radios on a train, 15 and 25 miles for the

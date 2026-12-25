@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RAILROADS, hear, milesTo, parsePosition, queryUrl, railroadsNear, resultHtml, signalNotes, summary } from "../static/js/coverage-model.js";
+import { RAILROADS, hear, milesTo, parsePosition, parseZip, queryUrl, railroadsNear, resultHtml, signalNotes, summary, zipPosition, zipUrl } from "../static/js/coverage-model.js";
 
 const P = { lat: 40, lon: -100 };
 /** A north-south line `mi` miles east of P. */
@@ -14,6 +14,15 @@ const verdicts = (l) => Object.fromEntries(Object.entries(hear(l)).map(([k, x]) 
 test("a position from text", () => {
   for (const t of ["40, -100", " 40.0 -100.0 ", "40N 100W", "40° n, 100° w"]) assert.deepEqual(parsePosition(t), P, t);
   for (const t of ["", "Hilltop", "40", "95, -100", "40, 100", "-100, 40"]) assert.ok(parsePosition(t).error, t);
+});
+
+test("a ZIP code: its five digits, the request, and the middle of its area", () => {
+  assert.equal(parseZip(" 60601 "), "60601");
+  assert.equal(parseZip("60601-1234"), "60601");
+  for (const t of ["", "6060", "606011", "40, -100", "60601' OR 1=1", "Hilltop"]) assert.equal(parseZip(t), null, t);
+  assert.equal(new URL(zipUrl("60601")).searchParams.get("where"), "ZCTA5='60601'");
+  assert.deepEqual(zipPosition([{ attributes: { INTPTLAT: "+41.8851550", INTPTLON: "-087.6215122" } }]), { lat: 41.885155, lon: -87.6215122 });
+  assert.match(zipPosition([]).error, /no area for this ZIP code/);
 });
 
 test("the request has the position, main lines only, and the page offset", () => {

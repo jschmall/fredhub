@@ -14,6 +14,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Added
 - **Setting:** `FREDHUB_LIVE_DISTANCE_MI` sets how far away Live shows a train that comes nearer: 1 to 100 miles. The default stays 15. The track diagram
   shows the same distance. In the example compose file, you can set it in `.env`. A compose file from before this version needs the new line.
+- Page **What can I hear?**: the button **Use my location** uses the location of your phone or computer. It shows only when the address of your fredhub starts
+  with `https`. You can also write a ZIP code. Your browser then asks the U.S. Census Bureau for its position.
 - Hub API: `/api/config` has `approach_max_mi`, the value of this setting.
 
 ### Changed
