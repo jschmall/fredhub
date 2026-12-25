@@ -206,7 +206,8 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - each train as a band from front to rear, with an arrow and its first locomotive number
   - with **Rail crossings** on: a dot for each crossing (`js/crossings.js`, one canvas). It is off at first; the browser keeps the choice
 
-  The controls are Map / Satellite, Radio towers and Rail crossings. A key has the signal names.
+  The controls are Map / Satellite, Radio towers and Rail crossings. A key has the signal names and the crossing dots; on a phone it is under
+  the map. On a narrow map, the controls hide while a box is open.
 - **Trains now** (right): one card for each train.
   - First the direction and the state. Then one or two sentences that tell where the train is and when it arrives.
   - Then locomotives, speed and length. Then what the rear of the train does.

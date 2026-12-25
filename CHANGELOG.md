@@ -32,6 +32,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
   list before. A parked train has no arrival time, and it stays where it stopped.
 
 ### Fixed
+- The boxes of the map (radio towers, signals) have readable labels in dark mode.
 - A train keeps its place and its direction during a long stop. Before, it lost them when less than 10% of the messages of its rear device
   reported motion.
 

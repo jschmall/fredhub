@@ -63,6 +63,8 @@ export function fillBase(kind) {
 export async function initMap() {
   const map = L.map($mapbox, { zoomControl: true }).setView([cfg.lat, cfg.lon], 12);
   M.map = map;
+  // a small map has no room for a box beside the buttons: they hide while a box is open
+  map.on("popupopen popupclose", (e) => map.getContainer().classList.toggle("box-open", e.type === "popupopen" && map.getSize().x <= 500));
   // CARTO tiles need a key (FREDHUB_CARTO_KEY); without one they are watermarked, so not offered
   for (const k of baseKinds()) { M.groups[k] = L.layerGroup(); fillBase(k); }
   const saved = localStorage.getItem("fredhub-tiles");

@@ -180,3 +180,23 @@ fn an_answer_with_missing_rows_is_an_error_and_changes_no_copy() {
     h.join().unwrap();
     std::fs::remove_dir_all(src.cache.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn an_error_does_not_tell_the_area() {
+    let (url, h) = server(vec![(503, "{}".into()); TRIES as usize]);
+    let src = source(url.clone(), "error");
+    let busy = format!("{:#}", src.fetch(vec![], Duration::ZERO).unwrap_err());
+    let asked = h.join().unwrap();
+    assert!(asked[0].contains("within_box"), "{asked:?}");
+    // the server is gone now
+    let gone = format!("{:#}", src.fetch(vec![], Duration::ZERO).unwrap_err());
+    assert_eq!(busy, "crossing inventory: status code 503");
+    for e in [&busy, &gone] {
+        assert!(
+            !e.contains("within_box") && !e.contains("40.") && !e.contains("100."),
+            "{e}"
+        );
+    }
+    assert!(gone.contains("Connection"), "{gone}");
+    std::fs::remove_dir_all(src.cache.parent().unwrap()).unwrap();
+}
