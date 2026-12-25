@@ -74,6 +74,10 @@ export const WORDS = {
     text: "The train passed the receiver and then stopped near it. fredhub still hears it.",
     more: "The train stays on the Live page until fredhub has not heard its rear device this near for 10 minutes. Copies from a repeater do not count.",
     pages: "Live, Trains, Train details" },
+  parked: { topic: "time", name: "Parked",
+    text: "The rear device of the train reported no motion for 30 minutes or more. fredhub still hears it.",
+    more: "When the rear device reports motion, the train is not parked any more. When fredhub does not hear the device for 10 minutes, the train leaves the list. A train without a rear device is never shown as parked. A rear device that is not on a train can also show as parked.",
+    pages: "Live, Trains, Train details" },
   "moves-away": { topic: "time", name: "Moves away",
     text: "The train goes away from the receiver. fredhub did not hear it pass.",
     more: "fredhub first heard this train when it was already on the far side of the receiver.",
@@ -312,6 +316,7 @@ export const STATES = {
   passing: { label: "Here now", word: "here-now" },
   leaving: { label: "Just passed", word: "just-passed" },
   nearby: { label: "Still nearby", word: "still-nearby" },
+  parked: { label: "Parked", word: "parked" },
   away: { label: "Moves away", word: "moves-away" },
   heard: { label: "Position unknown", word: "position-unknown" },
 };

@@ -176,7 +176,7 @@ A record without an EOT gives the reason of the EOT for each EOT value.
 - `eot_possible` (`unit`, `start_ms`, `end_ms`, `confidence`): an EOT that joined while the train approached
 
 **`active`** is there while the train is in the active set: `state`, `position`, `rear_position`, `eta_s`, `eta_error_s`, `eta_ms`, `distance_mi`,
-`hidden`, `last_ms`, `nearby` (as in [`/api/trains/active`](#active-trains)).
+`hidden`, `last_ms`, `nearby`, `parked` (as in [`/api/trains/active`](#active-trains)).
 
 `/api/trains/{unit}/{start_ms}` (an EOT presence) was removed in 0.20.0. It answers 410 and names the lookup below.
 
@@ -235,6 +235,14 @@ page says why.
 A train without a wayside track leaves the list 5 minutes after its closest approach, unless it stopped near the station. Then it
 stays with `state` `heard` and `nearby` (`stopped_ms`: the first burst without motion, `last_ms`: the newest strong burst) until
 `last_ms` is 10 minutes old. Strong is at most 20 dB under its strongest burst. Repeater copies and HOT commands do not count.
+
+**Parked.** `parked` is there when the rear device reported no motion for 30 minutes or more: `since_ms` is its first message without motion,
+`last_ms` its newest message. The train stays with `state` `heard` until `last_ms` is 10 minutes old, also when the device never moved
+(`eot.kind` `idle`). One message with motion ends it. Repeater copies count, because they have the same data. HOT commands do not count.
+
+- A silence of more than 10 minutes starts the 30 minutes again, because the train can move in that time.
+- `position` is where the front was when the rear stopped. There is no `eta_s`, `leave_ms` or `hidden`.
+- A train without a rear device is never parked. Also, a train is not parked if its front passed a signal more than 5 minutes after `since_ms`.
 
 ### Fields and the receiver each needs
 

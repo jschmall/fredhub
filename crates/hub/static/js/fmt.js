@@ -188,6 +188,7 @@ export const REASONS = {
   no_eot_presence_fits: "No rear device matches this train.",
   ambiguous: "More than one match is possible. fredhub did not select one.",
   not_heard: "Not heard.",
+  parked: "The train is parked.",
   not_measured: "Not measured.",
   not_heard_yet: "Not heard yet.",
   measured_at_station: "fredhub measures this when the train passes the station.",

@@ -859,6 +859,27 @@ impl Db {
         Ok(out)
     }
 
+    /// The newest EOT frames of a unit in a time range without motion between them, (first, last)
+    /// time. Copies of a repeater count: they have the same data. Not over a silence longer than
+    /// `gap_ms`: the unit could have moved. None when the newest frame reports motion.
+    pub fn still(&self, unit: i64, from: i64, to: i64, gap_ms: i64) -> Result<Option<(i64, i64)>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT ts_ms, motion FROM frames
+             WHERE unit_addr = ?1 AND ts_ms BETWEEN ?2 AND ?3 AND kind IS NOT 'hot'
+             ORDER BY ts_ms DESC, id DESC",
+        )?;
+        let mut rows = st.query(params![unit, from, to])?;
+        let mut out: Option<(i64, i64)> = None;
+        while let Some(r) = rows.next()? {
+            let (ts, motion): (i64, Option<i64>) = (r.get(0)?, r.get(1)?);
+            if motion.unwrap_or(0) != 0 || out.is_some_and(|(first, _)| first - ts > gap_ms) {
+                break;
+            }
+            out = Some((ts, out.map_or(ts, |o| o.1)));
+        }
+        Ok(out)
+    }
+
     /// Delete frames and passes that ended before `cutoff_ms`.
     pub fn prune(&mut self, cutoff_ms: i64) -> Result<usize> {
         let tx = self.conn.transaction()?;

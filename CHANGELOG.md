@@ -11,6 +11,16 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Live page: a train whose rear device reports no motion for 30 minutes shows as **Parked**. It stays on the list, on the map and on the track
+  diagram while fredhub hears the device. When it moves, it is a usual train again, also when parked trains are hidden.
+- Live page: a button in **Trains now** hides or shows the parked trains. The browser keeps the choice. They show at first.
+- Hub API: `parked` (`since_ms`, `last_ms`) for a parked train in `/api/trains/active` and in `active` of `/api/trains/{id}`.
+
+### Changed
+- Live page and `/api/trains/active`: a rear device that never moved is on the list after 30 minutes, as a parked train. It was not on the
+  list before. A parked train has no arrival time, and it stays where it stopped.
+
 ## [0.35.0] - 2026-12-24
 
 fredhub shows which signal changes are not the rear of the train, and a new installation also decodes the ITC channels that the radio towers name.

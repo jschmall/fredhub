@@ -37,7 +37,7 @@ impl Db {
 }
 
 /// The fields of an active train (`/api/trains/active`) that the page uses.
-const ACTIVE_FIELDS: [&str; 10] = [
+const ACTIVE_FIELDS: [&str; 11] = [
     "state",
     "position",
     "rear_position",
@@ -48,6 +48,7 @@ const ACTIVE_FIELDS: [&str; 10] = [
     "hidden",
     "last_ms",
     "nearby",
+    "parked",
 ];
 
 /// Every value the Train page shows (a JSON pointer into the record) and the key of `none`
