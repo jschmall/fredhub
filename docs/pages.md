@@ -40,9 +40,8 @@ can use the page before you buy one. It does not store the position.
 - The rail lines are the main lines of the North American Rail Network (U.S. Department of Transportation), up to 25 miles away.
 - "Likely" and "possible" come from the distance only: 3 and 10 miles for the radios on a train, 15 and 25 miles for the
   train-control radio. These are rules of thumb, not measurements. Your antenna, hills and the number of trains are not in them.
-- "Train-control radio" tells if the railroad uses ITC. The sources are a rule of the Federal Railroad Administration
-  ([86 FR 40154](https://www.govinfo.gov/content/pkg/FR-2021-07-27/html/2021-15544.htm)) and a report of the GAO
-  ([GAO-24-106329](https://www.gao.gov/products/gao-24-106329), table 2). A railroad that is not in them shows as "Unknown".
+- "Train-control radio" tells if the railroad uses ITC. [Railroads](railroads.md) has the list, its sources, and what fredhub can read of each railroad.
+  A railroad that is not in the list shows as "Unknown".
 - In Canada, only BNSF uses this radio, as [BNSF wrote in December 2025](https://bnsfbc.com/news/2025/12/09/327845-2/). For lines in Mexico, we have no source.
 
 ## When a page leaves something out

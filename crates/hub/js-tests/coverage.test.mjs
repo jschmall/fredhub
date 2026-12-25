@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { RAILROADS, addressPosition, hear, isAddress, milesTo, parsePosition, parseZip, queryUrl, railroadsNear, resultHtml, signalNotes, summary, zipPosition, zipUrl } from "../static/js/coverage-model.js";
 
 const P = { lat: 40, lon: -100 };
@@ -59,6 +60,24 @@ test("train-control radio: a railroad without a source is unknown, a different s
   assert.equal(hear(near(line(1, "AMTK"))).itc.v, "possible");
   assert.equal(hear(near(line(1, "XR"), line(9, "NS"))).itc.v, "likely"); // the known one decides
   for (const r of Object.values(RAILROADS)) assert.ok([undefined, "yes", "some", "no"].includes(r.itc) && r.name);
+});
+
+test("Conrail, the terminal railroads and Florida: they have the train-control radio, by their marks on the rail map", () => {
+  for (const m of ["CSAO", "BRC", "KCTL", "TRRA", "FEC"]) assert.deepEqual(verdicts(near(line(1, m))), { eot: "likely", hot: "likely", dpu: "possible", itc: "likely" }, m);
+  assert.deepEqual(verdicts(near(line(1, "BLF"))), { eot: "no", hot: "no", dpu: "no", itc: "likely" }); // Brightline: passenger trains only
+  assert.match(hear(near(line(1, "KCTL"))).itc.text, /^Kansas City Terminal: /);
+});
+
+test("docs/railroads.md has the same railroads, in the right part and with the right state", () => {
+  const [itc, other] = readFileSync(new URL("../../../docs/railroads.md", import.meta.url), "utf8").split("## Other systems");
+  const rows = (text) => new Map([...text.matchAll(/^\| (.+?) \| `([A-Z]+)` \| (.+?) \|/gm)].map(([, name, mark, state]) => [mark, { name, state }]));
+  const a = rows(itc), b = rows(other);
+  assert.deepEqual([...a.keys(), ...b.keys()].sort(), Object.keys(RAILROADS).sort());
+  for (const [m, r] of Object.entries(RAILROADS)) {
+    const row = (r.itc === "no" ? b : a).get(m);
+    assert.equal(row?.name, r.name, m);
+    if (r.itc !== "no") assert.equal(row.state === "Known", !!r.codes, m);
+  }
 });
 
 test("in Canada, only BNSF has the train-control radio; a line in the United States still counts", () => {

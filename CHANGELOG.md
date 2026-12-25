@@ -11,6 +11,14 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- [Railroads](docs/railroads.md): a list of the railroads that use the train-control radio, and what fredhub can read of each one today.
+
+### Fixed
+- Page **What can I hear?**: Conrail Shared Assets shows that it uses the train-control radio. Before, it showed "Unknown".
+- Page **What can I hear?** knows five more railroads that use the train-control radio: Belt Railway of Chicago, Brightline, Florida East Coast,
+  Kansas City Terminal, and Terminal Railroad Association of St. Louis. Before, it showed only their marks, such as "BRC", and "Unknown".
+
 ## [0.37.0] - 2026-12-25
 
 Live is easier to use on a phone and keeps stopped trains on the list, and "What can I hear?" takes your location, a ZIP code or a street address.

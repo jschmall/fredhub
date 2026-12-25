@@ -53,6 +53,7 @@ The [plan for data packs](technical/data-packs.md) has the format, the order of 
 - [ ] Code tables in a data pack
 - [ ] Load a pack by location, from a public collection
 - [x] [Export a line](line-data.md#export-a-line), so that users can contribute
+- [x] A list of the railroads, with what fredhub can read of each one: [railroads.md](railroads.md) (issue 69)
 - [ ] Code tables for BNSF, CSX, NS, CN and CPKC, from evidence only ([itc-railroads.md](technical/itc-railroads.md))
 
 ## Step 4: busy and fast places

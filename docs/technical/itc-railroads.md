@@ -32,10 +32,9 @@ ITCMon has code tables for some railroads, but its author says that they were gu
 - [ ] **CPKC, former KCS**: ITCMon table, where stop is 9 instead of 15. No data of our own.
 - [ ] **CPKC, former CP**: no table, no data.
 - [ ] **CN**: no table, no data.
-- [ ] **Passenger and short lines**: list which ones use ITC, with their railroad numbers. Tenants on the track of another railroad use the
+- [ ] **Passenger and short lines**: find their railroad numbers. [Railroads](../railroads.md) lists which ones use ITC. Tenants on the track of another railroad use the
   waysides of that railroad.
-- [ ] **ACSES and E-ATC** (Northeast Corridor, some commuter lines): different systems, out of scope. Note which lines use them, so that nobody
-  expects data there.
+- [ ] **ACSES and E-ATC** (Northeast Corridor, some commuter lines): different systems, out of scope. [Railroads](../railroads.md#other-systems) lists who uses them.
 
 To add a railroad:
 

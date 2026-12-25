@@ -21,7 +21,9 @@ const TENANTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `TRKRGHTS${n}`);
  * `passenger`: its own trains are passenger trains, so a line needs a different user to have freight trains.
  * A railroad that is not here, or has no `itc`, is "unknown": never fill one in without a source.
  * Sources: Class I railroads, and Amtrak's ITCS in Michigan: 86 FR 40154 (2021-07-27), footnote 8.
- * Commuter railroads: GAO-24-106329, table 2.
+ * Commuter railroads: GAO-24-106329, table 2. Conrail and the terminal railroads: 90 FR 36279 (2025-08-01).
+ * Florida East Coast and Brightline: 91 FR 4783 (2026-02-02).
+ * docs/railroads.md has the same railroads for the reader: change both (a test compares them).
  */
 export const RAILROADS = {
   BNSF: { name: "BNSF Railway", itc: "yes" },
@@ -30,9 +32,15 @@ export const RAILROADS = {
   CSXT: { name: "CSX", itc: "yes" },
   NS: { name: "Norfolk Southern", itc: "yes" },
   UP: { name: "Union Pacific", itc: "yes", codes: true },
-  CSAO: { name: "Conrail Shared Assets" },
+  CSAO: { name: "Conrail Shared Assets", itc: "yes" },
+  BRC: { name: "Belt Railway of Chicago", itc: "yes" },
+  FEC: { name: "Florida East Coast", itc: "yes" },
+  // The rail map has no KCT. Timetable of the KCT, 2026-08-14: KCTL = its "switching operations handled by Kaw River railroad".
+  KCTL: { name: "Kansas City Terminal", itc: "yes" },
+  TRRA: { name: "Terminal Railroad Association of St. Louis", itc: "yes" },
   AMTK: { name: "Amtrak", itc: "some", passenger: true },
   ARR: { name: "Alaska Railroad", itc: "yes" },
+  BLF: { name: "Brightline", itc: "yes", passenger: true },
   CFCR: { name: "SunRail", itc: "yes", passenger: true },
   DRTD: { name: "Denver RTD", itc: "yes", passenger: true },
   JPBX: { name: "Caltrain", itc: "yes", passenger: true },
