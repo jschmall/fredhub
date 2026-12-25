@@ -860,6 +860,28 @@ impl Db {
         Ok(out)
     }
 
+    /// The EOT messages of a unit in a time range, HOT commands to it left out: the time of the first
+    /// and of the newest one, and whether the newest reports motion.
+    pub fn eot_heard(&self, unit: i64, from: i64, to: i64) -> Result<Option<(i64, i64, bool)>> {
+        let one = |order: &str| {
+            self.conn
+                .prepare_cached(&format!(
+                    "SELECT ts_ms, motion FROM frames
+                     WHERE unit_addr = ?1 AND ts_ms BETWEEN ?2 AND ?3 AND kind IS NOT 'hot'
+                     ORDER BY ts_ms {order}, id {order} LIMIT 1"
+                ))?
+                .query_row(params![unit, from, to], |r| {
+                    let motion = r.get::<_, Option<i64>>(1)?.unwrap_or(0) != 0;
+                    Ok((r.get::<_, i64>(0)?, motion))
+                })
+                .optional()
+        };
+        let (Some((first, _)), Some((last, motion))) = (one("ASC")?, one("DESC")?) else {
+            return Ok(None);
+        };
+        Ok(Some((first, last, motion)))
+    }
+
     /// When an EOT unit stood still in a time range. Copies of a repeater count: they have the same
     /// data. A silence longer than `gap_ms` ends a standstill: the unit could have moved.
     pub fn still(&self, unit: i64, from: i64, to: i64, gap_ms: i64, min_ms: i64) -> Result<Still> {

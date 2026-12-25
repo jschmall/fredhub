@@ -8,6 +8,7 @@ import * as L from "../static/js/live-model.js";
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
 setZone("UTC");
+Date.now = () => NOW; // the card tells what is recent
 
 const src = (live) => S.createStore(S.fromConfig({
   now_ms: NOW, source_live_ms: 5 * MIN,
@@ -29,7 +30,7 @@ const passing = () => ({
   speeds: { wayside: { mph: 47.2, error_mph: 4, source: "itc", confidence: "estimated", method: "waysides" },
     doppler: { mph: 61.3 }, compare: { disagree: true } },
   length: { block: { miles: 1.62, error_miles: 0.3, source: "itc", confidence: "estimated" } },
-  unit_addr: 13579, eot: { unit_addr: 13579, confidence: "probable", start_ms: NOW - 30 * MIN }, last_pressure: 88, moving_frames: 100, hot_frames: 4,
+  unit_addr: 13579, eot: { unit_addr: 13579, confidence: "probable", start_ms: NOW - 30 * MIN, first_ms: NOW - 29 * MIN, heard_ms: NOW - 10_000, motion: true }, last_pressure: 88, moving_frames: 100, hot_frames: 4,
   dpu: { train_key: "44", confidence: "probable", source: "dpu", units: [{ role: "lead", state: { throttle: "N6" } }, { role: "remote", state: {} }] },
   waysides: [{}, {}, {}, {}, {}, {}],
   none: {},
@@ -155,6 +156,27 @@ test("a train that was parked and moves again stays, and says until when it was 
   const s = L.fromActive({ trains: [{ ...t, was_parked: undefined, unit_addr: 24680, parked: was }] });
   L.applyLive(s, { ts_ms: NOW, msg: { type: "eot", eot: { unit_addr: 24680, motion: true, pressure_psig: 88 } } });
   assert.equal(L.stateOf([...s.trains.values()][0]), "away");
+});
+
+test("a rear device that is silent for 10 minutes: its last values have their time, and there is no motion", () => {
+  const eot = { unit_addr: 13579, confidence: "confirmed", start_ms: NOW - 26 * 60 * MIN, first_ms: NOW - 25 * 60 * MIN, heard_ms: NOW - 3 * MIN, motion: true };
+  const t = { ...passing(), state: "heard", position: null, head_ms: null, clear_ms: null, eot };
+  // heard now: the first message of the device itself (not a command to it), with the date of yesterday
+  let h = L.cardHtml(t, src(ALL4));
+  assert.match(h, /fredhub hears the rear device of this train\. First heard: 7:00 AM on Jan 14\./);
+  assert.match(h, /The rear of the train moves\./);
+  assert.match(h, /88 psi at 7:57 AM</);
+  // the newest message says that it stands, whatever it did before
+  assert.match(L.cardHtml({ ...t, eot: { ...eot, motion: false } }, src(ALL4)), /The rear of the train does not move\./);
+  // signals keep the train on the page, but the device is silent
+  h = L.cardHtml({ ...t, eot: { ...eot, heard_ms: NOW - 10 * MIN } }, src(ALL4));
+  assert.match(h, /Rear device last heard: 7:50 AM\./);
+  assert.match(h, /88 psi at 7:50 AM</);
+  assert.doesNotMatch(h, /hears the rear device|The rear of the train/);
+  // a new message counts at once
+  const s = L.fromActive({ trains: [{ ...t, eot: { ...eot, heard_ms: NOW - 10 * MIN } }] });
+  L.applyLive(s, { ts_ms: NOW, msg: { type: "eot", eot: { unit_addr: 13579, pressure_psig: 72, motion: true } } });
+  assert.match(L.cardHtml(L.trainList(s)[0], src(ALL4)), /The rear of the train moves\..*72 psi at 8:00 AM</s);
 });
 
 test("a length that is too long for a train is not reliable", () => {

@@ -291,6 +291,72 @@ fn a_rear_device_without_motion_for_30_minutes_is_parked() {
     assert_eq!(a[0]["parked"]["since_ms"].as_i64(), Some(T + 30 * MIN));
 }
 
+/// The live list `after` minutes after the last EOT message of minute 40. HOT commands to the
+/// device start 5 minutes before its first message and do not stop.
+fn only_hot_after(after: i64, motion: impl Fn(i64) -> bool) -> Vec<Value> {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    for i in -5..=40 + after {
+        if (0..=40).contains(&i) {
+            let msg = json!({"type": "eot", "freq_offset_hz": 100.0, "rf_dbfs": -40.0,
+                "eot": {"unit_addr": 12345, "pressure_psig": 80, "motion": motion(i)}});
+            db.insert(T + i * MIN, msg).unwrap();
+        }
+        let hot = json!({"type": "hot", "hot": {"unit_addr": 12345, "command": "status_request"}});
+        db.insert(T + i * MIN - 5_000, hot).unwrap();
+    }
+    let db = std::sync::Mutex::new(db);
+    let now = T + (40 + after) * MIN;
+    let full = crate::train_model::Update::Full;
+    crate::train_model::update(&db, full, now, 30 * MIN, &[], None).unwrap();
+    let db = db.lock().unwrap();
+    // the record itself goes on: history and grouping count the commands
+    let end = db.train_records(0, 10).unwrap()[0]["eot"]["end_ms"].as_i64();
+    assert_eq!(end, Some((now - 5_000).max(T + 40 * MIN)));
+    let live = db.live_now(now, None, None, crate::active::APPROACH_MAX_MI);
+    live.unwrap().0
+}
+
+#[test]
+fn commands_to_a_silent_rear_device_do_not_keep_the_train() {
+    // it moved in its last message
+    let a = only_hot_after(9, |_| true);
+    assert_eq!(a.len(), 1, "{a:#?}");
+    assert_eq!(a[0]["last_ms"].as_i64(), Some(T + 40 * MIN));
+    let e = &a[0]["eot"];
+    assert_eq!(e["first_ms"].as_i64(), Some(T));
+    assert_eq!(e["heard_ms"].as_i64(), Some(T + 40 * MIN));
+    assert_eq!(e["motion"], true);
+    for after in [10, 60, 5 * 60] {
+        assert!(only_hot_after(after, |_| true).is_empty(), "{after}");
+    }
+    // parked, after it moved and without any motion: not back as a usual train
+    for start in [5, 0] {
+        let a = only_hot_after(9, |i| i < start);
+        assert_eq!(a[0]["parked"]["last_ms"].as_i64(), Some(T + 40 * MIN));
+        assert_eq!(a[0]["eot"]["motion"], false);
+        for after in [10, 60] {
+            assert!(only_hot_after(after, |i| i < start).is_empty(), "{after}");
+        }
+    }
+}
+
+/// Signals keep a train on the list after its rear device is silent: the card tells when it was heard.
+#[test]
+fn an_old_record_does_not_take_the_messages_of_the_next_one() {
+    let mut db = Db::open(":memory:", 120_000).unwrap();
+    for (i, motion) in [(0, true), (5, false), (60, true)] {
+        let msg = json!({"type": "eot", "eot": {"unit_addr": 12345, "pressure_psig": 80, "motion": motion}});
+        db.insert(T + i * MIN, msg).unwrap();
+    }
+    let mut r = json!({"eot": {"unit_addr": 12345, "start_ms": T, "end_ms": T + 6 * MIN}});
+    db.add_heard(&mut r, T + 61 * MIN).unwrap();
+    assert_eq!(r["eot"]["heard_ms"].as_i64(), Some(T + 5 * MIN));
+    assert_eq!(r["eot"]["motion"], false);
+    let mut r = json!({"id": 1});
+    db.add_heard(&mut r, T).unwrap();
+    assert_eq!(r, json!({"id": 1}));
+}
+
 /// The live list at the last minute for a rear device that passes at minute 5 and says each minute whether it moves.
 fn device(minutes: i64, motion: impl Fn(i64) -> bool) -> Vec<Value> {
     let mut db = Db::open(":memory:", 120_000).unwrap();
@@ -896,6 +962,7 @@ fn prod_live() {
         }
         let mut recs = records(&inp);
         for r in &mut recs {
+            db.add_heard(r, t).unwrap();
             db.add_nearby(r, t).unwrap();
             db.add_parked(r, t).unwrap();
         }

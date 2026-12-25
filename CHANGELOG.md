@@ -15,12 +15,21 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredhub can work as an app on a phone. Add it to the Home Screen: it has an icon and opens in full screen, without the bars of the browser.
   The pages keep clear of the notch and the home bar. It still needs a connection to your fredhub. See [App on a phone](docs/pages.md#app-on-a-phone).
 - [Railroads](docs/railroads.md): a list of the railroads that use the train-control radio, and what fredhub can read of each one today.
+- `/api/trains/active` and the `train` live messages have `eot.first_ms`, `eot.heard_ms` and `eot.motion`: the first and the newest message of the rear device
+  itself, and whether the newest one reports motion.
 
 ### Changed
 - Live page: the list "Other locomotives" is now "Locomotives, train unknown". The sentence below the title is gone.
 - On a phone, the text in search and input fields is larger. Before, an iPhone zoomed in when you selected a field.
 
 ### Fixed
+- Live page: a train leaves the page 10 minutes after the last message of its rear device, unless a signal, a remote locomotive or a locomotive radio still
+  reports it. Before, commands from a front device to that rear device (HOT) kept the train on the page, sometimes for days.
+  A train whose rear device is silent for 10 minutes can leave the page and come back.
+- Live page: "The rear of the train moves" tells what the newest message of the rear device says, and only when it is less than 10 minutes old.
+  Before, one earlier message with motion was enough.
+- Live page: the brake air pressure shows the time of its message. A time from an earlier day shows its date.
+  "First heard" is the first message of the rear device, not of the front device.
 - The sidebar scrolls when the screen is low, for example on a phone held sideways. Before, you could not get to its last entries.
 - The box of a crossing says "County road" for the code "Co Rd" of the inventory. Before, it showed "Co Rd".
 - Page **What can I hear?**: Conrail Shared Assets shows that it uses the train-control radio. Before, it showed "Unknown".

@@ -48,6 +48,9 @@ export const fmtDate = (ms) => (ms == null ? "—" : dtf("md", { month: "short",
 /** Dec 18, 2:32:07 PM */
 export const fmtDateTime = (ms, opts) => (ms == null ? "—" : `${fmtDate(ms)}, ${fmtTime(ms, opts)}`);
 
+/** 2:32 PM, or 2:32 PM on Dec 18 when that is not today: for a time that can be from an earlier day. */
+export const fmtWhen = (ms, now = Date.now()) => (ms == null || dayKey(ms) === dayKey(now) ? fmtHm(ms) : `${fmtHm(ms)} on ${fmtDate(ms)}`);
+
 /** The zone's short name at that time: PST, PDT, UTC, GMT+1. */
 export const zoneName = (ms = Date.now()) => part(dtf("tz", { timeZoneName: "short" }), ms, "timeZoneName");
 
