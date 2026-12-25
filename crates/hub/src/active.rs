@@ -260,7 +260,7 @@ fn parked_since(r: &Value, now: i64) -> Option<i64> {
         .max();
     (last - since >= STILL_MS
         && now - last < ACTIVE_MS
-        && head.is_none_or(|h| h <= since + STILL_HEAD_MS))
+        && head.map_or(true, |h| h <= since + STILL_HEAD_MS))
     .then_some(since)
 }
 

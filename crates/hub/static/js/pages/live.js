@@ -129,6 +129,7 @@ function draw() {
   $("ln-now").innerHTML = passing;
   const parked = $("ln-parked"), label = parkedButton(s, showParked);
   parked.hidden = !label;
+  parked.previousElementSibling.hidden = !!label; // no room for the two on a phone
   if (parked.textContent !== label) parked.textContent = label;
   $("ln-locos").innerHTML = locos;
   $("ln-locos-card").hidden = !locos;
