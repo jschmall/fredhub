@@ -2,6 +2,8 @@
 // data-railroad on <html> has the code; without a railroad, the attribute is not there. js/first.js sets
 // it before the first paint and has the same codes.
 
+import { paintSystemBar } from "./system-bar.js";
+
 const KEY = "fredhub-railroad";
 
 /** Code and name, in the order of the list. "" is the look of fredhub. */
@@ -13,6 +15,7 @@ export function applyRailroad(code) {
   const root = document.documentElement;
   if (code) root.dataset.railroad = code; else delete root.dataset.railroad;
   document.querySelectorAll("[data-railroad-pick]").forEach((s) => { s.value = code; });
+  paintSystemBar();
   return code;
 }
 

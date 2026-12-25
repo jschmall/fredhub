@@ -45,6 +45,23 @@ can use the page before you buy one. It does not store the position.
   ([GAO-24-106329](https://www.gao.gov/products/gao-24-106329), table 2). A railroad that is not in them shows as "Unknown".
 - In Canada, only BNSF uses this radio, as [BNSF wrote in December 2025](https://bnsfbc.com/news/2025/12/09/327845-2/). For lines in Mexico, we have no source.
 
+## App on a phone
+
+You can add fredhub to the Home Screen. It then opens in full screen, without the bars of the browser.
+
+**iPhone and iPad:**
+
+1. Open fredhub in Safari.
+2. Select **Share**, then **Add to Home Screen**.
+3. If you see **Open as Web App**, set it to on.
+4. Select **Add**.
+
+**Android:** open fredhub in Chrome, open the menu, and select **Add to Home screen**. Chrome installs an app only when the address starts with `https`.
+
+- The app needs a connection to your fredhub. It has no offline mode.
+- On an iPhone, the app does not share its settings with Safari. Select your theme and railroad colors again in the app.
+- After an update of fredhub, close the app and open it again.
+
 ## When a page leaves something out
 
 - A receiver counts as on while its last report is less than 5 minutes old. Values that need a receiver that is off are

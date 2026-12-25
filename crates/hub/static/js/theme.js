@@ -1,6 +1,8 @@
 // Theme: auto (follows the system), light or dark. Sets data-theme and data-dark on <html>; the
 // tokens in css/fredhub.css follow data-dark. A "fredhub:theme" event tells the map to swap tiles.
 
+import { paintSystemBar } from "./system-bar.js";
+
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const THEMES = ["auto", "light", "dark"];
 const LABEL = { auto: "Auto", light: "Light", dark: "Dark" };
@@ -16,6 +18,7 @@ export function applyTheme(t) {
     b.classList.toggle("on", b.dataset.t === t);
     b.setAttribute("aria-pressed", String(b.dataset.t === t));
   });
+  paintSystemBar();
   if (changed) window.dispatchEvent(new CustomEvent("fredhub:theme", { detail: { dark: d === "1" } }));
 }
 

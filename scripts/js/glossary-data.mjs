@@ -26,7 +26,7 @@ export const PAGE_TEXTS = [
   ["Trains now", "Live", "The trains that fredhub hears now. The list changes automatically."],
   ["Not shown", "Live", "Trains that fredhub hears but does not show, because they are far away or do not move."],
   ["First heard", "Live, Trains", "The time of the first message. The page shows it when the time at the receiver is not known."],
-  ["Other locomotives", "Live", "Locomotives that fredhub hears but cannot match to a train."],
+  ["Locomotives, train unknown", "Live", "Locomotives that fredhub hears but cannot match to a train."],
   ["Earlier today", "Live", "The trains that passed today."],
   ["Reverse", "Live, track diagram", "This button exchanges the two ends of the track diagram."],
   ["Map off", "All pages except Playback", "The map operates only when the EOT, HOT, and ITC receivers send reports. Without one of them, the pages show tables."],

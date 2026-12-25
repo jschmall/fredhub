@@ -15,6 +15,9 @@
   --map-land: #eef0ec; --map-water: #d6e4ee; --map-rail: #b8bec6; --map-line: #6b7480; --map-road: #ffffff;
   --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
   --r: 10px;
+  /* the notch, the round corners and the home bar of a phone (0 without them); --tab-more: what the tab bar needs more */
+  --in-t: env(safe-area-inset-top, 0px); --in-r: env(safe-area-inset-right, 0px); --in-b: env(safe-area-inset-bottom, 0px); --in-l: env(safe-area-inset-left, 0px);
+  --tab-more: max(0px, var(--in-b) - 6px);
   --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 :root[data-dark="1"] {
@@ -36,9 +39,9 @@ a { color: inherit; }
 .muted { color: var(--muted); } .faint { color: var(--faint); }
 
 /* ---------- shell ---------- */
-.app { display: grid; grid-template-columns: 212px 1fr; min-height: 100vh; }
-.side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 16px 12px; gap: 14px;
-  background: var(--panel); border-right: 1px solid var(--line); }
+.app { display: grid; grid-template-columns: calc(212px + var(--in-l)) 1fr; min-height: 100vh; }
+.side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: calc(16px + var(--in-t)) 12px calc(16px + var(--in-b)) calc(12px + var(--in-l)); gap: 14px;
+  background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; } /* it scrolls on a low screen, such as a phone on its side */
 .brand { font-weight: 700; font-size: 19px; letter-spacing: .01em; padding: 0 8px; }
 .brand span { color: var(--accent); } .brand small { color: var(--faint); font-size: 11px; font-weight: 500; margin-left: 4px; }
 .nav { display: flex; flex-direction: column; gap: 1px; }
@@ -67,7 +70,7 @@ td.wrap { white-space: normal; min-width: 260px; }
 .seg[data-theme-switch] button { padding-inline: 4px; text-align: center; }
 .conn { display: flex; align-items: center; gap: 6px; } .conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 
-main { min-width: 0; padding: 18px 22px 40px; max-width: 1360px; width: 100%; }
+main { min-width: 0; padding: calc(18px + var(--in-t)) calc(22px + var(--in-r)) calc(40px + var(--in-b)) 22px; max-width: 1360px; width: 100%; }
 .top { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
 .top h1 { font-size: 20px; margin: 0; font-weight: 650; }
 .top .sub { color: var(--muted); font-size: 13px; }
@@ -75,6 +78,7 @@ main { min-width: 0; padding: 18px 22px 40px; max-width: 1360px; width: 100%; }
 .intro { margin: -8px 0 14px; color: var(--muted); font-size: 13.5px; max-width: 80ch; } .intro:empty { display: none; }
 .top .right { margin-left: auto; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .mob-top, .tabbar { display: none; }
+.mob-top { background: var(--panel); } /* on each screen: js/system-bar.js reads it */
 
 /* ---------- building blocks ---------- */
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); }
@@ -214,13 +218,13 @@ svg text { font-family: system-ui, sans-serif; }
 @media (max-width: 760px) {
   .app { display: block; }
   .side { display: none; }
-  main { padding: 10px 10px 76px; }
+  main { padding: 10px calc(10px + var(--in-r)) calc(76px + var(--tab-more)) calc(10px + var(--in-l)); }
   .mob-top { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 20; background: var(--panel); border-bottom: 1px solid var(--line);
-    padding: 9px 12px; }
+    padding: calc(9px + var(--in-t)) calc(12px + var(--in-r)) 9px calc(12px + var(--in-l)); }
   .mob-top .brand { padding: 0; font-size: 17px; }
   .mob-top .srcs { margin-left: auto; }
   .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; background: var(--panel);
-    border-top: 1px solid var(--line); padding: 4px 0 6px; }
+    border-top: 1px solid var(--line); padding: 4px var(--in-r) max(6px, var(--in-b)) var(--in-l); }
   .tabbar a { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; color: var(--muted); text-decoration: none; padding: 4px 0; }
   .tabbar a svg { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .tabbar a.on { color: var(--accent); }
@@ -271,8 +275,9 @@ svg text { font-family: system-ui, sans-serif; }
   .mob-top .srcs { flex-wrap: nowrap; gap: 3px; }
   .mob-top .src { gap: 3px; }
   .mob-top .conn { font-size: 11px; color: var(--muted); }
-  .more-sheet { display: block; position: fixed; left: 0; right: 0; bottom: 58px; z-index: 19; background: var(--panel);
-    border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(0,0,0,.18); padding: 8px 12px 14px;
+  .more-sheet { display: block; position: fixed; left: 0; right: 0; bottom: calc(56px + var(--tab-more)); z-index: 19; background: var(--panel);
+    border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(0,0,0,.18); padding: 8px calc(12px + var(--in-r)) 14px calc(12px + var(--in-l));
+    max-height: calc(100dvh - 56px - var(--tab-more) - var(--in-t)); overflow-y: auto; overscroll-behavior: contain;
     transform: translateY(110%); visibility: hidden; transition: transform .18s ease-out, visibility .18s; }
   .more-sheet.open { transform: none; visibility: visible; }
   .more-sheet .nav a { min-height: 44px; }
@@ -609,7 +614,7 @@ table.ws-passed td { font-size: 12.5px; padding: 5px 8px; }
 .words .w dd { margin: 4px 0 0; } .words .w dd.x { font-size: 12px; color: var(--muted); }
 .words ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; } .words li b { margin-right: 6px; }
 .words li .asp { margin-right: 8px; vertical-align: -1px; }
-@media (max-width: 760px) { .words .find { top: 44px; } }
+@media (max-width: 760px) { .words .find { top: calc(44px + var(--in-t)); } }
 
 .now-table td { white-space: normal; } .now-table td.wrap { min-width: 220px; } .now-table td:first-child, .now-table td:last-child { white-space: nowrap; }
 
@@ -670,3 +675,7 @@ table.cards tr.more { display: table-row; }
 #su-msg.bad, #su-rx .bad { color: var(--bad); } #su-rx .ok { color: var(--ok); }
 .su .input:disabled, .su-r:has(:disabled) { opacity: .65; cursor: default; }
 @media (max-width: 760px) { #su-rx table.cards td:not(.c1) { grid-column: 1 / -1; flex-basis: 100%; } }
+
+/* A phone zooms in on a field with letters below 16 px, and an app from the Home Screen has no easy way back.
+   Last in this file, because it must win over the sizes above. */
+@media (max-width: 760px) { .input, .input.mono, .trains-range input { font-size: 16px; } }
