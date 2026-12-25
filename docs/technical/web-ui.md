@@ -217,9 +217,10 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - "Technical details" has the rest: mile markers, brake air pressure, front device, remote locomotives, signal sites passed.
 - **Parked trains** come last. A button in the header of "Trains now" hides them on the list, the map and the track diagram (`parkedButton`; the
   browser keeps the choice as `fredhub-live-parked`). The number in the page header stays. An EOT message with motion makes the train a usual one at once. A parked train has no speed.
-  A train that moves again (`was_parked`) stays while fredhub hears its rear device. It shows as "Still nearby" if it passed the receiver before.
-- **States**: On the way, Here now, Just passed and Position unknown come from the API `state`, and Parked from `parked`. The page makes "Moves away" itself. In that case the
-  API says `passing`, but the first signal site of the train is already past the receiver.
+  A train that moves again (`was_parked`) stays while fredhub hears its rear device. If it passed the receiver before, it shows as
+  "Moves away", or as "Position unknown" when there is no `position`. It is not "Still nearby": a repeater can carry its rear device for many miles.
+- **States**: On the way, Here now, Just passed and Position unknown come from the API `state`, and Parked from `parked`. The page makes "Moves away" itself. It does so when the
+  API says `passing`, but the first signal site of the train is already past the receiver. It also does so for a train that was parked (above).
 - **Track diagram** (full width): the line as a straight line in mile-marker order. The receiver is a dashed line, the signals for each direction are
   above and below, and the trains are bars. "Reverse" exchanges its ends. With more than one line near the receiver (`more` of
   `/api/itc/line`), there is one diagram for each, with the name of the line. The map draws them all.

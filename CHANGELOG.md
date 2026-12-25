@@ -26,6 +26,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
   diagram while fredhub hears the device. When it moves, it is a usual train again, also when parked trains are hidden.
 - Live page: a train that was parked and moves again stays on the list until fredhub does not hear its rear device for 10 minutes. This is also
   true if it passed the receiver before it stopped. The page tells until when the train was parked.
+  If it passed the receiver before, it shows as "Moves away" with the distance, or as "Position unknown". A signal that changed while the
+  rear device did not move does not place the train.
 - Live page: a button in **Trains now** hides or shows the parked trains. The browser keeps the choice. They show at first.
 - Live page: a new button **Rail crossings** on the map shows the road crossings near the receiver and along your line, with the street, the town and
   the crossing number. The layer is off at first. The data is the public crossing inventory of the Federal Railroad Administration: only
@@ -38,7 +40,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub API: `near` (`street`, `city`, `crossing`, `ms`) in `/api/trains/active`.
 - Hub API: `/api/crossings`, the rail crossings near the receiver.
 - Hub API: `parked` (`since_ms`, `last_ms`) for a parked train in `/api/trains/active` and in `active` of `/api/trains/{id}`.
-  `was_parked` (`since_ms`, `last_ms`, `heard_ms`) for a train that moves again.
+  `was_parked` (`since_ms`, `last_ms`, `heard_ms`) for a train that moves again. `none.position` can be `moved_after_stop` or `front_without_rear`.
 - `scripts/data-pack.py` makes a rail data pack from the two exported files of a line, and does a check of a pack. The check finds wrong numbers,
   positions out of the area, mileposts that are not in order, values without a source, and text that looks like an email or an internal address.
   See "Make a data pack" in `docs/line-data.md`. There is no public collection of packs yet.

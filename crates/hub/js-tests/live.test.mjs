@@ -123,18 +123,29 @@ test("a parked train: its state, last on the list, hidden with the button, back 
   L.applyLive(s, eot(false));
   assert.equal(L.stateOf(s.trains.get(77)), "parked");
   L.applyLive(s, eot(true));
-  assert.equal(L.stateOf(s.trains.get(77)), "nearby"); // it had passed the station
+  assert.equal(L.stateOf(s.trains.get(77)), "away"); // it had passed the station
   assert.equal(L.trainList(s, { parked: false }).length, 2);
   assert.equal(L.parkedButton(s, false), "");
 });
 
 test("a train that was parked and moves again stays, and says until when it was parked", () => {
   const was = { since_ms: NOW - 60 * MIN, last_ms: NOW - 20 * MIN };
-  const t = { ...passing(), state: "heard", was_parked: was, clear_ms: NOW - 70 * MIN, head_ms: NOW - 72 * MIN };
+  const t = { ...passing(), state: "heard", was_parked: was, clear_ms: NOW - 70 * MIN, head_ms: NOW - 72 * MIN,
+    position: { ...passing().position, mp_cont: 130 } };
+  L.setPlace({ mp: 112, cont: 112 });
   const p = L.stateParts(t, src(ALL4));
-  assert.equal(p.key, "nearby");
-  assert.match(p.line, /passed .* at \d+:\d\d [AP]M\. The train was parked until \d+:\d\d [AP]M\.$/);
+  L.setPlace(null);
+  assert.equal(p.key, "away"); // it can be many miles away: a repeater carries its rear device
+  assert.match(p.badge, />Moves away</);
+  assert.match(p.line, /^It is 18 miles from .*passed .* at \d+:\d\d [AP]M\. The train was parked until \d+:\d\d [AP]M\.$/);
+  assert.doesNotMatch(p.line, /did not hear it pass/);
   assert.doesNotMatch(L.stateParts(t, src(["itc"])).line, /parked/);
+  // without the signals, or when they do not place it: no place, but the time when it passed
+  for (const q of [L.stateParts({ ...t, eot: { ...t.eot, closest: { ms: t.clear_ms } } }, src(["eot"])), L.stateParts({ ...t, position: null, none: { position: "front_without_rear" } }, src(ALL4))]) {
+    assert.equal(q.key, "heard");
+    assert.match(q.line, /passed .* at \d+:\d\d [AP]M\..*parked until/);
+    assert.doesNotMatch(q.line, /It is|mile marker/);
+  }
   // it had not passed: it is on its way, or its place is not known
   const on = { ...t, state: "approaching", clear_ms: null, head_ms: null, at_station: null, eot: { ...t.eot, closest: null } };
   assert.equal(L.stateOf(on), "approaching");
@@ -143,7 +154,7 @@ test("a train that was parked and moves again stays, and says until when it was 
   // the message with motion comes before the hub's update
   const s = L.fromActive({ trains: [{ ...t, was_parked: undefined, unit_addr: 24680, parked: was }] });
   L.applyLive(s, { ts_ms: NOW, msg: { type: "eot", eot: { unit_addr: 24680, motion: true, pressure_psig: 88 } } });
-  assert.equal(L.stateOf([...s.trains.values()][0]), "nearby");
+  assert.equal(L.stateOf([...s.trains.values()][0]), "away");
 });
 
 test("a length that is too long for a train is not reliable", () => {

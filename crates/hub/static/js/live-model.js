@@ -163,7 +163,8 @@ export function stateOf(t) {
   if (t.parked) return "parked";
   if (movesAway(t)) return "away";
   if (t.nearby) return "nearby"; // stopped near the station after it passed
-  if (t.was_parked && t.state === "heard" && t.clear_ms != null) return "nearby"; // passed, was parked, moves again
+  // passed, was parked, moves again: a repeater carries its rear device for many miles, so "heard" is not "near"
+  if (t.was_parked && t.state === "heard" && t.clear_ms != null && t.position?.milepost != null) return "away";
   if (t.state === "passing" && t.head_ms == null) return "heard"; // on a line without the station
   return STATES[t.state] ? t.state : "heard";
 }
@@ -265,18 +266,22 @@ function standsAt(t) {
 
 /** State chip and the sentence that tells where the train is. */
 export function stateParts(t, src) {
-  const itc = src.visible("itc"), at = esc(stationName()), k = itc || t.state === "heard" ? stateOf(t) : t.state;
+  const itc = src.visible("itc"), at = esc(stationName());
+  let k = itc || t.state === "heard" ? stateOf(t) : t.state;
+  if (k === "away" && !itc) k = "heard"; // the place comes from the signals
   const out = [];
+  const passed = t.clear_ms != null && t.eot?.closest && src.visible("eot") ? `The rear passed ${at} at ${fmtHm(t.clear_ms)}.`
+    : t.head_ms != null && itc ? `The front passed ${at} at ${fmtHm(t.head_ms)}.` : "";
   if (k === "approaching" && itc) {
     if (t.distance_mi != null) out.push(`${miles(t.distance_mi)} from ${at}.`);
     out.push(lastSite(t), nearLine(t));
     if (t.eta_s != null) out.push(`The front arrives ${etaText(t.eta_s, t.eta_error_s)}.`);
   } else if (k === "away") {
     const p = placeOn(t), c = p.cont ?? p.mp, d = t.position?.mp_cont != null ? Math.abs(t.position.mp_cont - c) : null;
-    out.push(d != null ? `It is ${miles(d)} from ${at}.` : "", itc ? nearLine(t) : "", "fredhub did not hear it pass.");
-  } else if ((k === "leaving" || (k === "nearby" && !t.nearby)) && t.clear_ms != null && t.eot?.closest && src.visible("eot")) {
-    out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}.`, itc ? nearLine(t) : "");
-  } else if ((k === "passing" || k === "leaving" || (k === "nearby" && !t.nearby)) && t.head_ms != null && itc) {
+    out.push(d != null ? `It is ${miles(d)} from ${at}.` : "", nearLine(t), t.was_parked ? passed : "fredhub did not hear it pass.");
+  } else if (k === "leaving" && passed) {
+    out.push(passed, itc ? nearLine(t) : "");
+  } else if (k === "passing" && t.head_ms != null && itc) {
     out.push(`The front passed ${at} at ${fmtHm(t.head_ms)}.`, nearLine(t));
   } else if (k === "nearby" && t.nearby && src.visible("eot")) {
     out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}, then the train stopped at ${fmtHm(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtHm(t.nearby.last_ms)}.`);
@@ -286,6 +291,7 @@ export function stateParts(t, src) {
     if (itc) out.push(lastSite(t));
   } else if (k === "heard") {
     if (itc) out.push(lastSite(t));
+    if (t.was_parked && t.clear_ms != null) out.push(passed);
     if (itc && t.position?.milepost != null) out.push(`Near mile marker ${num(t.position.milepost, 0)}.`);
     const eot = t.eot && src.visible("eot"), dpu = !eot && t.dpu && src.visible("dpu");
     if (eot || dpu) out.push(`fredhub hears the ${eot ? "rear device" : "remote locomotives"} of this train.`, `First heard: ${fmtHm(eot ? t.eot.start_ms : t.dpu.start_ms)}.`);
