@@ -21,3 +21,9 @@ test("the labels in the boxes of the map are readable on white, in dark mode too
     assert.ok(1.05 / (lum(color) + 0.05) >= 4.5, `${v} ${color}`);
   }
 });
+
+// js/map.js parks the map at the end of the document with this class. On a phone #mapbox has a height on
+// every page, so without this rule the map shows below the other pages.
+test("the parked map does not show on other pages", () => {
+  assert.match(css, /#mapbox\.hidden \{[^}]*display: none/);
+});
