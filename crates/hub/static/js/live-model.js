@@ -247,26 +247,42 @@ const lastSite = (t) => {
   return w ? `It passed ${esc(siteWord(w))} at ${fmtHm(w.head_ms)}.` : "";
 };
 
+/**
+ * The street at the front of the train, from the nearest rail crossing (`near`): now, or with the time of the last
+ * signal. "" without one, and when that signal is from before the train passed the receiver.
+ */
+export function nearLine(t) {
+  const n = t.near;
+  if (!n?.street || (n.ms != null && n.ms < t.head_ms)) return "";
+  return n.ms == null ? `The front is near ${esc(n.street)}.` : `The front was near ${esc(n.street)} at ${fmtHm(n.ms)}.`;
+}
+/** Where a train stands: the mile marker, and the street when fredhub knows it. */
+function standsAt(t) {
+  const mp = t.position?.milepost == null ? "" : `mile marker ${num(t.position.milepost, 0)}`;
+  if (mp && t.near?.street && t.near.ms == null) return `The front is near ${esc(t.near.street)}, at about ${mp}.`;
+  return [mp && `The front is near ${mp}.`, nearLine(t)].filter(Boolean).join(" ");
+}
+
 /** State chip and the sentence that tells where the train is. */
 export function stateParts(t, src) {
   const itc = src.visible("itc"), at = esc(stationName()), k = itc || t.state === "heard" ? stateOf(t) : t.state;
   const out = [];
   if (k === "approaching" && itc) {
     if (t.distance_mi != null) out.push(`${miles(t.distance_mi)} from ${at}.`);
-    out.push(lastSite(t));
+    out.push(lastSite(t), nearLine(t));
     if (t.eta_s != null) out.push(`The front arrives ${etaText(t.eta_s, t.eta_error_s)}.`);
   } else if (k === "away") {
     const p = placeOn(t), c = p.cont ?? p.mp, d = t.position?.mp_cont != null ? Math.abs(t.position.mp_cont - c) : null;
-    out.push(d != null ? `It is ${miles(d)} from ${at}.` : "", "fredhub did not hear it pass.");
+    out.push(d != null ? `It is ${miles(d)} from ${at}.` : "", itc ? nearLine(t) : "", "fredhub did not hear it pass.");
   } else if ((k === "leaving" || (k === "nearby" && !t.nearby)) && t.clear_ms != null && t.eot?.closest && src.visible("eot")) {
-    out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}.`);
+    out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}.`, itc ? nearLine(t) : "");
   } else if ((k === "passing" || k === "leaving" || (k === "nearby" && !t.nearby)) && t.head_ms != null && itc) {
-    out.push(`The front passed ${at} at ${fmtHm(t.head_ms)}.`);
+    out.push(`The front passed ${at} at ${fmtHm(t.head_ms)}.`, nearLine(t));
   } else if (k === "nearby" && t.nearby && src.visible("eot")) {
     out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}, then the train stopped at ${fmtHm(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtHm(t.nearby.last_ms)}.`);
   } else if (k === "parked") {
     if (src.visible("eot")) out.push(`The rear device reports no motion since ${fmtHm(t.parked.since_ms)}.`);
-    if (itc && t.position?.milepost != null) out.push(`The front is near mile marker ${num(t.position.milepost, 0)}.`);
+    if (itc) out.push(standsAt(t));
     if (itc) out.push(lastSite(t));
   } else if (k === "heard") {
     if (itc) out.push(lastSite(t));

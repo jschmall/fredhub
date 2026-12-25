@@ -31,10 +31,12 @@
 //! it off the map, the line diagram and "Passing now", and says why. Pure functions: the hub
 //! passes the stored records, the line data and the time.
 
+use crate::crossings::Crossings;
 use crate::train_model::{station_on_lines, Inputs, Line, StationOnLine, Wayside};
 use crate::trains;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 const MIN: i64 = 60_000;
 /// Nothing new heard of a train for this long: it has gone.
@@ -51,6 +53,10 @@ const MP_ERR_MI: f64 = 0.2;
 /// a train that slows down near the station gets a later ETA (the 12-10 train ran 55-60 mph
 /// 30 min out and 23-30 mph at the station).
 pub const FIT_WAYSIDES: usize = 3;
+/// The front is "near" a street only when its position is known this well ...
+const NAME_ERR_MI: f64 = 0.3;
+/// ... and when the crossing is at most this far from that position.
+const NAME_NEAR_MI: f64 = 0.3;
 /// The least error of an extrapolated position: this share of the distance moved on.
 pub const POS_ERR_FRAC: f64 = 0.5;
 /// Approaching trains further out than this are not shown (`too_far`).
@@ -86,6 +92,8 @@ pub struct Geo {
     pub waysides: Vec<Wayside>,
     /// The lines that the station is on, the nearest first.
     pub stations: Vec<StationOnLine>,
+    /// The rail crossings with their street names, when the hub has them.
+    pub crossings: Option<Arc<Crossings>>,
 }
 
 impl Geo {
@@ -101,7 +109,25 @@ impl Geo {
             lines: inp.lines,
             waysides: inp.waysides,
             stations: st,
+            crossings: None,
         }
+    }
+
+    /// The street where the front of a train is (`ms` null) or was at the last signal (`ms`).
+    /// Later than that, the position is not good enough to name a street.
+    fn near(&self, now: (Option<(f64, f64)>, f64), last: (Option<(f64, f64)>, i64)) -> Value {
+        let name = |ll: Option<(f64, f64)>, ms: Option<i64>| {
+            let (lat, lon) = ll?;
+            let max_m = NAME_NEAR_MI * 1609.344;
+            let (c, street) = self.crossings.as_ref()?.near(lat, lon, max_m)?;
+            Some(json!({"street": street, "city": c.city, "crossing": c.id, "ms": ms}))
+        };
+        if now.1 <= NAME_ERR_MI {
+            name(now.0, None)
+        } else {
+            name(last.0, Some(last.1))
+        }
+        .unwrap_or_default()
     }
 
     fn line_of(&self, r: &Value) -> Option<usize> {
@@ -362,6 +388,18 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
             "wayside_ms": t0, "rising_mileposts": d > 0.0,
             "source": "itc", "confidence": "estimated",
         });
+        // The street, only beside a wayside with a position of its own: between two of them the
+        // place is a guess. (Without a speed, the head is only known to have been at the last one.)
+        if let Some(at) = pts
+            .iter()
+            .find(|p| (p.0 - c0).abs() < 0.01)
+            .and_then(|p| p.1)
+        {
+            let near = geo.near((ll, spd.map_or(f64::INFINITY, |_| err)), (Some(at), t0));
+            if !near.is_null() {
+                out["near"] = near;
+            }
+        }
         if let Some(len) = r["length"]["block"]["miles"].as_f64() {
             let rear = pos - d * len;
             let e = r["length"]["block"]["error_miles"].as_f64().unwrap_or(0.0);
@@ -472,7 +510,7 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
             m.remove("was_parked");
         }
         if lost {
-            for k in ["position", "rear_position", "distance_mi"] {
+            for k in ["position", "rear_position", "distance_mi", "near"] {
                 m.remove(k);
             }
         }
@@ -651,13 +689,15 @@ impl crate::db::Db {
         &self,
         now: i64,
         station: Option<(f64, f64)>,
+        crossings: Option<Arc<Crossings>>,
     ) -> anyhow::Result<(Vec<Value>, Vec<Value>)> {
         let mut recs = self.train_records(now - 12 * 3_600_000, 2_000)?;
         for r in &mut recs {
             self.add_nearby(r, now)?;
             self.add_parked(r, now)?;
         }
-        let geo = Geo::new(self.itc_lines()?, self.model_waysides()?, station);
+        let mut geo = Geo::new(self.itc_lines()?, self.model_waysides()?, station);
+        geo.crossings = crossings;
         let trains = active(&recs, &geo, now);
         let visits = self.open_visits(now - LOCO_RECENT_MS)?;
         Ok((trains, loose_locos(&visits, &recs, now)))

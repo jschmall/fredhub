@@ -216,7 +216,7 @@ struct AppState {
     itc_last: Mutex<BTreeMap<(String, i64), i64>>,
     tracks: Arc<Mutex<Option<tracks::Tracks>>>,
     /// Rail crossings near the station (background fetch, see crossings.rs).
-    crossings: Arc<Mutex<Option<crossings::Crossings>>>,
+    crossings: crossings::Slot,
     /// The ITC model has applied every stored packet: new ones are applied as they arrive.
     itc_ready: AtomicBool,
     itc_gap_ms: i64,
@@ -665,7 +665,7 @@ async fn main() -> Result<()> {
                 Box::new(move || line_corridor(&st, lat, lon))
             },
         };
-        *state.crossings.lock().unwrap() = src.load_cache();
+        *state.crossings.lock().unwrap() = src.load_cache().map(Arc::new);
         let slot = state.crossings.clone();
         std::thread::spawn(move || src.run(slot));
     }
@@ -1724,8 +1724,8 @@ async fn api_tracks(State(st): State<St>) -> ApiResult<Response> {
 
 /// Rail crossings near the station, from the inventory of the Federal Railroad Administration.
 async fn api_crossings(State(st): State<St>) -> ApiResult<Response> {
-    let c = st.crossings.lock().unwrap();
-    let Some(c) = c.as_ref() else {
+    let c = st.crossings.lock().unwrap().clone();
+    let Some(c) = c else {
         return Ok((
             StatusCode::NOT_FOUND,
             "no rail crossings (FREDHUB_LAT/LON unset, FREDHUB_MAP=off, or not fetched yet)",
@@ -2123,7 +2123,10 @@ fn train_model_loop(st: St) {
 /// Work out the active trains again and send a `train` message for each that is new,
 /// changed or gone.
 fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
-    let trains = match st.read().live_now(now, station) {
+    let trains = match st
+        .read()
+        .live_now(now, station, st.crossings.lock().unwrap().clone())
+    {
         Ok((t, _)) => t,
         Err(e) => {
             eprintln!("fredhub: active trains failed: {e}");
@@ -2142,7 +2145,9 @@ fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
 async fn api_trains_active(State(st): State<St>) -> ApiResult<Json<Value>> {
     let now = chrono::Utc::now().timestamp_millis();
     let station = st.cfg.lat.zip(st.cfg.lon);
-    let (trains, locos) = st.read().live_now(now, station)?;
+    let (trains, locos) = st
+        .read()
+        .live_now(now, station, st.crossings.lock().unwrap().clone())?;
     Ok(Json(serde_json::json!({
         "now_ms": now,
         "model_ready": st.trains_ready.load(Ordering::Acquire),

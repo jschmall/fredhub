@@ -182,6 +182,28 @@ fn an_answer_with_missing_rows_is_an_error_and_changes_no_copy() {
 }
 
 #[test]
+fn names_a_street_only() {
+    let named = |street: &str, purpose: &str| {
+        let mut r = row("000001A", 40.6, -100.5, street);
+        r["crossingpurposecode"] = json!(purpose);
+        crossing(&r).unwrap().named().map(str::to_owned)
+    };
+    assert_eq!(named("STATION RD", "1").as_deref(), Some("Station Rd"));
+    assert_eq!(named("8TH ST", "1").as_deref(), Some("8th St"));
+    for (s, p) in [
+        ("MAIN ST", "2"),
+        ("MAIN ST", "3"),
+        ("", "1"),
+        ("12", "1"),
+        ("PED XING", "1"),
+        ("STORE DRIVEWAY", "1"),
+        ("CROSS UNDER NUMBER 2", "1"),
+    ] {
+        assert_eq!(named(s, p), None, "{s} {p}");
+    }
+}
+
+#[test]
 fn an_error_does_not_tell_the_area() {
     let (url, h) = server(vec![(503, "{}".into()); TRIES as usize]);
     let src = source(url.clone(), "error");

@@ -62,6 +62,9 @@ pub struct Crossings {
     pub crossings: Vec<Crossing>,
 }
 
+/// The newest list; None until there is one.
+pub type Slot = Arc<Mutex<Option<Arc<Crossings>>>>;
+
 /// North, west, south, east.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
@@ -179,6 +182,41 @@ fn crossing(r: &Value) -> Option<Crossing> {
     })
 }
 
+impl Crossing {
+    /// The street for the text "near <street>": None for a crossing for people on foot, and when
+    /// the inventory has a note there in place of a street.
+    fn named(&self) -> Option<&str> {
+        const NOTES: [&str; 9] = [
+            "PED",
+            "PEDESTRIAN",
+            "SIDEWALK",
+            "DRIVEWAY",
+            "ENTRANCE",
+            "PRIVATE",
+            "UNKNOWN",
+            "UNNAMED",
+            "UNDER",
+        ];
+        let s = self.street.as_deref().filter(|_| self.road)?;
+        let mut words = s.split(|c: char| !c.is_alphanumeric());
+        let note = words.any(|w| NOTES.contains(&w.to_uppercase().as_str()));
+        (!note && s.contains(|c: char| c.is_alphabetic())).then_some(s)
+    }
+}
+
+impl Crossings {
+    /// The nearest crossing with a street name, at most `max_m` from a place.
+    pub fn near(&self, lat: f64, lon: f64, max_m: f64) -> Option<(&Crossing, &str)> {
+        let far = |c: &Crossing| distance_to(lat, lon, &[[c.lat, c.lon]]).map(|d| d.0);
+        self.crossings
+            .iter()
+            .filter_map(|c| Some((far(c)?, c, c.named()?)))
+            .filter(|x| x.0 <= max_m)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| (x.1, x.2))
+    }
+}
+
 /// Everything the background task needs.
 pub struct Source {
     pub cache: PathBuf,
@@ -286,7 +324,7 @@ impl Source {
 
     /// Keep `slot` current: fetch when there is no copy, when it is old and when the line moved.
     /// Runs on its own thread for as long as the hub.
-    pub fn run(self, slot: Arc<Mutex<Option<Crossings>>>) {
+    pub fn run(self, slot: Slot) {
         let mut failures = 0usize;
         loop {
             let want = corridor_from(&(self.corridor)());
@@ -304,7 +342,7 @@ impl Source {
                             "fredhub: {} rail crossings from the Federal Railroad Administration",
                             c.crossings.len()
                         );
-                        *slot.lock().unwrap() = Some(c);
+                        *slot.lock().unwrap() = Some(Arc::new(c));
                         failures = 0;
                     }
                     Err(e) => {

@@ -23,6 +23,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - **Setting:** with a position and the map on, the hub now asks a server of the U.S. government (`data.transportation.gov`) for the crossings, once a
   month and when your line changes. That server sees the approximate area. `FREDHUB_MAP=off` stops this too. The new optional setting
   `FREDHUB_CROSSINGS_URL` is the address of the server.
+- Live page: **Trains now** tells which street the front of a train is near, from the nearest rail crossing. While the exact place is not known, it
+  tells the street and the time of the last signal that the train passed. Trains without a known place show no street.
+- Hub API: `near` (`street`, `city`, `crossing`, `ms`) in `/api/trains/active`.
 - Hub API: `/api/crossings`, the rail crossings near the receiver.
 - Hub API: `parked` (`since_ms`, `last_ms`) for a parked train in `/api/trains/active` and in `active` of `/api/trains/{id}`.
   `was_parked` (`since_ms`, `last_ms`, `heard_ms`) for a train that moves again.
