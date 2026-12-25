@@ -17,6 +17,7 @@ const I = {
   words: '<circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.5c-.9.5-1.3 1-1.3 2M12 17h.01"/>',
   setup: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   coverage: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
+  playback: '<path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4"/><path d="M10 9l5 3-5 3z"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
 };
 const ico = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
@@ -24,13 +25,13 @@ const ico = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
 /** The navigation: groups, so the purpose of each page is clear from its place. */
 const link = (k) => [k, W[k].name, W[k].href];
 export const NAV = [
-  ["Trains", ["live", "trains", "equipment"].map(link)],
+  ["Trains", ["live", "trains", "playback", "equipment"].map(link)],
   ["Railroad", ["waysides"].map(link)],
   ["Technical", ["itc", "decoders", "raw"].map(link)],
   ["Help", ["setup", "coverage", "words"].map(link)],
 ];
 const TABS = ["live", "trains", "equipment", "waysides"];
-const MORE = ["itc", "decoders", "raw", "setup", "coverage", "words"];
+const MORE = ["playback", "itc", "decoders", "raw", "setup", "coverage", "words"];
 const item = (k) => NAV.flatMap((g) => g[1]).find((x) => x[0] === k);
 
 const navLink = ([k, label, href]) =>
@@ -54,8 +55,16 @@ export function buildShell() {
   return { closeMore: () => setMore(false) };
 }
 
+let nowNav = "", mapOff = false;
+/** The "Map off" chip. Not on Playback: that page has a map of its own, also while a receiver is off. */
+function showChip() {
+  document.querySelectorAll("[data-mode-chip]").forEach((el) => { el.textContent = mapOff && nowNav !== "playback" ? "Map off" : ""; });
+}
+
 /** Light the nav entry of the current page (the phone's "More" for the pages in its sheet). */
 export function setActive(nav) {
+  nowNav = nav;
+  showChip();
   document.querySelectorAll("[data-nav]").forEach((a) => {
     const on = a.dataset.nav === nav || (a.dataset.nav === "more" && MORE.includes(nav));
     a.classList.toggle("on", on);
@@ -78,7 +87,8 @@ export function renderSources(s) {
   document.querySelectorAll("[data-srcs]").forEach((el) => {
     el.innerHTML = `<a class="src${silent(s).length ? " down" : ""}" href="#/decoders"${tip(statusTip(s), { link: true })}>${esc(statusText(s))}</a>`;
   });
-  document.querySelectorAll("[data-mode-chip]").forEach((el) => { el.textContent = fullView(s) ? "" : "Map off"; });
+  mapOff = !fullView(s);
+  showChip();
   const text = bannerText(s, (ms) => `${fmtHm(ms)} ${zoneName(ms)}`);
   document.getElementById("banner").innerHTML = text ? `<div class="banner"><span>${esc(text)}</span></div>` : "";
   document.body.dataset.viewMode = s.mode;

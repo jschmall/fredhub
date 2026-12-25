@@ -9,6 +9,7 @@ more technical terms.
 | **Live** | The trains near you now, and the trains that passed today | Any receiver; the map and the track diagram need more, see below |
 | **Trains** | One row for each train: time, direction, locomotives, speed, length. Filters, search and a CSV file. "Show technical columns" adds the rear device, brake air pressure, front device and remote locomotives | Any receiver |
 | **Train details** | One train: a chart of its movement, and the evidence for each value | Any receiver; the chart needs ITC and rail information for the line |
+| **Playback** | The trains of one rail line in the last 24 hours again, with play, pause, speed and a time bar. See [Playback](#playback) | ITC; the map needs rail information for the line, and the position of the receiver |
 | **Equipment** | Locomotives and rear devices, each with its trains | ITC for locomotives, EOT for rear devices |
 | **Signals** | Each signal and switch now, its history, and the trains that passed it | ITC |
 | **Train-control radio** | Radio towers, channels and message rates of the 220 MHz network | ITC |
@@ -84,6 +85,23 @@ stops, or a train that fredhub did not hear at the nearest point.
 
 fredhub also holds back a device when it heard only one message from it and that message needed error correction. Most
 such messages are noise. A second message confirms the device.
+
+## Playback
+
+This page shows again what fredhub stored in the last 24 hours, for one rail line at a time. If fredhub stored less, the time bar starts at the first data.
+
+The place of a train comes from the signal sites that it passed:
+
+- **Measured**: the front of the train passed a signal site at this time.
+- **Estimated**: the train was between two signal sites. fredhub assumes a constant speed. It does not know if the train stopped there.
+- **No place**: fredhub heard the train, but no signal site shows its place at this time. The train is in the list, not on the map.
+
+The page shows no place before the first signal site of a train or after the last one. The rear of the train shows only while signal changes give it.
+
+The colored parts of the time bar are the times when a train had a place. In the gray parts, fredhub received no train-control radio. The signals then show no state.
+
+To move through the time with the keyboard, select the time bar. The arrow keys move it one minute, and Page Up and Page Down move it 10 minutes.
+To load data that is newer than the page, click **Get the newest data**.
 
 ## The map
 

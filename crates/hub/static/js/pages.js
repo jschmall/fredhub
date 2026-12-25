@@ -13,6 +13,7 @@ import { renderRaw } from "./pages/raw.js";
 import { renderWords } from "./pages/words.js";
 import { renderCoverage } from "./pages/coverage.js";
 import { renderSetup } from "./pages/setup.js";
+import { renderPlayback } from "./pages/playback.js";
 import { PAGE_WORDS as W, Name } from "./words.js";
 
 const is404 = (e) => e?.status === 404 || /: 404$/.test(e?.message || "");
@@ -47,5 +48,6 @@ export const PAGES = {
   raw: { title: W.raw.name, intro: W.raw.intro, render: (p, q, el) => renderRaw(el, p.kind, q) },
   coverage: { title: W.coverage.name, intro: W.coverage.intro, render: (p, q, el) => renderCoverage(el) },
   setup: { title: W.setup.name, intro: W.setup.intro, render: (p, q, el) => renderSetup(el) },
+  playback: { title: W.playback.name, intro: W.playback.intro, render: (p, q, el) => renderPlayback(el, q) },
   words: { title: W.words.name, intro: W.words.intro, render: (p, q, el) => renderWords(el, p.key) },
 };
