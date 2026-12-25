@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-25
+
+fredhub can work as an app on a phone, and a new list tells which railroads it can read.
+
 ### Added
 - fredhub can work as an app on a phone. Add it to the Home Screen: it has an icon and opens in full screen, without the bars of the browser.
   The pages keep clear of the notch and the home bar. It still needs a connection to your fredhub. See [App on a phone](docs/pages.md#app-on-a-phone).
@@ -1417,7 +1421,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/jschmall/fredhub/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/jschmall/fredhub/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/jschmall/fredhub/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/jschmall/fredhub/compare/v0.34.0...v0.35.0
