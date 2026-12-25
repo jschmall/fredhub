@@ -47,7 +47,7 @@
 :root[data-railroad="amtrak"][data-dark="1"] { --fill: #5ab0de; --on-fill: #14243b; --accent: #5ab0de; --accent-bg: #12293a; }
 
 /* ---------- where the tokens go ---------- */
-[data-railroad] .side .brand { margin: -16px -12px 0; padding: 16px 20px 12px; }
+[data-railroad] .side .brand { margin: calc(-16px - var(--in-t)) -12px 0 calc(-12px - var(--in-l)); padding: calc(16px + var(--in-t)) 20px 12px calc(20px + var(--in-l)); }
 [data-railroad] .side .brand, [data-railroad] .mob-top { background: var(--header); color: var(--on-header); border-bottom: 4px solid var(--trim); }
 [data-railroad] .brand span, [data-railroad] .brand small { color: inherit; }
 [data-railroad] .brand a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

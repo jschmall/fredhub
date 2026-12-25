@@ -208,7 +208,7 @@ export async function renderLive(page) {
     <section class="card strip-card" id="ln-diagram-card" hidden><header>Track diagram <span class="muted sub" id="ln-diagram-sub"></span>
       <span class="right"><button type="button" class="ld-flip"${tip("Change the left end and the right end of the diagram.", { link: true })}>⇄ Reverse</button></span></header>
       <div class="body"><div id="ln-diagram"></div>${signalKey()}</div></section>
-    <section class="card" id="ln-locos-card" hidden><header>Other locomotives</header><p class="card-intro">fredhub hears these locomotives, but it cannot match them to a train.</p><div id="ln-locos"></div></section>
+    <section class="card" id="ln-locos-card" hidden><header>Locomotives, train unknown</header><div id="ln-locos"></div></section>
     <section class="card"><header>Earlier today <span class="right"><a href="#/trains">All trains →</a></span></header><div id="ln-earlier"></div></section>
     ${LEGEND}`;
   el.querySelector("#ln-parked").addEventListener("click", () => {

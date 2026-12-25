@@ -1502,6 +1502,7 @@ fn content_type(path: &str) -> &'static str {
         Some("png") => "image/png",
         Some("svg") => "image/svg+xml",
         Some("json") => "application/json",
+        Some("webmanifest") => "application/manifest+json",
         Some("woff") => "font/woff",
         Some("woff2") => "font/woff2",
         _ => "application/octet-stream",
@@ -4410,6 +4411,8 @@ pub(crate) mod tests {
             let r = static_file(&format!("vendor/fonts/{font}"), &HeaderMap::new());
             assert_eq!(r.headers()["content-type"], kind);
         }
+        let app = static_file("manifest.webmanifest", &HeaderMap::new());
+        assert_eq!(app.headers()["content-type"], "application/manifest+json");
         for old in [
             "vendor/leaflet.js",
             "vendor/leaflet.css",

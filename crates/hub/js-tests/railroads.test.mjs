@@ -122,7 +122,7 @@ test("before the first paint: the saved railroad, or the look of fredhub", () =>
 
 test("applyRailroad sets the attribute and each list; a wrong code gives the look of fredhub", () => {
   const dataset = {}, lists = [{ value: "" }, { value: "" }];
-  globalThis.document = { documentElement: { dataset }, querySelectorAll: () => lists };
+  globalThis.document = { documentElement: { dataset }, querySelectorAll: () => lists, querySelector: () => null };
   try {
     assert.equal(applyRailroad("cn"), "cn");
     assert.equal(dataset.railroad, "cn");

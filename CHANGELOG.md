@@ -11,6 +11,17 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- fredhub can work as an app on a phone. Add it to the Home Screen: it has an icon and opens in full screen, without the bars of the browser.
+  The pages keep clear of the notch and the home bar. It still needs a connection to your fredhub. See [App on a phone](docs/pages.md#app-on-a-phone).
+
+### Changed
+- Live page: the list "Other locomotives" is now "Locomotives, train unknown". The sentence below the title is gone.
+- On a phone, the text in search and input fields is larger. Before, an iPhone zoomed in when you selected a field.
+
+### Fixed
+- The sidebar scrolls when the screen is low, for example on a phone held sideways. Before, you could not get to its last entries.
+
 ## [0.37.0] - 2026-12-25
 
 Live is easier to use on a phone and keeps stopped trains on the list, and "What can I hear?" takes your location, a ZIP code or a street address.
