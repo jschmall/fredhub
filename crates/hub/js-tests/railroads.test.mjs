@@ -43,7 +43,9 @@ test("contrast formula", () => {
 });
 
 const PAIRS = [["on-header", "header"], ["on-fill", "fill"], ["accent", "bg"], ["accent", "panel"], ["accent", "panel-2"], ["accent", "accent-bg"],
-  ["text", "bg"], ["text", "accent-bg"], ["muted", "bg"], ["muted", "accent-bg"]];
+  ["text", "bg"], ["text", "accent-bg"], ["muted", "bg"], ["muted", "accent-bg"],
+  // the train cards (a parked train: muted on panel-2) and the Playback page: its texts, and the marks Measured and Estimated
+  ["text", "panel"], ["muted", "panel"], ["muted", "panel-2"], ["passing", "panel"], ["passing", "passing-bg"]];
 for (const code of codes) for (const dark of [false, true]) {
   test(`text contrast is 4.5 or more: ${code} ${dark ? "dark" : "light"}`, (t) => {
     const c = look(code, dark);
@@ -70,6 +72,20 @@ test("states, receivers and the map do not use the accent, which a railroad chan
     if (/^\s*(\.state\.|path\.|\.band-head|\.ld-train|\.chip\.cov-|\.leaflet-tooltip\.band)/.test(line)) assert.ok(!line.includes("var(--accent"), line);
   }
   assert.ok(!read("js/charts.js").includes("var(--accent"));
+});
+
+test("Playback: the marks of a train do not use the accent, only its buttons and the focus do", () => {
+  const rules = [...read("css/playback.css").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => [sel.trim(), body]);
+  const uses = (token) => rules.filter(([, body]) => body.includes(`var(--${token})`)).map(([sel]) => sel);
+  for (const sel of uses("accent")) assert.match(sel, /^\.pb-play$|^\.pb-bar input$|:focus-visible$/);
+  for (const sel of [".pb-mark.sure", ".pb-mark.est", ".pb-head i", ".pb-head.est", "path.pb-band", ".leaflet-tooltip.pb-lbl", ".pb-train path", ".pb-train .pb-tail"]) {
+    assert.ok(uses("passing").includes(sel), sel);
+  }
+  for (const f of ["js/playback-map.js", "js/playback-model.js", "js/pages/playback.js", "js/crossings.js"]) assert.ok(!read(f).includes("--accent"), f);
+});
+
+test("the boxes of the map stay white, so their links do not take the accent of a railroad", () => {
+  assert.match(base, /\n\.leaflet-popup \{[^}]*--accent: #[0-9a-f]{6};/);
 });
 
 test("each railroad has its colors, a font in the hub, and the license of the font", () => {

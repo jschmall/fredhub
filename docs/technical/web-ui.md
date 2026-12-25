@@ -466,7 +466,7 @@ The pages say so in the key and in the text boxes.
 - **Wayside**: a 12 × 24 px symbol. The upper half = signals facing the rising direction, the lower half = the other way. Each half shows the most
   restrictive aspect of that side. A popup lists every device.
 - **Base**: the existing tower symbol in ITC violet, the coverage ring dashed at 6% fill, the beacon ping animation.
-- **Train**: a 9 px band along the line from head to rear (accent for passing, `--info` for approaching, muted for leaving), an arrow at the head, and a
+- **Train**: a 9 px band along the line from head to rear (`--passing` for passing, `--info` for approaching, muted for leaving), an arrow at the head, and a
   label card with direction arrow, lead road number and `+n`.
 - **Station**: a ring with a dot, label "station". The real name stays out of the repository. The instance can show a configured name.
 
