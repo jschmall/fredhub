@@ -29,6 +29,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/itc/stats` | [Network stats](#itc-network-stats) |
 | `/api/raw/{kind}` | [Message log](#message-log) |
 | `/api/tracks` | Rail lines around the station (OpenStreetMap) and the nearest ones |
+| `/api/crossings` | [Rail crossings](#rail-crossings) around the station and along its line |
 | `/api/live` | WebSocket with [live messages](#live-websocket) |
 | `POST /api/ingest` | Take one ITC beacon: [messages.md](messages.md#itc-base-station-beacons). Needs the token |
 | `/api/itc/waysides/export?line=`, `/api/itc/lines/export?line=` | [One line](../line-data.md#export-a-line) (`railroad:line`) as the import files (TSV); `notes=1` adds the `evidence` note. 404: nothing imported |
@@ -177,7 +178,7 @@ A record without an EOT gives the reason of the EOT for each EOT value.
 - `eot_possible` (`unit`, `start_ms`, `end_ms`, `confidence`): an EOT that joined while the train approached
 
 **`active`** is there while the train is in the active set: `state`, `position`, `rear_position`, `eta_s`, `eta_error_s`, `eta_ms`, `distance_mi`,
-`hidden`, `last_ms`, `nearby` (as in [`/api/trains/active`](#active-trains)).
+`hidden`, `last_ms`, `nearby`, `parked`, `was_parked` (as in [`/api/trains/active`](#active-trains)).
 
 `/api/trains/{unit}/{start_ms}` (an EOT presence) was removed in 0.20.0. It answers 410 and names the lookup below.
 
@@ -220,6 +221,14 @@ earlier wayside, or build the model again. The new record can then have no part 
 speed of the last 3 waysides (`method` `extrapolated`). This is at most 3 mi, and never past the next wayside. `error_mi` is the milepost error plus the
 error from the speed. The error from the speed is at least half the distance moved on. `rear_position` is there when the length is known.
 
+**Street.** `near` is the street of the nearest [rail crossing](#rail-crossings): `street`, `city`, `crossing` (its number) and `ms`.
+
+- `ms` is null while `error_mi` of the position is at most 0.3 mi: the head is there now.
+- Else `ms` is the time of the last wayside that the head passed, and the street is the one there.
+- The crossing is at most 0.3 mi from that place. It can be on another track. A crossing for people on foot gives no name, and a row of the inventory
+  with a note in place of a street gives none.
+- Without a wayside track, without a position of that wayside, or without a crossing in reach, there is no `near`.
+
 **Passing.** A train is `passing` when that head reaches the station, or when the head time interpolated between two waysides has passed.
 `head_method` `extrapolated` says that the head time came from the moved head.
 
@@ -236,6 +245,25 @@ page says why.
 A train without a wayside track leaves the list 5 minutes after its closest approach, unless it stopped near the station. Then it
 stays with `state` `heard` and `nearby` (`stopped_ms`: the first burst without motion, `last_ms`: the newest strong burst) until
 `last_ms` is 10 minutes old. Strong is at most 20 dB under its strongest burst. Repeater copies and HOT commands do not count.
+
+**Parked.** `parked` is there when the rear device reported no motion for 30 minutes or more: `since_ms` is its first message without motion,
+`last_ms` its newest message. The train stays with `state` `heard` until `last_ms` is 10 minutes old, also when the device never moved
+(`eot.kind` `idle`). One message with motion ends `parked`. Repeater copies count, because they have the same data. HOT commands do not count.
+
+- A silence of more than 10 minutes starts the 30 minutes again, because the train can move in that time.
+- `position` is where the front was when the rear stopped. There is no `eta_s`, `leave_ms` or `hidden`.
+- A train without a rear device is never parked. Also, a train is not parked if its front passed a signal more than 5 minutes after `since_ms`.
+
+**Moves again.** After such a stop the train has `was_parked`: `since_ms` and `last_ms` of the stop, and `heard_ms`, the newest message of the rear
+device. The train stays until `heard_ms` is 10 minutes old, also if its front passed the station before the stop. It has no `leave_ms` and no `hidden`.
+
+- A train that had passed goes to `state` `heard` 5 minutes after `clear_ms`. A train that had not passed can be `approaching` again.
+- The time of the stop does not move `position` on. If the train does not pass the next signal site in the time that it needs plus 10 minutes, there
+  is no `position`, and `none.position` is `moved_after_stop`.
+- A stop of less than 30 minutes does not change when a train leaves the list.
+
+`eot.kind` is `idle` if less than 10% of the messages have motion. But if two messages 30 seconds or more apart have motion, with no message
+without motion between them, it is `train`. So a long stop does not take away the place and the direction of a train.
 
 ### Fields and the receiver each needs
 
@@ -271,6 +299,16 @@ Each wayside has `wiu`, `name`, `group`, `milepost`, `mp_cont`, `lat`, `lon`, `p
 - `signal_directions`: the exceptions from the import or a data pack (`n`, `facing`). It is null without them
 - `signals`: `n`, `facing`, `code`, `aspect`, `c`. `facing` is `rising` or `falling`, by the `first_signal` rule of the line and the exceptions. While the
   wayside is not heard, the signals come from the imported layout, without codes
+
+### Rail crossings
+
+`/api/crossings` has `fetched_ms`, `radius_m` and `crossings`: the open, public crossings at grade of the FRA inventory that have a position. It is 404
+until the hub has the list, without a position, and with `FREDHUB_MAP=off`. Each crossing has:
+
+- `id`: the DOT crossing number
+- `lat`, `lon`, `estimated` (the inventory says that the position is an estimate, or does not say that it is measured)
+- `street`, `highway`, `city`, `railroad`: as in the inventory, with usual capital letters. Each can be null
+- `road`: false for a path or a station crossing for people on foot
 
 ### Learned lines
 

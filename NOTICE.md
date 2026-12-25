@@ -38,6 +38,8 @@ fredhub is an independent implementation. No code from the projects below is inc
 
 - **Leaflet** 1.9.4 (BSD-2-Clause), https://leafletjs.com: the map page. Included unmodified in
   `crates/hub/static/vendor/leaflet/` with its license.
+- **Highway-Rail Crossing Inventory** of the Federal Railroad Administration, U.S. Department of Transportation (public domain),
+  https://data.transportation.gov/d/m2f8-22s6: rail crossings fetched at run time.
 - **OpenStreetMap** data (ODbL), © OpenStreetMap contributors, https://www.openstreetmap.org/copyright:
   railway lines fetched at run time through the Overpass API; base map tiles.
 - **OpenRailwayMap** tiles (CC-BY-SA 2.0), https://www.openrailwaymap.org: railway overlay on the map.

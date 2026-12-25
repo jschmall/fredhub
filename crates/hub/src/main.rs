@@ -2,6 +2,7 @@
 
 mod active;
 mod counts;
+mod crossings;
 mod db;
 mod dpu;
 mod equipment;
@@ -123,6 +124,13 @@ struct Args {
         default_value = "https://overpass-api.de/api/interpreter"
     )]
     overpass_url: String,
+    /// The rail crossing inventory of the Federal Railroad Administration (a Socrata dataset).
+    #[arg(
+        long,
+        env = "FREDHUB_CROSSINGS_URL",
+        default_value = "https://data.transportation.gov/resource/m2f8-22s6.json"
+    )]
+    crossings_url: String,
     /// Radius around the station for railway lines, metres.
     #[arg(long, env = "FREDHUB_TRACKS_RADIUS_M", default_value_t = 25_000.0)]
     tracks_radius_m: f64,
@@ -208,6 +216,8 @@ struct AppState {
     /// Time of the newest ITC beacon per base and receive channel, to spot repeats.
     itc_last: Mutex<BTreeMap<(String, i64), i64>>,
     tracks: Arc<Mutex<Option<tracks::Tracks>>>,
+    /// Rail crossings near the station (background fetch, see crossings.rs).
+    crossings: crossings::Slot,
     /// The ITC model has applied every stored packet: new ones are applied as they arrive.
     itc_ready: AtomicBool,
     itc_gap_ms: i64,
@@ -603,6 +613,7 @@ async fn main() -> Result<()> {
         ingest_token: args.ingest_token.trim().to_owned(),
         itc_last: Mutex::default(),
         tracks: Arc::new(Mutex::new(None)),
+        crossings: Arc::default(),
         itc_ready: AtomicBool::new(false),
         itc_gap_ms: args.itc_visit_gap.max(1) * 60_000,
         trains_ready: AtomicBool::new(false),
@@ -644,6 +655,20 @@ async fn main() -> Result<()> {
         // before the train records are built: they need the distance to the track
         *state.tracks.lock().unwrap() = src.load_cache();
         tokio::spawn(src.run(state.tracks.clone()));
+        let src = crossings::Source {
+            cache: std::path::Path::new(&args.db).with_file_name("crossings.json"),
+            url: args.crossings_url.clone(),
+            lat,
+            lon,
+            radius_m: args.tracks_radius_m.clamp(1_000.0, 100_000.0),
+            corridor: {
+                let st = state.clone();
+                Box::new(move || line_corridor(&st, lat, lon))
+            },
+        };
+        *state.crossings.lock().unwrap() = src.load_cache().map(Arc::new);
+        let slot = state.crossings.clone();
+        std::thread::spawn(move || src.run(slot));
     }
     {
         let st = state.clone();
@@ -738,6 +763,7 @@ fn app(state: St) -> Router {
                 .layer(DefaultBodyLimit::max(setup::MAX_BODY)),
         )
         .route("/api/tracks", get(api_tracks))
+        .route("/api/crossings", get(api_crossings))
         .route("/api/trains", get(api_trains))
         .route("/api/trains/lookup", get(api_train_lookup))
         .route("/api/trains/active", get(api_trains_active))
@@ -1698,6 +1724,22 @@ async fn api_tracks(State(st): State<St>) -> ApiResult<Response> {
     .into_response())
 }
 
+/// Rail crossings near the station, from the inventory of the Federal Railroad Administration.
+async fn api_crossings(State(st): State<St>) -> ApiResult<Response> {
+    let c = st.crossings.lock().unwrap().clone();
+    let Some(c) = c else {
+        return Ok((
+            StatusCode::NOT_FOUND,
+            "no rail crossings (FREDHUB_LAT/LON unset, FREDHUB_MAP=off, or not fetched yet)",
+        )
+            .into_response());
+    };
+    Ok(Json(serde_json::json!({
+        "fetched_ms": c.fetched_ms, "radius_m": c.radius_m, "crossings": c.crossings,
+    }))
+    .into_response())
+}
+
 #[derive(Deserialize)]
 struct TrainsQuery {
     /// Look back this many hours (default 24, max 24*31).
@@ -1741,8 +1783,10 @@ impl TrainsQuery {
 
 fn train_json(db: &Db, t: &trains::Train, tracks_m: &[f64], with_bursts: bool) -> Result<Value> {
     let pts = db.unit_points(t.unit_addr, t.start_ms, t.end_ms)?;
+    let mut t = t.clone();
+    t.settle(&pts);
     let a = trains::analyse(&pts, t.kind, tracks_m);
-    let mut v = serde_json::to_value(t)?;
+    let mut v = serde_json::to_value(&t)?;
     v["transmitters"] = serde_json::to_value(&a.transmitters)?;
     v["speed"] = a.doppler().json;
     if with_bursts {
@@ -2081,7 +2125,10 @@ fn train_model_loop(st: St) {
 /// Work out the active trains again and send a `train` message for each that is new,
 /// changed or gone.
 fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
-    let trains = match st.read().live_now(now, station) {
+    let trains = match st
+        .read()
+        .live_now(now, station, st.crossings.lock().unwrap().clone())
+    {
         Ok((t, _)) => t,
         Err(e) => {
             eprintln!("fredhub: active trains failed: {e}");
@@ -2100,7 +2147,9 @@ fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
 async fn api_trains_active(State(st): State<St>) -> ApiResult<Json<Value>> {
     let now = chrono::Utc::now().timestamp_millis();
     let station = st.cfg.lat.zip(st.cfg.lon);
-    let (trains, locos) = st.read().live_now(now, station)?;
+    let (trains, locos) = st
+        .read()
+        .live_now(now, station, st.crossings.lock().unwrap().clone())?;
     Ok(Json(serde_json::json!({
         "now_ms": now,
         "model_ready": st.trains_ready.load(Ordering::Acquire),
@@ -3092,6 +3141,7 @@ pub(crate) mod tests {
             ingest_token: token.into(),
             itc_last: Default::default(),
             tracks: Default::default(),
+            crossings: Default::default(),
             itc_ready: std::sync::atomic::AtomicBool::new(true),
             itc_gap_ms: 600_000,
             trains_ready: std::sync::atomic::AtomicBool::new(false),

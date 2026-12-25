@@ -76,7 +76,7 @@ export function formHtml(s, { geo = false, zones = [] } = {}) {
   const units = f.speed_units in UNITS ? UNITS : { ...UNITS, [f.speed_units]: f.speed_units };
   return `<section class="card"><h2>Settings</h2><form id="su-form" class="su">
 ${field("map", "Map", `<div class="su-radios" id="su-map" role="radiogroup" aria-label="Map">${radio("on", "On")}${radio("off", "Off: no request to other servers")}</div>`,
-    "With the map on, fredhub sends the position to a public server (Overpass) to get the rail lines. Each browser gets map pictures of your area from other servers.", s.map.fixed)}
+    "With the map on, fredhub sends the position to a public server (Overpass) to get the rail lines. It sends the approximate area to a server of the U.S. government to get the rail crossings. Each browser gets map pictures of your area from other servers.", s.map.fixed)}
 ${field("position", "Position of your antenna", `<span class="su-row">${text("position", ` placeholder="40.00, -100.00"`)}${geo && !s.position.fixed ? `<button type="button" class="btn" id="su-geo">Use the location of this browser</button>` : ""}</span>`,
     "Latitude, then longitude. fredhub has no login, so each visitor of these pages can see the position. A new position is for new trains and for the trains of the last 24 hours. Older trains do not change.", s.position.fixed)}
 ${field("station_label", "Name of this place", text("station_label", ` maxlength="${MAX_LABEL}" placeholder="Hilltop"`), "For texts such as “12 miles from Hilltop”. Without a name, the pages say “the receiver”.", s.station_label.fixed)}

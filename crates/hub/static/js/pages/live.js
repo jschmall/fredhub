@@ -17,10 +17,11 @@ import { showMap, drawTracks, setLine, setTrains, refreshWaysides, M } from "../
 import { tracks, loadTracks } from "../tracks.js";
 import {
   fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
-  emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel, liveTitle, setPlace, stateBadge,
+  emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel, liveTitle, parkedButton, setPlace, stateBadge,
 } from "../live-model.js";
 import { RAIL_LINK, emptyHtml, trainReasons } from "../empty.js";
 import { emptyFacts } from "../empty-data.js";
+import { CROSSING_KEY } from "../crossings.js";
 import { layout, diagramSvg, diagramSub, diagramSides, signalKey, applyWayside, linesOf, lineName, stationPlace } from "../line-view.js";
 
 let el = null; // the page element while Live is on screen
@@ -32,8 +33,10 @@ let line = null; // /api/itc/line
 let mapShown = false; // the map has been put in its slot (it stays there, hidden in table view)
 let mapVisible = false;
 let tech = localStorage.getItem("fredhub-live-tech") === "1"; // "Technical details" of the cards open
+let showParked = localStorage.getItem("fredhub-live-parked") !== "0"; // parked trains are on the list, the map and the diagram
 let flip = localStorage.getItem("fredhub-diagram-flip") === "1";
 
+const shownTrains = () => trainList(live.get(), { parked: showParked });
 const onScreen = () => el && el.isConnected && el.dataset.page === "live";
 
 function stop() {
@@ -78,7 +81,7 @@ const refetch = reloader(async () => {
 function header(s) {
   const c = counts(s);
   const chips = [];
-  for (const [k, text] of [["passing", "here now"], ["approaching", "on the way"], ["leaving", "just passed"], ["nearby", "still nearby"], ["away", "moves away"], ["heard", "position unknown"]]) {
+  for (const [k, text] of [["passing", "here now"], ["approaching", "on the way"], ["leaving", "just passed"], ["nearby", "still nearby"], ["parked", "parked"], ["away", "moves away"], ["heard", "position unknown"]]) {
     if (c[k]) chips.push(stateBadge(k, `${c[k]} ${k === "away" && c[k] > 1 ? "move away" : text}`));
   }
   if (c.held && sources.visible("itc")) chips.push(`<span class="state heard"${tip("These trains are too far away, or they do not come nearer. See the text below the list.")}>${count(c.held, "more train")} not shown</span>`);
@@ -103,12 +106,13 @@ function draw() {
   const src = sources;
   const lay = layout(src, line);
   const full = lay.full;
-  const trains = trainList(s);
+  const trains = shownTrains();
   const activeIds = new Set(s.trains.keys());
   const today = earlierToday([...s.gone.filter((g) => !earlier.some((e) => e.id === g.id)), ...earlier], activeIds);
   const hidden = hiddenNow(src);
   let passing;
   if (activeError) passing = `<div class="body"><p class="muted">fredhub cannot show the trains now. The page tries again automatically.</p><details><summary>Technical details</summary><p class="mono faint">${esc(activeError)}</p></details></div>`;
+  else if (!trains.length && parkedButton(s, showParked)) passing = `<div class="body"><p class="muted">Only parked trains are near ${esc(stationName())} now, and they are hidden.</p></div>`;
   else if (!trains.length) {
     // nothing all day: say why (a quiet hour after a train needs no reason)
     const facts = today.length ? null : emptyFacts(() => draw());
@@ -124,6 +128,10 @@ function draw() {
   $("ln-grid").classList.toggle("full", full);
   showLayout(lay, trains);
   $("ln-now").innerHTML = passing;
+  const parked = $("ln-parked"), label = parkedButton(s, showParked);
+  parked.hidden = !label;
+  parked.previousElementSibling.hidden = !!label; // no room for the two on a phone
+  if (parked.textContent !== label) parked.textContent = label;
   $("ln-locos").innerHTML = locos;
   $("ln-locos-card").hidden = !locos;
   $("ln-earlier").innerHTML = today.length ? earlierHtml(today, src) : `<div class="body"><p class="muted">No trains passed earlier today.</p></div>`;
@@ -139,7 +147,7 @@ function showLayout(lay, trains) {
   wrap.hidden = !lay.map;
   if (lay.map && !mapShown) {
     mapShown = true;
-    showMap($("mapslot")).then(() => setTrains(trainList(live.get()), (t) => bandLabel(t, sources)));
+    showMap($("mapslot")).then(() => setTrains(shownTrains(), (t) => bandLabel(t, sources)));
   } else if (lay.map && !mapVisible && M.map) {
     M.map.invalidateSize(); // Leaflet measures again after being hidden
   }
@@ -194,8 +202,8 @@ export async function renderLive(page) {
   mapShown = mapVisible = false;
   el.innerHTML = `
     <div class="live-grid" id="ln-grid">
-      <div class="live-map" id="ln-map" hidden><div id="mapslot"></div>${signalKey()}</div>
-      <section class="card live-now"><header>Trains now <span class="right">This list changes automatically.</span></header><div id="ln-now"></div></section>
+      <div class="live-map" id="ln-map" hidden><div id="mapslot"></div>${signalKey(undefined, CROSSING_KEY)}</div>
+      <section class="card live-now"><header>Trains now <span class="right"><span class="auto">This list changes automatically.</span><button type="button" class="ld-flip" id="ln-parked" hidden></button></span></header><div id="ln-now"></div></section>
     </div>
     <section class="card strip-card" id="ln-diagram-card" hidden><header>Track diagram <span class="muted sub" id="ln-diagram-sub"></span>
       <span class="right"><button type="button" class="ld-flip"${tip("Change the left end and the right end of the diagram.", { link: true })}>⇄ Reverse</button></span></header>
@@ -203,7 +211,12 @@ export async function renderLive(page) {
     <section class="card" id="ln-locos-card" hidden><header>Other locomotives</header><p class="card-intro">fredhub hears these locomotives, but it cannot match them to a train.</p><div id="ln-locos"></div></section>
     <section class="card"><header>Earlier today <span class="right"><a href="#/trains">All trains →</a></span></header><div id="ln-earlier"></div></section>
     ${LEGEND}`;
-  el.querySelector(".ld-flip").addEventListener("click", () => {
+  el.querySelector("#ln-parked").addEventListener("click", () => {
+    showParked = !showParked;
+    localStorage.setItem("fredhub-live-parked", showParked ? "1" : "0");
+    draw();
+  });
+  el.querySelector("#ln-diagram-card .ld-flip").addEventListener("click", () => {
     flip = !flip;
     localStorage.setItem("fredhub-diagram-flip", flip ? "1" : "0");
     draw();

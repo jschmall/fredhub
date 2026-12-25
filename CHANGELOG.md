@@ -19,9 +19,33 @@ changed setting) and **Update** (something to do). Entries use the file names an
   - Before the first signal site of a train and after the last one, the page shows no place.
   - A list has the trains that fredhub heard without a place at that time.
 - Hub API: `/api/playback` has the trains and signals of one line for 24 hours or less. See [Playback](docs/technical/http-api.md#playback).
+- Live page: a train whose rear device reports no motion for 30 minutes shows as **Parked**. It stays on the list, on the map and on the track
+  diagram while fredhub hears the device. When it moves, it is a usual train again, also when parked trains are hidden.
+- Live page: a train that was parked and moves again stays on the list until fredhub does not hear its rear device for 10 minutes. This is also
+  true if it passed the receiver before it stopped. The page tells until when the train was parked.
+- Live page: a button in **Trains now** hides or shows the parked trains. The browser keeps the choice. They show at first.
+- Live page: a new button **Rail crossings** on the map shows the road crossings near the receiver and along your line, with the street, the town and
+  the crossing number. The layer is off at first. The data is the public crossing inventory of the Federal Railroad Administration: only
+  open, public crossings at road level. Some crossings have no position there, and some positions are not exact.
+- **Setting:** with a position and the map on, the hub now asks a server of the U.S. government (`data.transportation.gov`) for the crossings, once a
+  month and when your line changes. That server sees the approximate area. `FREDHUB_MAP=off` stops this too. The new optional setting
+  `FREDHUB_CROSSINGS_URL` is the address of the server.
+- Live page: **Trains now** tells which street the front of a train is near, from the nearest rail crossing. While the exact place is not known, it
+  tells the street and the time of the last signal that the train passed. Trains without a known place show no street.
+- Hub API: `near` (`street`, `city`, `crossing`, `ms`) in `/api/trains/active`.
+- Hub API: `/api/crossings`, the rail crossings near the receiver.
+- Hub API: `parked` (`since_ms`, `last_ms`) for a parked train in `/api/trains/active` and in `active` of `/api/trains/{id}`.
+  `was_parked` (`since_ms`, `last_ms`, `heard_ms`) for a train that moves again.
 
 ### Changed
 - The message at the top of the pages, for a receiver that does not report, now says that the map **of Live** is off. The map of Playback stays on.
+- Live page and `/api/trains/active`: a rear device that never moved is on the list after 30 minutes, as a parked train. It was not on the
+  list before. A parked train has no arrival time, and it stays where it stopped.
+
+### Fixed
+- The boxes of the map (radio towers, signals) have readable labels in dark mode.
+- A train keeps its place and its direction during a long stop. Before, it lost them when less than 10% of the messages of its rear device
+  reported motion.
 
 ## [0.35.0] - 2026-12-24
 
