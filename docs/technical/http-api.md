@@ -30,6 +30,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/raw/{kind}` | [Message log](#message-log) |
 | `/api/tracks` | Rail lines around the station (OpenStreetMap) and the nearest ones |
 | `/api/crossings` | [Rail crossings](#rail-crossings) around the station and along its line |
+| `POST /api/place` | [Position of an address](#position-of-an-address) |
 | `/api/live` | WebSocket with [live messages](#live-websocket) |
 | `POST /api/ingest` | Take one ITC beacon: [messages.md](messages.md#itc-base-station-beacons). Needs the token |
 | `/api/itc/waysides/export?line=`, `/api/itc/lines/export?line=` | [One line](../line-data.md#export-a-line) (`railroad:line`) as the import files (TSV); `notes=1` adds the `evidence` note. 404: nothing imported |
@@ -580,6 +581,20 @@ It needs the [setup code](../configuration.md#the-page-setup) in the header `X-F
 | 409 | The environment or the command line sets one of the settings |
 
 There are no CORS headers, so a page of a different site cannot use this path.
+
+## Position of an address
+
+`POST /api/place` takes `{"address": "1 Main St, Example City, IL"}` (1 to 200 characters). The hub asks the address service of the U.S. Census Bureau,
+which has addresses in the United States only. The hub does not store the address or write it to the log.
+
+| Answer | Meaning |
+|---|---|
+| 200 | `lat`, `lon`, and `matched`: the address as the service knows it |
+| 400 | The address is empty or too long |
+| 403 | The request comes from a page of a different site |
+| 404 | The service does not know the address, or `FREDHUB_MAP=off` |
+| 429 | The hub asks for another address, or did so in the last second |
+| 502 | The service did not answer |
 
 ## Message log
 

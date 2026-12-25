@@ -30,11 +30,12 @@ The trains, lines and places in these pictures are made up. Map © OpenStreetMap
 
 ## What can I hear?
 
-Write a position or a ZIP code of the United States, and select **Check this place**. Or select **Use my location**. You do not need a receiver, so you
+Write a position, or a ZIP code or street address of the United States, and select **Check this place**. Or select **Use my location**. You do not need a receiver, so you
 can use the page before you buy one. It does not store the position.
 
 - **Use my location** shows only when the address of your fredhub starts with `https`. Browsers do not give a location to other pages.
 - For a ZIP code, the page uses the middle of its area. Thus the distances can be some miles different from those at your place.
+- Write an address with the number, the street, the city and the state. Your fredhub sends it to the U.S. Census Bureau, and does not store it.
 
 - The rail lines are the main lines of the North American Rail Network (U.S. Department of Transportation), up to 25 miles away.
 - "Likely" and "possible" come from the distance only: 3 and 10 miles for the radios on a train, 15 and 25 miles for the
@@ -42,6 +43,7 @@ can use the page before you buy one. It does not store the position.
 - "Train-control radio" tells if the railroad uses ITC. The sources are a rule of the Federal Railroad Administration
   ([86 FR 40154](https://www.govinfo.gov/content/pkg/FR-2021-07-27/html/2021-15544.htm)) and a report of the GAO
   ([GAO-24-106329](https://www.gao.gov/products/gao-24-106329), table 2). A railroad that is not in them shows as "Unknown".
+- In Canada, only BNSF uses this radio, as [BNSF wrote in December 2025](https://bnsfbc.com/news/2025/12/09/327845-2/). For lines in Mexico, we have no source.
 
 ## When a page leaves something out
 

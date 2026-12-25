@@ -185,6 +185,7 @@ database. It cannot change other settings.
 - Each browser loads map images of your area from OpenStreetMap, OpenRailwayMap, Esri or CARTO.
 - The page **What can I hear?** sends a position to the rail map of the U.S. Department of Transportation (on a server of Esri).
   The browser sends it, and only when you select a button. If you write a ZIP code, the browser sends that to the U.S. Census Bureau first.
+  If you write an address, the browser sends it to your hub, and the hub sends it to the Census Bureau. The hub does not store the address or write it to the log.
 - `FREDHUB_MAP=off` stops all of this. Then set `FREDHUB_TRACK_DISTANCE_M`, or there is no Doppler speed.
 - The page **Setup** asks for your choice about the map before it saves a position. A saved position never turns the map on.
 - The pages and `/api/config` show your position to each visitor, also with the map off. fredhub has no login: use a proxy with a

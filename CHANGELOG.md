@@ -15,7 +15,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - **Setting:** `FREDHUB_LIVE_DISTANCE_MI` sets how far away Live shows a train that comes nearer: 1 to 100 miles. The default stays 15. The track diagram
   shows the same distance. In the example compose file, you can set it in `.env`. A compose file from before this version needs the new line.
 - Page **What can I hear?**: the button **Use my location** uses the location of your phone or computer. It shows only when the address of your fredhub starts
-  with `https`. You can also write a ZIP code. Your browser then asks the U.S. Census Bureau for its position.
+  with `https`. You can also write a ZIP code or a street address in the United States. The U.S. Census Bureau gives the position. Your browser
+  sends it the ZIP code. Your fredhub sends it the address, and does not store it.
+- Hub API: `POST /api/place` gives the position of an address. See [Position of an address](docs/technical/http-api.md#position-of-an-address).
 - Hub API: `/api/config` has `approach_max_mi`, the value of this setting.
 
 ### Changed
@@ -24,6 +26,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - The pages have an icon in the browser tab. Before, the browser asked for one and got an error (404).
 
 ### Fixed
+- Page **What can I hear?**: the lines of CN, CPKC and other railroads in Canada show no train-control radio. Before, CN and CPKC showed "Yes" there.
+  In Canada, only BNSF uses it.
 - Live page: a train with signal sites that passes and then stops near the receiver stays on the list as "Still nearby". Before, it was gone from 5 minutes
   after it passed until it counted as parked, 30 minutes after the stop.
 - Live and Playback, on a phone or tablet: a double tap on the map zooms in. Before, some browsers did this only when the two taps were very fast.
