@@ -96,6 +96,7 @@ The shell reads `/api/config` `sources` at start and every 30 s. It also updates
 counts as live while it has sent stats in the last 5 minutes, as in the hub.
 
 The text on the pages is "On", "Late report", "No report" and "Disabled" for a receiver, and "Map off" for table view.
+"Map off" does not show on Playback, because that page has its own map.
 
 - **Mode**: *full view* while ITC, EOT and HOT are all live, else *table view*. Full view adds the map, the line diagram and train positions on Live.
   All other pages look the same in both modes; only their fields change.

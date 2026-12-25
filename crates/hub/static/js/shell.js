@@ -55,8 +55,16 @@ export function buildShell() {
   return { closeMore: () => setMore(false) };
 }
 
+let nowNav = "", mapOff = false;
+/** The "Map off" chip. Not on Playback: that page has a map of its own, also while a receiver is off. */
+function showChip() {
+  document.querySelectorAll("[data-mode-chip]").forEach((el) => { el.textContent = mapOff && nowNav !== "playback" ? "Map off" : ""; });
+}
+
 /** Light the nav entry of the current page (the phone's "More" for the pages in its sheet). */
 export function setActive(nav) {
+  nowNav = nav;
+  showChip();
   document.querySelectorAll("[data-nav]").forEach((a) => {
     const on = a.dataset.nav === nav || (a.dataset.nav === "more" && MORE.includes(nav));
     a.classList.toggle("on", on);
@@ -79,7 +87,8 @@ export function renderSources(s) {
   document.querySelectorAll("[data-srcs]").forEach((el) => {
     el.innerHTML = `<a class="src${silent(s).length ? " down" : ""}" href="#/decoders"${tip(statusTip(s), { link: true })}>${esc(statusText(s))}</a>`;
   });
-  document.querySelectorAll("[data-mode-chip]").forEach((el) => { el.textContent = fullView(s) ? "" : "Map off"; });
+  mapOff = !fullView(s);
+  showChip();
   const text = bannerText(s, (ms) => `${fmtHm(ms)} ${zoneName(ms)}`);
   document.getElementById("banner").innerHTML = text ? `<div class="banner"><span>${esc(text)}</span></div>` : "";
   document.body.dataset.viewMode = s.mode;
