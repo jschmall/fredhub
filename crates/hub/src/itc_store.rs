@@ -71,12 +71,21 @@ pub struct ItcPrune {
     /// Packets for one step.
     step: i64,
     pub deleted: usize,
+    /// The packets deleted since the caller last took this, by link type.
+    pub by_type: std::collections::BTreeMap<i64, i64>,
 }
 
 impl ItcPrune {
     /// [`SHORT_TYPES`]
     const SHORT: [i64; 3] = [1, 3, 5];
     const WAYSIDE: [i64; 2] = [51, 52];
+
+    fn count(&mut self, link_type: i64, n: usize) {
+        self.deleted += n;
+        if n > 0 {
+            *self.by_type.entry(link_type).or_default() += n as i64;
+        }
+    }
 
     pub fn new(cutoff_ms: i64, raw_cutoff_ms: i64, from_ms: i64) -> ItcPrune {
         ItcPrune {
@@ -88,6 +97,7 @@ impl ItcPrune {
             below: None,
             step: 5_000,
             deleted: 0,
+            by_type: Default::default(),
         }
     }
 }
@@ -439,7 +449,7 @@ impl Db {
                          (SELECT id FROM itc_packets WHERE link_type = ?1 AND ts_ms < ?2 LIMIT ?3)",
                     )?
                     .execute(params![ItcPrune::SHORT[s], p.raw_cutoff_ms, p.step])?;
-                p.deleted += n;
+                p.count(ItcPrune::SHORT[s], n);
                 if (n as i64) < p.step {
                     p.stage += 1;
                 }
@@ -469,7 +479,7 @@ impl Db {
                         .collect::<rusqlite::Result<_>>()?;
                     let mut del = tx.prepare_cached("DELETE FROM itc_packets WHERE id = ?1")?;
                     for (_, id) in seen.iter().filter(|(_, id)| !keep.contains(id)) {
-                        p.deleted += del.execute([id])?;
+                        p.count(ty, del.execute([id])?);
                     }
                     p.after = *last;
                 }
@@ -483,14 +493,20 @@ impl Db {
                     Some(b) => b,
                     None => *p.below.insert(id_at(&tx, p.cutoff_ms)?),
                 };
-                let n = tx
-                    .prepare_cached(
+                let mut n = 0;
+                {
+                    let mut del = tx.prepare_cached(
                         "DELETE FROM itc_packets WHERE id IN
-                         (SELECT id FROM itc_packets WHERE id < ?1 ORDER BY id LIMIT ?2)",
-                    )?
-                    .execute([below, p.step])?;
-                p.deleted += n;
-                if (n as i64) < p.step {
+                         (SELECT id FROM itc_packets WHERE id < ?1 ORDER BY id LIMIT ?2)
+                         RETURNING link_type",
+                    )?;
+                    let mut rows = del.query([below, p.step])?;
+                    while let Some(r) = rows.next()? {
+                        p.count(r.get(0)?, 1);
+                        n += 1;
+                    }
+                }
+                if n < p.step {
                     tx.commit()?;
                     return Ok(false);
                 }
