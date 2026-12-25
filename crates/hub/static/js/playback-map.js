@@ -3,6 +3,7 @@
 
 import { TILES, baseKinds, isDark } from "./map.js";
 import { addCreditsToggle } from "./map-credits.js";
+import { doubleTapZoom } from "./double-tap.js";
 import { linePoints, railPoints, siteName, trainsFor } from "./line-view.js";
 import { esc, stationName } from "./fmt.js";
 import { SIGNALS } from "./words.js";
@@ -28,6 +29,7 @@ export function playbackMap(slot, p) {
   map.createPane("rail").style.zIndex = 405;
   map.createPane("bands").style.zIndex = 420;
   addCreditsToggle(map, L);
+  doubleTapZoom(L, map);
 
   const line = { waysides: [...p.sites.values()] };
   let pts = linePoints(line);

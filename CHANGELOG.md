@@ -11,10 +11,22 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- **Setting:** `FREDHUB_LIVE_DISTANCE_MI` sets how far away Live shows a train that comes nearer: 1 to 100 miles. The default stays 15. The track diagram
+  shows the same distance. In the example compose file, you can set it in `.env`. A compose file from before this version needs the new line.
+- Page **What can I hear?**: the button **Use my location** uses the location of your phone or computer. It shows only when the address of your fredhub starts
+  with `https`. You can also write a ZIP code. Your browser then asks the U.S. Census Bureau for its position.
+- Hub API: `/api/config` has `approach_max_mi`, the value of this setting.
+
 ### Changed
+- Live page: the buttons **Radio towers** and **Rail crossings** are below the map, not on it.
+- Live page, **Rail crossings**: the dots are larger when you zoom in. Before, they kept one small size. The map key says "Crossing Vehicle" and "Crossing Pedestrian".
 - The pages have an icon in the browser tab. Before, the browser asked for one and got an error (404).
 
 ### Fixed
+- Live page: a train with signal sites that passes and then stops near the receiver stays on the list as "Still nearby". Before, it was gone from 5 minutes
+  after it passed until it counted as parked, 30 minutes after the stop.
+- Live and Playback, on a phone or tablet: a double tap on the map zooms in. Before, some browsers did this only when the two taps were very fast.
 - Live page, **Rail crossings**: a click on the center of a crossing opens the box with the street. Before, the rail line took the click.
   The dots are now above the rail lines.
 - The box of a crossing shows the kind of road in words, for example "Local city street". Before, it showed codes of the inventory, such as "Ls".

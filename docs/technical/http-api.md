@@ -239,12 +239,16 @@ page says why.
 
 | Reason | The train is |
 |---|---|
-| `too_far` | more than 15 mi out |
+| `too_far` | farther out than `FREDHUB_LIVE_DISTANCE_MI` (15 mi) |
 | `not_closing` | more than 3 mi out, and less than 1 mi closer than 20 min ago |
 
-A train without a wayside track leaves the list 5 minutes after its closest approach, unless it stopped near the station. Then it
+A train leaves the list 5 minutes after `clear_ms`, unless it stopped near the station after it passed. Then it
 stays with `state` `heard` and `nearby` (`stopped_ms`: the first burst without motion, `last_ms`: the newest strong burst) until
 `last_ms` is 10 minutes old. Strong is at most 20 dB under its strongest burst. Repeater copies and HOT commands do not count.
+
+- If the train has a wayside track, `position` stays where the front was when the rear stopped.
+- When such a train moves again, it has no `position`, and `none.position` is `moved_after_stop`. When its front then passes a signal, the train leaves the list.
+- After 30 minutes without motion, the train is parked.
 
 **Parked.** `parked` is there when the rear device reported no motion for 30 minutes or more: `since_ms` is its first message without motion,
 `last_ms` its newest message. The train stays with `state` `heard` until `last_ms` is 10 minutes old, also when the device never moved
@@ -290,7 +294,7 @@ The table shows which decoder each field needs. The UI hides a field whose decod
 - `line`: `railroad`, `line`, `rising`, `falling`, `first_signal`, `equations` as `{back, ahead}`, `status`. `line.name` is the most common subdivision
   of its waysides, or null
 - `station`: `milepost`, `mp_cont` (continuous), `off_m`
-- `station_label`, `approach_max_mi`
+- `station_label`, `approach_max_mi` (the value of `FREDHUB_LIVE_DISTANCE_MI`, also in `/api/config`)
 - `waysides`: those with a milepost, in continuous milepost order
 - `more`: the same objects (`line`, `station`, `approach_max_mi`, `waysides`) for each other line that the station is on, the nearest first
   ([which ones](architecture.md#train-model))

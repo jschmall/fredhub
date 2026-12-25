@@ -30,7 +30,11 @@ The trains, lines and places in these pictures are made up. Map © OpenStreetMap
 
 ## What can I hear?
 
-Write a position and select the button. You do not need a receiver, so you can use the page before you buy one. It does not store the position.
+Write a position or a ZIP code of the United States, and select **Check this place**. Or select **Use my location**. You do not need a receiver, so you
+can use the page before you buy one. It does not store the position.
+
+- **Use my location** shows only when the address of your fredhub starts with `https`. Browsers do not give a location to other pages.
+- For a ZIP code, the page uses the middle of its area. Thus the distances can be some miles different from those at your place.
 
 - The rail lines are the main lines of the North American Rail Network (U.S. Department of Transportation), up to 25 miles away.
 - "Likely" and "possible" come from the distance only: 3 and 10 miles for the radios on a train, 15 and 25 miles for the
@@ -48,7 +52,7 @@ Write a position and select the button. You do not need a receiver, so you can u
 - **Parked trains:** Live shows a train as "Parked" when its rear device reports no motion for 30 minutes. A button in "Trains now" hides
   these trains. A hidden train comes back when it moves, and it stays until fredhub does not hear its rear device for 10 minutes. fredhub knows this only from the rear device, not from signals. A rear device that is not
   on a train can also show as parked.
-- **Rail crossings:** the button on the map of Live shows the open public crossings at road level, from the inventory of the Federal Railroad
+- **Rail crossings:** the button below the map of Live shows the open public crossings at road level, from the inventory of the Federal Railroad
   Administration. A crossing can be missing (about 1 of 6 has no position in the inventory) or can have a wrong position or street name.
 - **Street of a train:** Trains now names the street of the nearest crossing, at most 0.3 miles away. fredhub knows the place of a train well only near a
   signal. For a train between two signals, it gives the street and the time of the last signal. The inventory can have an old street name.

@@ -102,6 +102,7 @@ You can also save these settings on the page **Setup** (`#/setup`), without a ch
 | `FREDHUB_PASS_GAP` | `120` | Seconds without a message that end a pass (a group of messages from one EOT device) |
 | `FREDHUB_TRAIN_GAP` | `15` | Minutes: passes of one device that are closer together are the same train |
 | `FREDHUB_TRACK_DISTANCE_M` | | Distance from the antenna to the track, meters, for the Doppler speed. Empty: the main lines of OpenStreetMap near you. Leave it empty when trains use more than one line near you: one distance is wrong for the others |
+| `FREDHUB_LIVE_DISTANCE_MI` | `15` | Miles (1-100): Live shows a train that comes nearer from this distance on, for example `30`. The track diagram has the same range. It needs [rail information](pages.md) for your line. Without that, Live shows a train that is 20 minutes away or less |
 | `FREDHUB_ITC_VISIT_GAP` | `10` | Minutes: ITC messages of one locomotive that are closer together are one visit |
 
 ### Map
@@ -183,7 +184,7 @@ database. It cannot change other settings.
   corners, not your position: a box with sides of about 60 km around you, and small boxes along your line. The answer stays in `crossings.json`.
 - Each browser loads map images of your area from OpenStreetMap, OpenRailwayMap, Esri or CARTO.
 - The page **What can I hear?** sends a position to the rail map of the U.S. Department of Transportation (on a server of Esri).
-  The browser sends it, and only when you select the button.
+  The browser sends it, and only when you select a button. If you write a ZIP code, the browser sends that to the U.S. Census Bureau first.
 - `FREDHUB_MAP=off` stops all of this. Then set `FREDHUB_TRACK_DISTANCE_M`, or there is no Doppler speed.
 - The page **Setup** asks for your choice about the map before it saves a position. A saved position never turns the map on.
 - The pages and `/api/config` show your position to each visitor, also with the map off. fredhub has no login: use a proxy with a

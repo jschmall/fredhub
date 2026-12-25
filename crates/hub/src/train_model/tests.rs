@@ -1927,7 +1927,10 @@ fn prod_copy() {
         .unwrap();
     });
     let live = time(&|now| {
-        db.lock().unwrap().live_now(now, st2, None).unwrap();
+        db.lock()
+            .unwrap()
+            .live_now(now, st2, None, crate::active::APPROACH_MAX_MI)
+            .unwrap();
     });
     eprintln!(
         "prod copy cost (median / max ms): full day {:.0} / {:.0}, fast 3 h {:.0} / {:.0}, active list {:.1} / {:.1}",

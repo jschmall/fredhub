@@ -59,12 +59,25 @@ const nameOf = (mark) => RAILROADS[mark]?.name || mark;
 export function parsePosition(text, { world = false } = {}) {
   const m = String(text ?? "").trim().toUpperCase()
     .match(/^([+-]?\d+(?:\.\d+)?)\s*°?\s*([NS])?[\s,;]+([+-]?\d+(?:\.\d+)?)\s*°?\s*([EW])?$/);
-  if (!m) return { error: "Write the latitude and the longitude as two numbers. For example: 40.00, -100.00." };
+  if (!m) return { error: `Write the latitude and the longitude as two numbers${world ? "" : ", or a ZIP code"}. For example: 40.00, -100.00.` };
   const side = (v, s, minus) => (s ? Math.abs(+v) * (s === minus ? -1 : 1) : +v);
   const lat = side(m[1], m[2], "S"), lon = side(m[3], m[4], "W");
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return { error: "This is not a position on the earth. Write the latitude first." };
   if (!world && (lat < 14 || lon > -50)) return { error: "The rail map has North America only. There, the longitude has a minus sign." };
   return { lat, lon };
+}
+
+/** A ZIP code from text ("60601", "60601-1234"): its five digits, else null. */
+export const parseZip = (text) => String(text ?? "").trim().match(/^(\d{5})(?:-\d{4})?$/)?.[1] ?? null;
+
+/** ZIP code areas of the U.S. Census Bureau (public domain). A ZIP code without an area, for example of post office boxes only, is not there. */
+export const ZIP_URL = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/PUMA_TAD_TAZ_UGA_ZCTA/MapServer/1/query";
+/** `zip`: from parseZip, so it has digits only. */
+export const zipUrl = (zip) => `${ZIP_URL}?${new URLSearchParams({ where: `ZCTA5='${zip}'`, outFields: "INTPTLAT,INTPTLON", returnGeometry: "false", f: "json" })}`;
+/** The position in the middle of the area, from the features of the answer. { lat, lon } or { error }. */
+export function zipPosition(features) {
+  const a = features?.[0]?.attributes, lat = parseFloat(a?.INTPTLAT), lon = parseFloat(a?.INTPTLON);
+  return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : { error: "The Census Bureau has no area for this ZIP code. Write a position, or a different ZIP code near you." };
 }
 
 /** The address of one page of the answer: main lines within SEARCH_MI, simplified to about 50 m. */

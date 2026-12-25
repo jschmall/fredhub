@@ -210,8 +210,9 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
     The dots are above the rail lines, but their canvas takes no events. The map finds the crossing at the pointer, so a click on the line there
     opens the box of the crossing. The box shows the kind of road in words, from the FRA Crossing Inventory Guide. It shows no placeholder (`NA`, `TBD`)
 
-  The controls are Map / Satellite, Radio towers and Rail crossings. A key has the signal names and the crossing dots; on a phone it is under
-  the map. On a narrow map, the controls hide while a box is open.
+  The control on the map is Map / Satellite. The buttons Radio towers and Rail crossings are below the map. A key has the signal names and the
+  crossing dots. On a phone, the key is under these buttons. The crossing dots are larger at a high zoom (`crossingRadius`).
+  A double tap zooms in (`js/double-tap.js`): Leaflet alone needs two taps within 200 ms when the browser sends no `dblclick`. On a narrow map, the controls hide while a box is open.
 - **Trains now** (right): one card for each train.
   - First the direction and the state. Then one or two sentences that tell where the train is and when it arrives.
     With `near`, one more sentence names the street: "The front is near …", or "The front was near … at" the time of the last signal.

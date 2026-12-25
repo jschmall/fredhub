@@ -82,6 +82,9 @@ struct Args {
     /// Station longitude, decimal degrees.
     #[arg(long, env = "FREDHUB_LON", default_value = "")]
     lon: String,
+    /// Live shows a train that comes nearer from this distance on, miles (1-100). Empty: 15.
+    #[arg(long, env = "FREDHUB_LIVE_DISTANCE_MI", default_value = "")]
+    live_distance_mi: String,
     /// Distance from the station to the track, metres, for the speed estimate. Empty: the nearest
     /// main line from OpenStreetMap (needs FREDHUB_LAT/LON).
     #[arg(long, env = "FREDHUB_TRACK_DISTANCE_M", default_value = "")]
@@ -319,6 +322,8 @@ struct Config {
     track_distance_m: Option<f64>,
     speed_units: Vec<String>,
     train_gap_ms: i64,
+    /// Live shows no approaching train farther out than this.
+    approach_max_mi: f64,
     /// Days that the ITC history is kept (0 = always).
     itc_retention_days: i64,
     station_label: String,
@@ -404,6 +409,12 @@ impl Config {
                         .all(|c| c.is_ascii_alphanumeric() || "_+-".contains(c))),
             "FREDHUB_TIMEZONE: an IANA zone name such as America/Los_Angeles, not {timezone}"
         );
+        let approach_max_mi = opt_f64("FREDHUB_LIVE_DISTANCE_MI", &a.live_distance_mi)?
+            .unwrap_or(active::APPROACH_MAX_MI);
+        anyhow::ensure!(
+            (1.0..=100.0).contains(&approach_max_mi),
+            "FREDHUB_LIVE_DISTANCE_MI: 1 to 100 miles, not {approach_max_mi}"
+        );
         Ok(Config {
             lat,
             lon,
@@ -414,6 +425,7 @@ impl Config {
             track_distance_m: opt_f64("FREDHUB_TRACK_DISTANCE_M", &a.track_distance_m)?,
             speed_units,
             train_gap_ms: a.train_gap.max(1) * 60_000,
+            approach_max_mi,
             itc_retention_days: a.itc_retention_days,
             station_label,
             timezone,
@@ -2160,10 +2172,12 @@ fn train_model_loop(st: St) {
 /// Work out the active trains again and send a `train` message for each that is new,
 /// changed or gone.
 fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
-    let trains = match st
-        .read()
-        .live_now(now, station, st.crossings.lock().unwrap().clone())
-    {
+    let trains = match st.read().live_now(
+        now,
+        station,
+        st.crossings.lock().unwrap().clone(),
+        st.cfg.approach_max_mi,
+    ) {
         Ok((t, _)) => t,
         Err(e) => {
             eprintln!("fredhub: active trains failed: {e}");
@@ -2182,9 +2196,12 @@ fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
 async fn api_trains_active(State(st): State<St>) -> ApiResult<Json<Value>> {
     let now = chrono::Utc::now().timestamp_millis();
     let station = st.cfg.lat.zip(st.cfg.lon);
-    let (trains, locos) = st
-        .read()
-        .live_now(now, station, st.crossings.lock().unwrap().clone())?;
+    let (trains, locos) = st.read().live_now(
+        now,
+        station,
+        st.crossings.lock().unwrap().clone(),
+        st.cfg.approach_max_mi,
+    )?;
     Ok(Json(serde_json::json!({
         "now_ms": now,
         "model_ready": st.trains_ready.load(Ordering::Acquire),
@@ -2366,6 +2383,14 @@ async fn api_itc_line(State(st): State<St>) -> ApiResult<Json<Value>> {
     let station = st.cfg.lat.zip(st.cfg.lon);
     let mut v = st.read().line_geometry(station)?;
     v["station_label"] = st.cfg.station_label.clone().into();
+    // the range of the track diagram, for each line
+    let max_mi = st.cfg.approach_max_mi;
+    if !v["line"].is_null() {
+        v["approach_max_mi"] = max_mi.into();
+    }
+    for l in v["more"].as_array_mut().into_iter().flatten() {
+        l["approach_max_mi"] = max_mi.into();
+    }
     Ok(Json(v))
 }
 
@@ -4076,6 +4101,23 @@ pub(crate) mod tests {
             Config::from_args(&Args::parse_from(["fredhub", "--timezone", "PST; drop"])).is_err()
         );
         assert!(Config::from_args(&Args::parse_from(["fredhub", "--timezone", "/x"])).is_err());
+    }
+
+    #[test]
+    fn live_distance_from_args() {
+        let max = |v: &str| {
+            Config::from_args(&Args::parse_from([
+                "fredhub",
+                &format!("--live-distance-mi={v}"),
+            ]))
+            .map(|c| c.approach_max_mi)
+        };
+        assert_eq!(max("").unwrap(), 15.0);
+        assert_eq!(max(" 30 ").unwrap(), 30.0);
+        assert_eq!(max("50").unwrap(), 50.0);
+        for v in ["0", "-5", "101", "NaN", "far"] {
+            assert!(max(v).is_err(), "{v}");
+        }
     }
 
     /// The routes removed in 0.20.0 with the pages before it: old API paths answer 410 naming

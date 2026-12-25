@@ -10,11 +10,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// What the pages load: their own files, map images of the three map servers (`js/map.js`), and the
-/// rail map of "What can I hear?" (`js/coverage-model.js`). The styles in the HTML that the pages
+/// rail map and the ZIP codes of "What can I hear?" (`js/coverage-model.js`). The styles in the HTML that the pages
 /// make need `unsafe-inline`; scripts come from files only.
 const PAGE_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: https://tile.openstreetmap.org https://basemaps.cartocdn.com https://server.arcgisonline.com; \
-connect-src 'self' https://services.arcgis.com; object-src 'none'; base-uri 'none'; form-action 'self'";
+connect-src 'self' https://services.arcgis.com https://tigerweb.geo.census.gov; object-src 'none'; base-uri 'none'; form-action 'self'";
 
 /// The name of `host[:port]` in small letters, without the port.
 fn name_of(host: &str) -> String {

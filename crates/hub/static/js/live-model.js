@@ -284,7 +284,7 @@ export function stateParts(t, src) {
   } else if (k === "passing" && t.head_ms != null && itc) {
     out.push(`The front passed ${at} at ${fmtHm(t.head_ms)}.`, nearLine(t));
   } else if (k === "nearby" && t.nearby && src.visible("eot")) {
-    out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}, then the train stopped at ${fmtHm(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtHm(t.nearby.last_ms)}.`);
+    out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}, then the train stopped at ${fmtHm(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtHm(t.nearby.last_ms)}.`, itc ? standsAt(t) : "");
   } else if (k === "parked") {
     if (src.visible("eot")) out.push(`The rear device reports no motion since ${fmtHm(t.parked.since_ms)}.`);
     if (itc) out.push(standsAt(t));
