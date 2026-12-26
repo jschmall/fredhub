@@ -84,3 +84,31 @@ test("a hub before 0.12.0 (no now_ms, since_ms, dpu_bands) still works", () => {
   assert.equal(S.bannerText(S.fromConfig({ sources: {} })),
     "The map and the track diagram of Live are off. The rear device receiver (EOT), the front device receiver (HOT) and the train-control receiver (ITC) sent no report after fredhub started. They come back automatically.");
 });
+
+test("a receiver that was never set up gives no warning", () => {
+  const never = (live, seen) => S.fromConfig({ now_ms: NOW, source_live_ms: 5 * MIN,
+    sources: Object.fromEntries(S.ALL.map((k) => [k, { live: live.includes(k), last_ms: live.includes(k) ? NOW : null, seen: seen.includes(k) }])) }, NOW);
+  const fresh = never([], []);
+  assert.equal(S.noneSeen(fresh), true);
+  assert.equal(S.statusText(fresh), "No receiver yet");
+  assert.equal(S.bannerText(fresh), null);
+  assert.match(S.statusTip(fresh), /not set up/);
+  // one receiver only
+  const one = never(["eot"], ["eot"]);
+  assert.equal(S.statusText(one), "All receivers are on");
+  assert.equal(S.bannerText(one), null);
+  assert.equal(one.mode, "table");
+  assert.equal(S.whyOff(one, ["hot"]), "This receiver is not set up.");
+  assert.equal(S.whyOff(one, ["hot", "itc"]), "These receivers are not set up.");
+  // a restart of the hub: no report yet, but it has stored messages
+  const back = never([], ["eot"]);
+  assert.equal(S.statusText(back), "1 receiver does not report");
+  assert.match(S.bannerText(back), /^The map and the track diagram of Live are off\. The rear device receiver \(EOT\) sent no report after fredhub started\./);
+  assert.equal(S.whyOff(back, ["eot"]), "This receiver does not report.");
+  // the first report ends it
+  const on = S.applyDecoder(fresh, { received_ms: NOW, stats: { channel: "hot" } }, NOW);
+  assert.equal(S.noneSeen(on), false);
+  assert.equal(S.statusText(on), "All receivers are on");
+  // it works, then it stops: a warning again
+  assert.equal(S.statusText(S.tick(on, NOW + 6 * MIN)), "1 receiver does not report");
+});

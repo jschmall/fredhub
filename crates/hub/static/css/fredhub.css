@@ -61,6 +61,9 @@ a { color: inherit; }
 td.wrap { white-space: normal; min-width: 260px; }
 .src { text-decoration: none; font-size: 12px; letter-spacing: 0; } .src:hover { color: var(--text); }
 .src.down { color: var(--bad); } .src.down::before { background: var(--bad); border-radius: 1px; }
+.src.new::before { background: var(--muted); }
+.start p { margin: 0; } .start ol { margin: 10px 0 12px; padding-left: 22px; } .start li + li { margin-top: 10px; }
+.live-grid[hidden] { display: none; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
 .seg button { border: 0; background: var(--panel); color: var(--muted); font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line); }

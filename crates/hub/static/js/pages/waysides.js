@@ -12,6 +12,7 @@ import { esc, errorHtml, fmtHm, stationName } from "../fmt.js";
 import { cap } from "../words.js";
 import { signalKey } from "../line-view.js";
 import { sources, config } from "../store.js";
+import { whyOff } from "../sources.js";
 import { CODES_UNKNOWN, codesUnknown, emptyHtml, emptyList, signalReason } from "../empty.js";
 import { emptyFacts } from "../empty-data.js";
 import { copyFrom } from "../copy.js";
@@ -261,7 +262,7 @@ function draw() {
   putDetail(side, detailHtml(w && { ...w, changes_24h: rows.find((x) => x.wiu === w.wiu)?.changes_24h }, h, one, v, { names: nm, now, rangeLabel: "last 24 hours" }));
   side.hidden = narrow() && !w;
   el.querySelector("#ws-hidden").innerHTML = v.hidden.includes("eot")
-    ? `Not shown: the rear devices of the trains. This receiver does not report. <a href="#/decoders">See Receivers →</a>`
+    ? `Not shown: the rear devices of the trains. ${whyOff(sources.get(), ["eot"])} <a href="#/decoders">See Receivers →</a>`
     : "";
 }
 

@@ -47,7 +47,7 @@ export function fromConfig(cfg, now = Date.now()) {
   const src = {};
   for (const k of ALL) {
     const e = cfg?.sources?.[k] || {};
-    src[k] = { live: !!e.live, last_ms: e.last_ms ?? null, since_ms: e.since_ms ?? null };
+    src[k] = { live: !!e.live, last_ms: e.last_ms ?? null, since_ms: e.since_ms ?? null, seen: e.seen !== false };
   }
   const bands = {};
   for (const [b, e] of Object.entries(cfg?.dpu_bands || {})) bands[b] = { live: !!e.live, last_ms: e.last_ms ?? null };
@@ -93,23 +93,37 @@ export const chipLive = (s, k) => isLive(s, k);
 /** Main sources that are not live now, in a fixed order. */
 export const down = (s) => MAIN.filter((k) => !isLive(s, k));
 
-/** Receivers without a report now: the main three, and DPU when it reported before. */
-export const silent = (s) => ALL.filter((k) => !isLive(s, k) && (MAIN.includes(k) || s.src[k].last_ms != null));
+/** This receiver sent a report or a message at some time. False: nobody set it up yet (hubs before `seen` do not tell: true). */
+export const isSeen = (s, k) => s.src[k].seen || s.src[k].last_ms != null;
 
-/** The status in the shell: "All receivers are on" / "1 receiver does not report". */
+/** A new installation: no receiver ever sent something. */
+export const noneSeen = (s) => ALL.every((k) => !isSeen(s, k));
+
+/** Receivers that worked before and send no report now: of the main three, and DPU when it reported since the hub started. */
+export const silent = (s) => ALL.filter((k) => !isLive(s, k) && (MAIN.includes(k) ? isSeen(s, k) : s.src[k].last_ms != null));
+
+/** Why a page leaves out the values of these receivers: they stopped, or nobody set them up. */
+export function whyOff(s, keys) {
+  const stopped = keys.filter((k) => isSeen(s, k)), many = (stopped.length || keys.length) > 1;
+  return `${many ? "These receivers" : "This receiver"} ${stopped.length ? (many ? "do not report" : "does not report") : many ? "are not set up" : "is not set up"}.`;
+}
+
+/** The status in the shell: "All receivers are on" / "1 receiver does not report" / "No receiver yet". */
 export function statusText(s) {
+  if (noneSeen(s)) return "No receiver yet";
   const n = silent(s).length;
   return n ? `${count(n, "receiver")} ${n === 1 ? "does" : "do"} not report` : "All receivers are on";
 }
 /** Text box of the status: the four receivers with their state. */
-export const statusTip = (s) => ALL.map((k) => `${rxName(k)}: ${isLive(s, k) ? "on" : "no report"}.`).join(" ");
+export const statusTip = (s) => ALL.map((k) => `${rxName(k)}: ${isLive(s, k) ? "on" : isSeen(s, k) ? "no report" : "not set up"}.`).join(" ");
 
 /**
  * The banner while the map is off, or null in full view. `fmt(ms)` formats a time ("1:05 PM PST").
  * Never heard (no stats at all since the hub started): says so instead of a time.
+ * A receiver that was never set up is no change, so it gives no banner.
  */
 export function bannerText(s, fmt = (ms) => new Date(ms).toISOString()) {
-  const d = down(s);
+  const d = down(s).filter((k) => isSeen(s, k));
   if (!d.length) return null;
   const never = d.filter((k) => s.src[k].last_ms == null);
   const what = d.filter((k) => s.src[k].last_ms != null).map((k) => `${cap(RX(k))} sent no report after ${fmt(s.src[k].last_ms)}.`);

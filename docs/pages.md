@@ -80,6 +80,7 @@ You can add fredhub to the Home Screen. It then opens in full screen, without th
   3 miles away. Live has a track diagram for each. fredhub needs the rail information of each line. A train on a line farther away has no arrival time.
 - **Rail information** (where each signal is) exists for one line today. For other lines and railroads it is a work in progress:
   see the [roadmap](roadmap.md). Until then, expect no positions, arrival times or track diagram in your area.
+- A new fredhub without a receiver shows the first steps on Live. A receiver that you did not set up is not an error.
 - An empty page or list gives the reason, for example a receiver that sends no report.
 - "No data" has a reason: select it. "Likely" and "possible" mean that fredhub is not sure of a match. "±" is the usual size
   of the error.

@@ -8,6 +8,7 @@ import { api, onLive, onReconnect } from "../api.js";
 import { reloader, whenShown } from "../hidden.js";
 import { esc, LEGEND, errorHtml } from "../fmt.js";
 import { sources } from "../store.js";
+import { whyOff } from "../sources.js";
 import { emptyList, locoReason, receiverReason } from "../empty.js";
 import { emptyFacts } from "../empty-data.js";
 import {
@@ -140,7 +141,7 @@ function draw() {
   }
   side.hidden = narrow() && !detail;
   el.querySelector("#eq-hidden").innerHTML = v.hidden.includes("hot") && st.tab === "eot"
-    ? `Not shown: front device messages. This receiver does not report. <a href="#/decoders">See Receivers →</a>`
+    ? `Not shown: front device messages. ${whyOff(sources.get(), ["hot"])} <a href="#/decoders">See Receivers →</a>`
     : "";
 }
 

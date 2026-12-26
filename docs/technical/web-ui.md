@@ -109,6 +109,8 @@ The text on the pages is "On", "Late report", "No report" and "Disabled" for a r
 - **Change of mode** while a page is open: a banner says what changed and when ("The map of Live is off. The front device receiver (HOT) sent no report
   after 1:05 PM PST. The map comes back automatically."). The layout changes once, after the source has been down for the 5-minute window.
   Thus a short gap does not make the page jump.
+- **A receiver that was never set up** (`seen` is false in `/api/config`) gives no banner and does not count in the receiver status. If no
+  receiver was ever set up, the status is "No receiver yet", and Live shows the first steps in place of its lists.
 - **DPU** is on two receivers (457 band on fredd-eot, 452 band on fredd-hot). The DPU source counts as live when either band is live. The Receivers
   page says which band. DPU fields of a train are not hidden when one band is down. The Receivers page and the DPU section of the train
   then say "452 band not live".
@@ -369,7 +371,7 @@ Files: `js/playback-model.js` (rules, no DOM), `js/playback-map.js`, `js/pages/p
 - **Receivers**: "Sends reports" and "Decoded messages" are two columns, from the last report only. The page makes no guess about a cause.
 - **USB radios and channels**: lines to copy. The hub cannot change fredd.
 - "Use the location of this browser" shows only on a secure page (HTTPS or localhost). Browsers have no location without it.
-- Links to this page: the menu, the reasons of an empty Live or Trains page while nothing is stored, and Receivers.
+- Links to this page: the menu, the first steps on Live, the reasons of an empty page for a receiver that is not set up, and Receivers.
 
 ## Visual system
 

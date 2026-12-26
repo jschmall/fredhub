@@ -84,3 +84,15 @@ test("the box: reasons as a list with a link, filters before reasons", () => {
   assert.match(E.emptyList({ total: 48, one: "signal site", none: "x", reasons: [{ text: "Why." }] }), /the list has 48\..*<li>Why\.<\/li>/);
   assert.match(E.emptyList({ total: 0, one: "locomotive", none: "None heard." }), /None heard\./);
 });
+
+test("a new installation: Setup, not a receiver that stopped", () => {
+  const cfg = (seen) => S.createStore(S.fromConfig({ now_ms: NOW, sources: Object.fromEntries(S.ALL.map((k) => [k, { live: false, last_ms: null, seen: seen.includes(k) }])) }, NOW));
+  const r = E.trainReasons(cfg([]), { stats: stats({ eot: 0, hot: 0, dpu: 0, itc: 0 }) }, NOW);
+  assert.deepEqual(texts(r), ["fredhub has no receiver yet."]);
+  assert.match(r[0].link, /#\/setup/);
+  assert.match(E.receiverReason(cfg(["eot"]), "hot", null, NOW).text, /^The front device receiver \(HOT\) is not set up\.$/);
+  assert.match(E.receiverReason(cfg(["eot"]), "eot", null, NOW).text, /sent no report after fredhub started/);
+  assert.match(E.startHtml(false), /#\/coverage/);
+  assert.doesNotMatch(E.startHtml(false), /Done/);
+  assert.match(E.startHtml(true), /Done/);
+});
