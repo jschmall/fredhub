@@ -3,3 +3,4 @@ CLAUDE.local.md
 /fixtures/thirdparty/
 *.sqlite
 *.sqlite-*
+.env

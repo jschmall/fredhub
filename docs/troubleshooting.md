@@ -18,9 +18,9 @@ fredd writes the reason to its log, stops, and starts again after a few seconds.
 | Log | What to do |
 |---|---|
 | `no RTL-SDR dongle found` | Connect the dongle. `lsusb` on the computer must show it (often "Realtek ... RTL2838"). Use a USB port or a powered hub that gives enough current. In a virtual machine, pass the USB device through |
-| `no RTL-SDR dongle has serial number '...'` | The log lists the dongles that fredd found. Correct `FREDD_INPUT`. The example file has made-up serial numbers |
+| `no RTL-SDR dongle has serial number '...'` | The log lists the dongles that fredd found. Correct the input in `.env`, for example `FREDD_EOT_INPUT`. The example files have made-up serial numbers |
 | `... dongles have serial number '...'` | [Give each dongle its own serial number](install.md#dongle-serial-numbers) |
-| `usb_claim_interface error` or "device busy" | A different program uses the dongle, or two services have the same `FREDD_INPUT`. The Linux TV driver can also hold it: write `blacklist dvb_usb_rtl28xxu` in `/etc/modprobe.d/rtlsdr.conf` and restart the computer |
+| `usb_claim_interface error` or "device busy" | A different program uses the dongle, or two services have the same input. The Linux TV driver can also hold it: write `blacklist dvb_usb_rtl28xxu` in `/etc/modprobe.d/rtlsdr.conf` and restart the computer |
 | `serial ?` in the list of dongles | fredd cannot read the dongle: usually no permission for `/dev/bus/usb`. Compare the `volumes` and `device_cgroup_rules` with the example file |
 | `the enabled channels ... do not fit one SDR` | Use one dongle for each band, as the message says |
 
@@ -36,7 +36,7 @@ Docker Desktop on Windows and macOS does not give USB devices to containers. Use
    - `power_peak_dbfs` must go up when a train is near. If it never changes, examine the antenna and its cable.
    - `syncs` goes up from noise too. Only `frames` counts good messages.
 3. **Antenna:** put it higher, vertical, with a view to the tracks. The device at the rear is low and has little power.
-4. **Gain:** `auto` is a start. Try fixed values, for example `FREDD_GAIN: "40.2"`, then lower ones. Near a strong transmitter,
+4. **Gain:** `auto` is a start. In `.env`, try fixed values, for example `FREDD_GAIN=40.2`, then lower ones. Near a strong transmitter,
    less gain can be better.
 5. **Frequency error:** a cheap dongle can be off by 50 ppm or more. That is about 23 kHz on 457 MHz: too much. Find its error (for
    example with `rtl_test -p`) and set `FREDD_PPM`.
@@ -92,7 +92,7 @@ Signs: `realtime` below about 0.98, and `overflows` that go up.
 
 - Look at `cpu_pct` on Receivers or in the log (% of one core). ITC needs the most: 20-25% of one core of a 2013 server processor
   (Xeon E3-1275 v3). A Raspberry Pi is not measured.
-- Set `FREDD_ENABLED: "false"` for ITC first. Keep `FREDD_ITC_GATE` on.
+- In `.env`, set `FREDD_ITC_ENABLED=false` first. Keep `FREDD_ITC_GATE` on.
 - Use one RTL-SDR for each band, not a wideband SDR at 6-10 MS/s.
 - Lost data with a low processor load is a USB problem: connect the dongles to different USB controllers, or use a better cable or
   hub. For an Airspy, add `bitpack=true`.

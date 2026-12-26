@@ -1,7 +1,8 @@
 # fredhub example stack: RTL-SDR decoders (one per dongle) feeding the web hub.
-# Copy to docker-compose.yml in a folder of its own, adjust, then:
+# Save it as docker-compose.yml in a folder of its own. Save .env.example as .env in the same folder. Then:
 #   docker compose up -d                      (gets the images; web UI on http://<host>:8080)
-# Another version: put FREDHUB_VERSION=X.Y.Z in the file .env next to it. fredd and fredhub always use the same version.
+# The usual settings are in .env. "${NAME:-value}" below uses NAME from .env, or the value if .env does not have it.
+# fredd and fredhub always use the same version: FREDHUB_VERSION in .env.
 # To build the images yourself: docs/install.md, "Build the images yourself".
 
 # Choosing decoders: each fredd-... service below is one decoder with one RTL-SDR dongle of its own.
@@ -10,9 +11,10 @@
 #   fredd-itc  ITC (PTC radio)      nine channels, 220.1125-221.7625 MHz
 # DPU needs no dongle of its own: it comes with the EOT and HOT dongles.
 #
-# 1. For each decoder you have a dongle for, put the dongle's serial number in FREDD_INPUT.
-# 2. For each one you have no dongle for, set FREDD_ENABLED: "false" (the container keeps running
-#    without opening an SDR and shows as "disabled" in the hub), or delete the service.
+# In .env:
+# 1. For each decoder you have a dongle for, put the dongle's serial number in FREDD_EOT_INPUT, FREDD_HOT_INPUT or FREDD_ITC_INPUT.
+# 2. For each one you have no dongle for, set FREDD_EOT_ENABLED, FREDD_HOT_ENABLED or FREDD_ITC_ENABLED to false. The container
+#    keeps running without opening an SDR and shows as "Disabled" on the page Receivers.
 #
 # There is no frequency to work out: fredd tunes each dongle by itself. The commented FREDD_CENTER and
 # FREDD_SAMPLE_RATE lines only show the values it uses.
@@ -27,8 +29,8 @@ x-fredd: &fredd
 
 x-fredd-env: &fredd-env
   FREDD_OUTPUT: "json:udp:fredhub:5550"   # add ",json:stdout" to see every frame in `docker logs` (debugging)
-  FREDD_STATION: "my-station"
-  FREDD_GAIN: "auto"             # or a tuner gain in dB, e.g. 40.2
+  FREDD_STATION: "${FREDD_STATION:-my-station}"
+  FREDD_GAIN: "${FREDD_GAIN:-auto}"   # or a tuner gain in dB, e.g. 40.2
   FREDD_PPM: "0"
 
 services:
@@ -39,8 +41,8 @@ services:
     environment:
       <<: *fredd-env
       FREDD_NAME: "eot"
-      FREDD_ENABLED: "true"
-      FREDD_INPUT: "rtlsdr:00000101"      # this dongle's serial number (exact); rtlsdr:index=N for a position
+      FREDD_ENABLED: "${FREDD_EOT_ENABLED:-true}"
+      FREDD_INPUT: "${FREDD_EOT_INPUT:-rtlsdr:00000101}"   # this dongle's serial number (exact); rtlsdr:index=N for a position
       FREDD_PROTOCOLS: "eot"
       FREDD_DPU: "457925000,457950000"    # DPU channels, Hz; "" turns DPU off here
       # FREDD_CENTER: "457737500"         # automatic; change only if you know what you are doing
@@ -55,8 +57,8 @@ services:
     environment:
       <<: *fredd-env
       FREDD_NAME: "hot-dpu"
-      FREDD_ENABLED: "true"
-      FREDD_INPUT: "rtlsdr:00000102"      # this dongle's serial number
+      FREDD_ENABLED: "${FREDD_HOT_ENABLED:-true}"
+      FREDD_INPUT: "${FREDD_HOT_INPUT:-rtlsdr:00000102}"   # this dongle's serial number
       FREDD_PROTOCOLS: "hot"
       FREDD_DPU: "452925000,452950000"    # DPU channels, Hz; "" turns DPU off here
       # FREDD_CENTER: "452737500"         # automatic; change only if you know what you are doing
@@ -72,8 +74,8 @@ services:
     environment:
       <<: *fredd-env
       FREDD_NAME: "itc"
-      FREDD_ENABLED: "true"
-      FREDD_INPUT: "rtlsdr:00000103"      # this dongle's serial number
+      FREDD_ENABLED: "${FREDD_ITC_ENABLED:-true}"
+      FREDD_INPUT: "${FREDD_ITC_INPUT:-rtlsdr:00000103}"   # this dongle's serial number
       FREDD_PROTOCOLS: "itc"
       # FREDD_CENTER: "221056250"         # automatic; change only if you know what you are doing
       # FREDD_SAMPLE_RATE: "2400000"      # automatic; change only if you know what you are doing
@@ -82,7 +84,7 @@ services:
       # Also decode the other channels that the radio towers near you name, if the dongle can receive them.
       # "false": only the channels of the list above.
       FREDD_ITC_ADD_CHANNELS: "true"
-      # FREDD_PPM: "5"                   # set your dongle's error; itc_offset_hz in the stats shows what is left
+      FREDD_PPM: "${FREDD_ITC_PPM:-0}"    # your dongle's error; itc_offset_hz in the stats shows what is left
 
   # Alternative: one wideband SDR (an Airspy) for EOT 457.9375, HOT 452.9375 and all four DPU channels.
   # Use this instead of fredd-eot and fredd-hot. An RTL-SDR cannot do it: the bands are 5 MHz apart.
@@ -114,14 +116,14 @@ services:
     container_name: fredhub
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "${FREDHUB_PORT:-8080}:8080"
       # - "5550:5550/udp"        # only needed for decoders outside this compose project
     volumes:
       - fredhub-data:/data
     environment:
       FREDHUB_PASS_GAP: "120"
       FREDHUB_RETENTION_DAYS: "365"
-      FREDHUB_LIVE_DISTANCE_MI: "${FREDHUB_LIVE_DISTANCE_MI:-15}"   # miles: how far away Live shows a train. You can set it in .env
+      FREDHUB_LIVE_DISTANCE_MI: "${FREDHUB_LIVE_DISTANCE_MI:-15}"   # miles: how far away Live shows a train
       # The page Setup (http://<host>:8080/#/setup) can save these: position, name, time zone, map on or off, speed units.
       # A value here wins, and the page cannot change it.
       # FREDHUB_LAT: "45.0000"          # your antenna position: map + nearest track (sent to OpenStreetMap)

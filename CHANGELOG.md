@@ -20,6 +20,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - **What can I hear?** knows ACE, MARC, Sounder and Virginia Railway Express.
 - Data packs: a pack can have `any_order`, for a line whose group numbers are not in the order of the track.
 - `/api/live` sends `{"kind":"alive"}` each 10 seconds. API clients can ignore it.
+- **Setting:** an example file for the usual settings, [.env.example](.env.example): which receivers are on, their dongles, gain, frequency error, station name,
+  web port and version. The example compose file reads it. Without a `.env` file, its values are the same as before. A compose file from before this
+  version does not read the new names. See [The file .env](docs/configuration.md#the-file-env).
 - Hub API: `/api/config` has `files`, the hash of the web page files. `/api/tracks` and `/api/crossings` have an ETag.
 
 ### Changed
@@ -32,6 +35,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - On a touch screen, buttons, filters and fold titles are at least 40 px high. The smallest letters on the pages are 11 px.
 
 ### Fixed
+- Install guide: each backup gets a folder of its own. Before, a second backup went into a folder inside the first one, and a restore gave you the old data.
 - A page that fredhub cannot show, for example in the first seconds after a start, tries again automatically.
 - The pages notice a dead connection. After 30 seconds without a message they show "No connection", connect again and load the new data.
   Before, a page could show "Connected" and old data, for example after a phone changed its network.
