@@ -12,6 +12,7 @@
 // number (ITC) and rear device (EOT): each is a group shown while its receiver is live, or while a
 // train on the page recorded a value from it, else left out.
 
+import { thin } from "./fit.js";
 import { esc, num, fmtTime, fmtHm, fmtDate, dayKey, dur, ago, tip, reasonText } from "./fmt.js";
 import { SIGNALS, bound, cap, count, signalClass, signalLabel, wordText } from "./words.js";
 import { siteName, trainsFor } from "./line-view.js";
@@ -126,6 +127,8 @@ export function layoutHtml(w) {
 // ---------------------------------------------------------------- lanes
 
 export const LANES = { w: 1200, l: 150, r: 14, t: 8, b: 22, lane: 14, gap: 5 };
+/** The sizes for a width in pixels: a small screen gets a narrow column for the names. */
+export const lanesSize = (w) => ({ ...LANES, w, l: w < 700 ? 112 : LANES.l });
 
 /** Which half of a lane a signal's facing draws in: rising on top, falling below. */
 const halves = (w) => {
@@ -213,9 +216,8 @@ export function lanesSvg(m, { names = {}, nowLine = true, selected = null, stati
   let body = "";
   for (const ln of m.lanes) {
     const sel = ln.wiu === selected ? " sel" : "";
-    const sides = ln.split ? `<text class="ln-side" x="${l - 6}" y="${ln.top + lane / 2 - 1}" text-anchor="end">${esc(names.rising?.[0]?.toUpperCase() || "▲")}</text><text class="ln-side" x="${l - 6}" y="${ln.top + lane}" text-anchor="end">${esc(names.falling?.[0]?.toUpperCase() || "▼")}</text>` : "";
     body += `<g class="lane${sel}" data-wiu="${esc(ln.wiu)}"><rect class="ln-hit" x="0" y="${ln.top - 2}" width="${w}" height="${lane + 4}"/>`
-      + `<text class="ln-lbl" x="0" y="${ln.top + lane - 3}">${esc(ln.label.text.slice(0, 18))}</text>${sides}`
+      + `<text class="ln-lbl" x="0" y="${ln.top + lane - 3}">${esc(ln.label.text.slice(0, 18))}</text>`
       + ln.parts.map(fill).join("") + `</g>`;
   }
   if (m.station) body += `<line class="ln-station" x1="${l}" x2="${w - m.size.r}" y1="${m.station.y}" y2="${m.station.y}"/><text class="ln-station-lbl" x="${w - m.size.r}" y="${m.station.y - 2}" text-anchor="end">${esc(cap(stationLabel))}, mile ${esc(num(m.station.mp, 1))}</text>`;
@@ -230,7 +232,8 @@ export function lanesSvg(m, { names = {}, nowLine = true, selected = null, stati
       + p.notRear.map((q) => `<circle class="ln-late" cx="${q.x}" cy="${q.y}" r="4"><title>${esc(`${t}. ${notRearText(q.p)}`)}</title></circle>`).join("")
       + `</a>`;
   }
-  for (const k of m.ticks) body += `<line class="ln-tick" x1="${k.x}" x2="${k.x}" y1="${m.size.t - 4}" y2="${h - 16}"/><text class="ln-time" x="${k.x}" y="${h - 4}" text-anchor="middle">${esc(fmtHm(k.ms))}</text>`;
+  for (const k of m.ticks) body += `<line class="ln-tick" x1="${k.x}" x2="${k.x}" y1="${m.size.t - 4}" y2="${h - 16}"/>`;
+  for (const k of thin(m.ticks, 58)) body += `<text class="ln-time" x="${k.x}" y="${h - 4}" text-anchor="middle">${esc(fmtHm(k.ms))}</text>`;
   if (nowLine && m.now) body += `<line class="ln-now" x1="${m.now.x}" x2="${m.now.x}" y1="${m.size.t - 4}" y2="${h - 16}"/>`;
   return `<svg class="lanes" viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="What the signals showed, in time. Each row is one signal site.">${body}</svg>`;
 }

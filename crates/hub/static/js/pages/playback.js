@@ -5,6 +5,7 @@
 import { api } from "../api.js";
 import { every } from "../hidden.js";
 import { errorHtml, esc, fmtDate, fmtHm, fmtTime, zoneName } from "../fmt.js";
+import { onWidth, widthFor } from "../fit.js";
 import { signalKey, trainsFor } from "../line-view.js";
 import { config } from "../store.js";
 import { MARK, SPEEDS, canMap, clampTime, diagramSvg, listHtml, noMapWhy, notes, prepare, speedLabel, step, stripSvg, trainsAt } from "../playback-model.js";
@@ -19,11 +20,12 @@ let stopLast = () => {}; // ends the page before: its map and its clock
 export async function renderPlayback(el, query = {}) {
   stopLast();
   let ended = false;
-  let map = null, frame = 0, stopSave = () => {};
+  let map = null, frame = 0, stopSave = () => {}, stopWidth = () => {};
   const end = () => {
     ended = true;
     cancelAnimationFrame(frame);
     stopSave();
+    stopWidth();
     map?.remove();
     map = null;
     window.removeEventListener("hashchange", left);
@@ -109,6 +111,7 @@ export async function renderPlayback(el, query = {}) {
     if (href) [...box.querySelectorAll("a")].find((a) => a.getAttribute("href") === href)?.focus();
   }
 
+  let width = 0; // of the track diagram; 0: measure again
   function draw() {
     const now = trainsAt(p, t);
     $('[data-k="time"]').textContent = p.data_from_ms == null ? "" : when(t);
@@ -117,8 +120,10 @@ export async function renderPlayback(el, query = {}) {
     slider.setAttribute("aria-valuetext", when(t));
     map?.draw(p, now, t);
     put($('[data-k="list"]'), listHtml(p, now, t, { mapped: map?.fits }));
-    const svg = diagramSvg(p, now, t);
-    $('[data-k="dcard"]').hidden = !svg;
+    const card = $('[data-k="dcard"]');
+    if (!width) { card.hidden = false; width = widthFor($('[data-k="diagram"]'), { min: 540 }); }
+    const svg = diagramSvg(p, now, t, width);
+    card.hidden = !svg;
     put($('[data-k="diagram"]'), svg);
   }
 
@@ -175,5 +180,6 @@ export async function renderPlayback(el, query = {}) {
     save();
   });
   stopSave = every(() => { if (playing) save(); }, 5_000);
+  stopWidth = onWidth(() => { width = 0; draw(); });
   build();
 }

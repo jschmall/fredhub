@@ -4,6 +4,7 @@
 
 import { api } from "../api.js";
 import { every, whenShown } from "../hidden.js";
+import { onWidth, widthFor } from "../fit.js";
 import { esc, errorHtml } from "../fmt.js";
 import { sources, config } from "../store.js";
 import { emptyHtml, receiverReason } from "../empty.js";
@@ -41,7 +42,7 @@ function draw() {
   // no message in the range: the reason first (the tables below only say that they are empty)
   const none = stats.packets === 0
     ? `<section class="card itc-none">${emptyHtml("fredhub heard no train-control messages in this time.", [receiverReason(sources, "itc", emptyFacts(() => draw()))])}</section>` : "";
-  el.querySelector("#itc-body").innerHTML = none + pageHtml(stats, view(sources, stats), { now: Date.now(), range, open, gapMs: config.current?.itc_visit_gap_ms, chartWidth: window.matchMedia("(max-width: 760px)").matches ? 380 : 1000 });
+  el.querySelector("#itc-body").innerHTML = none + pageHtml(stats, view(sources, stats), { now: Date.now(), range, open, gapMs: config.current?.itc_visit_gap_ms, chartWidth: widthFor(el, { min: 280, pad: 30 }) });
 }
 
 function showError(e) {
@@ -77,7 +78,8 @@ export async function renderItc(page, q = {}) {
     load().then(draw, showError);
     follow();
   });
-  unsub = sources.subscribe(() => (onScreen() ? draw() : stop()));
+  const offs = [sources.subscribe(() => (onScreen() ? draw() : stop())), onWidth(draw)];
+  unsub = () => offs.forEach((f) => f());
   draw();
   try {
     await load();

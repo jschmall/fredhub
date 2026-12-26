@@ -112,7 +112,7 @@ main { min-width: 0; padding: calc(18px + var(--in-t)) calc(22px + var(--in-r)) 
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: middle; }
 th { font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: none; background: var(--panel); position: sticky; top: 0; }
-thead tr.grp th { font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--faint); border-bottom: 0; padding-bottom: 0; }
+thead tr.grp th { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--faint); border-bottom: 0; padding-bottom: 0; }
 tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; }
 tr.day td { background: var(--panel-2); font-size: 12px; font-weight: 600; color: var(--muted); padding: 5px 12px; }
@@ -132,7 +132,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .dir svg { width: 14px; height: 14px; fill: currentColor; }
 
 /* source chips: which decoder supplied a value */
-.s { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .05em; padding: 0 5px; border-radius: 4px; line-height: 16px; vertical-align: 1px;
+.s { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .05em; padding: 0 5px; border-radius: 4px; line-height: 16px; vertical-align: 1px;
   color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); }
 .s.eot { --c: var(--src-eot); } .s.hot { --c: var(--src-hot); } .s.dpu { --c: var(--src-dpu); } .s.itc { --c: var(--src-itc); }
 .s.off { --c: var(--faint); background: none; border: 1px dashed var(--line); }
@@ -164,7 +164,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .asp.stop { --c: var(--asp-stop); border-radius: 2px; }
 .asp.dark { background: transparent; border: 2px solid var(--asp-dark); }
 .asp.unknown { background: transparent; border: 1.5px dashed var(--asp-unknown); }
-.sw { display: inline-block; font-size: 10px; font-weight: 700; border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; line-height: 14px; color: var(--muted); }
+.sw { display: inline-block; font-size: 11px; font-weight: 700; border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; line-height: 14px; color: var(--muted); }
 .sw.r { color: var(--asp-diverging); border-color: color-mix(in srgb, var(--asp-diverging) 50%, transparent); }
 
 /* train state */
@@ -208,10 +208,10 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
   border-radius: 8px; padding: 6px 10px; font-size: 11.5px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; max-width: 70%; }
 svg text { font-family: system-ui, sans-serif; }
 .lbl { font-size: 11px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
-.lbl-m { font-size: 10px; fill: var(--muted); paint-order: stroke; stroke: var(--map-land); stroke-width: 3px; }
+.lbl-m { font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: var(--map-land); stroke-width: 3px; }
 
 /* charts */
-.chart text { font-size: 10.5px; fill: var(--muted); }
+.chart text { font-size: 11px; fill: var(--muted); }
 .chart .grid line { stroke: var(--line); }
 .bar { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; min-width: 80px; }
 .bar i { display: block; height: 100%; background: var(--src-itc); }
@@ -228,7 +228,7 @@ svg text { font-family: system-ui, sans-serif; }
   .mob-top .srcs { margin-left: auto; }
   .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; background: var(--panel);
     border-top: 1px solid var(--line); padding: 4px var(--in-r) max(6px, var(--in-b)) var(--in-l); }
-  .tabbar a { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; color: var(--muted); text-decoration: none; padding: 4px 0; }
+  .tabbar a { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--muted); text-decoration: none; padding: 4px 0; }
   .tabbar a svg { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .tabbar a.on { color: var(--accent); }
   .top h1 { font-size: 18px; }
@@ -253,7 +253,7 @@ svg text { font-family: system-ui, sans-serif; }
 /* ---------- shell (built, beyond the mockups) ---------- */
 .conn.down::before { background: var(--bad); }
 .side .srcs { gap: 2px; flex-wrap: nowrap; }
-.side .src { padding: 2px 5px; gap: 4px; font-size: 10.5px; }
+.side .src { padding: 2px 5px; gap: 4px; font-size: 11px; }
 .conn.wait::before { background: var(--faint); }
 .u2 { font-size: .8em; color: var(--muted); font-weight: 500; margin-left: 3px; white-space: nowrap; }
 .nav a .n .bad { color: var(--bad); }
@@ -273,7 +273,7 @@ svg text { font-family: system-ui, sans-serif; }
 .skip { position: absolute; left: -999px; top: 0; }
 .skip:focus { left: 8px; top: 8px; z-index: 100; background: var(--panel); padding: 6px 10px; border-radius: 7px; }
 @media (max-width: 760px) {
-  .tabbar a { min-height: 44px; justify-content: center; border: 0; background: none; font: inherit; font-size: 10.5px; cursor: pointer; }
+  .tabbar a { min-height: 44px; justify-content: center; border: 0; background: none; font: inherit; font-size: 11px; cursor: pointer; }
   .mob-top .brand small { display: none; }
   .mob-top .srcs { flex-wrap: nowrap; gap: 3px; }
   .mob-top .src { gap: 3px; }
@@ -400,8 +400,8 @@ dl.kv.beacon-kv { padding: 6px 0 0; }
 .sig-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); padding: 2px 4px; }
 .sig-key > span { display: inline-flex; align-items: center; gap: 5px; }
 .live-map .sig-key { display: none; }
-svg.ld { display: block; width: 100%; height: auto; }
-.ld text { font-size: 10.5px; fill: var(--muted); }
+svg.ld { display: block; width: 100%; min-width: 540px; height: auto; } #ln-diagram { overflow-x: auto; }
+.ld text { font-size: 11px; fill: var(--muted); }
 .ld .ld-track { stroke: var(--map-line); stroke-width: 3; }
 .ld .ld-station { stroke: var(--text); stroke-dasharray: 3 3; opacity: .5; }
 .ld .ld-st { fill: var(--text); }
@@ -430,7 +430,7 @@ svg.ld { display: block; width: 100%; height: auto; }
 table.trains td .sub { color: var(--faint); font-size: 11.5px; margin-left: 4px; }
 table.trains tr.row.active td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 table.trains .state { padding: 0 7px; }
-.tag.possible { font-size: 10.5px; color: var(--muted); border: 1px dashed var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+.tag.possible { font-size: 11px; color: var(--muted); border: 1px dashed var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
 .trains-range { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
 .trains-range input { font: inherit; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); padding: 2px 6px; }
 .filters .right { margin-left: auto; display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -463,7 +463,7 @@ p.body.small { margin: 0; padding: 8px 14px; }
 @media (max-width: 900px) { .train-page .tile .cf { white-space: normal; } .train-page .tile .u2 { font-size: 13px; }
 #tp-eot svg.chart { display: block; max-width: 460px; }
 .train-page .two { grid-template-columns: 1fr; } }
-.tp-wrap { min-width: 600px; }
+.tp-wrap { min-width: 340px; }
 .chart.tp text { font-size: 11px; fill: var(--muted); }
 .chart.tp .tp-station { stroke: var(--text); stroke-dasharray: 3 3; opacity: .45; }
 .chart.tp .tp-station-lbl { fill: var(--text); }
@@ -518,11 +518,9 @@ select.input { padding-right: 6px; }
 }
 
 /* Waysides (#/waysides): one lane per wayside (aspect over time), the table, the detail */
-.lanes-wrap { min-width: 700px; }
-.lanes-wrap.one { min-width: 560px; }
-svg.lanes { display: block; font-size: 10.5px; }
+.lanes-wrap { min-width: 300px; }
+svg.lanes { display: block; font-size: 11px; }
 svg.lanes .ln-lbl, svg.lanes .ln-time { fill: var(--muted); }
-svg.lanes .ln-side { fill: var(--faint); font-size: 8.5px; }
 svg.lanes .ln-hit { fill: transparent; cursor: pointer; }
 svg.lanes g.lane:hover .ln-hit, svg.lanes g.lane.sel .ln-hit { fill: var(--accent-bg); }
 svg.lanes g.lane.sel .ln-lbl { fill: var(--accent); font-weight: 600; }
@@ -537,7 +535,7 @@ svg.lanes .ln-none { fill: transparent; stroke: var(--faint); stroke-width: .8; 
 svg.lanes .ln-tick { stroke: var(--line); stroke-width: 1; }
 svg.lanes .ln-now { stroke: var(--accent); stroke-width: 1.2; opacity: .6; }
 svg.lanes .ln-station { stroke: var(--text); stroke-dasharray: 4 3; opacity: .45; }
-svg.lanes .ln-station-lbl { fill: var(--muted); font-size: 9.5px; }
+svg.lanes .ln-station-lbl { fill: var(--muted); font-size: 11px; }
 svg.lanes .ln-head { fill: none; stroke: var(--src-itc); stroke-width: 1.6; opacity: .85; }
 svg.lanes .ln-rear { fill: none; stroke: var(--src-itc); stroke-width: 1.1; stroke-dasharray: 2 3; opacity: .7; }
 svg.lanes .ln-hd { fill: var(--src-itc); }
@@ -569,7 +567,7 @@ table.ws-passed td { font-size: 12.5px; padding: 5px 8px; }
 .itc-page .tiles.stale .tile b { color: var(--muted); }
 .itc-page .tile.warn b { color: var(--warn); }
 .itc-page .last-known { font-weight: 400; font-size: 12px; color: var(--warn); margin-left: 6px; }
-.itc-page .chart.itc-traffic text { font-size: 10.5px; fill: var(--muted); }
+.itc-page .chart.itc-traffic text { font-size: 11px; fill: var(--muted); }
 .itc-page .chart.itc-traffic .grid line { stroke: var(--line); }
 .itc-page table.itc-bases td, .itc-page table.itc-channels td { white-space: nowrap; }
 
@@ -682,3 +680,14 @@ table.cards tr.more { display: table-row; }
 /* A phone zooms in on a field with letters below 16 px, and an app from the Home Screen has no easy way back.
    Last in this file, because it must win over the sizes above. */
 @media (max-width: 760px) { .input, .input.mono, .trains-range input { font-size: 16px; } }
+
+/* A finger needs a larger target than a mouse */
+@media (pointer: coarse) {
+  .seg button, .chip, .btn, .input, .ld-flip, .side .src { min-height: 40px; }
+  .chip { padding-inline: 13px; }
+  .mob-top .src { min-height: 40px; } .sig-key > * { min-height: 32px; }
+  .linkish.tog { min-width: 40px; min-height: 40px; } tr[data-base] .linkish { min-height: 32px; }
+  .fold > summary, .tech summary, .ws-detail summary { min-height: 40px; }
+  .tech summary, .ws-detail summary { padding-block: 10px; }
+  input[type="radio"], input[type="checkbox"] { width: 22px; height: 22px; }
+}

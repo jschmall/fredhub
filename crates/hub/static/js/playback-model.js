@@ -195,10 +195,10 @@ const sym = (cls, x, y) => (cls === "stop" ? `<rect class="a-stop" x="${x - 5}" 
     : `<circle class="a-${cls}" cx="${x}" cy="${y}" r="5"/>`);
 
 /** The line as a straight line in mile order, with the signals and the trains at `t`. "" without two sites with miles. */
-export function diagramSvg(p, now, t) {
+export function diagramSvg(p, now, t, w = 1200) {
   const ws = [...p.sites.values()].filter((v) => v.mp_cont != null).sort((a, b) => a.mp_cont - b.mp_cont);
   if (ws.length < 2 || ws.at(-1).mp_cont <= ws[0].mp_cont) return "";
-  const w = 1200, pad = 40, mid = 74, from = ws[0].mp_cont, to = ws.at(-1).mp_cont;
+  const pad = 40, mid = 74, from = ws[0].mp_cont, to = ws.at(-1).mp_cont;
   const x = (c) => +(pad + ((c - from) / (to - from)) * (w - 2 * pad)).toFixed(1);
   const out = [`<line class="ld-track" x1="${pad}" x2="${w - pad}" y1="${mid}" y2="${mid}"/>`];
   ticks({ from, to }).forEach((c, i) => out.push(`<text x="${x(c)}" y="142" text-anchor="middle">${i ? "" : "Mile "}${num(signedMp(p, c), 0)}</text>`));
