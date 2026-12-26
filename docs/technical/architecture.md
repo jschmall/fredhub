@@ -322,6 +322,18 @@ The browser code is native ES modules in `crates/hub/static/`, without a build s
 hub serves them with an ETag. `build.rs` also makes the gzip form of each file, which has its own ETag. The hub compresses the API answers
 when it sends them (`compression` in `main.rs`, fastest level, from 1 KB).
 
+A browser keeps these files, so that a second visit asks only for data:
+
+- `build.rs` makes one hash of all files. In `index.html`, it puts `f/HASH/` in front of their addresses. Imports are relative, so all modules get it too.
+- Files below `f/HASH/` have `Cache-Control: immutable` and one year. The browser asks each time whether `index.html` is new.
+- Files with another hash give 404. Thus a page never mixes the files of two versions. Only `js/first.js` is there for each hash: it loads the page again when a file is missing.
+- `files` of `/api/config` has the hash. When an open page sees another hash (an update, or an older version again), `js/update.js` loads the page again.
+  If somebody has written something on the page, the reload waits until another page opens.
+- The same reason starts a reload only once in 10 minutes, so that a proxy that keeps an old `index.html` makes no loop.
+- The addresses without `f/HASH/` still work, for pages from before 0.39.0, the manifest and the icons of the Home Screen.
+
+`js/pages.js` loads the code of a page when the page opens (`import()`).
+
 | File | Work |
 |---|---|
 | `js/fmt.js` | Formats: time in the zone of the station, units, errors, confidence marks |

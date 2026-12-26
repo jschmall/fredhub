@@ -20,14 +20,19 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - **Setting:** an example file for the usual settings, [.env.example](.env.example): which receivers are on, their dongles, gain, frequency error, station name,
   web port and version. The example compose file reads it. Without a `.env` file, its values are the same as before. A compose file from before this
   version does not read the new names. See [The file .env](docs/configuration.md#the-file-env).
+- Hub API: `/api/config` has `files`, the hash of the web page files. `/api/tracks` and `/api/crossings` have an ETag.
 
 ### Changed
+- The pages open faster on a slow connection. The browser keeps the page files, and loads the code of a page when you open the page.
+- An open page loads again by itself after an update of fredhub, also in the app on the Home Screen. Text that you write on a page is not lost:
+  the page then waits until you open another page.
 - The track diagram, the signal history and the graphs are drawn for the width of your screen. Their letters keep the same size on a phone, a tablet and a computer.
   Before, the letters were smaller than 6 px on many phones and tablets. The signal history fits on a phone without a sideways scroll.
 - On a touch screen, buttons, filters and fold titles are at least 40 px high. The smallest letters on the pages are 11 px.
 
 ### Fixed
 - Install guide: each backup gets a folder of its own. Before, a second backup went into a folder inside the first one, and a restore gave you the old data.
+- A page that fredhub cannot show, for example in the first seconds after a start, tries again automatically.
 - The pages notice a dead connection. After 30 seconds without a message they show "No connection", connect again and load the new data.
   Before, a page could show "Connected" and old data, for example after a phone changed its network.
 - On a phone, the top bar shows "No connection" when the page has no connection to fredhub. Before, only the "More" list showed it.

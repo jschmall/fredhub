@@ -15,5 +15,20 @@
   // errors are also written to <html data-js-errors>, for the headless smoke test (scripts/js-test.sh)
   var note = function (m) { r.dataset.jsErrors = (r.dataset.jsErrors ? r.dataset.jsErrors + " | " : "") + m; };
   addEventListener("error", function (e) { note(e.message || "error"); });
+  // Load the page again: a file of this version is not on the hub any more, or the hub has new files. Once in
+  // 10 minutes for the same reason, so that a proxy that keeps an old page makes no loop.
+  var reload = globalThis.fredhubReload = function (why) {
+    try {
+      var was = JSON.parse(sessionStorage.getItem("fredhub-reload") || "{}");
+      if (was.why === why && Date.now() - was.at < 600000) return false;
+      sessionStorage.setItem("fredhub-reload", JSON.stringify({ why: why, at: Date.now() }));
+    } catch (e) { return false; }
+    location.reload();
+    return true;
+  };
+  addEventListener("error", function (e) {
+    var tag = e.target && e.target.tagName;
+    if (tag === "SCRIPT" || (tag === "LINK" && e.target.rel === "stylesheet")) reload("file missing");
+  }, true);
   addEventListener("unhandledrejection", function (e) { note(String(e.reason && e.reason.message || e.reason)); });
 })();
