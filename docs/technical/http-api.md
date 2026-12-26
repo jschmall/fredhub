@@ -556,7 +556,7 @@ Cost on a copy of live stored packets (805,992 packets, 23 h, 13 base IDs, 9 cha
 
 | Field | Content |
 |---|---|
-| `sources` | `eot`, `hot`, `itc`, `dpu`, each with `live`, `last_ms`, `since_ms` (when it last became live or not live). A source is live while its stats are younger than `source_live_ms`, 5 min |
+| `sources` | `eot`, `hot`, `itc`, `dpu`, each with `live`, `last_ms`, `since_ms` (when it last became live or not live) and `seen`. A source is live while its stats are younger than `source_live_ms`, 5 min. `seen` is false when it sent no stats since the start of the hub and no message of it is stored: nobody set it up yet |
 | `mode` | `full` while ITC, EOT and HOT are all live, else `table` |
 | `dpu_bands` | `457`, `452`: the DPU receivers, each with `live`, `last_ms`, `since_ms` |
 | `line` | The line that the station projects onto: `railroad`, `line`, `rising` and `falling` (direction names), `station_milepost`, `station_off_m`, `status`. Null without line data |

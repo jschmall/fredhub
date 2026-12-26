@@ -12,6 +12,7 @@ import { setPlace } from "../live-model.js";
 import { directionNames, stationPlace } from "../line-view.js";
 import { RECEIVERS, bound, count } from "../words.js";
 import { sources, config } from "../store.js";
+import { whyOff } from "../sources.js";
 import { emptyHtml, trainReasons } from "../empty.js";
 import { emptyFacts } from "../empty-data.js";
 import {
@@ -117,7 +118,7 @@ function draw() {
   const { hidden } = columns(src, rows, active, { tech });
   el.querySelector("#tr-foot").innerHTML = `<span class="muted">${esc(footerText(resp, rows.length, onlyTrains ? "train" : "record"))}</span>${pagerHtml(st, resp.total)}`;
   el.querySelector("#tr-hidden").innerHTML = hidden.length
-    ? `Not shown: ${hidden.map((k) => esc(RECEIVERS[k].name.toLowerCase())).join(", ")}. ${hidden.length > 1 ? "These receivers do" : "This receiver does"} not report. <a href="#/decoders">See Receivers →</a>`
+    ? `Not shown: ${hidden.map((k) => esc(RECEIVERS[k].name.toLowerCase())).join(", ")}. ${whyOff(src.get(), hidden)} <a href="#/decoders">See Receivers →</a>`
     : "";
   if (st.range === "custom" && resp.since_ms != null) {
     document.getElementById("page-sub").textContent = `From ${fmtDateTime(resp.since_ms, { seconds: false })}${resp.until_ms != null ? ` to ${fmtDateTime(resp.until_ms, { seconds: false })}` : ""}`;

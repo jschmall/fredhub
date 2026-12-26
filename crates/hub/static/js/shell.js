@@ -3,7 +3,7 @@
 // clock in the station's zone, and the banner when the view drops to tables.
 
 import { esc, fmtClock, fmtHm, tip, zoneName } from "./fmt.js";
-import { bannerText, down, fullView, silent, statusText, statusTip } from "./sources.js";
+import { bannerText, down, fullView, noneSeen, silent, statusText, statusTip } from "./sources.js";
 import { PAGE_WORDS as W } from "./words.js";
 
 const I = {
@@ -85,7 +85,7 @@ export function setIntro(text = "") { document.getElementById("page-intro").text
 /** The receiver status, the "Map off" chip and the banner, from the source state. */
 export function renderSources(s) {
   document.querySelectorAll("[data-srcs]").forEach((el) => {
-    el.innerHTML = `<a class="src${silent(s).length ? " down" : ""}" href="#/decoders"${tip(statusTip(s), { link: true })}>${esc(statusText(s))}</a>`;
+    el.innerHTML = `<a class="src${silent(s).length ? " down" : noneSeen(s) ? " new" : ""}" href="#/decoders"${tip(statusTip(s), { link: true })}>${esc(statusText(s))}</a>`;
   });
   mapOff = !fullView(s);
   showChip();

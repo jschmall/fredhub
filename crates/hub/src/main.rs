@@ -1725,6 +1725,14 @@ async fn api_config(State(st): State<St>) -> Json<Value> {
     let state = source_state(&st, now);
     v["mode"] = view_mode(&state["sources"]).into();
     v["sources"] = state["sources"].clone();
+    let stored = st.read().stored_sources().unwrap_or_else(|e| {
+        eprintln!("fredhub: stored messages: {e}");
+        [true; 4] // not known: no text about a new installation
+    });
+    for (k, stored) in ["eot", "hot", "itc", "dpu"].into_iter().zip(stored) {
+        let e = &mut v["sources"][k];
+        e["seen"] = (stored || !e["last_ms"].is_null()).into();
+    }
     v["dpu_bands"] = state["dpu_bands"].clone();
     v["source_live_ms"] = SOURCE_LIVE_MS.into();
     v["version"] = env!("CARGO_PKG_VERSION").into();
@@ -4085,6 +4093,9 @@ pub(crate) mod tests {
             c["dpu_bands"]["452"]["last_ms"]
         );
         assert_eq!(c["sources"]["dpu"]["since_ms"], 1_000);
+        // a report counts, also without a stored message; the others were never set up
+        assert_eq!(c["sources"]["dpu"]["seen"], true);
+        assert_eq!(c["sources"]["hot"]["seen"], false);
         assert!(c["line"].is_null()); // no line data imported
         assert_eq!(c["lines"], serde_json::json!([]));
     }

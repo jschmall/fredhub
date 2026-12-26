@@ -11,6 +11,14 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Live page: a new fredhub without a receiver shows the first steps, with links to **What can I hear?** and **Setup**.
+- Hub API: each source in `/api/config` has `seen`. It is false when this receiver never sent something.
+
+### Fixed
+- A receiver that you did not set up does not count as "does not report" any more, and gives no warning on the pages.
+  Before, a new fredhub showed "3 receivers do not report" and "They come back automatically".
+
 ## [0.38.1] - 2026-12-25
 
 Trains leave the Live page when their rear device is silent, also when a front device still sends commands to it.
