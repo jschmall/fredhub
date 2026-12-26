@@ -218,6 +218,15 @@ earlier wayside, or build the model again. The new record can then have no part 
 
 `/api/trains/active` has the open records, each with its `state`: `approaching`, `passing`, `leaving` or `heard`.
 
+**Last heard.** `last_ms` is the newest evidence of the train: a signal, a message of the rear device, a DPU message or a locomotive that changed to a
+different base. The train leaves the list when `last_ms` is 10 minutes old. HOT commands to the rear device do not count, because they can go on when that
+device is silent.
+
+- `eot.first_ms` and `eot.heard_ms` are the first and the newest message of the rear device itself. `eot.motion` is the motion bit of the newest one.
+- `eot.start_ms` and `eot.end_ms` also count the HOT commands. They tell how long the record is.
+- Only this list has these three fields. They are not stored.
+- If fredhub does not hear the rear device for 10 minutes and has no other evidence, the train leaves the list. It comes back with the next message.
+
 **Position.** A wayside track has `position`: the head of the train. It starts at the last wayside that the head passed. The hub moves it on at the
 speed of the last 3 waysides (`method` `extrapolated`). This is at most 3 mi, and never past the next wayside. `error_mi` is the milepost error plus the
 error from the speed. The error from the speed is at least half the distance moved on. `rear_position` is there when the length is known.

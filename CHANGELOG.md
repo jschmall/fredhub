@@ -11,6 +11,19 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- `/api/trains/active` and the `train` live messages have `eot.first_ms`, `eot.heard_ms` and `eot.motion`: the first and the newest message of the rear device
+  itself, and whether the newest one reports motion.
+
+### Fixed
+- Live page: a train leaves the page 10 minutes after the last message of its rear device, unless a signal, a remote locomotive or a locomotive radio still
+  reports it. Before, commands from a front device to that rear device (HOT) kept the train on the page, sometimes for days.
+  A train whose rear device is silent for 10 minutes can leave the page and come back.
+- Live page: "The rear of the train moves" tells what the newest message of the rear device says, and only when it is less than 10 minutes old.
+  Before, one earlier message with motion was enough.
+- Live page: the brake air pressure shows the time of its message. A time from an earlier day shows its date.
+  "First heard" is the first message of the rear device, not of the front device.
+
 ## [0.38.0] - 2026-12-25
 
 fredhub can work as an app on a phone, and a new list tells which railroads it can read.

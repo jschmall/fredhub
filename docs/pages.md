@@ -67,6 +67,8 @@ You can add fredhub to the Home Screen. It then opens in full screen, without th
   hidden. Old trains keep what was recorded.
 - **The map on Live** shows only while the EOT, HOT *and* ITC receivers are all on, and it needs your position. Otherwise Live shows
   a table. The track diagram needs only ITC, your position and rail information for your line.
+- **Trains that fredhub does not hear:** a train leaves Live when no signal, rear device, remote locomotive or locomotive radio reports it for 10 minutes.
+  Commands from the front device to the rear device (HOT) do not count. The train comes back when fredhub hears it again.
 - **Parked trains:** Live shows a train as "Parked" when its rear device reports no motion for 30 minutes. A button in "Trains now" hides
   these trains. A hidden train comes back when it moves, and it stays until fredhub does not hear its rear device for 10 minutes. fredhub knows this only from the rear device, not from signals. A rear device that is not
   on a train can also show as parked.

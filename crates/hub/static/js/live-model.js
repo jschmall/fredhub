@@ -4,7 +4,7 @@
 // "Earlier today". Pure: no DOM, no fetch; `src` is the source store (or any object
 // with visible / isLive / chipLive), so node --test can render with any subset of sources.
 
-import { esc, num, fmtHm, fmtMph, fmtValue, disagreeBadge, noneMark, ago, dayKey, lengthPhrase, reasonText, stationName, tip } from "./fmt.js";
+import { esc, num, fmtHm, fmtWhen, fmtMph, fmtValue, disagreeBadge, noneMark, ago, dayKey, lengthPhrase, reasonText, stationName, tip } from "./fmt.js";
 import { STATES, WORDS, bound, cap, count, powerText, siteWord, towards, trainPhrase } from "./words.js";
 
 // ---------------------------------------------------------------- header
@@ -77,7 +77,7 @@ export function applyLive(s, m) {
     let hit = false;
     for (const t of s.trains.values()) {
       if (t.unit_addr === e.unit_addr) {
-        if (Number.isFinite(e.pressure_psig)) t.last_pressure = e.pressure_psig;
+        if (Number.isFinite(e.pressure_psig)) { t.last_pressure = e.pressure_psig; t.live_bp_ms = m.ts_ms; }
         t.live_motion = !!e.motion;
         if (e.motion && t.parked) { // it moves: back in the list at once, before the hub's update
           t.was_parked = t.parked;
@@ -270,8 +270,8 @@ export function stateParts(t, src) {
   let k = itc || t.state === "heard" ? stateOf(t) : t.state;
   if (k === "away" && !itc) k = "heard"; // the place comes from the signals
   const out = [];
-  const passed = t.clear_ms != null && t.eot?.closest && src.visible("eot") ? `The rear passed ${at} at ${fmtHm(t.clear_ms)}.`
-    : t.head_ms != null && itc ? `The front passed ${at} at ${fmtHm(t.head_ms)}.` : "";
+  const passed = t.clear_ms != null && t.eot?.closest && src.visible("eot") ? `The rear passed ${at} at ${fmtWhen(t.clear_ms)}.`
+    : t.head_ms != null && itc ? `The front passed ${at} at ${fmtWhen(t.head_ms)}.` : "";
   if (k === "approaching" && itc) {
     if (t.distance_mi != null) out.push(`${miles(t.distance_mi)} from ${at}.`);
     out.push(lastSite(t), nearLine(t));
@@ -282,11 +282,11 @@ export function stateParts(t, src) {
   } else if (k === "leaving" && passed) {
     out.push(passed, itc ? nearLine(t) : "");
   } else if (k === "passing" && t.head_ms != null && itc) {
-    out.push(`The front passed ${at} at ${fmtHm(t.head_ms)}.`, nearLine(t));
+    out.push(`The front passed ${at} at ${fmtWhen(t.head_ms)}.`, nearLine(t));
   } else if (k === "nearby" && t.nearby && src.visible("eot")) {
-    out.push(`The rear passed ${at} at ${fmtHm(t.clear_ms)}, then the train stopped at ${fmtHm(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtHm(t.nearby.last_ms)}.`, itc ? standsAt(t) : "");
+    out.push(`The rear passed ${at} at ${fmtWhen(t.clear_ms)}, then the train stopped at ${fmtWhen(t.nearby.stopped_ms)}.`, `Last heard nearby: ${fmtWhen(t.nearby.last_ms)}.`, itc ? standsAt(t) : "");
   } else if (k === "parked") {
-    if (src.visible("eot")) out.push(`The rear device reports no motion since ${fmtHm(t.parked.since_ms)}.`);
+    if (src.visible("eot")) out.push(`The rear device reports no motion since ${fmtWhen(t.parked.since_ms)}.`);
     if (itc) out.push(standsAt(t));
     if (itc) out.push(lastSite(t));
   } else if (k === "heard") {
@@ -294,9 +294,10 @@ export function stateParts(t, src) {
     if (t.was_parked && t.clear_ms != null) out.push(passed);
     if (itc && t.position?.milepost != null) out.push(`Near mile marker ${num(t.position.milepost, 0)}.`);
     const eot = t.eot && src.visible("eot"), dpu = !eot && t.dpu && src.visible("dpu");
-    if (eot || dpu) out.push(`fredhub hears the ${eot ? "rear device" : "remote locomotives"} of this train.`, `First heard: ${fmtHm(eot ? t.eot.start_ms : t.dpu.start_ms)}.`);
+    if (eot && !eotRecent(t)) out.push(`Rear device last heard: ${fmtWhen(eotHeard(t))}.`);
+    else if (eot || dpu) out.push(`fredhub hears the ${eot ? "rear device" : "remote locomotives"} of this train.`, `First heard: ${fmtWhen(eot ? t.eot.first_ms ?? t.eot.start_ms : t.dpu.start_ms)}.`);
   }
-  if (t.was_parked && k !== "parked" && src.visible("eot")) out.push(`The train was parked until ${fmtHm(t.was_parked.last_ms)}.`);
+  if (t.was_parked && k !== "parked" && src.visible("eot")) out.push(`The train was parked until ${fmtWhen(t.was_parked.last_ms)}.`);
   return { key: k, badge: stateBadge(STATES[k] ? k : "heard"), line: out.filter(Boolean).join(" ") };
 }
 
@@ -321,7 +322,12 @@ export function lengthHtml(t) {
   return fmtValue(text, b);
 }
 
-/** Rear device (with its join confidence), brake air pressure, motion. */
+/** The newest message of the rear device itself. `eot.end_ms` is not that: it also counts commands (HOT) to it. */
+const eotHeard = (t) => t.live_eot_ms ?? t.eot?.heard_ms ?? null;
+/** The rear device was heard in the last 10 minutes (the time after which a train leaves Live). */
+const eotRecent = (t) => { const ms = eotHeard(t); return ms != null && Date.now() - ms < 600_000; };
+
+/** Rear device (with its join confidence), brake air pressure with its time, motion (only from a recent message). */
 export function eotParts(t) {
   if (t.unit_addr == null || !t.eot) return null;
   // joined at its closest approach: probable; joined while the train approached (presence overlap): possible
@@ -329,8 +335,9 @@ export function eotParts(t) {
   const note = t.eot.join === "presence_overlap" ? "fredhub matched the device when the train came nearer." : "";
   const unit = fmtValue(esc(t.unit_addr), { confidence: conf, source: "eot", note });
   // from the radio message as the sender wrote it: only a number goes on the page
-  const bp = Number.isFinite(t.last_pressure) ? `${esc(t.last_pressure)} psi` : null;
-  const moving = t.live_motion ?? (t.moving_frames > 0 ? true : null);
+  const bpMs = t.live_bp_ms ?? t.eot.heard_ms;
+  const bp = Number.isFinite(t.last_pressure) ? `${esc(t.last_pressure)} psi${bpMs != null ? ` at ${fmtWhen(bpMs)}` : ""}` : null;
+  const moving = eotRecent(t) ? t.live_motion ?? t.eot.motion ?? null : null;
   return { unit, bp, moving, motion: moving == null ? null : moving ? "The rear of the train moves." : "The rear of the train does not move." };
 }
 

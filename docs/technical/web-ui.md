@@ -218,6 +218,8 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
     With `near`, one more sentence names the street: "The front is near …", or "The front was near … at" the time of the last signal.
   - Then locomotives, speed and length. Then what the rear of the train does.
   - "Technical details" has the rest: mile markers, brake air pressure, front device, remote locomotives, signal sites passed.
+- **Rear device**: "The rear of the train moves" comes from the newest EOT message, and only when it is less than 10 minutes old. When it is older, the
+  card says "Rear device last heard" with the time. The brake air pressure has the time of its message. A time that is not from today has its date (`fmtWhen`).
 - **Parked trains** come last. A button in the header of "Trains now" hides them on the list, the map and the track diagram (`parkedButton`; the
   browser keeps the choice as `fredhub-live-parked`). The number in the page header stays. An EOT message with motion makes the train a usual one at once. A parked train has no speed.
   A train that moves again (`was_parked`) stays while fredhub hears its rear device. If it passed the receiver before, it shows as

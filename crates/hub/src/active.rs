@@ -2,7 +2,8 @@
 //!
 //! A train is active from its first evidence (a wayside drop, an EOT frame, a DPU message, a
 //! locomotive handover joined to it) until a few minutes after its rear has cleared the
-//! station, or until nothing new has been heard of it for [`ACTIVE_MS`]. Its state:
+//! station, or until nothing new has been heard of it for [`ACTIVE_MS`]. HOT commands to its rear
+//! device are no evidence: they go on when the device is silent. Its state:
 //!
 //! - `approaching`: a wayside track moving toward the station, head not past it yet; with the
 //!   distance and the ETA (from the wayside speed) and their errors.
@@ -175,8 +176,9 @@ fn lat_lon(pts: &[(f64, Option<(f64, f64)>)], c: f64) -> Option<(f64, f64)> {
     Some(p.last()?.1)
 }
 
-/// Newest evidence of a train: wayside drops and clears, the EOT presence, DPU, handovers.
+/// Newest evidence of a train: wayside drops and clears, EOT messages, DPU, handovers.
 /// (A locomotive's visit as a whole is not: radios are heard long after the train.)
+/// `eot.end_ms` also counts HOT commands to the device, so `eot.heard_ms` (`add_heard`) goes first.
 pub fn last_ms(r: &Value) -> i64 {
     let mut t: Vec<i64> = Vec::new();
     for w in r["waysides"].as_array().into_iter().flatten() {
@@ -186,7 +188,8 @@ pub fn last_ms(r: &Value) -> i64 {
             t.extend(w["clear_ms"].as_i64());
         }
     }
-    t.extend(r["eot"]["end_ms"].as_i64());
+    let eot = &r["eot"];
+    t.extend(eot["heard_ms"].as_i64().or(eot["end_ms"].as_i64()));
     t.extend(r["dpu"]["end_ms"].as_i64());
     for l in r["locos"].as_array().into_iter().flatten() {
         t.extend(l["handover"]["ms"].as_i64());
@@ -739,6 +742,7 @@ impl crate::db::Db {
     ) -> anyhow::Result<(Vec<Value>, Vec<Value>)> {
         let mut recs = self.train_records(now - 12 * 3_600_000, 2_000)?;
         for r in &mut recs {
+            self.add_heard(r, now)?;
             self.add_nearby(r, now)?;
             self.add_parked(r, now)?;
         }
@@ -748,6 +752,27 @@ impl crate::db::Db {
         let trains = active(&recs, &geo, now);
         let visits = self.open_visits(now - LOCO_RECENT_MS)?;
         Ok((trains, loose_locos(&visits, &recs, now)))
+    }
+
+    /// The EOT messages of a record without the HOT commands to its device, which `eot.start_ms` and
+    /// `eot.end_ms` count too: `first_ms`, `heard_ms` (the newest) and `motion` of the newest.
+    /// Read from the frames each time, not stored with the record.
+    fn add_heard(&self, r: &mut Value, now: i64) -> anyhow::Result<()> {
+        let e = &r["eot"];
+        if let (Some(unit), Some(from), Some(to)) = (
+            e["unit_addr"].as_i64(),
+            e["start_ms"].as_i64(),
+            e["end_ms"].as_i64(),
+        ) {
+            // an open record can have newer messages; those after an old one belong to the next record
+            let to = if now - to < ACTIVE_MS { now } else { to };
+            if let Some((first, last, motion)) = self.eot_heard(unit, from, to)? {
+                r["eot"]["first_ms"] = json!(first);
+                r["eot"]["heard_ms"] = json!(last);
+                r["eot"]["motion"] = json!(motion);
+            }
+        }
+        Ok(())
     }
 
     /// `nearby` of a train that may still be active.
@@ -776,12 +801,12 @@ impl crate::db::Db {
     /// last long stop before that, and `heard_ms`. Not stored either.
     fn add_parked(&self, r: &mut Value, now: i64) -> anyhow::Result<()> {
         let e = &r["eot"];
-        if let (Some(unit), Some(from), Some(to)) = (
+        if let (Some(unit), Some(from), Some(heard)) = (
             e["unit_addr"].as_i64(),
             e["start_ms"].as_i64(),
-            e["end_ms"].as_i64(),
+            e["heard_ms"].as_i64(),
         ) {
-            if now - to < ACTIVE_MS {
+            if now - heard < ACTIVE_MS {
                 let s = self.still(unit, from, now, ACTIVE_MS, STILL_MS)?;
                 if let Some((since, last)) = s.now {
                     r["parked"] = json!({"since_ms": since, "last_ms": last});
