@@ -13,6 +13,12 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ### Added
 - `/api/live` sends `{"kind":"alive"}` each 10 seconds. API clients can ignore it.
+- Hub API: `/api/config` has `files`, the hash of the web page files. `/api/tracks` and `/api/crossings` have an ETag.
+
+### Changed
+- The pages open faster on a slow connection. The browser keeps the page files, and loads the code of a page when you open the page.
+- An open page loads again by itself after an update of fredhub, also in the app on the Home Screen. Text that you write on a page is not lost:
+  the page then waits until you open another page.
 
 ### Fixed
 - The pages notice a dead connection. After 30 seconds without a message they show "No connection", connect again and load the new data.

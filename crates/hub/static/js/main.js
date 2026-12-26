@@ -13,6 +13,7 @@ import { buildShell, setActive, setTitle, setIntro, renderSources, renderConn, r
 import { initTips } from "./tips.js";
 import { PAGES } from "./pages.js";
 import { every, whenShown } from "./hidden.js";
+import { checkFiles, loadNew } from "./update.js";
 import { onLiveBeacon, parkMap } from "./map.js";
 
 let $page = document.getElementById("page");
@@ -25,6 +26,7 @@ async function render() {
   const to = redirectFor(location.hash);
   if (to) { location.replace(to); return; } // replace: Back does not bounce through the old route
   const r = resolve(location.hash);
+  if (current && current.page !== r.page && loadNew()) return;
   const n = ++seq;
   failed = false;
   current = { ...r, hash: location.hash };
@@ -62,6 +64,7 @@ async function loadConfig() {
     setSpeedUnits(c.speed_units);
     setStationLabel(c.station_label);
     setMaxMiles(c.approach_max_mi);
+    checkFiles(c.files);
     const ver = c.version ?? (await api("api/stats").catch(() => ({}))).version; // hubs before 0.12.0
     renderVersion(ver);
     sources.set(fromConfig(c));
@@ -87,6 +90,7 @@ onLive((m) => {
 onLiveState((up) => { renderConn(up); if (up) loadConfig(); });
 onReconnect(() => { if (failed) render(); });
 
+PAGES[resolve(location.hash).page]?.load?.().catch(() => {}); // at the same time as the settings
 buildShell();
 initTips();
 initTheme();

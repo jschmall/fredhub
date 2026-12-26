@@ -1509,10 +1509,30 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// A file from `static/` (embedded at build time). The browser revalidates with the ETag, so a
-/// new version is picked up at once; the vendored Leaflet is cached for a day. A browser that accepts
-/// gzip gets the form that `build.rs` compressed, which has an ETag of its own.
+/// A file from `static/` (embedded at build time). `index.html` asks for the files below `f/HASH/`
+/// (`build.rs`): the browser keeps them for a year, because other files have another hash. It asks each
+/// time whether `index.html` is new, so an update is picked up at once. The plain addresses still
+/// work, for a page from before 0.39.0: the browser revalidates them with the ETag, the vendored
+/// Leaflet after a day. A browser that accepts gzip gets the form that `build.rs` compressed, which has
+/// an ETag of its own.
 fn static_file(path: &str, req: &HeaderMap) -> Response {
+    let mut keep = None;
+    let path = match path.strip_prefix("f/").and_then(|p| p.split_once('/')) {
+        Some((embedded::FILES_HASH, p)) => {
+            keep = Some("public, max-age=31536000, immutable");
+            p
+        }
+        // a page of another version. It must not get files of two versions, but `first.js`: that one
+        // loads the page again when a file is missing
+        Some((_, p @ "js/first.js")) => {
+            keep = Some("no-store");
+            p
+        }
+        Some(_) => {
+            return (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")]).into_response()
+        }
+        None => path,
+    };
     let path = static_alias(path);
     let Some((_, hash, plain, gz)) = embedded::STATIC_FILES.iter().find(|f| f.0 == path) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -1523,19 +1543,14 @@ fn static_file(path: &str, req: &HeaderMap) -> Response {
     } else {
         format!("\"{hash}\"")
     };
-    let cache = if path.starts_with("vendor/") {
+    let cache = if let Some(k) = keep {
+        k
+    } else if path.starts_with("vendor/") {
         "max-age=86400"
     } else {
         "no-cache"
     };
-    // a proxy can make the tag weak (W/"...")
-    let known = req
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| {
-            v.split(',')
-                .any(|t| t.trim().trim_start_matches("W/") == etag)
-        });
+    let known = is_known(req, &etag);
     let mut r = if known {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
@@ -1551,6 +1566,36 @@ fn static_file(path: &str, req: &HeaderMap) -> Response {
     if zip && !known {
         h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }
+    r
+}
+
+/// Whether the client has the answer with this ETag. (A proxy can make the tag weak: W/"...")
+fn is_known(req: &HeaderMap, etag: &str) -> bool {
+    req.get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',')
+                .any(|t| t.trim().trim_start_matches("W/") == etag)
+        })
+}
+
+/// JSON that seldom changes, with an ETag: a browser that has it gets 304 without a body.
+fn json_with_etag(req: &HeaderMap, v: &Value) -> Response {
+    use std::hash::{Hash, Hasher};
+    let body = v.to_string();
+    // the hash is the same for the same program only, and that is enough
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    body.hash(&mut h);
+    let etag = format!("\"{:016x}\"", h.finish());
+    let mut r = if is_known(req, &etag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+    };
+    let h = r.headers_mut();
+    // weak: the compressed answer has the same tag
+    h.insert(header::ETAG, format!("W/{etag}").parse().expect("hex"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     r
 }
 
@@ -1728,6 +1773,7 @@ async fn api_config(State(st): State<St>) -> Json<Value> {
     v["dpu_bands"] = state["dpu_bands"].clone();
     v["source_live_ms"] = SOURCE_LIVE_MS.into();
     v["version"] = env!("CARGO_PKG_VERSION").into();
+    v["files"] = embedded::FILES_HASH.into();
     v["now_ms"] = now.into();
     let station = st.cfg.lat.zip(st.cfg.lon);
     let (line, lines) = match st.read().line_info(station) {
@@ -1759,7 +1805,7 @@ fn line_corridor(st: &AppState, lat: f64, lon: f64) -> Vec<[f64; 2]> {
 }
 
 /// Railway lines near the station (from OpenStreetMap) and the nearest ones.
-async fn api_tracks(State(st): State<St>) -> ApiResult<Response> {
+async fn api_tracks(State(st): State<St>, req: HeaderMap) -> ApiResult<Response> {
     let t = st.tracks.lock().unwrap();
     let Some(t) = t.as_ref() else {
         return Ok((
@@ -1769,16 +1815,16 @@ async fn api_tracks(State(st): State<St>) -> ApiResult<Response> {
             .into_response());
     };
     let (nearest, nearest_main) = t.nearest();
-    Ok(Json(serde_json::json!({
+    let v = serde_json::json!({
         "fetched_ms": t.fetched_ms, "radius_m": t.radius_m,
         "corridor_m": t.corridor_m, "corridor_points": t.corridor.len(),
         "nearest": nearest, "nearest_main": nearest_main, "lines": t.lines,
-    }))
-    .into_response())
+    });
+    Ok(json_with_etag(&req, &v))
 }
 
 /// Rail crossings near the station, from the inventory of the Federal Railroad Administration.
-async fn api_crossings(State(st): State<St>) -> ApiResult<Response> {
+async fn api_crossings(State(st): State<St>, req: HeaderMap) -> ApiResult<Response> {
     let c = st.crossings.lock().unwrap().clone();
     let Some(c) = c else {
         return Ok((
@@ -1787,10 +1833,10 @@ async fn api_crossings(State(st): State<St>) -> ApiResult<Response> {
         )
             .into_response());
     };
-    Ok(Json(serde_json::json!({
+    let v = serde_json::json!({
         "fetched_ms": c.fetched_ms, "radius_m": c.radius_m, "crossings": c.crossings,
-    }))
-    .into_response())
+    });
+    Ok(json_with_etag(&req, &v))
 }
 
 #[derive(Deserialize)]
@@ -4470,6 +4516,61 @@ pub(crate) mod tests {
             static_file("nope.js", &HeaderMap::new()).status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    /// The page names its files with their hash. Those are kept; files of another version do not mix.
+    #[tokio::test]
+    async fn browsers_keep_the_files_of_one_version() {
+        use super::{static_file, HeaderMap, StatusCode};
+        let hash = super::embedded::FILES_HASH;
+        let get = |p: &str| {
+            let r = static_file(p, &HeaderMap::new());
+            let cache = r.headers()["cache-control"].to_str().unwrap().to_owned();
+            (r, cache)
+        };
+        let (r, cache) = get("index.html");
+        assert_eq!(cache, "no-cache");
+        let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        let page = String::from_utf8(b.to_vec()).unwrap();
+        let mut kept = 0;
+        for a in page.split(['"', '\'']).filter(|a| {
+            [".js", ".css", ".svg", ".png", ".webmanifest"]
+                .iter()
+                .any(|e| a.ends_with(e))
+        }) {
+            let (r, cache) = get(a);
+            assert_eq!(r.status(), StatusCode::OK, "{a}");
+            if a.ends_with(".png") || a.ends_with(".webmanifest") {
+                assert_eq!(cache, "no-cache", "{a}");
+            } else {
+                assert!(a.starts_with(&format!("f/{hash}/")), "{a}");
+                assert!(cache.contains("immutable"), "{a}: {cache}");
+                kept += 1;
+            }
+        }
+        assert!(kept >= 7, "{page}");
+        for (p, code, cache) in [
+            ("js/main.js", 200, "no-cache"),
+            ("f/0123456789abcdef/js/main.js", 404, "no-store"),
+            ("f/0123456789abcdef/js/first.js", 200, "no-store"),
+        ] {
+            let (r, c) = get(p);
+            assert_eq!((r.status().as_u16(), c.as_str()), (code, cache), "{p}");
+        }
+    }
+
+    #[test]
+    fn json_that_did_not_change_is_not_sent_again() {
+        use super::{json_with_etag, HeaderMap, StatusCode};
+        let v = serde_json::json!({"lines": [1, 2]});
+        let r = json_with_etag(&HeaderMap::new(), &v);
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()["content-type"], "application/json");
+        let mut h = HeaderMap::new();
+        h.insert("if-none-match", r.headers()["etag"].clone());
+        assert_eq!(json_with_etag(&h, &v).status(), StatusCode::NOT_MODIFIED);
+        let new = serde_json::json!({"lines": [1, 2, 3]});
+        assert_eq!(json_with_etag(&h, &new).status(), StatusCode::OK);
     }
 
     #[test]
