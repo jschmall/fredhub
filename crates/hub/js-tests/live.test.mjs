@@ -327,6 +327,8 @@ test("a train on a line without line data: towards a signal site, no compass, no
     assert.match(h, /It passed site 20 at/);
     assert.doesNotMatch(h, /undefined|NaN|nullbound|measures|arrives/);
   }
+  // with an estimate of the hub
+  assert.match(L.cardHtml({ ...t, eta_s: 360, eta_error_s: 210, eta_ms: NOW + 6 * MIN }, src(ALL4)), /The front arrives in about 6 minutes.*3 to 10 minutes/);
   assert.match(L.directionHtml(t), /Towards CP &lt;Hilltop&gt;/);
   assert.match(L.directionHtml({ direction: null }), /Unknown/);
   assert.match(L.heldHtml([{ ...t, hidden: "too_far_time" }], src(ALL4)), /Not shown: a train towards CP &lt;Hilltop&gt;\. This page shows trains that are about 20 minutes away/);
