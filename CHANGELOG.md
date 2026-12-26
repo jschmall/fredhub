@@ -15,6 +15,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Live page: a new fredhub without a receiver shows the first steps, with links to **What can I hear?** and **Setup**.
 - Hub API: each source in `/api/config` has `seen`. It is false when this receiver never sent something.
 
+### Changed
+- The track diagram, the signal history and the graphs are drawn for the width of your screen. Their letters keep the same size on a phone, a tablet and a computer.
+  Before, the letters were smaller than 6 px on many phones and tablets. The signal history fits on a phone without a sideways scroll.
+- On a touch screen, buttons, filters and fold titles are at least 40 px high. The smallest letters on the pages are 11 px.
+
 ### Fixed
 - A receiver that you did not set up does not count as "does not report" any more, and gives no warning on the pages.
   Before, a new fredhub showed "3 receivers do not report" and "They come back automatically".

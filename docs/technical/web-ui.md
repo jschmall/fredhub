@@ -488,7 +488,10 @@ The pages say so in the key and in the text boxes.
 | **760–1100 px** | One column, sidebar kept |
 | **< 760 px** | Phone: top bar + bottom tab bar, 10 px page padding. Tables become stacked rows (`table.cards`), and cells with no value are left out. The line diagram is hidden. The map is 240 px high |
 
-- Touch targets are at least 40 px high in the tab bar and filters. Popovers open on tap.
+- Touch targets are at least 40 px high: the tab bar, buttons, filters and fold titles (`@media (pointer: coarse)`). Popovers open on tap.
+- **Diagrams and graphs** (`js/fit.js`): one unit of the SVG is one pixel, because `widthFor` gives the width of the box to the function that draws.
+  Below a minimum width, the box scrolls sideways. `onWidth` draws again when the width of the window changes. `thin` leaves out labels that do not fit.
+- The smallest letters are 11 px.
 - The phone layout is designed first for Live and Trains.
 - **Home Screen app**: `manifest.webmanifest` (`display: standalone`, relative paths, so that a proxy can serve fredhub below a path) and the PNG icons in `icons/`.
   iOS uses `apple-touch-icon.png`, which must not have transparent parts. The icons are `icon.svg` on a full square, with the drawing at 86 %.

@@ -98,6 +98,7 @@ The maintainer agreed to this order. No date is set. The other open items on thi
 
 ## Later, not decided
 
+- Train alerts: a message on your phone when a train that you select comes near (issue 80)
 - Sharing between hubs. This needs a policy first: opt-in, delay, and hidden receiver positions
 - Work with ITCMon / ITC Watch servers (check the license first)
 - Transit feeds (BART, MTA) as an internet layer, marked as not received by radio

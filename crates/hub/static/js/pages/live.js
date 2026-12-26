@@ -11,6 +11,7 @@
 import { api, onLive, onReconnect } from "../api.js";
 import { every, reloader, whenShown } from "../hidden.js";
 import { esc, LEGEND, stationName, tip } from "../fmt.js";
+import { onWidth, widthFor } from "../fit.js";
 import { count } from "../words.js";
 import { config, sources, live } from "../store.js";
 import { showMap, drawTracks, setLine, setTrains, refreshWaysides, M } from "../map.js";
@@ -165,7 +166,7 @@ function showLayout(lay, trains) {
     const lines = linesOf(line), one = lines.length < 2;
     $("ln-diagram-sub").innerHTML = one ? esc(diagramSub(line, { flip })) : "";
     $("ln-diagram").innerHTML = lines.map((l) => (one ? "" : `<p class="ld-line"><b>${esc(lineName(l))}</b> <span class="muted">${esc(diagramSub(l, { flip }))}</span></p>`)
-      + diagramSvg(l, trains, { label: (t) => diagramLabel(t, sources), flip, stationLabel: stationName() })
+      + diagramSvg(l, trains, { label: (t) => diagramLabel(t, sources), flip, stationLabel: stationName(), w: widthFor($("ln-diagram"), { min: 540 }) })
       + `<p class="muted ld-sides">${esc(diagramSides(l))}</p>`).join("");
   }
 }
@@ -264,6 +265,7 @@ export async function renderLive(page) {
   // the line data changes only with an import; its wayside states come with the events
   unsub.push(every(async () => { if (onScreen()) { await loadLine(); draw(); } }, 5 * 60_000, { reloads: true }));
   unsub.push(sources.subscribe(() => draw()));
+  unsub.push(onWidth(draw));
   unsub.push(every(tick, 5_000));
   fetchTracks();
   unsub.push(every(fetchTracks, 60_000));

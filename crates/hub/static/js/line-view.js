@@ -349,8 +349,8 @@ export function diagramRange(line) {
 }
 
 /** x of a continuous milepost: falling mileposts to the left, rising to the right (`flip` swaps). */
-export function xOf(range, c, flip = false) {
-  const { w, pad } = DIAGRAM;
+export function xOf(range, c, flip = false, w = DIAGRAM.w) {
+  const { pad } = DIAGRAM;
   const f = (c - range.from) / (range.to - range.from);
   return pad + (flip ? 1 - f : f) * (w - 2 * pad);
 }
@@ -393,13 +393,13 @@ const sigText = (w, facing, line) => {
 
 /**
  * The line diagram as SVG. `trains`: active trains to draw (the page leaves out hidden ones);
- * `label(t)`: the text beside a bar ("XR 4417 · 47 mph"); `flip`: rising mileposts to the left.
+ * `w`: the width in pixels; `label(t)`: the text beside a bar ("XR 4417 · 47 mph"); `flip`: rising mileposts to the left.
  */
-export function diagramSvg(line, trains, { label = () => "", flip = false, stationLabel = "the receiver" } = {}) {
+export function diagramSvg(line, trains, { label = () => "", flip = false, stationLabel = "the receiver", w = DIAGRAM.w } = {}) {
   const range = diagramRange(line);
   if (!range) return "";
-  const { w, h, pad, track, up, down } = DIAGRAM;
-  const x = (c) => xOf(range, c, flip);
+  const { h, pad, track, up, down } = DIAGRAM;
+  const x = (c) => xOf(range, c, flip, w);
   const names = { rising: line.line?.rising || "rising", falling: line.line?.falling || "falling" };
   const out = [];
   out.push(`<line class="ld-track" x1="${pad}" x2="${w - pad}" y1="${track}" y2="${track}"/>`);
@@ -423,7 +423,7 @@ export function diagramSvg(line, trains, { label = () => "", flip = false, stati
     if (!r && !f) parts.push(`<circle class="a-none" cx="${vx.toFixed(1)}" cy="${track}" r="3"><title>${esc(siteName(v))}</title></circle>`);
     // labels where there is room: a control point's name, else the milepost
     const t = waysideLabel(v);
-    const half = t.length * 3 + 4; // ~6 px a character at 10.5 px
+    const half = t.length * 3.1 + 4; // ~6 px a character at 11 px
     if (vx - half >= lastLabel) {
       parts.push(`<text class="ld-ws" x="${vx.toFixed(1)}" y="30" text-anchor="middle">${esc(t)}</text>`);
       lastLabel = vx + half;
@@ -445,11 +445,13 @@ export function diagramSvg(line, trains, { label = () => "", flip = false, stati
     const arrow = toRight ? `M${hx.toFixed(1)} ${y} l10 8 l-10 8z` : `M${hx.toFixed(1)} ${y} l-10 8 l10 8z`;
     const err = s.err > 0 ? `<line class="ld-err" x1="${x(Math.max(range.from, s.head - s.err)).toFixed(1)}" x2="${x(Math.min(range.to, s.head + s.err)).toFixed(1)}" y1="${y + 8}" y2="${y + 8}"/>` : "";
     const lbl = label(t);
-    // the label beside the rear end, away from where the train is going
-    const lx = toRight ? bx - 6 : bx + bw + 6;
+    // the label beside the rear end, away from where the train is going; where it does not fit, beside the front
+    const len = lbl.length * 6.6, before = bx - 6 - len >= 0, after = bx + bw + 6 + len <= w;
+    const left = toRight ? before || bx + bw + 16 + len > w : !after && bx - 16 - len >= 0;
+    const lx = left ? bx - (toRight ? 6 : 16) : bx + bw + (toRight ? 16 : 6);
     out.push(`<g class="${cls}" data-id="${esc(t.id)}"><title>${esc(lbl)}${s.stub ? " · Length unknown" : ""}</title>`
       + `<rect x="${bx.toFixed(1)}" y="${y + 3}" width="${bw.toFixed(1)}" height="10" rx="3"/><path d="${arrow}"/>${err}`
-      + (lbl ? `<text class="ld-lbl" x="${lx.toFixed(1)}" y="${y + 12}" text-anchor="${toRight ? "end" : "start"}">${esc(lbl)}</text>` : "")
+      + (lbl ? `<text class="ld-lbl" x="${lx.toFixed(1)}" y="${y + 12}" text-anchor="${left ? "end" : "start"}">${esc(lbl)}</text>` : "")
       + `</g>`);
   }
   const lr = flip ? [names.rising, names.falling] : [names.falling, names.rising];

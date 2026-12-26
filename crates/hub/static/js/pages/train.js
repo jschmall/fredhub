@@ -8,6 +8,7 @@ import { api, onLive, onReconnect } from "../api.js";
 import { reloader, whenShown } from "../hidden.js";
 import { sources, config } from "../store.js";
 import { burstChart } from "../charts.js";
+import { onWidth, widthFor } from "../fit.js";
 import { fmtDateTime } from "../fmt.js";
 import { setPlace } from "../live-model.js";
 import { stationPlace } from "../line-view.js";
@@ -36,13 +37,16 @@ function stop() {
   reload.stop();
 }
 
+/** The width in a card of this page (28 px: the sides of the card). */
+const chartWidth = () => widthFor(el, { min: 340, pad: 30 });
+
 function draw() {
   if (!onScreen() || whenShown(draw)) return;
   document.getElementById("page-sub").textContent = fmtDateTime(rec.anchor_ms, { seconds: false });
   document.getElementById("page-right").innerHTML = `<a class="btn" href="#/trains">← Trains</a>`;
   el.querySelectorAll("[data-fold]").forEach((d) => (d.open ? open.add(d.dataset.fold) : open.delete(d.dataset.fold)));
   setPlace(stationPlace(config.current));
-  el.innerHTML = pageHtml(rec, sources);
+  el.innerHTML = pageHtml(rec, sources, { chartWidth: chartWidth() });
   el.querySelectorAll("[data-fold]").forEach((d) => { d.open = open.has(d.dataset.fold); });
 }
 
@@ -75,8 +79,9 @@ export async function renderTrain(page, id, q = {}) {
     const box = el.querySelector("#tp-doppler");
     if (box.innerHTML) { box.innerHTML = ""; b.textContent = "Show the radio frequency data"; return; }
     b.textContent = "Hide the radio frequency data";
-    box.innerHTML = `<div style="margin-top:8px">${burstChart(rec.bursts || [], "offset_hz", "Frequency error of each transmission, Hz", rec.speed?.fit)}</div>`;
+    box.innerHTML = `<div style="margin-top:8px">${burstChart(rec.bursts || [], "offset_hz", "Frequency error of each transmission, Hz", rec.speed?.fit, Math.max(480, chartWidth()))}</div>`;
   });
+  unsub.push(onWidth(draw));
   unsub.push(sources.subscribe(() => draw()));
   unsub.push(onLive((m) => {
     if (!el || !el.isConnected || el.dataset.page !== "train") return stop();
