@@ -11,6 +11,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-25
+
+An easier first installation with a file for the settings, faster pages that notice a dead connection, arrival times on lines without imported data,
+and an optional web port in fredd.
+
 ### Added
 - Live: a train on a line without imported data has an estimated arrival time ("in about 6 minutes"). fredhub works it out from the usual time
   between the signals and the pace of the train. A train that is late at the next signal gets no arrival time.
@@ -1480,7 +1485,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.38.1...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/jschmall/fredhub/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/jschmall/fredhub/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/jschmall/fredhub/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/jschmall/fredhub/compare/v0.36.0...v0.37.0
