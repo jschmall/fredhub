@@ -6,7 +6,8 @@
 ITC messages say what a signal shows, but not where the signal is. fredhub does not contain this information yet, for any line. The
 one line that works uses files made as described here. Without the information, fredhub shows signal states and locomotives, but no
 train positions, arrival times, compass direction, length or speed from signals. On Union Pacific lines it learns the order of the
-signal sites from the trains after some days. Then it shows the trains, with a direction "towards" a signal site.
+signal sites from the trains after some days. Then it shows the trains, with a direction "towards" a signal site, and an estimated arrival
+time.
 
 **Confirmed on one Union Pacific line only.** On other railroads the codes of the signals have no known meaning, so
 fredhub cannot find trains from them yet, also with line data. See [itc-railroads.md](technical/itc-railroads.md).

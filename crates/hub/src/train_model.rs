@@ -1654,6 +1654,10 @@ fn record(inp: &Inputs, trk: &[Track], st: Option<StationOnLine>, r: &Rec) -> Va
             v["line"]["learned"] = json!(true);
             let left = route.minutes_left(&last.wiu, t.rising);
             v["line"]["minutes_left"] = json!(left.map(|m| (m * 10.0).round() / 10.0));
+            let r2 = |x: f64| (x * 100.0).round() / 100.0;
+            v["line"]["minutes_to_next"] =
+                json!(route.minutes_to_next(&last.wiu, t.rising).map(r2));
+            v["line"]["pace"] = json!(route.pace(&t.passages).map(r2));
         }
         if let Some(s) = &r.station {
             wspeed = wayside_speed(t, s.around);

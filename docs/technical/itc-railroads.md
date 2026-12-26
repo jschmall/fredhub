@@ -113,7 +113,9 @@ learns them at the start and every hour, and keeps them in memory. When line dat
 - **With a place**, a train gets the time of its head at the receiver (`learned_place`), and the usual joins with the rear device, the
   DPU train and the locomotives. All of these are at most "possible": the direction of a tower change cannot be compared.
 - **Without a place**, the train from the signals and its rear device are two records.
-- No mileposts, so no speed, length, distance or arrival time. Live says "On the way" up to 20 usual minutes before the receiver.
+- No mileposts, so no speed, length or distance. Live says "On the way" up to 20 usual minutes before the receiver.
+- **Arrival time (estimated).** The usual minutes from the last site to the receiver, times the pace of this train between its last three sites. A
+  train that is late at the next site (more than 1.5 times the usual time, plus 1 minute) gets no arrival time: it is slow or stands.
 
 Test on the confirmed line, with its line data removed (4 days), against the records with the line data:
 
@@ -124,6 +126,10 @@ Test on the confirmed line, with its line data removed (4 days), against the rec
 | Trains | 109 of 120 found, 11 not found, 10 more that the import does not give |
 | Rear device of the found trains | 42 the same, 2 different, 6 missing, 4 more |
 | Locomotives | 124 the same, 21 missing, 17 more |
+| Arrival time, up to 7 minutes before | In 88% of the checks, the real time was in the range that Live shows |
+| Arrival time, 7 to 20 minutes before | In 73% of the checks. Most of the others stopped on the way, and came later |
+
+The arrival times are from a different set of days: learned from the first 60% of the days, and checked each 30 seconds with the 67 trains after them.
 
 With fewer rear devices (20 samples of 5 to 80 of the 144 times), 9 samples gave a place, all within 0.5 minutes, and 11 gave none.
 

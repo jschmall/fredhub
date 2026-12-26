@@ -27,7 +27,7 @@ test("the text of a pack is escaped everywhere", () => {
 test("the differences: what is used, and both values", () => {
   const h = P.differencesHtml(PACK.differences);
   assert.match(h, /3 values of yours are different\. fredhub uses yours\./);
-  assert.match(h, /Site 799900101003, number of switches and signals: yours is 0 switches, 2 signals, the pack has 1 switch, 3 signals/);
+  assert.match(h, /Site 10, number of switches and signals: yours is 0 switches, 2 signals, the pack has 1 switch, 3 signals/);
   assert.match(h, /<li>direction of rising numbers: yours is east, the pack has north/);
   assert.match(P.differencesHtml([{ wiu: "799900101003", name: null, value: "signal_directions", local: "2=falling", pack: "" }]),
     /signals with a direction of their own: yours is 2=falling, the pack has none/);

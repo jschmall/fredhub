@@ -772,11 +772,12 @@ fn a_train_on_a_learned_route_on_the_live_page() {
     let h = heads[20];
     let on_way = state(h - 30_000).unwrap();
     assert_eq!(on_way["state"], "approaching", "{on_way}");
-    assert!(
-        on_way["eta_s"].is_null()
-            && on_way["distance_mi"].is_null()
-            && on_way["position"].is_null()
-    );
+    assert!(on_way["distance_mi"].is_null() && on_way["position"].is_null());
+    // the arrival comes from the usual minutes and the pace of this train
+    let eta = on_way["eta_s"].as_f64().unwrap();
+    let error = on_way["eta_error_s"].as_f64().unwrap();
+    assert!((eta - 30.0).abs() <= error && error < 90.0, "{on_way}");
+    assert_eq!(on_way["eta_ms"], h - 30_000 + (eta * 1000.0) as i64);
     // the head time is known at the next site
     let here = state(h + 2 * MIN + 45_000).unwrap();
     assert!(here["head_ms"].is_i64(), "{here}");
@@ -789,6 +790,48 @@ fn a_train_on_a_learned_route_on_the_live_page() {
         activate(&r, &geo, h - 30_000).unwrap()
     };
     assert_eq!(far["hidden"], "too_far_time");
+    assert!(far["eta_s"].is_null());
+
+    // half as fast as usual: the minutes left count double
+    let with = |pace: f64, left: f64, next: f64, after_ms: i64| -> Value {
+        let mut r = on_way.clone();
+        r["line"]["pace"] = json!(pace);
+        r["line"]["minutes_left"] = json!(left);
+        r["line"]["minutes_to_next"] = json!(next);
+        let last = r["waysides"].as_array().unwrap().last().unwrap()["head_ms"].as_i64();
+        activate(&r, &geo, last.unwrap() + after_ms).unwrap()
+    };
+    assert_eq!(with(1.0, 10.0, 4.0, MIN)["eta_s"], json!(540.0));
+    assert_eq!(with(2.0, 10.0, 4.0, MIN)["eta_s"], json!(1140.0));
+    // late at the next site: it is slow or stands, so no arrival time
+    let late = with(1.0, 10.0, 4.0, 8 * MIN);
+    assert_eq!(late["state"], "approaching");
+    assert!(late["eta_s"].is_null() && late["eta_error_s"].is_null());
+}
+
+#[test]
+fn the_pace_and_the_next_site_of_a_learned_route() {
+    let stop = |wiu: &str, minutes: f64| Stop {
+        wiu: wiu.into(),
+        minutes,
+        ..Default::default()
+    };
+    let route = Route {
+        order: vec![
+            stop("a", 0.0),
+            stop("b", 4.0),
+            stop("c", 10.0),
+            stop("d", 13.0),
+        ],
+        facing: [("a", true), ("b", false), ("c", true), ("d", false)]
+            .map(|(w, up)| ((w.to_string(), 0), up))
+            .into(),
+        ..Default::default()
+    };
+    // a site without a signal for this direction does not count
+    assert_eq!(route.minutes_to_next("a", true), Some(10.0));
+    assert_eq!(route.minutes_to_next("d", false), Some(9.0));
+    assert_eq!(route.minutes_to_next("c", true), None);
 }
 
 /// Learned routes against imported line data on a copy of a hub's database (private; the copy is
@@ -978,4 +1021,214 @@ fn prod_routes() {
     }
     *c.entry("track extra").or_default() += with.len() - hit.len();
     eprintln!("{} records (import {}): {c:#?}", got.len(), truth.len());
+}
+
+/// Estimated arrivals on a learned route against the real ones, on a copy of a hub's stored changes
+/// (private; the file of `prod_waysides`). The route comes from the first days, the trains from the
+/// days after them. The import gives only the place of the receiver. Prints counts only.
+#[test]
+#[ignore]
+fn prod_eta() {
+    let (Ok(path), Ok(wf), Ok(lf)) = (
+        std::env::var("FREDHUB_PROD_WAYSIDES"),
+        std::env::var("FREDHUB_WAYSIDES"),
+        std::env::var("FREDHUB_LINES"),
+    ) else {
+        eprintln!("SKIP: FREDHUB_PROD_WAYSIDES, FREDHUB_WAYSIDES or FREDHUB_LINES not set");
+        return;
+    };
+    let p: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut d = Db::open(":memory:", 900_000).unwrap();
+    d.import_waysides(&std::fs::read_to_string(wf).unwrap(), 1)
+        .unwrap();
+    d.import_lines(&std::fs::read_to_string(lf).unwrap(), 1)
+        .unwrap();
+    let line = d.itc_lines().unwrap().remove(0);
+    let hand = d.model_waysides().unwrap();
+    let mut sites = Vec::new();
+    for w in p["waysides"].as_array().unwrap() {
+        if w["railroad"] != line.railroad || w["line"] != line.line {
+            continue;
+        }
+        let wiu = w["wiu"].as_str().unwrap();
+        let mut changes: Vec<(i64, Vec<u8>)> = p["history"][wiu]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let s = c["devices"].as_array().unwrap().iter();
+                let s = s.filter(|d| d["device"] == "signal");
+                let codes = s.map(|d| d["code"].as_u64().unwrap() as u8).collect();
+                (c["ts_ms"].as_i64().unwrap(), codes)
+            })
+            .collect();
+        changes.sort();
+        let group = w["group"].as_i64().unwrap();
+        sites.push(Site {
+            wiu: wiu.into(),
+            name: None,
+            group,
+            changes,
+        });
+    }
+    let groups: BTreeSet<i64> = sites.iter().map(|s| s.group).collect();
+    eprintln!("{} sites, {} group numbers", sites.len(), groups.len());
+    let class = |c: u8| codes::table(line.railroad as u16).unwrap().class(c).0;
+    let (a, b) = sites
+        .iter()
+        .flat_map(|s| s.changes.iter().map(|c| c.0))
+        .fold((i64::MAX, 0), |(a, b), t| (a.min(t), b.max(t)));
+    let split = a + (b - a) * 6 / 10;
+    let part = |from: i64, to: i64| -> Vec<Site> {
+        let cut = |s: &Site| {
+            s.changes
+                .iter()
+                .filter(|c| (from..to).contains(&c.0))
+                .cloned()
+                .collect()
+        };
+        sites
+            .iter()
+            .map(|s| Site {
+                changes: cut(s),
+                ..s.clone()
+            })
+            .collect()
+    };
+    let (old, new) = (part(a, split), part(split, i64::MAX));
+    let l = learn(&old, &class);
+    let mut route = Route::new(&old, &l.parts[0], 802, line.line);
+    let station = (
+        p["station"][0].as_f64().unwrap(),
+        p["station"][1].as_f64().unwrap(),
+    );
+    let sm = train_model::station_on_line(&Inputs {
+        lines: vec![line.clone()],
+        waysides: hand.clone(),
+        station: Some(station),
+        ..Default::default()
+    })
+    .unwrap()
+    .mp;
+    let mut m: Vec<(f64, f64)> = route
+        .order
+        .iter()
+        .filter_map(|s| {
+            let w = hand.iter().find(|w| w.wiu == s.wiu)?;
+            Some((line.cont(w.milepost?), s.minutes))
+        })
+        .collect();
+    m.sort_by(|a, b| a.0.total_cmp(&b.0));
+    route.station = m
+        .windows(2)
+        .find(|w| w[0].0 <= sm && sm <= w[1].0)
+        .map(|w| w[0].1 + (sm - w[0].0) / (w[1].0 - w[0].0) * (w[1].1 - w[0].1));
+    let x = route.station.unwrap();
+    let trk = route.tracks(&changes_of(&new));
+    eprintln!(
+        "{} sites in order, {} trains after the learned days",
+        route.order.len(),
+        trk.len()
+    );
+    // (way of the estimate, minutes left by it, estimate - real, the rule to say nothing)
+    let mut rows: Vec<(usize, f64, f64, bool)> = Vec::new();
+    for t in &trk {
+        let Some((real, _)) = route.head_at(t, x) else {
+            continue;
+        };
+        for (i, q) in t.passages.iter().enumerate().skip(1) {
+            let left = route.minutes_left(&q.wiu, t.rising).unwrap();
+            if left <= 0.0 {
+                break;
+            }
+            let at = |k: usize| route.minutes(&t.passages[k].wiu).unwrap();
+            // the pace of the last sites
+            let from = i.saturating_sub(2);
+            let took = (q.drop_ms - t.passages[from].drop_ms) as f64 / MIN as f64;
+            let pace = (took / (at(i) - at(from)).abs()).clamp(0.67, 2.0);
+            // the next site on the way that has a facing for this direction
+            let next = route
+                .order
+                .iter()
+                .filter(|s| {
+                    route
+                        .facing
+                        .iter()
+                        .any(|(n, f)| n.0 == s.wiu && *f == t.rising)
+                })
+                .filter_map(|s| {
+                    let d = (s.minutes - at(i)) * if t.rising { 1.0 } else { -1.0 };
+                    (d > 0.05).then_some(d)
+                })
+                .fold(f64::MAX, f64::min);
+            let until = t.passages.get(i + 1).map_or(real, |n| n.drop_ms).min(real);
+            let mut now = q.drop_ms + 15_000;
+            while now < until {
+                let gone = (now - q.drop_ms) as f64 / MIN as f64;
+                let real_left = (real - now) as f64 / MIN as f64;
+                for (k, e) in [
+                    left - gone,
+                    left * pace - gone,
+                    left * (1.0 + pace) / 2.0 - gone,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if left <= crate::active::APPROACH_MAX_MIN {
+                        rows.push((k, e, e - real_left, gone > 1.5 * next * pace.max(1.0) + 1.0));
+                    }
+                }
+                now += 30_000;
+            }
+        }
+    }
+    let show = |name: &str, mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        let q = |f: f64| {
+            v.get((f * (v.len().max(1) - 1) as f64) as usize)
+                .copied()
+                .unwrap_or(f64::NAN)
+        };
+        eprintln!("  {name}: n {} | error min p5 {:.1} p10 {:.1} p25 {:.1} p50 {:.1} p75 {:.1} p90 {:.1} p95 {:.1}",
+            v.len(), q(0.05), q(0.1), q(0.25), q(0.5), q(0.75), q(0.9), q(0.95));
+    };
+    for (k, name) in ["usual", "pace", "half pace"].iter().enumerate() {
+        eprintln!("{name}");
+        let of = |f: &dyn Fn(&(usize, f64, f64, bool)) -> bool| -> Vec<f64> {
+            rows.iter()
+                .filter(|r| r.0 == k && f(r))
+                .map(|r| r.2)
+                .collect()
+        };
+        show("all", of(&|_| true));
+        show("said nothing (late)", of(&|r| r.3));
+        for (lo, hi) in [
+            (-99.0, 0.0),
+            (0.0, 3.0),
+            (3.0, 7.0),
+            (7.0, 12.0),
+            (12.0, 20.0),
+        ] {
+            show(
+                &format!("{lo}..{hi} left"),
+                of(&|r| !r.3 && r.1 > lo && r.1 <= hi),
+            );
+            let band = |r: &&(usize, f64, f64, bool)| r.0 == k && !r.3 && r.1 > lo && r.1 <= hi;
+            let n = rows.iter().filter(band).count().max(1);
+            let inside = |s: f64, c: f64| {
+                rows.iter()
+                    .filter(band)
+                    .filter(|r| r.2.abs() <= s * r.1.max(0.0) + c)
+                    .count()
+                    * 100
+                    / n
+            };
+            eprintln!(
+                "     in 0.5t+0.5: {}% 0.5t+1: {}% 0.5t+2: {}%",
+                inside(0.5, 0.5),
+                inside(0.5, 1.0),
+                inside(0.5, 2.0)
+            );
+        }
+    }
 }

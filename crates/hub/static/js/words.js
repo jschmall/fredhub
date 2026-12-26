@@ -333,10 +333,17 @@ export const CLASS_LABEL = {
 
 /** "Southbound": the direction name comes from the line data. */
 export const bound = (dir) => (dir ? `${cap(dir)}bound` : "");
-/** The short name of a signal site: its imported name (not "intermediate", which many have), else its number. */
-export const shortSite = (w) => { const n = String(w?.name || "").trim(); return n && !/^intermediate\b/i.test(n) ? n : String(w?.wiu || "?"); };
-/** The same inside a sentence: "CP Hilltop", or "site 799900204003" for a number. */
-export const siteWord = (w) => { const s = shortSite(w); return s === w?.wiu ? `site ${s}` : s; };
+/** The imported name of a signal site, but not "intermediate", which many have; else "". */
+export const ownName = (w) => { const n = String(w?.name || "").trim(); return /^intermediate\b/i.test(n) ? "" : n; };
+/**
+ * The number of a signal site without a name: its group number on the line ("799900204003" -> "40"). It is a part of the
+ * address, so it does not change when fredhub learns more of the line. Two lines can have the same number.
+ */
+export const siteNo = (w) => { const s = String(w?.wiu || "?"); return /^\d{12}$/.test(s) ? String(+s.slice(7, 10)) : s; };
+/** A signal site inside a sentence: "CP Hilltop", or "site 40". */
+export const siteWord = (w) => ownName(w) || `site ${siteNo(w)}`;
+/** The name of a signal site: its own name (a control point), else "Mile 246.1", else "Signal site 40". */
+export const siteName = (w) => ownName(w) || (w?.milepost != null ? `Mile ${+(+w.milepost).toFixed(1)}` : `Signal site ${siteNo(w)}`);
 /** "towards CP Hilltop": a direction (`direction` of a train) that fredhub learned from the trains, without a compass; else "". */
 export const towards = (d) => (!d?.value && d?.towards ? `towards ${siteWord(d.towards)}` : "");
 /** "Southbound train", "Train towards CP Hilltop", or "Train, direction unknown". `d`: `direction` of the train. */

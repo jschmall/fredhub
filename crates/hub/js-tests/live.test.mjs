@@ -324,7 +324,7 @@ test("a train on a line without line data: towards a signal site, no compass, no
   };
   for (const h of [L.cardHtml(t, src(ALL4)), L.tableHtml([t], src(["eot", "itc"]))]) {
     assert.match(h, /Train towards CP &lt;Hilltop&gt;/);
-    assert.match(h, /It passed site 799900202003 at/);
+    assert.match(h, /It passed site 20 at/);
     assert.doesNotMatch(h, /undefined|NaN|nullbound|measures|arrives/);
   }
   assert.match(L.directionHtml(t), /Towards CP &lt;Hilltop&gt;/);

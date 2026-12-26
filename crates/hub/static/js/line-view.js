@@ -5,7 +5,7 @@
 // /api/trains/active records (position.mp_cont, rear_position.mp_cont, position.rising_mileposts).
 
 import { esc, num, stationName, tip } from "./fmt.js";
-import { SIGNALS, cap, count, signalClass } from "./words.js";
+import { SIGNALS, cap, count, signalClass, siteName } from "./words.js";
 
 /** A train whose length is not known yet is drawn this long behind its head, dashed. */
 export const STUB_MI = 0.3;
@@ -384,7 +384,7 @@ export function waysideLabel(w) {
 }
 
 /** The name of a signal site: its own name (a control point), else "Mile 246.1". */
-export const siteName = (w) => { const n = String(w.name || "").trim(); return n && !/^intermediate\b/i.test(n) ? n : w.milepost != null ? `Mile ${num(w.milepost, 1)}` : `Signal site ${w.wiu}`; };
+export { siteName };
 const sigText = (w, facing, line) => {
   const sigs = (w.signals || []).filter((s) => s.facing === facing);
   const each = sigs.map((s) => `Signal ${s.n}: ${SIGNALS[aspectClass(s)].label}.`).join(" ");
