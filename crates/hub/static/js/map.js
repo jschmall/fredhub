@@ -113,6 +113,9 @@ function crossingsAt(w) {
   return coveredHtml(crossingsUnder(shownCrossings(), px(w), px));
 }
 
+/** The box of a signal is longer than a small map: then the box scrolls. */
+const boxSize = () => ({ maxHeight: Math.max(160, M.map.getSize().y - 50) });
+
 /** The crossings layer, on. The hub can still be waiting for the list: then the next look, a minute later, asks again. */
 async function showCrossings() {
   M.crossings.addTo(M.map);
@@ -278,7 +281,7 @@ export async function loadWaysides() {
     if (x.lat == null || x.lon == null) continue;
     const st = wsState(x), [color, what] = WS_STATES[st];
     L.circleMarker([x.lat, x.lon], { radius: 6, color: "#111827", weight: 1, fillColor: color, fillOpacity: st === "none" ? 0.3 : 0.95 })
-      .bindTooltip(`${esc(siteName(x))} · ${what}`).bindPopup(() => wsPopup(x) + crossingsAt(x)).addTo(M.waysides);
+      .bindTooltip(`${esc(siteName(x))} · ${what}`).bindPopup(() => wsPopup(x) + crossingsAt(x), boxSize()).addTo(M.waysides);
   }
 }
 
@@ -355,7 +358,7 @@ function drawLineWaysides() {
     for (const w of waysides) {
       if (w.lat == null || w.lon == null) continue;
       L.marker([w.lat, w.lon], { icon: wsIcon(w), alt: siteName(w), keyboard: false })
-        .bindTooltip(`<b>${esc(siteName(w))}</b><br>${esc(sides)}`, { className: "ws-lbl" }).bindPopup(() => wsPopup(w, line) + crossingsAt(w)).addTo(M.waysides);
+        .bindTooltip(`<b>${esc(siteName(w))}</b><br>${esc(sides)}`, { className: "ws-lbl" }).bindPopup(() => wsPopup(w, line) + crossingsAt(w), boxSize()).addTo(M.waysides);
     }
   }
 }

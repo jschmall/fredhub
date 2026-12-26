@@ -26,6 +26,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - A receiver that you did not set up does not count as "does not report" any more, and gives no warning on the pages.
   Before, a new fredhub showed "3 receivers do not report" and "They come back automatically".
 - Live map: when a signal covers a rail crossing, the box of the signal has a button that opens the crossing.
+  On a phone, the box of a signal scrolls. Before, it was longer than the map.
 - Trains: a train gets no length when its signals stayed at stop for a long time after it. Before, the data had lengths of 9 to 12 miles.
   Trains that are already in the list keep their values. A very short train shows "less than 0.1 miles", not "less than 0 miles".
 - The import of a data pack refuses mileposts that are not in the order of the track. Before, only `scripts/data-pack.py` did this check.
