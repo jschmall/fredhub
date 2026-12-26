@@ -1,9 +1,11 @@
-//! JSON-lines outputs: stdout, UDP, TCP client (with reconnect).
+//! JSON-lines outputs: stdout, UDP, TCP client (with reconnect), and the web port.
 
+use crate::web::Web;
 use anyhow::{bail, Context, Result};
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::mpsc::{channel, sync_channel, Receiver, SyncSender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Messages waiting for a slow output: about 1 minute of the busiest one (ITC, 15 a second).
@@ -19,6 +21,8 @@ pub const FLUSH_STOP: Duration = Duration::from_secs(3);
 pub enum Output {
     Stdout,
     Net(NetOutput),
+    /// The web port keeps the messages for its clients (`FREDD_HTTP`, not a part of `FREDD_OUTPUT`).
+    Web(Arc<Web>),
 }
 
 impl Output {
@@ -39,8 +43,8 @@ impl Output {
         })
     }
 
-    /// UDP/TCP outputs also carry periodic stats messages; stdout gets frames only.
-    pub fn is_network(&self) -> bool {
+    /// All outputs but stdout also get the periodic stats messages.
+    pub fn wants_stats(&self) -> bool {
         !matches!(self, Output::Stdout)
     }
 
@@ -51,6 +55,7 @@ impl Output {
                 let _ = writeln!(o, "{line}").and_then(|_| o.flush());
             }
             Output::Net(n) => n.send(line),
+            Output::Web(w) => w.send(line),
         }
     }
 }

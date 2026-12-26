@@ -14,6 +14,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Added
 - Live page: a new fredhub without a receiver shows the first steps, with links to **What can I hear?** and **Setup**.
 - Hub API: each source in `/api/config` has `seen`. It is false when this receiver never sent something.
+- **Setting:** `FREDD_HTTP` opens a small web port in fredd: `/metrics` for Prometheus, `/healthz`, and `/api/messages` with the latest messages as JSON.
+  It operates without the hub. The default is off. When it is on, `FREDD_OUTPUT` can be empty.
 - New guide `docs/use-the-data.md`: get the data into your own programs, Prometheus or alerts, also from fredd without the hub.
 - **What can I hear?** knows ACE, MARC, Sounder and Virginia Railway Express.
 - Data packs: a pack can have `any_order`, for a line whose group numbers are not in the order of the track.
