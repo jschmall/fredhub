@@ -12,6 +12,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ## [Unreleased]
 
 ### Added
+- Live: a train on a line without imported data has an estimated arrival time ("in about 6 minutes"). fredhub works it out from the usual time
+  between the signals and the pace of the train. A train that is late at the next signal gets no arrival time.
+- Hub API: on such a line, a train has `line.minutes_to_next` and `line.pace`.
 - Live page: a new fredhub without a receiver shows the first steps, with links to **What can I hear?** and **Setup**.
 - Hub API: each source in `/api/config` has `seen`. It is false when this receiver never sent something.
 - **Setting:** `FREDD_HTTP` opens a small web port in fredd: `/metrics` for Prometheus, `/healthz`, and `/api/messages` with the latest messages as JSON.
@@ -26,6 +29,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub API: `/api/config` has `files`, the hash of the web page files. `/api/tracks` and `/api/crossings` have an ETag.
 
 ### Changed
+- A signal site without a name shows as "Signal site 40", not as a number of 12 digits. The full number is in the technical details of the site.
 - The pages open faster on a slow connection. The browser keeps the page files, and loads the code of a page when you open the page.
 - An open page loads again by itself after an update of fredhub, also in the app on the Home Screen. Text that you write on a page is not lost:
   the page then waits until you open another page.

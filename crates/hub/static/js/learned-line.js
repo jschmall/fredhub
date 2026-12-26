@@ -3,7 +3,7 @@
 // an order has two ends, but no north or south. Pure: no DOM, testable with node.
 
 import { esc, fmtDate, fmtHm } from "./fmt.js";
-import { cap, count, shortSite } from "./words.js";
+import { cap, count, ownName, siteWord } from "./words.js";
 
 
 const WHY = {
@@ -19,13 +19,13 @@ const signalsHtml = (w, facing) => {
 
 /** One part of a line: its waysides in order, and its newest trains. */
 export function partHtml(p) {
-  const first = shortSite(p.waysides[0]), last = shortSite(p.waysides[p.waysides.length - 1]);
+  const first = siteWord(p.waysides[0]), last = siteWord(p.waysides[p.waysides.length - 1]);
   const unknown = (w) => (w.signals || []).filter((x) => !x.facing).map((x) => x.n).join(", ");
-  const rows = p.waysides.map((w) => `<tr class="row"><td class="c1"><b>${esc(shortSite(w))}</b></td><td data-l="Minutes">${Math.round(w.minutes)}</td>`
+  const rows = p.waysides.map((w) => `<tr class="row"><td class="c1"><b>${esc(cap(siteWord(w)))}</b></td><td data-l="Minutes">${Math.round(w.minutes)}</td>`
     + `<td data-l="To ${esc(last)}">${signalsHtml(w, "rising")}</td><td data-l="To ${esc(first)}">${signalsHtml(w, "falling")}</td>`
     + `<td data-l="Direction unknown">${unknown(w) || `<span class="muted">—</span>`}</td></tr>`).join("");
   const trains = (p.trains || []).slice(0, 5).map((t) => `<li>${esc(fmtDate(t.start_ms))}, ${esc(fmtHm(t.start_ms))} to ${esc(fmtHm(t.end_ms))}: towards ${esc(t.direction === "rising" ? last : first)}, past ${count(t.waysides, "signal site")}</li>`).join("");
-  const differs = (p.differs || []).map((d) => `<li>${esc(shortSite(d))}, signal ${esc(d.n)}: the trains show the other direction (${count(d.trains, "train")}). To use it: <code>${esc(d.n)}=${esc(d.learned)}</code></li>`).join("");
+  const differs = (p.differs || []).map((d) => `<li>${esc(cap(siteWord(d)))}${ownName(d) ? "" : ` (${esc(d.wiu)})`}, signal ${esc(d.n)}: the trains show the other direction (${count(d.trains, "train")}). To use it: <code>${esc(d.n)}=${esc(d.learned)}</code></li>`).join("");
   return `<p><b>${count(p.waysides.length, "signal site")} in order</b>, from ${esc(first)} to ${esc(last)}. ${count(p.trains_rising + p.trains_falling, "train")}: ${p.trains_rising} towards ${esc(last)}, ${p.trains_falling} towards ${esc(first)}.</p>`
     + (differs ? `<p class="bad">Not the same as the imported directions. fredhub uses the imported ones. To change one signal, write the value below in the column <code>signal_directions</code> of the file for signal sites:</p><ul>${differs}</ul>` : "")
     + (trains ? `<p>Newest trains:</p><ul>${trains}</ul>` : "")
@@ -49,7 +49,7 @@ export function learnedHtml(d, lines = []) {
     return `<h4>${esc(cap(label))} <span class="muted">Railroad ${esc(l.railroad)}, line ${esc(l.line)}</span></h4>`
       + (l.parts.length ? l.parts.map(partHtml).join("") : `<p>${STATE[l.state] || STATE.too_few_trains}</p>`)
       + (l.parts.length > 1 ? `<p>fredhub does not know how these ${l.parts.length} parts connect.</p>` : "")
-      + (groups.length ? `<p>Without a place in the order:</p><ul>${groups.map(([k, u]) => `<li>${u.map((w) => esc(shortSite(w))).join(", ")}: ${WHY[k]}</li>`).join("")}</ul>` : "");
+      + (groups.length ? `<p>Without a place in the order:</p><ul>${groups.map(([k, u]) => `<li>${esc(cap(u.map(siteWord).join(", ")))}: ${WHY[k]}</li>`).join("")}</ul>` : "");
   }).join("");
 }
 
