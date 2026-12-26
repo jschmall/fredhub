@@ -22,6 +22,9 @@ let seq = 0;
 let failed = false; // the page on screen could not load
 const errDetails = (e) => `<details><summary>Technical details</summary><p class="mono faint">${esc(e.message)}</p></details>`;
 
+const is404 = (e) => e.status === 404 || /: 404$/.test(e.message);
+const retry = () => { if (failed) render(); };
+
 async function render() {
   const to = redirectFor(location.hash);
   if (to) { location.replace(to); return; } // replace: Back does not bounce through the old route
@@ -49,10 +52,11 @@ async function render() {
     await P.render(r.params, r.query, $page);
   } catch (e) {
     if (n !== seq) return;
-    failed = true;
-    $page.innerHTML = /: 404$/.test(e.message) || e.status === 404
+    failed = !is404(e); // a hub that starts needs some time before it has everything
+    if (failed) setTimeout(() => { if (n === seq && !whenShown(retry)) retry(); }, 10_000);
+    $page.innerHTML = is404(e)
       ? `<section class="card placeholder"><h2>Not found</h2><div class="body"><p>fredhub does not have this item. fredhub deletes old data after some time.</p>${errDetails(e)}</div></section>`
-      : `<section class="card"><div class="body err-box"><p>fredhub cannot show this page now. Try again in one minute.</p>${errDetails(e)}</div></section>`;
+      : `<section class="card"><div class="body err-box"><p>fredhub cannot show this page now. It tries again automatically.</p>${errDetails(e)}</div></section>`;
   }
 }
 
@@ -88,7 +92,7 @@ onLive((m) => {
   // the pages that use the other messages subscribe themselves
 });
 onLiveState((up) => { renderConn(up); if (up) loadConfig(); });
-onReconnect(() => { if (failed) render(); });
+onReconnect(retry);
 
 PAGES[resolve(location.hash).page]?.load?.().catch(() => {}); // at the same time as the settings
 buildShell();

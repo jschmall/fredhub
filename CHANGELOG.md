@@ -28,6 +28,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - On a touch screen, buttons, filters and fold titles are at least 40 px high. The smallest letters on the pages are 11 px.
 
 ### Fixed
+- A page that fredhub cannot show, for example in the first seconds after a start, tries again automatically.
 - The pages notice a dead connection. After 30 seconds without a message they show "No connection", connect again and load the new data.
   Before, a page could show "Connected" and old data, for example after a phone changed its network.
 - On a phone, the top bar shows "No connection" when the page has no connection to fredhub. Before, only the "More" list showed it.
