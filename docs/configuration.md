@@ -1,8 +1,34 @@
 # Configuration
 
-The version of the images is `FREDHUB_VERSION` in the file `.env` next to `docker-compose.yml`: see [update](install.md#update).
+There are three places for settings:
 
-Set these as environment variables in `docker-compose.yml`, then run `docker compose up -d`. Each one is also a
+| Place | Settings |
+|---|---|
+| The page [Setup](#the-page-setup) | Position, name, time zone, map, speed units |
+| The file `.env` next to `docker-compose.yml` | The [usual settings](#the-file-env) of the example stack |
+| `docker-compose.yml` | All settings on this page |
+
+## The file .env
+
+[docker-compose.example.yml](../docker-compose.example.yml) reads these names from `.env`. [.env.example](../.env.example) has all of them, for one EOT dongle.
+They are not settings of fredd or fredhub: the compose file gives their values to the right container. After a change, run `docker compose up -d`.
+
+| Name | Without it | Sets |
+|---|---|---|
+| `FREDHUB_VERSION` | The version of the compose file | The version of both images: see [update](install.md#update) |
+| `FREDD_EOT_ENABLED`, `FREDD_HOT_ENABLED`, `FREDD_ITC_ENABLED` | `true` | `FREDD_ENABLED` of the service |
+| `FREDD_EOT_INPUT`, `FREDD_HOT_INPUT`, `FREDD_ITC_INPUT` | `rtlsdr:00000101`, `rtlsdr:00000102`, `rtlsdr:00000103` | `FREDD_INPUT` of the service |
+| `FREDD_GAIN` | `auto` | `FREDD_GAIN` of all receivers |
+| `FREDD_ITC_PPM` | `0` | `FREDD_PPM` of `fredd-itc` |
+| `FREDD_STATION` | `my-station` | `FREDD_STATION` of all receivers |
+| `FREDHUB_PORT` | `8080` | The port of the web page on your computer |
+| `FREDHUB_LIVE_DISTANCE_MI` | `15` | `FREDHUB_LIVE_DISTANCE_MI` |
+
+A compose file from version 0.38.1 or older reads only `FREDHUB_VERSION` and `FREDHUB_LIVE_DISTANCE_MI`.
+
+## The compose file
+
+Set the variables below as environment variables in `docker-compose.yml`, then run `docker compose up -d`. Each one is also a
 command-line option: `FREDD_GAIN` is `--gain`, `FREDHUB_DB` is `--db`. `fredd --help` and `fredhub --help` list them.
 An empty default means "not set". For on/off settings of fredd, `true`, `1`, `on` and `yes` are the same, and so are
 `false`, `0`, `off` and `no`.
@@ -140,7 +166,7 @@ With ITC at a busy site (1.2 million packets a day), the defaults need about 1.2
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FREDHUB_HTTP` | `0.0.0.0:8080` | Address of the web page, `/api/*`, `/metrics` and `/healthz`. To change the port on your computer, change `ports:` in the compose file instead |
+| `FREDHUB_HTTP` | `0.0.0.0:8080` | Address of the web page, `/api/*`, `/metrics` and `/healthz`. To change the port on your computer, set `FREDHUB_PORT` in `.env` instead |
 | `FREDHUB_UDP` | `0.0.0.0:5550` | Address that receives the messages of fredd |
 | `FREDHUB_INGEST_TOKEN` | | Secret word that turns on `POST /api/ingest` ([ITC beacons](technical/messages.md#itc-base-station-beacons) over HTTP) and the [imports](line-data.md#import) over HTTP. Empty: they are off |
 
