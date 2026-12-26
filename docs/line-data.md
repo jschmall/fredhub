@@ -256,7 +256,7 @@ five sites around a house. Read the pack before you give it to someone. If you a
 | `--confirmed name,milepost` | You state that these values are confirmed. See the [meaning of the word](technical/data-packs.md#the-pack). A milepost with `~` is never confirmed. Without this option, they are `inferred` |
 | `--revision N` | 1 for the first pack. Add 1 for each change |
 | `--name`, `--line`, `--area` | Only necessary if the script asks for them |
-| `--any-order` | Mileposts out of order give a warning, not an error. Use this only if the group numbers of the line are not in the order of the track |
+| `--any-order` | Mileposts out of order give a warning, not an error. `make` writes this in the pack, and fredhub then accepts it. Use this only if the group numbers of the line are not in the order of the track |
 
 The note of the line (`evidence`) and signal sites without a value do not go into the pack.
 

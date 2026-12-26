@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CROSSING_KEY, crossingAt, crossingName, crossingPopup, crossingRadius, crossingsOn, drawCrossings, keepCrossings, roadKind, selectCrossings, sizeCrossings } from "../static/js/crossings.js";
+import { CROSSING_KEY, coveredHtml, crossingsUnder, crossingAt, crossingName, crossingPopup, crossingRadius, crossingsOn, drawCrossings, keepCrossings, roadKind, selectCrossings, sizeCrossings } from "../static/js/crossings.js";
 
 const C = { id: "000001A", lat: 40.6, lon: -100.5, street: "Main St", highway: "Local", city: "Example City", railroad: "XR", road: true, estimated: false };
 
@@ -79,7 +79,24 @@ test("a click on the rail line over a crossing opens the box of the crossing; a 
   assert.match(opened[0], /Main St/);
   click(50, {});
   click(80, null);
+  // the box of a signal that covers the crossing: its button opens the box of the crossing
+  const el = {};
+  on.popupopen({ popup: { getElement: () => el } });
+  el.onclick({ target: { closest: () => ({ dataset: { crossing: "0" } }) } });
+  assert.equal(opened.length, 2);
+  assert.match(opened[1], /Main St/);
+  el.onclick({ target: { closest: () => null } });
   list = []; // the layer is off
   click(50, null);
-  assert.equal(opened.length, 1);
+  el.onclick({ target: { closest: () => ({ dataset: { crossing: "0" } }) } });
+  assert.equal(opened.length, 2);
+});
+
+test("a signal finds the crossings that it covers, the nearest first", () => {
+  const list = [{ ...C, x: 60 }, { ...C, street: "Oak <St>", x: 52 }, { ...C, x: 90 }];
+  const near = crossingsUnder(list, { x: 50, y: 0 }, (c) => ({ x: c.x, y: 0 }));
+  assert.deepEqual(near.map((n) => n.i), [1, 0]);
+  const h = coveredHtml(near);
+  assert.match(h, /data-crossing="1">Oak &lt;St&gt; \(rail crossing\)/);
+  assert.equal(coveredHtml([]), "");
 });
