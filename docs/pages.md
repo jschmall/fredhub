@@ -59,7 +59,7 @@ You can add fredhub to the Home Screen. It then opens in full screen, without th
 
 - The app needs a connection to your fredhub. It has no offline mode.
 - On an iPhone, the app does not share its settings with Safari. Select your theme and railroad colors again in the app.
-- After an update of fredhub, close the app and open it again.
+- After an update of fredhub, the app loads the new pages by itself. If it still shows the old version, close the app and open it again.
 
 ## When a page leaves something out
 
