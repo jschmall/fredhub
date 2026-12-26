@@ -116,6 +116,8 @@ The text on the pages is "On", "Late report", "No report" and "Disabled" for a r
 - **Change of mode** while a page is open: a banner says what changed and when ("The map of Live is off. The front device receiver (HOT) sent no report
   after 1:05 PM PST. The map comes back automatically."). The layout changes once, after the source has been down for the 5-minute window.
   Thus a short gap does not make the page jump.
+- **A receiver that was never set up** (`seen` is false in `/api/config`) gives no banner and does not count in the receiver status. If no
+  receiver was ever set up, the status is "No receiver yet", and Live shows the first steps in place of its lists.
 - **DPU** is on two receivers (457 band on fredd-eot, 452 band on fredd-hot). The DPU source counts as live when either band is live. The Receivers
   page says which band. DPU fields of a train are not hidden when one band is down. The Receivers page and the DPU section of the train
   then say "452 band not live".
@@ -217,6 +219,7 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
     The dots are above the rail lines, but their canvas takes no events. The map finds the crossing at the pointer, so a click on the line there
     opens the box of the crossing. The box shows the kind of road in words, from the FRA Crossing Inventory Guide. It shows no placeholder (`NA`, `TBD`)
 
+  A signal marker can cover a dot. Then the box of the signal has a button for each crossing under it.
   The control on the map is Map / Satellite. The buttons Radio towers and Rail crossings are below the map. A key has the signal names and the
   crossing dots. On a phone, the key is under these buttons. The crossing dots are larger at a high zoom (`crossingRadius`).
   A double tap zooms in (`js/double-tap.js`): Leaflet alone needs two taps within 200 ms when the browser sends no `dblclick`. On a narrow map, the controls hide while a box is open.
@@ -376,7 +379,7 @@ Files: `js/playback-model.js` (rules, no DOM), `js/playback-map.js`, `js/pages/p
 - **Receivers**: "Sends reports" and "Decoded messages" are two columns, from the last report only. The page makes no guess about a cause.
 - **USB radios and channels**: lines to copy. The hub cannot change fredd.
 - "Use the location of this browser" shows only on a secure page (HTTPS or localhost). Browsers have no location without it.
-- Links to this page: the menu, the reasons of an empty Live or Trains page while nothing is stored, and Receivers.
+- Links to this page: the menu, the first steps on Live, the reasons of an empty page for a receiver that is not set up, and Receivers.
 
 ## Visual system
 
@@ -493,7 +496,10 @@ The pages say so in the key and in the text boxes.
 | **760–1100 px** | One column, sidebar kept |
 | **< 760 px** | Phone: top bar + bottom tab bar, 10 px page padding. Tables become stacked rows (`table.cards`), and cells with no value are left out. The line diagram is hidden. The map is 240 px high |
 
-- Touch targets are at least 40 px high in the tab bar and filters. Popovers open on tap.
+- Touch targets are at least 40 px high: the tab bar, buttons, filters and fold titles (`@media (pointer: coarse)`). Popovers open on tap.
+- **Diagrams and graphs** (`js/fit.js`): one unit of the SVG is one pixel, because `widthFor` gives the width of the box to the function that draws.
+  Below a minimum width, the box scrolls sideways. `onWidth` draws again when the width of the window changes. `thin` leaves out labels that do not fit.
+- The smallest letters are 11 px.
 - The phone layout is designed first for Live and Trains.
 - **Home Screen app**: `manifest.webmanifest` (`display: standalone`, relative paths, so that a proxy can serve fredhub below a path) and the PNG icons in `icons/`.
   iOS uses `apple-touch-icon.png`, which must not have transparent parts. The icons are `icon.svg` on a full square, with the drawing at 86 %.

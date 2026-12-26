@@ -595,3 +595,56 @@ fn a_pack_of_the_script_gives_the_values_of_its_files() {
     };
     assert_eq!(line(&other), line(&files));
 }
+
+/// The same cases as `test_order` in scripts/test_data_pack.py: change both.
+#[test]
+fn mileposts_out_of_order_are_refused() {
+    let names = ["0", "1", "2", "3", "4"];
+    let order = |mps: &[f64], eq: &[(f64, f64)]| {
+        let rows: Vec<(&str, f64)> = names.iter().copied().zip(mps.iter().copied()).collect();
+        let eq: Vec<Equation> = eq
+            .iter()
+            .map(|&(back, ahead)| Equation { back, ahead })
+            .collect();
+        out_of_order(&rows, &eq).map(|[a, b]| (a.0, b.0))
+    };
+    let twice = [(120.5, 118.25)];
+    assert_eq!(order(&[], &[]), None);
+    assert_eq!(
+        order(&[3.0, 2.0, 1.0], &[]),
+        None,
+        "the numbers can go down"
+    );
+    assert_eq!(order(&[1.0, 2.0, 5.0, 4.0, 6.0], &[]), Some(("2", "3")));
+    assert_eq!(order(&[9.0, 2.0, 3.0, 4.0], &[]), Some(("0", "1")));
+    assert_eq!(order(&[6.0, 5.0, 7.0, 4.0], &[]), Some(("1", "2")));
+    // the numbers jump back: 118.25 to 120.5 are there twice
+    assert_eq!(order(&[117.0, 119.0, 120.0, 118.5, 121.0], &twice), None);
+    assert!(order(&[117.0, 119.0, 120.0, 118.5, 121.0], &[]).is_some());
+    assert_eq!(order(&[121.0, 118.5, 120.0, 119.0, 117.0], &twice), None);
+    assert!(order(&[117.0, 119.0, 116.0, 121.0], &twice).is_some());
+    // a gap in the numbers
+    assert_eq!(order(&[129.0, 132.0], &[(130.0, 131.75)]), None);
+
+    let mut d = db();
+    let mut p = pack();
+    let v = |x: f64, c: &str| json!({"value": x, "confidence": c, "source": "s1"});
+    let site = |w: &str, x: f64| json!({"wiu": w, "milepost": v(x, "inferred")});
+    p["sites"]
+        .as_array_mut()
+        .unwrap()
+        .extend([site("780299801403", 101.0), site("780299801603", 104.0)]);
+    let e = format!("{:#}", install(&mut d, &p).unwrap_err());
+    assert!(
+        e.contains("not in the order") && e.contains("780299801403 has 101"),
+        "{e}"
+    );
+    assert!(d.packs().unwrap().is_empty());
+    // a value that is unknown is not used
+    let mut q = p.clone();
+    q["sites"][2]["milepost"] = v(101.0, "unknown");
+    install(&mut d, &q).unwrap();
+    // not every line has its groups in order: the pack can say so
+    p["any_order"] = json!(true);
+    install(&mut d, &p).unwrap();
+}

@@ -1,7 +1,8 @@
 # Rail data packs
 
 > **Partly built.** The [export of one line](../line-data.md#export-a-line), the [script that makes a pack](../line-data.md#make-a-data-pack)
-> and the [import of a pack file](../line-data.md#data-packs) work. The rest is a plan. The owner approved the import with the recommendations of [choices](#choices) 2 to 7. Choices 1 and 8 are open. This work belongs to
+> and the [import of a pack file](../line-data.md#data-packs) work. The rest is a plan. The owner approved the import with the recommendations of [choices](#choices) 2 to 7. The packs are in [fredhub-packs](https://github.com/jschmall/fredhub-packs) (choice 1).
+> Choice 8 is open. This work belongs to
 > step 3 of the [roadmap](../roadmap.md). The format can change until the first pack is published.
 
 **Goal.** A person installs fredhub, and it gets the signal sites, directions and signal codes of the lines nearby without files made
@@ -71,6 +72,7 @@ files stay the way to edit and import by hand. This example is made up:
 | `format`, `kind`, `revision`, `license`, `railroad`, `line`, `name`, `area`, `sources`, `sites` | Necessary. `area` is south, west, north, east |
 | `rising`, `falling`, `first_signal` | All three, or none. `rising` and `falling` are one word in small letters. The meaning is that of [lines.tsv](../line-data.md#4-describe-the-line) |
 | `equations` | Optional: `"value": [{ "back": 120.5, "ahead": 118.25 }]` |
+| `any_order` | Optional: `true` when the group numbers of the line are not in the order of the track. Then the mileposts can have any order |
 | `wiu` | 12 digits. The railroad and the line in it are those of the pack. Each site is there once |
 | `milepost`, `position`, `name`, `layout`, `signal_directions` | Optional. A position is in the `area` |
 | `signal_directions` | Only the signals that do not follow the rule of `first_signal`: number (1 to 12) and `rising` or `falling` |
@@ -117,8 +119,8 @@ local ones stay.
    - a source for each value
    - no text that looks like an email or an internal address
 
-   The import also refuses incorrect numbers, positions out of the area and values without a source. The order of the mileposts and the
-   private text are only in the script. The script also refuses fields that the format does not have, because such a field can have
+   The import also refuses incorrect numbers, positions out of the area, mileposts out of order and values without a source. The check
+   for private text is only in the script. The script also refuses fields that the format does not have, because such a field can have
    private text. It gives a warning when two sites are farther apart than their mileposts, or when a source names OpenStreetMap and the
    license is not ODbL.
 4. A person reviews it. A value becomes `confirmed` only with the evidence above. Two contributors who used the same source are one source.
@@ -162,12 +164,12 @@ way, or left it empty, the export cannot know it.
 
 ## Choices
 
-The owner approved the import, which uses the recommendations of 2 to 7. **Choices 1 and 8 are open.** The owner must decide them before the first
+The owner approved the import, which uses the recommendations of 2 to 7. **Choice 8 is open.** The owner must decide it before the first
 pack is published.
 
 | # | State | Choice | Options | Recommendation |
 |---|---|---|---|---|
-| 1 | **Open** | Where do packs live, and with which license? | a) In this repository, MIT. b) In a repository of their own, ODbL. c) As b, but calculate the positions from NTAD geometry, which has no such condition | **b.** It is correct with positions from OpenStreetMap, and data can change without a release. c is possible later: nobody has measured its position error |
+| 1 | Decided: b | Where do packs live, and with which license? | a) In this repository, MIT. b) In a repository of their own, ODbL. c) As b, but calculate the positions from NTAD geometry, which has no such condition | **b.** It is correct with positions from OpenStreetMap, and data can change without a release. c is possible later: nobody has measured its position error |
 | 2 | Used | File format | a) JSON, one file for each line. b) The two TSV files with more columns. c) A SQLite file | **a.** Evidence for each value makes TSV wide. Git cannot show the changes of c |
 | 3 | Used: b. The button (c) is not built | How does a pack get to a hub? | a) In the image. b) The user imports a file. c) A button downloads all packs. d) Automatic updates | **b first, then c.** One download of everything does not tell the server which line is near. d would rebuild the trains without a question |
 | 4 | Used | Where does the hub keep pack values? | a) New tables beside the old ones. b) A source column in the old tables. c) Only files, read at each start | **a.** Existing data stays as it is and becomes "local". An older version ignores the new tables, so a rollback works. The code that reads sites must change in one place: a view |
@@ -179,7 +181,7 @@ pack is published.
 ## Order of work
 
 1. Export of one line. **Built.**
-2. The script that makes a pack and does a check of it. **Built.** It has no default license, because choice 1 is open.
+2. The script that makes a pack and does a check of it. **Built.** It has no default license, because a person can also make a pack for other uses.
 3. Storage, the order of values, and import of a pack file, with choices 2 to 7. **Built**, before step 2.
-4. After choices 1 and 8: the list of packs, selection by location, the download button.
+4. After choice 8: the list of packs, selection by location, the download button.
 5. Signal codes in packs, after the first evidence for a second railroad.

@@ -219,7 +219,8 @@ a route is set.
   (`position_error_m`, default 0.2 mi) and 4 s per passage.
 - *Length*: there are two methods. Both are "estimated" with an error.
   - Block clearing: (signal behind back to proceed at wayside k - head at k+1) x speed, for the pairs at the station. It never goes across a
-    missing wayside (group numbers that are not neighbors).
+    missing wayside (group numbers that are not neighbors). A pair that gives more than 4 miles does not count: something held the signal
+    after the train.
   - Rear device: (EOT closest approach - head at the station) x speed.
 - *Rear clears*: only a clear that is the rear passing gives the length, the rear, and the end of the track's part of the span
   (`waysides[].clear_rear`).

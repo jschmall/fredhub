@@ -6,12 +6,14 @@
 // train messages on the live socket reload the page's data, at most every 10 s; the lanes move
 // on every minute.
 
+import { onWidth, widthFor } from "../fit.js";
 import { api, onLive, onReconnect } from "../api.js";
 import { every, reloader, whenShown } from "../hidden.js";
 import { esc, errorHtml, fmtHm, stationName } from "../fmt.js";
 import { cap } from "../words.js";
 import { signalKey } from "../line-view.js";
 import { sources, config } from "../store.js";
+import { whyOff } from "../sources.js";
 import { CODES_UNKNOWN, codesUnknown, emptyHtml, emptyList, signalReason } from "../empty.js";
 import { emptyFacts } from "../empty-data.js";
 import { copyFrom } from "../copy.js";
@@ -20,7 +22,7 @@ import { firstSignals, learnedHtml } from "../learned-line.js";
 import { exportHtml, exportRows } from "../line-export.js";
 import { checkHtml, packsHtml, refusal } from "../packs.js";
 import {
-  RANGES, FILTERS, rangeOf, view, notLiveText, lanesModel, lanesSvg, lanesLegend, tableRows, filterRows,
+  RANGES, FILTERS, rangeOf, view, notLiveText, lanesModel, lanesSize, lanesSvg, lanesLegend, tableRows, filterRows,
   filterCounts, tableHtml, detailHtml,
 } from "../waysides-model.js";
 
@@ -236,7 +238,7 @@ function draw() {
   const nl = notLiveText(v);
   el.querySelector("#ws-banner").hidden = !nl;
   el.querySelector("#ws-banner").textContent = nl || "";
-  const m = lanesModel(hist, { now });
+  const m = lanesModel(hist, { now, size: lanesSize(widthFor(el.querySelector("#ws-lanes"), { min: 300 })) });
   const rows = tableRows(list, hist);
   el.querySelector("#ws-sub").textContent = "Each row is one signal site. The colors show what the signals showed.";
   el.querySelector("#ws-lanes").innerHTML = m.lanes.length
@@ -261,7 +263,7 @@ function draw() {
   putDetail(side, detailHtml(w && { ...w, changes_24h: rows.find((x) => x.wiu === w.wiu)?.changes_24h }, h, one, v, { names: nm, now, rangeLabel: "last 24 hours" }));
   side.hidden = narrow() && !w;
   el.querySelector("#ws-hidden").innerHTML = v.hidden.includes("eot")
-    ? `Not shown: the rear devices of the trains. This receiver does not report. <a href="#/decoders">See Receivers →</a>`
+    ? `Not shown: the rear devices of the trains. ${whyOff(sources.get(), ["eot"])} <a href="#/decoders">See Receivers →</a>`
     : "";
 }
 
@@ -299,6 +301,7 @@ function bind() {
 function follow(key, load) {
   reloadPage = async () => { if (onScreen(key)) await load(); };
   unsub.push(sources.subscribe(() => (onScreen(key) ? draw1(key) : stop())));
+  unsub.push(onWidth(() => draw1(key)));
   unsub.push(onLive((m) => {
     if (!onScreen(key)) return stop();
     if (m.kind === "wayside" || m.kind === "train") reload.soon(10_000);
@@ -379,7 +382,7 @@ export async function renderWaysidePage(page, wiu) {
     const v = view(sources, d.h);
     const now = Date.now();
     const nm = names(d.h);
-    const m = lanesModel(d.h, { now });
+    const m = lanesModel(d.h, { now, size: lanesSize(widthFor(page, { min: 300, pad: 30 })) });
     const nl = notLiveText(v);
     putDetail(page, `${nl ? `<p class="banner">${esc(nl)}</p>` : ""}<div class="stack">
       ${detailHtml(d.w, d.h.waysides?.[0], d.h, v, { names: nm, now, page: true, rangeLabel: "last 24 hours" })}

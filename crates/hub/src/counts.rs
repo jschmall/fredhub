@@ -118,6 +118,17 @@ impl Db {
         Ok(())
     }
 
+    /// Is a message stored of EOT, HOT, ITC and DPU? In this order. From the visits for EOT and HOT: there are
+    /// few of them, and `frames` has no index that starts with the kind.
+    pub fn stored_sources(&self) -> Result<[bool; 4]> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM passes WHERE frames > 0), EXISTS(SELECT 1 FROM passes WHERE hot_frames > 0),
+                    EXISTS(SELECT 1 FROM itc_packets), EXISTS(SELECT 1 FROM dpu_messages)",
+            [],
+            |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]),
+        )?)
+    }
+
     /// The totals of `/api/stats`, with the messages from `c`. The passes change after they are
     /// stored, so they are counted each time; there are few of them.
     pub fn totals_with(&self, c: &Counts) -> Result<Totals> {
@@ -163,6 +174,20 @@ impl Db {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn stored_sources_tell_each_receiver_apart() {
+        let mut db = Db::open(":memory:", 1_000).unwrap();
+        assert_eq!(db.stored_sources().unwrap(), [false; 4]);
+        db.insert(1, json!({"type": "hot", "hot": {"unit_addr": 7}}))
+            .unwrap();
+        assert_eq!(db.stored_sources().unwrap(), [false, true, false, false]);
+        db.insert(2, json!({"type": "eot", "eot": {"unit_addr": 7}}))
+            .unwrap();
+        let m = json!({"channel_hz": 220_137_500, "mode": "HR", "link_type": 5, "len": 3, "payload": "00"});
+        db.insert_itc_packet(3, 3, &m).unwrap();
+        assert_eq!(db.stored_sources().unwrap(), [true, true, true, false]);
+    }
 
     #[test]
     fn the_kept_numbers_follow_the_database() {

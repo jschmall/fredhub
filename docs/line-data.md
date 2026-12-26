@@ -11,8 +11,8 @@ signal sites from the trains after some days. Then it shows the trains, with a d
 **Confirmed on one Union Pacific line only.** On other railroads the codes of the signals have no known meaning, so
 fredhub cannot find trains from them yet, also with line data. See [itc-railroads.md](technical/itc-railroads.md).
 
-There is no finished data to download yet. If another person gives you a [data pack](#data-packs) of your line, import it. Else you make two
-text files:
+A [data pack](#data-packs) has the finished data of one line. The public collection is [fredhub-packs](https://github.com/jschmall/fredhub-packs). It has no packs yet.
+If there is no pack of your line, you make two text files:
 
 | File | One row for each | Tells fredhub |
 |---|---|---|
@@ -198,8 +198,8 @@ curl -OJ 'http://<hub>:8080/api/itc/lines/export?line=802:999'          # &notes
 
 ## Data packs
 
-A data pack is one JSON file with the mile markers, positions and directions of one line, made by another person. There is no public
-collection of packs yet. The file format is in [data-packs.md](technical/data-packs.md#the-pack).
+A data pack is one JSON file with the mile markers, positions and directions of one line, made by another person. The public
+collection is [fredhub-packs](https://github.com/jschmall/fredhub-packs), with the ODbL 1.0 license. It has no packs yet. The file format is in [data-packs.md](technical/data-packs.md#the-pack).
 
 **Import:** open **Signals**, **Rail information**, **Data packs**. Select the file, type the import token (`FREDHUB_INGEST_TOKEN`) and select
 **Check the file**. The page shows what changes. Then select **Install**. Without the token, use the command:
@@ -237,7 +237,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST 'http://<hub>:8080/api/itc/packs/
 five sites around a house. Read the pack before you give it to someone. If you are not sure, do not give it.
 
 1. Export the line. Remove the rows that are not for others from the file of the signal sites.
-2. Select a license for the pack. The script has no default. If the positions come from OpenStreetMap, its license (ODbL 1.0) can apply to the pack.
+2. Select a license for the pack. The script has no default. A pack for fredhub-packs always has `ODbL-1.0`. If the positions come from OpenStreetMap, its license (ODbL 1.0) can apply to the pack.
    See [Licenses of the source data](technical/data-packs.md#licenses-of-the-source-data).
 3. Make the pack. This example is made up:
 
@@ -256,12 +256,14 @@ five sites around a house. Read the pack before you give it to someone. If you a
 | `--confirmed name,milepost` | You state that these values are confirmed. See the [meaning of the word](technical/data-packs.md#the-pack). A milepost with `~` is never confirmed. Without this option, they are `inferred` |
 | `--revision N` | 1 for the first pack. Add 1 for each change |
 | `--name`, `--line`, `--area` | Only necessary if the script asks for them |
-| `--any-order` | Mileposts out of order give a warning, not an error. Use this only if the group numbers of the line are not in the order of the track |
+| `--any-order` | Mileposts out of order give a warning, not an error. `make` writes this in the pack, and fredhub then accepts it. Use this only if the group numbers of the line are not in the order of the track |
 
 The note of the line (`evidence`) and signal sites without a value do not go into the pack.
 
 **Do a check of a pack** that you received or changed: `scripts/data-pack.py check pack.json`. The check cannot tell if a position is true.
 It finds only typical private text, so it does not replace step 5.
+
+**Give a pack to others:** read the [guide of fredhub-packs](https://github.com/jschmall/fredhub-packs/blob/main/CONTRIBUTING.md) first. It has the permitted sources and tells how to send the pack.
 
 ## Locomotive numbers
 

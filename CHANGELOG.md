@@ -12,6 +12,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ## [Unreleased]
 
 ### Added
+- Live page: a new fredhub without a receiver shows the first steps, with links to **What can I hear?** and **Setup**.
+- Hub API: each source in `/api/config` has `seen`. It is false when this receiver never sent something.
+- **What can I hear?** knows ACE, MARC, Sounder and Virginia Railway Express.
+- Data packs: a pack can have `any_order`, for a line whose group numbers are not in the order of the track.
 - `/api/live` sends `{"kind":"alive"}` each 10 seconds. API clients can ignore it.
 - Hub API: `/api/config` has `files`, the hash of the web page files. `/api/tracks` and `/api/crossings` have an ETag.
 
@@ -20,10 +24,22 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - An open page loads again by itself after an update of fredhub, also in the app on the Home Screen. Text that you write on a page is not lost:
   the page then waits until you open another page.
 
+### Changed
+- The track diagram, the signal history and the graphs are drawn for the width of your screen. Their letters keep the same size on a phone, a tablet and a computer.
+  Before, the letters were smaller than 6 px on many phones and tablets. The signal history fits on a phone without a sideways scroll.
+- On a touch screen, buttons, filters and fold titles are at least 40 px high. The smallest letters on the pages are 11 px.
+
 ### Fixed
 - The pages notice a dead connection. After 30 seconds without a message they show "No connection", connect again and load the new data.
   Before, a page could show "Connected" and old data, for example after a phone changed its network.
 - On a phone, the top bar shows "No connection" when the page has no connection to fredhub. Before, only the "More" list showed it.
+- A receiver that you did not set up does not count as "does not report" any more, and gives no warning on the pages.
+  Before, a new fredhub showed "3 receivers do not report" and "They come back automatically".
+- Live map: when a signal covers a rail crossing, the box of the signal has a button that opens the crossing.
+  On a phone, the box of a signal scrolls. Before, it was longer than the map.
+- Trains: a train gets no length when its signals stayed at stop for a long time after it. Before, the data had lengths of 9 to 12 miles.
+  Trains that are already in the list keep their values. A very short train shows "less than 0.1 miles", not "less than 0 miles".
+- The import of a data pack refuses mileposts that are not in the order of the track. Before, only `scripts/data-pack.py` did this check.
 
 ## [0.38.1] - 2026-12-25
 

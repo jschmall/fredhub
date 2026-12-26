@@ -5,7 +5,7 @@
 
 import { esc, fmtDate, fmtHm } from "./fmt.js";
 import { RECEIVERS, cap, count } from "./words.js";
-import { ALL, MAIN } from "./sources.js";
+import { ALL, MAIN, isSeen, noneSeen } from "./sources.js";
 import { noLineWhy } from "./line-view.js";
 import { storedOf } from "./decoders-model.js";
 
@@ -24,6 +24,7 @@ function after(ms, now) {
 /** Why nothing came from receiver `k`, or null when it is on and its messages are stored (or the counts are not loaded). */
 export function receiverReason(src, k, facts = null, now = Date.now()) {
   if (!src.isLive(k)) {
+    if (!isSeen(src.get(), k)) return reason(`${rx(k)} is not set up.`, SETUP_LINK);
     const last = src.get().src[k].last_ms;
     return reason(last != null ? `${rx(k)} sent no report after ${after(last, now)}.` : `${rx(k)} sent no report after fredhub started.`, RECEIVERS_LINK);
   }
@@ -57,6 +58,7 @@ export const locoReason = (src, facts, now) => receiverReason(src, "itc", facts,
 
 /** Why there are no trains: each main receiver with a problem, then the signals, then the rail information. */
 export function trainReasons(src, facts, now) {
+  if (noneSeen(src.get())) return [reason("fredhub has no receiver yet.", SETUP_LINK)];
   // nothing stored at all: a new installation
   const none = facts?.stats && Object.values(storedOf(facts.stats)).every((n) => !n) ? [reason("fredhub has no messages yet. The page Setup helps you with a new installation.", SETUP_LINK)] : [];
   if (ALL.every((k) => src.get().src[k].last_ms == null)) return [reason("No receiver sent a report after fredhub started.", RECEIVERS_LINK), ...none];
@@ -66,6 +68,13 @@ export function trainReasons(src, facts, now) {
   if (!itc && facts?.line && !facts.line.line) out.push(reason(`${noLineWhy(facts.line)} Thus, fredhub cannot find trains from the signals.`, RAIL_LINK));
   return [...out.filter(Boolean), ...none];
 }
+
+/** The first steps of a new installation, in place of the empty lists of Live. `placed`: the position is set. */
+export const startHtml = (placed) => `<div class="body start"><p>fredhub has no receiver yet.</p><ol>
+<li><a href="#/coverage">Find out what you can hear →</a></li>
+<li><a href="#/setup">Set the position of your antenna →</a>${placed ? ' <span class="muted">Done.</span>' : ""}</li>
+<li><a href="#/setup">Connect a receiver →</a></li></ol>
+<p class="muted">This page shows trains when a receiver sends its first report.</p></div>`;
 
 /** The body of an empty list: what is empty (`lead`, HTML), then the reasons. */
 export function emptyHtml(lead, reasons = []) {
