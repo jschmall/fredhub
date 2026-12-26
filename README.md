@@ -6,12 +6,19 @@
 </h1>
 
 fredhub receives the radio messages that freight trains send, and shows the trains in a web page.
-It needs a computer with Docker and one to three low-cost USB radio receivers (RTL-SDR dongles).
+It needs a Linux computer with Docker, and one to three low-cost USB radio receivers (RTL-SDR dongles).
 
-![Live page: one train just passed, one is on the way (demo data)](docs/screenshots/live.png)
+![Live page on a computer: one train is on the way, one just passed (demo data)](docs/screenshots/live.png)
 
-*Demo data: the trains, the line and the place are made up. Positions like these work on one real line today:
-[see below](#will-it-work-where-i-live). Map © OpenStreetMap contributors.*
+| Live on a phone | One train |
+|---|---|
+| <img src="docs/screenshots/live-phone.png" alt="Live page on a phone (demo data)" width="240"> | <img src="docs/screenshots/train-phone.png" alt="Train details page on a phone (demo data)" width="240"> |
+
+*Demo data: the trains, the line, the place and the map are made up. Positions like these work on one real line today:
+[see below](#what-works-where).*
+
+[What works where](#what-works-where) · [Hardware](#hardware) · [Get started](#get-started) · [App on your phone](#app-on-your-phone) ·
+[Update](#update) · [Settings](#settings) · [Documents](#documents) · [How to help](#how-to-help)
 
 If you know ADS-B: **fredd** is the decoder (as dump1090 or acarsdec), and **fredhub** is the web page and the
 history (as tar1090 or acarshub). fredhub only receives.
@@ -25,57 +32,34 @@ history (as tar1090 or acarshub). fredhub only receives.
 | **DPU** (distributed power) | The first locomotive controls other locomotives in the same train. | 452.925, 452.950, 457.925, 457.950 MHz |
 | **ITC** (train-control radio) | The network behind Positive Train Control (PTC): locomotives, radio towers and signals. | 220 MHz band |
 
-## Features
+## What works where
 
-**Live trains**
-- Trains near you now, updated as messages arrive *(any receiver)*
-- Where each train is, when it arrives, and a track diagram *(ITC; work in progress outside the first line)*
-- The same on a map *(EOT + HOT + ITC, all three; work in progress outside the first line)*
+All development and tests used **one receiver site**, near one Union Pacific line.
 
-**History**
-- A list of trains, with search, filters and a CSV file *(any receiver)*
-- Speed from the Doppler shift of the EOT signal, when the train passes clearly *(EOT)*
-- Direction, speed and length from the signals that the train passed *(ITC; work in progress outside the first line)*
-- Brake air pressure and motion at the rear of the train *(EOT)*
+| What you get | Dongle | Anywhere in the United States | On that one line |
+|---|---|---|---|
+| **What can I hear?**: the railroads near a place, and what you can probably receive | None | Yes | Yes |
+| Trains near you, from the rear device: brake air pressure, motion, history | EOT | Should work where freight trains run. Not yet confirmed at a second site | Yes |
+| Commands to the rear device | HOT | The same | Yes |
+| Throttle and brake data of remote locomotives | EOT or HOT | The same | Yes |
+| Radio towers and messages of the train-control radio | ITC | Should work where railroads use ITC. Your area can use other channels | Yes |
+| Locomotive numbers | ITC | Tested with Union Pacific and Amtrak only. Others can be missing or wrong | Yes |
+| What each signal shows | ITC | Union Pacific only. Others show code numbers | Yes |
+| Train positions, arrival times, direction, speed, length, map and track diagram | ITC. The map needs all three | **Not yet** | Yes, with rail information |
 
-**Equipment**
-- Each EOT device, with its trains *(EOT)*
-- Locomotive numbers *(ITC; tested with Union Pacific and Amtrak only)*
-- Throttle and brake data of remote locomotives *(DPU, with the EOT or the HOT receiver)*
+**Rail information** tells where each signal of a line is. fredhub does not contain it, for any line. The maintainer made it for the one line.
+We want to collect it for more lines in [fredhub-packs](https://github.com/jschmall/fredhub-packs), which has no line yet. You can also
+[make it for your line](docs/line-data.md). This is work for advanced users, and today it gives positions on Union Pacific lines only.
 
-**Signals**
-- What each signal and switch shows now, and its history *(ITC; signal names for Union Pacific only)*
-- Radio towers, channels and message rates *(ITC)*
+- [Railroads](docs/railroads.md) shows what fredhub can read of each railroad.
+- Subways, and lines with ACSES (for example Amtrak's Northeast Corridor), are not supported.
+- A passenger train without an EOT device sends nothing on the EOT channel.
 
-**Receiver health**
-- Lost data, processor use and signal level of each receiver; a log of all messages *(any receiver)*
-
-**API**
-- [JSON over HTTP](docs/technical/http-api.md), a live WebSocket, and [Prometheus metrics](docs/technical/metrics.md) *(any receiver)*
-
-## Will it work where I live?
-
-All development and tests used **one receiver site**, near one Union Pacific line in the United States.
-
-| Part | What to expect |
-|---|---|
-| EOT, HOT, DPU | **Should work in most freight areas** of North America: the frequencies and formats are common. Not yet confirmed at a second site. |
-| ITC: towers and messages | Should work where railroads use ITC. The nine default channels can be different in your area. |
-| ITC: positions, arrival times, signal names | **Work on one Union Pacific line today, and not yet in your area.** Other lines and railroads are a work in progress. |
-| Other railroads (BNSF, CSX, NS, CN, CPKC) | Signals show code numbers, not names. Train positions do not work yet, and locomotive numbers can be missing or wrong. |
-| Subways, and lines with ACSES (Amtrak Northeast Corridor) | **Not supported.** |
-| Other continents | Not tested, and probably different systems. |
-
-**Positions and arrival times need rail information:** where each signal is, and what its codes mean. We are gathering it for
-other lines and railroads. Until it is ready, expect delays, gaps and mistakes. Without it, you still get the trains that
-fredhub hears, their EOT data and the signal messages. You do not get where a train is or when it arrives. The plan is in the
-[roadmap](docs/roadmap.md). Reports from other areas help most.
-
-A passenger train without an EOT device sends nothing on the EOT channel.
-
-**Start with one dongle for EOT.** It is the cheapest test.
+[The pages](docs/pages.md) tells what each page shows. The [roadmap](docs/roadmap.md) has the plan for other lines and railroads.
 
 ## Hardware
+
+**Start with one dongle for EOT.** It is the cheapest test.
 
 | Dongles | You receive | Antennas |
 |---|---|---|
@@ -87,37 +71,90 @@ A passenger train without an EOT device sends nothing on the EOT channel.
   ITC needs the accurate clock; EOT also works with a simpler dongle.
 - **Antenna:** vertical, outdoors or at a window, with a view to the tracks. A dipole with two arms of 16 cm (6.5 in) is good
   for 455 MHz, and with arms of 33 cm (13 in) for 220 MHz. Height helps more than gain.
-- **Computer:** Linux, amd64 or arm64, with Docker. Docker Desktop on Windows or macOS cannot pass a USB dongle through.
+- **Computer:** Linux, amd64 or arm64, with Docker and the Compose plugin. Docker Desktop on Windows or macOS cannot pass a USB dongle through.
 - An Airspy can replace the EOT and HOT dongles, and an existing rtl_airband channel can supply EOT:
   see [install.md](docs/install.md).
 
-## Quick start
+## Get started
 
-This installs the hub and one EOT receiver. It needs Docker with the Compose plugin.
+This installs the hub and one EOT receiver, with ready images.
+
+**1. Get the two example files:**
 
 ```sh
 mkdir fredhub && cd fredhub
 curl -fLo docker-compose.yml https://raw.githubusercontent.com/jschmall/fredhub/main/docker-compose.example.yml
+curl -fLo .env https://raw.githubusercontent.com/jschmall/fredhub/main/.env.example
 ```
 
-The example file starts three receivers. In `docker-compose.yml`:
+**2. Look at what you can hear.** This step needs no dongle:
 
-1. At `fredd-eot`, set `FREDD_INPUT: "rtlsdr:index=0"` (the first dongle).
-2. At `fredd-hot` and `fredd-itc`, set `FREDD_ENABLED: "false"`.
+```sh
+docker compose up -d fredhub
+```
+
+Open `http://<computer>:8080` and select **What can I hear?** Write a ZIP code or an address.
+
+**3. Connect the dongle and start the receiver.** The file `.env` is ready for one dongle that receives EOT:
 
 ```sh
 docker compose up -d
 ```
 
-**Check that it works:**
+After two minutes, `docker compose ps` shows all containers as "healthy". On the page **Receivers**, the EOT receiver is "On", and its
+processing speed is about 1.0.
 
-1. `docker compose ps`: after two minutes, all containers are "healthy".
-2. Open `http://<computer>:8080` and select **Receivers**. The EOT receiver is "On", and its processing speed is about 1.0.
-3. Open **Setup** to save your position, time zone and speed units. The page asks for a code from the log of fredhub.
-4. Wait for a train. Its first message appears on **Message log**, and the train on **Live**.
+**4. Open the page Setup.** Save your position, the name of the place, your time zone and the speed units. The page asks for a code:
+
+```sh
+docker compose logs fredhub | grep "setup code"
+```
+
+**5. Wait for a train.** Its first message appears on **Message log**, and the train on **Live**.
 
 No message after some trains passed? See [troubleshooting](docs/troubleshooting.md). To add dongles, read
-[install.md](docs/install.md). The web page has no password: do not put it on the open internet.
+[install.md](docs/install.md#rtl-sdr-dongles). The web page has no password: do not put it on the open internet.
+
+## App on your phone
+
+Open fredhub in the browser of your phone and add it to the Home Screen. It then opens in full screen, as an app. On an iPhone, use Safari:
+**Share**, then **Add to Home Screen**. The app needs a connection to your fredhub.
+[More, and the steps for Android](docs/pages.md#app-on-a-phone).
+
+## Update
+
+1. Read the [changelog](CHANGELOG.md). The mark **Database** or **Update** shows that a version needs more care.
+2. Make a backup:
+
+   ```sh
+   docker compose stop fredhub
+   docker compose cp fredhub:/data "./backup-$(date +%F-%H%M)"
+   ```
+
+3. In `.env`, set `FREDHUB_VERSION=X.Y.Z`. The versions are on the [releases page](https://github.com/jschmall/fredhub/releases).
+4. Get the images and start them:
+
+   ```sh
+   docker compose pull
+   docker compose up -d
+   ```
+
+[Install](docs/install.md#update) tells how to go back to the old version, and what to do with an older compose file.
+
+## Settings
+
+| Setting | Where | Meaning |
+|---|---|---|
+| Position, name, time zone, speed units, map | Page **Setup** | Applies after a restart, which fredhub does by itself |
+| `FREDD_EOT_ENABLED`, `FREDD_HOT_ENABLED`, `FREDD_ITC_ENABLED` | `.env` | `true` for each receiver that has a dongle |
+| `FREDD_EOT_INPUT`, `FREDD_HOT_INPUT`, `FREDD_ITC_INPUT` | `.env` | The dongle of the receiver. With two or more, use [serial numbers](docs/install.md#dongle-serial-numbers) |
+| `FREDD_GAIN` | `.env` | `auto`, or a value in dB |
+| `FREDD_ITC_PPM` | `.env` | [Frequency error](docs/install.md#frequency-error-itc) of the ITC dongle |
+| `FREDHUB_PORT` | `.env` | Port of the web page, usually `8080` |
+| `FREDHUB_VERSION` | `.env` | Version of the images |
+
+After a change in `.env`, run `docker compose up -d`. [Configuration](docs/configuration.md) has all settings, how long fredhub keeps data, and
+what it sends to other servers.
 
 ## Documents
 
@@ -131,6 +168,7 @@ No message after some trains passed? See [troubleshooting](docs/troubleshooting.
   [send a report](https://github.com/jschmall/fredhub/issues/new/choose). The second link also has a form for bugs and corrections.
 - Record for one day with one RTL-SDR: the [ITC capture kit](https://github.com/jschmall/itc-capture) shows how. Recordings from
   BNSF, CSX, NS, CN and CPKC lines help most.
+- Make the rail information of your line, and send it to [fredhub-packs](https://github.com/jschmall/fredhub-packs).
 - Help to find the meaning of the signal codes of your railroad: [what to send](docs/technical/itc-railroads.md#how-to-help).
 - Reports are public. Do not post live train positions, or your exact location.
 

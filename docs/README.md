@@ -5,7 +5,7 @@
 | Document | Content |
 |---|---|
 | [install.md](install.md) | Choose a setup, set dongle serial numbers, wideband SDRs, update, back up |
-| [configuration.md](configuration.md) | Every setting of fredd and fredhub |
+| [configuration.md](configuration.md) | The file `.env`, and every setting of fredd and fredhub |
 | [pages.md](pages.md) | What each web page shows and what it needs |
 | [railroads.md](railroads.md) | Which railroads fredhub can read today |
 | [use-the-data.md](use-the-data.md) | Send the data to your own programs, Prometheus or alerts, with examples. fredd without the hub |

@@ -278,12 +278,38 @@ mod tests {
                 continue;
             };
             if let (true, Some((_, vars))) = (key.starts_with("FREDD_"), out.last_mut()) {
-                let value = rest.split('"').next().unwrap().to_string();
+                let value = rest.split('"').next().unwrap();
+                // "${NAME:-value}": the value without a .env file
+                let value = value
+                    .strip_prefix("${")
+                    .and_then(|v| v.strip_suffix('}')?.split_once(":-"))
+                    .map_or(value, |(_, default)| default)
+                    .to_string();
                 vars.push((key.to_string(), value, off));
             }
         }
         out.retain(|(n, _)| n.starts_with("fredd"));
         out
+    }
+
+    /// Each name in .env.example is one that docker-compose.example.yml reads.
+    #[test]
+    fn example_env_names_are_in_the_compose_file() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let compose =
+            std::fs::read_to_string(format!("{root}/docker-compose.example.yml")).unwrap();
+        let env = std::fs::read_to_string(format!("{root}/.env.example")).unwrap();
+        let names: Vec<&str> = env
+            .lines()
+            .map(|l| l.strip_prefix("# ").unwrap_or(l))
+            .filter_map(|l| l.split_once('='))
+            .map(|(name, _)| name)
+            .filter(|n| n.starts_with("FRED") && !n.contains(' '))
+            .collect();
+        assert!(names.len() >= 11, "{names:?}");
+        for n in names {
+            assert!(compose.contains(&format!("${{{n}:-")), "{n}");
+        }
     }
 
     #[test]
