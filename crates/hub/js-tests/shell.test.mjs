@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { renderSources, renderVersion, setActive } from "../static/js/shell.js";
+import { renderConn, renderSources, renderVersion, setActive } from "../static/js/shell.js";
 import { fromConfig } from "../static/js/sources.js";
 
 const read = (f) => readFileSync(new URL(`../static/${f}`, import.meta.url), "utf8");
@@ -44,5 +44,19 @@ test("the chip \"Map off\" does not show on Playback, which has a map of its own
     assert.equal(chip.textContent, "Map off");
     renderSources(state(true));
     assert.equal(chip.textContent, "");
+  } finally { delete globalThis.document; }
+});
+
+test("without a connection the status says so, not that the receivers are on", () => {
+  const top = { innerHTML: "" };
+  globalThis.document = { querySelectorAll: (sel) => (sel === "[data-srcs]" ? [top] : []), getElementById: () => ({}), body: { dataset: {} } };
+  const now = Date.now(), on = { live: true, last_ms: now };
+  try {
+    renderSources(fromConfig({ now_ms: now, source_live_ms: 300000, sources: { eot: on, itc: on, hot: on } }, now));
+    assert.match(top.innerHTML, /All receivers are on/);
+    renderConn(false);
+    assert.match(top.innerHTML, /class="src down".*>No connection</);
+    renderConn(true);
+    assert.match(top.innerHTML, /All receivers are on/);
   } finally { delete globalThis.document; }
 });

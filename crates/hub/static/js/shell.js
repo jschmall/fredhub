@@ -3,7 +3,7 @@
 // clock in the station's zone, and the banner when the view drops to tables.
 
 import { esc, fmtClock, fmtHm, tip, zoneName } from "./fmt.js";
-import { bannerText, down, fullView, silent, statusText, statusTip } from "./sources.js";
+import { NO_CONNECTION, bannerText, down, fullView, silent, statusText, statusTip } from "./sources.js";
 import { PAGE_WORDS as W } from "./words.js";
 
 const I = {
@@ -55,7 +55,7 @@ export function buildShell() {
   return { closeMore: () => setMore(false) };
 }
 
-let nowNav = "", mapOff = false;
+let nowNav = "", mapOff = false, connUp = null, shown = null;
 /** The "Map off" chip. Not on Playback: that page has a map of its own, also while a receiver is off. */
 function showChip() {
   document.querySelectorAll("[data-mode-chip]").forEach((el) => { el.textContent = mapOff && nowNav !== "playback" ? "Map off" : ""; });
@@ -84,8 +84,10 @@ export function setIntro(text = "") { document.getElementById("page-intro").text
 
 /** The receiver status, the "Map off" chip and the banner, from the source state. */
 export function renderSources(s) {
+  shown = s;
+  const off = connUp === false; // then nobody knows what the receivers do
   document.querySelectorAll("[data-srcs]").forEach((el) => {
-    el.innerHTML = `<a class="src${silent(s).length ? " down" : ""}" href="#/decoders"${tip(statusTip(s), { link: true })}>${esc(statusText(s))}</a>`;
+    el.innerHTML = `<a class="src${off || silent(s).length ? " down" : ""}" href="#/decoders"${tip(off ? NO_CONNECTION.tip : statusTip(s), { link: true })}>${esc(off ? NO_CONNECTION.text : statusText(s))}</a>`;
   });
   mapOff = !fullView(s);
   showChip();
@@ -95,10 +97,12 @@ export function renderSources(s) {
   document.body.dataset.sourcesDown = down(s).join(",");
 }
 
-let connUp = null;
 /** Connection state and the clock ("Connected · 2:32 PM PST"). */
 export function renderConn(up) {
-  if (up !== undefined) connUp = up;
+  if (up !== undefined && up !== connUp) {
+    connUp = up;
+    if (shown) renderSources(shown);
+  }
   const t = fmtClock();
   document.querySelectorAll("[data-conn]").forEach((el) => {
     el.className = `conn ${connUp == null ? "wait" : connUp ? "" : "down"}`;

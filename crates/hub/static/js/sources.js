@@ -101,6 +101,8 @@ export function statusText(s) {
   const n = silent(s).length;
   return n ? `${count(n, "receiver")} ${n === 1 ? "does" : "do"} not report` : "All receivers are on";
 }
+/** The status while the page has no connection to the hub. */
+export const NO_CONNECTION = { text: "No connection", tip: "The page shows old data. It connects again automatically." };
 /** Text box of the status: the four receivers with their state. */
 export const statusTip = (s) => ALL.map((k) => `${rxName(k)}: ${isLive(s, k) ? "on" : "no report"}.`).join(" ");
 
