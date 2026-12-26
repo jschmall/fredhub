@@ -20,7 +20,7 @@ more technical terms.
 
 On a phone, the menu is a bar with Live, Trains, Equipment, Signals and More.
 
-The trains, lines and places in these pictures are made up. Map © OpenStreetMap contributors.
+The trains, lines, places and the map in these pictures are made up.
 
 ![Live page on a phone (demo data)](screenshots/live-phone.png)
 
