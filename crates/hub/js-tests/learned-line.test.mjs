@@ -18,9 +18,9 @@ test("the order, the facing and the trains, with the ends as names and no compas
   assert.match(h, /Example sub/);
   assert.match(h, /4 signal sites in order<\/b>, from CP &lt;A&gt; to CP Hilltop\. 17 trains: 9 towards CP Hilltop, 8 towards CP &lt;A&gt;/);
   assert.match(h, /towards CP Hilltop, past 4 signal sites/);
-  assert.match(h, /799900202003/); // "intermediate" is not a name
+  assert.match(h, /<b>Site 20</); // "intermediate" is not a name
   assert.match(h, /data-l="Direction unknown">1</);
-  assert.match(h, /799900205003: it shares almost no trains/);
+  assert.match(h, /<li>Site 50: it shares almost no trains/);
   assert.doesNotMatch(h, /<A>|bound|undefined|NaN/);
 });
 
