@@ -31,6 +31,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - On a touch screen, buttons, filters and fold titles are at least 40 px high. The smallest letters on the pages are 11 px.
 
 ### Fixed
+- **Setup** gives lines for the file `.env`. Before, it gave lines to add to the compose file. The example compose file already has these names,
+  so `docker compose` stopped with `mapping key "FREDD_ENABLED" already defined`. For an older compose file, the page tells which two lines to replace.
 - Install guide: each backup gets a folder of its own. Before, a second backup went into a folder inside the first one, and a restore gave you the old data.
 - A page that fredhub cannot show, for example in the first seconds after a start, tries again automatically.
 - The pages notice a dead connection. After 30 seconds without a message they show "No connection", connect again and load the new data.
