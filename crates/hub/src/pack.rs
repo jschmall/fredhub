@@ -237,7 +237,51 @@ struct Pack {
     falling: Option<Item<String>>,
     first_signal: Option<Item<Way>>,
     equations: Option<Item<Vec<Equation>>>,
+    /// The groups of this line are not in the order of the track: the mileposts can have any order.
+    #[serde(default)]
+    any_order: bool,
     sites: Vec<PackSite>,
+}
+
+/// The possible continuous mileposts, as [`crate::train_model::Line::cont`]. Two when the number is
+/// there twice (back above ahead).
+fn continuous(mp: f64, equations: &[Equation]) -> Vec<f64> {
+    let mut out = vec![mp];
+    for q in equations.iter().filter(|q| mp >= q.ahead) {
+        let moved: Vec<f64> = out.iter().map(|x| x - (q.ahead - q.back)).collect();
+        if mp > q.back {
+            out.clear();
+        }
+        out.extend(moved);
+    }
+    out
+}
+
+/// The first two sites whose mileposts are not in order, for the direction of most pairs. The
+/// same rule as `out_of_order` in scripts/data-pack.py. `rows` is in the order of the groups.
+fn out_of_order<'a>(
+    rows: &[(&'a str, f64)],
+    equations: &[Equation],
+) -> Option<[(&'a str, f64); 2]> {
+    let first = |sign: f64| {
+        let mut last = f64::NEG_INFINITY;
+        for (i, (_, mp)) in rows.iter().enumerate() {
+            let next = continuous(*mp, equations)
+                .into_iter()
+                .map(|c| sign * c)
+                .filter(|x| *x >= last - 1e-9)
+                .min_by(f64::total_cmp);
+            match next {
+                Some(x) => last = x,
+                None => return Some([rows[i - 1], rows[i]]),
+            }
+        }
+        None
+    };
+    let (up, down) = (first(1.0)?, first(-1.0)?);
+    let rises = rows.windows(2).filter(|w| w[1].1 > w[0].1).count();
+    let falls = rows.windows(2).filter(|w| w[1].1 < w[0].1).count();
+    Some(if rises >= falls { up } else { down })
 }
 
 /// A map in which a key that is there twice is an error (serde keeps the last one).
@@ -407,6 +451,29 @@ impl Pack {
             );
             ensure!(seen.insert(w), "site {w}: it is there twice");
             self.site(s).with_context(|| format!("site {w}"))?;
+        }
+        if !self.any_order {
+            self.order()?;
+        }
+        Ok(())
+    }
+
+    /// The group and device number in the wiu give the order along the track.
+    fn order(&self) -> Result<()> {
+        let mut rows: Vec<(&str, f64)> = self
+            .sites
+            .iter()
+            .filter_map(|s| {
+                Some((
+                    s.wiu.as_str(),
+                    s.milepost.as_ref().filter(|m| m.used())?.value,
+                ))
+            })
+            .collect();
+        rows.sort_by_key(|r| &r.0[7..]);
+        let equations = self.equations.as_ref().map_or(&[][..], |e| &e.value);
+        if let Some([(w1, m1), (w2, m2)]) = out_of_order(&rows, equations) {
+            bail!("the mileposts are not in the order of the group numbers: site {w1} has {m1}, and the next site {w2} has {m2}");
         }
         Ok(())
     }

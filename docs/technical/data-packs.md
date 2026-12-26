@@ -71,6 +71,7 @@ files stay the way to edit and import by hand. This example is made up:
 | `format`, `kind`, `revision`, `license`, `railroad`, `line`, `name`, `area`, `sources`, `sites` | Necessary. `area` is south, west, north, east |
 | `rising`, `falling`, `first_signal` | All three, or none. `rising` and `falling` are one word in small letters. The meaning is that of [lines.tsv](../line-data.md#4-describe-the-line) |
 | `equations` | Optional: `"value": [{ "back": 120.5, "ahead": 118.25 }]` |
+| `any_order` | Optional: `true` when the group numbers of the line are not in the order of the track. Then the mileposts can have any order |
 | `wiu` | 12 digits. The railroad and the line in it are those of the pack. Each site is there once |
 | `milepost`, `position`, `name`, `layout`, `signal_directions` | Optional. A position is in the `area` |
 | `signal_directions` | Only the signals that do not follow the rule of `first_signal`: number (1 to 12) and `rising` or `falling` |
@@ -117,8 +118,8 @@ local ones stay.
    - a source for each value
    - no text that looks like an email or an internal address
 
-   The import also refuses incorrect numbers, positions out of the area and values without a source. The order of the mileposts and the
-   private text are only in the script. The script also refuses fields that the format does not have, because such a field can have
+   The import also refuses incorrect numbers, positions out of the area, mileposts out of order and values without a source. The check
+   for private text is only in the script. The script also refuses fields that the format does not have, because such a field can have
    private text. It gives a warning when two sites are farther apart than their mileposts, or when a source names OpenStreetMap and the
    license is not ODbL.
 4. A person reviews it. A value becomes `confirmed` only with the evidence above. Two contributors who used the same source are one source.

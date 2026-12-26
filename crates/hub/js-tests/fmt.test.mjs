@@ -86,6 +86,7 @@ test("lengths: about, less than, or not reliable", () => {
   assert.equal(f.lengthPhrase(1.62, 0.3), 'about 1.6 miles <span class="err">(±0.3)</span>');
   assert.equal(f.lengthPhrase(1, null), "about 1 mile");
   assert.equal(f.lengthPhrase(1.4, 1), "less than 2.4 miles"); // the error is half of the value or more
+  assert.equal(f.lengthPhrase(0.02, 0.02), "less than 0.1 miles"); // never "less than 0 miles"
   assert.equal(f.lengthPhrase(4.1, 0.2), null); // longer than a real train
   assert.equal(f.lengthPhrase(null), null);
 });

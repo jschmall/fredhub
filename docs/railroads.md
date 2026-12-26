@@ -42,23 +42,23 @@ A passenger train on the line of a freight railroad uses the signals of that rai
 |---|---|---|---|---|
 | Amtrak | `AMTK` | Partly | fredhub knows its locomotives, but not the signals on its own lines. Some lines have [other systems](#other-systems) | 1 |
 | Brightline | `BLF` | Not yet | Florida | 3 |
-| ACE (Altamont Corridor Express) | — | Not yet | California | 2 |
+| ACE (Altamont Corridor Express) | `ACEX` | Not yet | California | 2 |
 | Caltrain | `JPBX` | Not yet | California | 1, 2 |
 | COASTER (North County Transit District) | `SDNR` | Not yet | California | 1, 2 |
 | Denver RTD | `DRTD` | Not yet | Colorado | 2 |
-| MARC | — | Not yet | Maryland. Also uses ACSES | 2 |
+| MARC | `MARC` | Not yet | Maryland. Also uses ACSES | 2 |
 | Metra | `NIRC` | Not yet | Illinois | 1, 2 |
 | Metrolink | `SCAX` | Not yet | California | 1, 2 |
 | NJ Transit | `NJT` | Not yet | New Jersey, New York. Also uses ACSES | 2 |
 | Rail Runner Express | `NMRX` | Not yet | New Mexico | 1, 2 |
 | SEPTA | `SEPA` | Not yet | Pennsylvania. Also uses ACSES | 2 |
-| Sounder | — | Not yet | Washington | 2 |
+| Sounder | `SDRX` | Not yet | Washington | 2 |
 | South Shore Line | `NICD` | Not yet | Indiana, Illinois | 1, 2 |
 | SunRail | `CFCR` | Not yet | Florida | 1, 2 |
 | TEXRail | `TEXR` | Not yet | Texas | 2 |
 | Tri-Rail | `SFRC` | Not yet | Florida | 1, 2 |
 | Trinity Railway Express | `TRE` | Not yet | Texas | 2 |
-| Virginia Railway Express | — | Not yet | Virginia, District of Columbia | 2 |
+| Virginia Railway Express | `VREX` | Not yet | Virginia, District of Columbia | 2 |
 
 ## Other systems
 

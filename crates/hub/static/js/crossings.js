@@ -66,10 +66,20 @@ export function crossingAt(list, p, toPoint, reach = 11) {
   return best;
 }
 
+/** For the box of a marker that covers crossings: a button for each of them. `near`: [{ c, i }], with the place in the list. */
+export const coveredHtml = (near) => near.map(({ c, i }) => `<button type="button" class="linkish cross-link" data-crossing="${i}">${esc(crossingName(c))} (rail crossing) →</button>`).join("");
+
+/** The crossings of `list` that a marker at `p` covers, at most `reach` pixels from it, the nearest first. */
+export function crossingsUnder(list, p, toPoint, reach = 20) {
+  return list.map((c, i) => { const q = toPoint(c); return { c, i, d: Math.hypot(q.x - p.x, q.y - p.y) }; })
+    .filter((x) => x.d <= reach).sort((a, b) => a.d - b.d).slice(0, 3);
+}
+
 /**
  * The name and the box of the crossings. A crossing is always on a rail line, and the line has a label of its own. If the
  * dots were above the line in the usual way, their canvas would take each event of the map. So the map looks for the
- * crossing itself, also when the pointer is on the line. A marker (train, signal, tower) keeps its own clicks.
+ * crossing itself, also when the pointer is on the line. A marker (train, signal, tower) keeps its own clicks; the box of a
+ * signal has a button for each crossing under it (`coveredHtml`).
  * `list()` gives the crossings that are on the map now.
  */
 export function selectCrossings(L, map, list) {
@@ -84,12 +94,17 @@ export function selectCrossings(L, map, list) {
   };
   map.on("mousemove", (e) => show(at(e)));
   map.on("mouseout", () => show(null));
-  map.on("click", (e) => {
-    const c = at(e);
-    if (!c) return;
+  const open = (c) => {
     name.remove(); // the label of the line stays hidden: a tap opens it too
     // the box moves clear of the buttons at the top right, where there is room for that (else they hide: map.js)
     L.popup({ autoPanPaddingBottomRight: map.getSize().x > 500 ? [130, 5] : [5, 5] })
       .setLatLng([c.lat, c.lon]).setContent(crossingPopup(c)).openOn(map);
+  };
+  map.on("click", (e) => { const c = at(e); if (c) open(c); });
+  map.on("popupopen", (e) => {
+    e.popup.getElement().onclick = (ev) => {
+      const b = ev.target.closest("[data-crossing]"), c = b && list()[+b.dataset.crossing];
+      if (c) open(c);
+    };
   });
 }

@@ -117,7 +117,7 @@ export const MAX_LENGTH_MI = 4;
  */
 export function lengthPhrase(mi, err) {
   if (mi == null || mi > MAX_LENGTH_MI || mi <= 0) return null;
-  if (err != null && err >= mi / 2) return `less than ${num(mi + err, 1)} miles`;
+  if (err != null && err >= mi / 2) return `less than ${num(Math.max(0.1, mi + err), 1)} miles`;
   return `about ${num(mi, 1)} ${num(mi, 1) === "1" ? "mile" : "miles"}${err != null ? ` <span class="err">(±${num(err, 1)})</span>` : ""}`;
 }
 

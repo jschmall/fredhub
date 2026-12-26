@@ -414,6 +414,21 @@ fn a_missing_wayside_gives_no_length() {
 }
 
 #[test]
+fn held_signals_give_no_length() {
+    // each signal behind the train stays at stop for 16 minutes: 9 miles at 34 mph is not a train
+    let length = |clear_s: i64| {
+        let mut inp = inputs(vec![]);
+        run(&mut inp, true, 34.0, T0, clear_s);
+        let recs = build(&inp);
+        with_track(&recs)[0].clone()
+    };
+    let held = length(960);
+    assert!(held["length"]["block"].is_null(), "{}", held["length"]);
+    assert_eq!(held["none"]["length"], "no_block_clearing_at_station");
+    assert!(length(400)["length"]["block"]["miles"].as_f64().unwrap() > 3.7);
+}
+
+#[test]
 fn a_local_unit_is_no_candidate_for_every_train() {
     let notes = |r: &Value| -> Vec<String> {
         r["notes"]
