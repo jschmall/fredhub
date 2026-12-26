@@ -777,8 +777,9 @@ fn a_train_on_a_learned_route_on_the_live_page() {
     let eta = on_way["eta_s"].as_f64().unwrap();
     let error = on_way["eta_error_s"].as_f64().unwrap();
     assert!((eta - 30.0).abs() <= error && error < 90.0, "{on_way}");
-    assert_eq!(on_way["eta_ms"], h - 30_000 + (eta * 1000.0) as i64);
-    // the head time is known at the next site
+    let at = on_way["eta_ms"].as_f64().unwrap();
+    assert!((at - (h - 30_000) as f64 - eta * 1000.0).abs() <= 500.0); // eta_s is in whole seconds
+                                                                       // the head time is known at the next site
     let here = state(h + 2 * MIN + 45_000).unwrap();
     assert!(here["head_ms"].is_i64(), "{here}");
     assert_ne!(here["state"], "approaching");
@@ -1023,6 +1024,9 @@ fn prod_routes() {
     eprintln!("{} records (import {}): {c:#?}", got.len(), truth.len());
 }
 
+/// (way of the estimate, minutes left by it, estimate - real, late at the next site)
+type Guess = (usize, f64, f64, bool);
+
 /// Estimated arrivals on a learned route against the real ones, on a copy of a hub's stored changes
 /// (private; the file of `prod_waysides`). The route comes from the first days, the trains from the
 /// days after them. The import gives only the place of the receiver. Prints counts only.
@@ -1130,8 +1134,7 @@ fn prod_eta() {
         route.order.len(),
         trk.len()
     );
-    // (way of the estimate, minutes left by it, estimate - real, the rule to say nothing)
-    let mut rows: Vec<(usize, f64, f64, bool)> = Vec::new();
+    let mut rows: Vec<Guess> = Vec::new();
     for t in &trk {
         let Some((real, _)) = route.head_at(t, x) else {
             continue;
@@ -1194,7 +1197,7 @@ fn prod_eta() {
     };
     for (k, name) in ["usual", "pace", "half pace"].iter().enumerate() {
         eprintln!("{name}");
-        let of = |f: &dyn Fn(&(usize, f64, f64, bool)) -> bool| -> Vec<f64> {
+        let of = |f: &dyn Fn(&Guess) -> bool| -> Vec<f64> {
             rows.iter()
                 .filter(|r| r.0 == k && f(r))
                 .map(|r| r.2)
@@ -1213,7 +1216,7 @@ fn prod_eta() {
                 &format!("{lo}..{hi} left"),
                 of(&|r| !r.3 && r.1 > lo && r.1 <= hi),
             );
-            let band = |r: &&(usize, f64, f64, bool)| r.0 == k && !r.3 && r.1 > lo && r.1 <= hi;
+            let band = |r: &&Guess| r.0 == k && !r.3 && r.1 > lo && r.1 <= hi;
             let n = rows.iter().filter(band).count().max(1);
             let inside = |s: f64, c: f64| {
                 rows.iter()

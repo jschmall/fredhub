@@ -622,7 +622,7 @@ fn learned_eta(r: &Value, now: i64) -> Option<(f64, f64)> {
         return None;
     }
     let t = (l("minutes_left")? * pace - gone) * 60.0;
-    (t > 0.0).then(|| (t, ETA_MIN_ERROR_FRAC * t + ETA_MIN_ERROR_S))
+    (t > 0.0).then_some((t, ETA_MIN_ERROR_FRAC * t + ETA_MIN_ERROR_S))
 }
 
 /// Every active train at `now`, the newest evidence first.
