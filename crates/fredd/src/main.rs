@@ -10,6 +10,7 @@ mod record;
 mod rtl_device;
 mod soapy;
 mod watchdog;
+mod web;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -49,6 +50,11 @@ struct Args {
         default_value = "json:stdout"
     )]
     output: Vec<String>,
+
+    /// Address of a small web port, for example 0.0.0.0:8081: /metrics (Prometheus), /healthz and
+    /// /api/messages (the latest messages as JSON). No login. Empty = off. With it, --output may be empty.
+    #[arg(long, env = "FREDD_HTTP", default_value = "")]
+    http: String,
 
     /// Protocols to decode: eot, hot, or both ("eot,hot"). May be empty when --dpu or
     /// --probe is set (a dongle that only listens to those channels). "itc" (220 MHz PTC radio)
@@ -555,10 +561,15 @@ fn proto_name(p: Protocol) -> &'static str {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    let http = args.http.trim();
+    let http_on = !http.is_empty();
     let mut outputs: Vec<Output> = args
         .output
         .iter()
-        .map(|s| Output::parse(s.trim()))
+        .map(|s| s.trim())
+        // the web port alone is enough
+        .filter(|s| !(s.is_empty() && http_on))
+        .map(Output::parse)
         .collect::<Result<_>>()?;
     // SIGINT/SIGTERM end the loop, so sources (SDR streams, child processes) are closed cleanly.
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -567,9 +578,31 @@ fn main() -> Result<()> {
         ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed))
             .context("signal handler")?;
     }
+    let hb = watchdog::Heartbeat::new();
+    // files and stdin have no SDR call that can hang (stdin may legitimately wait)
+    let may_wait = args.input.starts_with("wav:") || args.input.starts_with("stdin:");
+    let web = if http_on {
+        let web = web::Web::new(
+            hb.clone(),
+            may_wait,
+            args.station.clone(),
+            args.name.clone(),
+        );
+        eprintln!("fredd: web port {}", web.listen(http)?);
+        outputs.push(Output::Web(web.clone()));
+        Some(web)
+    } else {
+        None
+    };
+    let set_state = |s: web::State| {
+        if let Some(w) = &web {
+            w.set_state(s);
+        }
+    };
     // A disabled fredd checks nothing else: its compose entry may name a protocol (itc)
     // that this version cannot decode yet.
     if !args.enabled {
+        set_state(web::State::Disabled);
         return run_disabled(&args, &outputs, &stop);
     }
     let dpu = parse_freqs("--dpu", &args.dpu)?;
@@ -627,9 +660,7 @@ fn main() -> Result<()> {
 
     let losses = Arc::new(input::Losses::default());
     let reconnects = Arc::new(AtomicU64::new(0));
-    let hb = watchdog::Heartbeat::new();
-    // files and stdin have no SDR call that can hang (stdin may legitimately wait)
-    if !(args.input.starts_with("wav:") || args.input.starts_with("stdin:")) {
+    if !may_wait {
         watchdog::spawn(
             hb.clone(),
             Duration::from_secs(args.watchdog_s),
@@ -884,6 +915,7 @@ fn main() -> Result<()> {
                 // Close the handle and reopen in-process with the same args, waiting longer each
                 // time (a quick close/reopen can find a SoapyRemote server still restarting).
                 eprintln!("fredd: {e}; closing the device");
+                set_state(web::State::Reconnecting);
                 drop(src);
                 hb.beat();
                 loop {
@@ -927,6 +959,10 @@ fn main() -> Result<()> {
             || matches!(&block, Block::Audio(a) if !a.is_empty())
         {
             attempts = 0;
+        }
+        // an SDR always sends samples, but a source of audio can be silent
+        if attempts == 0 && !matches!(&block, Block::Iq(v) if v.is_empty()) {
+            set_state(web::State::Ok);
         }
         if stop.load(Ordering::Relaxed) {
             eprintln!("fredd: stopping");
@@ -980,13 +1016,13 @@ fn main() -> Result<()> {
                 let power = c.back.as_mut().and_then(|(_, b)| b.take_power());
                 let s = c.stats();
                 let line = c.reporter.report(s, power, true, None);
-                for o in outputs.iter().filter(|o| o.is_network()) {
+                for o in outputs.iter().filter(|o| o.wants_stats()) {
                     o.send(&line);
                 }
             }
             if let Some((run, rep)) = &mut itc_run {
                 let line = rep.report(run.core_stats(), None, true, Some(run.stats_extra()));
-                for o in outputs.iter().filter(|o| o.is_network()) {
+                for o in outputs.iter().filter(|o| o.wants_stats()) {
                     o.send(&line);
                 }
             }
@@ -1068,7 +1104,7 @@ fn run_disabled(
             });
             let line = msg.to_string();
             eprintln!("fredd stats: {line}");
-            for o in outputs.iter().filter(|o| o.is_network()) {
+            for o in outputs.iter().filter(|o| o.wants_stats()) {
                 o.send(&line);
             }
             if let Some(path) = &args.status_file {

@@ -29,6 +29,7 @@ x-fredd: &fredd
 
 x-fredd-env: &fredd-env
   FREDD_OUTPUT: "json:udp:fredhub:5550"   # add ",json:stdout" to see every frame in `docker logs` (debugging)
+  # FREDD_HTTP: "0.0.0.0:8081"           # a web port in each fredd: metrics, health, latest messages (docs/use-the-data.md)
   FREDD_STATION: "${FREDD_STATION:-my-station}"
   FREDD_GAIN: "${FREDD_GAIN:-auto}"   # or a tuner gain in dB, e.g. 40.2
   FREDD_PPM: "0"

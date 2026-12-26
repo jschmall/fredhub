@@ -35,7 +35,7 @@ impl Heartbeat {
     }
 
     /// Time since the last beat.
-    fn age(&self) -> Duration {
+    pub fn age(&self) -> Duration {
         let now = self.start.elapsed().as_millis() as u64;
         Duration::from_millis(now.saturating_sub(self.last_ms.load(Ordering::Relaxed)))
     }

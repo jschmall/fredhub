@@ -1,7 +1,7 @@
 # Prometheus metrics
 
-`GET /metrics` on the port of the web page (8080), text format 0.0.4. The hub also reports for its decoders. fredd has no
-metrics page of its own.
+`GET /metrics` on the port of the web page (8080), text format 0.0.4. The hub also reports for its decoders. fredd can have
+[metrics of its own](#fredd), for use without the hub.
 
 ```yaml
 scrape_configs:
@@ -46,3 +46,39 @@ fredd starts.
 
 Useful alerts: no report for 5 minutes (`time() - fredhub_decoder_last_report_timestamp_seconds > 300`), and
 `fredhub_decoder_realtime_ratio < 0.98`.
+
+## fredd
+
+`GET /metrics` on the [web port of fredd](../use-the-data.md#the-web-port-of-fredd) (`FREDD_HTTP`). These names start with `fredd_`. Thus
+they do not mix with the metrics of the hub.
+
+These values are always current:
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `fredd_info{version, station, name}` | gauge | Always 1. The labels have the version, `FREDD_STATION` and `FREDD_NAME` |
+| `fredd_healthy` | gauge | 1 = `/healthz` answers 200 |
+| `fredd_enabled` | gauge | 1 = on, 0 = switched off (`FREDD_ENABLED=false`) |
+| `fredd_uptime_seconds` | gauge | Time since fredd started |
+| `fredd_messages_total{type}` | counter | Messages sent, for each type: `eot`, `hot`, `dpu`, `probe`, `itc`, `itc_packet` |
+| `fredd_last_message_timestamp_seconds{type}` | gauge | Time of the newest message. Not there before the first one |
+
+These values come from the last [stats message](messages.md#stats), with the label `channel`. They change each `FREDD_STATS_INTERVAL` seconds,
+and are not there if it is `0`. fredd leaves out a value that it does not know.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `fredd_last_report_timestamp_seconds` | gauge | Time of the stats message |
+| `fredd_realtime_ratio` | gauge | Seconds of signal for each second. 1.0 = no gaps |
+| `fredd_power_mean_dbfs`, `fredd_power_peak_dbfs` | gauge | Channel power in the last interval |
+| `fredd_frames_total` | counter | Decoded frames or packets |
+| `fredd_syncs_total` | counter | Start words seen (also from noise) |
+| `fredd_bch_failed_total` | counter | Frames that failed the check (EOT, HOT, DPU) |
+| `fredd_itc_crc_failed_total` | counter | ITC packets that failed the check |
+| `fredd_itc_offset_hz` | gauge | Mean carrier offset of the last ITC beacons |
+| `fredd_overflows_total` | counter | Times that samples were lost, 0.1 s or more at a time |
+| `fredd_lost_seconds` | gauge | All the lost time. An estimate, which can go down a little |
+| `fredd_reconnects_total` | counter | Times that the SDR was closed and opened again |
+| `fredd_cpu_percent` | gauge | Processor time of this fredd, in percent of one core |
+
+The counters start at 0 when fredd starts.

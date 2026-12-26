@@ -10,7 +10,7 @@ and each format is documented. fredd also operates alone, without fredhub.
 | Each decoded message, without the hub | [fredd alone](#fredd-alone) |
 | Trains, signals, locomotives and history | [The hub](#the-hub) |
 | An alert when there is a train | [The hub](#an-alert-when-there-is-a-train) |
-| Graphs and alerts about your receivers | [Prometheus](#prometheus) |
+| Graphs and alerts about your receivers | [Prometheus](#prometheus), or the [web port of fredd](#the-web-port-of-fredd) without the hub |
 
 fredd sees only single messages. It does not know which messages come from the same train. The hub puts them together. Thus an alert
 about a train must use the hub.
@@ -81,6 +81,75 @@ Use TCP for a log collector that accepts JSON lines. To see the lines, listen wi
 socat -u TCP-LISTEN:5561,reuseaddr,fork STDOUT
 ```
 
+### The web port of fredd
+
+The outputs above send the data. If your program must ask for the data, open the web port of fredd. It is off by default. To open it,
+set `FREDD_HTTP`:
+
+```sh
+FREDD_HTTP=0.0.0.0:8081
+```
+
+| Path | Content |
+|---|---|
+| `/metrics` | [Prometheus metrics](technical/metrics.md#fredd) |
+| `/healthz` | Answer 200 with `ok`, or with `disabled` for `FREDD_ENABLED=false`. Answer 503 with `starting`, `reconnecting` or `stalled` |
+| `/api/messages` | The latest messages, the oldest of them first |
+
+`/healthz` tells if the SDR sends samples. It does not tell if there are trains. If the SDR is not there when fredd starts, fredd stops, and
+the port does not answer.
+
+With Docker, a program in the same compose project can use `http://fredd-eot:8081`. For other computers, also add the port to the service:
+
+```yaml
+ports:
+  - "8081:8081"
+```
+
+Each fredd has its own web port. If you use more than one, give each a different port on the computer, for example `"8082:8081"`.
+
+The web port has no password. Open it only in your own network. If only programs on the same computer use it, set `127.0.0.1:8081`, or
+`"127.0.0.1:8081:8081"` for `ports` in Docker.
+
+**The latest messages.** The answer has the messages as fredd sends them, and the number `next`:
+
+```json
+{"next":1798264482613,"messages":[{"schema":1,"type":"eot","time":"2026-12-05T22:07:13.842Z", ...}]}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `type` | Only these types, with commas between them, for example `eot,hot` |
+| `limit` | 100 by default, at most 500 |
+| `after` | Only messages that are newer than this `next` of an earlier answer |
+
+To get each message one time, send the `next` of the last answer as `after`:
+
+```python
+import json
+import time
+import urllib.request
+
+FREDD = "http://192.0.2.20:8081"
+
+after = 0
+while True:
+    try:
+        with urllib.request.urlopen(f"{FREDD}/api/messages?after={after}", timeout=10) as answer:
+            data = json.load(answer)
+        for msg in data["messages"]:
+            print(msg["time"], msg["type"])
+        after = data["next"]
+    except (OSError, ValueError) as error:
+        print("no answer, trying again:", error)
+    time.sleep(10)
+```
+
+fredd keeps the last 500 messages of each type in memory. A restart of fredd deletes them. ITC can have 15 messages in one second.
+Thus ask for them each 10 seconds or more often, with `limit=500`.
+
+If you want only the web port, set `FREDD_OUTPUT` to an empty value.
+
 ### MQTT
 
 fredd has no MQTT output. `mosquitto_pub` can send its standard output to a broker, one MQTT message for each line:
@@ -145,6 +214,8 @@ while True:
 - Some alert services are on the internet. They then know when there is a train near you.
 
 ### Prometheus
+
+If you use fredd without the hub, use the [web port of fredd](#the-web-port-of-fredd).
 
 The hub has metrics at `/metrics`, also for each fredd that sends to it. [metrics.md](technical/metrics.md) lists them. These rules
 give an alert when a receiver does not report, or loses data:

@@ -54,6 +54,8 @@ Other documents: [protocols](protocols.md), [messages](messages.md), [HTTP API](
   crossings. Several sync captures run at the same time. Thus a false sync never hides a real frame.
 - **Outputs:** JSON lines to stdout, UDP and TCP, several at the same time (`-o json:udp:hub:5550,json:stdout`).
   - UDP and TCP send from threads of their own, with a queue of 1024 messages. Thus a slow network does not stop the decoder.
+  - The web port (`FREDD_HTTP`) is one more output. It keeps the last 500 messages of each type in memory, and the last stats message of each
+    channel. It has threads of its own, at most 16 connections, and 10 s for each. The decoder waits for no client.
   - UDP looks up the name of the hub for each message. When a lookup takes 1 s or more, fredd uses the last known address for 30 s.
 
 ### fredhub (web hub)

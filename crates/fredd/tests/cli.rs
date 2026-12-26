@@ -670,3 +670,124 @@ fn a_file_sends_every_message_over_udp_before_the_end() {
     }
     assert_eq!(eot_units(&got), (1..=120).collect::<Vec<u64>>());
 }
+
+/// GET from the web port of a running fredd: the status line and the body.
+fn get(addr: &str, path: &str) -> (String, String) {
+    use std::io::Read;
+    let mut c = std::net::TcpStream::connect(addr).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(c, "GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+    let mut s = String::new();
+    c.read_to_string(&mut s).unwrap();
+    let (head, body) = s.split_once("\r\n\r\n").unwrap();
+    (
+        head.lines().next().unwrap().to_string(),
+        body.trim_end().to_string(),
+    )
+}
+
+/// The address in the log line "fredd: web port ADDR" of a fredd started with port 0. The rest of
+/// the log is read too, so that fredd never waits for this test.
+fn web_addr(child: &mut std::process::Child) -> String {
+    use std::io::{BufRead, BufReader};
+    let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+    let addr = log
+        .by_ref()
+        .map(|l| l.unwrap())
+        .find_map(|l| l.strip_prefix("fredd: web port ").map(str::to_string))
+        .expect("the web port");
+    std::thread::spawn(move || log.for_each(drop));
+    addr
+}
+
+#[test]
+fn web_port_has_the_messages_without_another_output() {
+    let Some((samples, rate)) = demo_samples() else {
+        return;
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args(["--stats-interval", "1", "--name", "eot", "-o", ""])
+        .args(["--http", "127.0.0.1:0", "-i", &format!("stdin:{rate}:s16")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let addr = web_addr(&mut child);
+    let mut stdin = child.stdin.take().unwrap();
+    let pcm: Vec<u8> = samples
+        .iter()
+        .flat_map(|s| ((s * 32767.0) as i16).to_le_bytes())
+        .collect();
+    stdin.write_all(&pcm).unwrap();
+    // stdin stays open: fredd goes on, with silence so that the last frame and the report come
+    let mut got = Vec::new();
+    for _ in 0..100 {
+        stdin.write_all(&vec![0; rate as usize / 5]).unwrap();
+        let (status, body) = get(&addr, "/api/messages?type=eot,hot");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        got = v["messages"].as_array().unwrap().clone();
+        if got.len() == 3 && get(&addr, "/metrics").1.contains("fredd_realtime_ratio") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_matches_expected(&got);
+    let (_, m) = get(&addr, "/metrics");
+    for line in [
+        "fredd_messages_total{type=\"eot\"} 3",
+        "fredd_frames_total{channel=\"eot\"} 3",
+        "fredd_enabled 1",
+    ] {
+        assert!(m.lines().any(|l| l == line), "{line} not in {m}");
+    }
+    assert_eq!(
+        get(&addr, "/healthz"),
+        ("HTTP/1.1 200 OK".into(), "ok".into())
+    );
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty(), "no other output");
+}
+
+#[test]
+fn web_port_of_a_disabled_fredd_is_healthy() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .env("FREDD_ENABLED", "false")
+        .args(["--http", "127.0.0.1:0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let addr = web_addr(&mut child);
+    let mut health = get(&addr, "/healthz");
+    // the port is open a moment before the state is known
+    for _ in 0..50 {
+        if health.1 == "disabled" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        health = get(&addr, "/healthz");
+    }
+    let m = get(&addr, "/metrics").1;
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(health, ("HTTP/1.1 200 OK".into(), "disabled".into()));
+    assert!(m.contains("\nfredd_enabled 0\n"), "{m}");
+}
+
+#[test]
+fn a_web_port_in_use_is_an_error() {
+    let used = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = used.local_addr().unwrap().to_string();
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .env("FREDD_ENABLED", "false")
+        .args(["--http", &addr])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("FREDD_HTTP: cannot open"), "{log}");
+}
