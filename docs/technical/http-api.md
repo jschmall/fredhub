@@ -28,7 +28,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/itc/packets` | Stored ITC packets |
 | `/api/itc/stats` | [Network stats](#itc-network-stats) |
 | `/api/raw/{kind}` | [Message log](#message-log) |
-| `/api/tracks` | Rail lines around the station (OpenStreetMap) and the nearest ones |
+| `/api/tracks` | Rail lines around the station (OpenStreetMap) and the nearest ones. With an ETag, as `/api/crossings` |
 | `/api/crossings` | [Rail crossings](#rail-crossings) around the station and along its line |
 | `POST /api/place` | [Position of an address](#position-of-an-address) |
 | `/api/live` | WebSocket with [live messages](#live-websocket) |
@@ -569,6 +569,7 @@ Cost on a copy of live stored packets (805,992 packets, 23 h, 13 base IDs, 9 cha
 | `map` | The map is on, and a position is set |
 | `map_off` | `FREDHUB_MAP=off` |
 | `version` | |
+| `files` | The hash of the files of the web pages. It changes when an update changes one of them |
 | `now_ms` | The clock of the hub |
 
 ## Saved settings
