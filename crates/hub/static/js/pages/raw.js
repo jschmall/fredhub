@@ -64,6 +64,8 @@ function startTail({ load = false } = {}) {
     ws.onclose = () => { if (tail?.ws === ws) { tail.ws = null; status("The connection stopped. Select “Show new messages” again."); } };
     if (load) ws.onopen = loadAgain;
     tail.ws = ws;
+    // the live socket opened again: the connection of this one is probably dead too
+    tail.unsub = onReconnect(() => { if (tail && !paused && onScreen()) startTail({ load: true }); });
   } else {
     const off = [onLive(push), onReconnect(loadAgain)];
     tail.unsub = () => off.forEach((f) => f());

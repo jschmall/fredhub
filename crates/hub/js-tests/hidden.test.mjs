@@ -12,7 +12,7 @@ globalThis.WebSocket = class {
 };
 mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_000_000 });
 const { every, reloader, whenShown, onVisibility } = await import("../static/js/hidden.js");
-const { connectLive, onLive, onLiveState, onReconnect } = await import("../static/js/api.js");
+const { api, connectLive, onLive, onLiveState, onReconnect } = await import("../static/js/api.js");
 
 // in steps: a timer that is set again counts from the end of a tick
 const pass = (ms) => { for (; ms > 0; ms -= 1000) mock.timers.tick(Math.min(ms, 1000)); };
@@ -157,4 +157,34 @@ test("live socket: lost while hidden, it opens at the return and not before", ()
   sockets.at(-1).close();
   pass(3000);
   assert.equal(sockets.length, n + 2);
+});
+
+test("live socket: a connection that dies without a sign is seen and replaced", async () => {
+  const states = [], again = counter(), got = counter();
+  const off = [onLiveState((up) => states.push(up)), onReconnect(again), onLive(got)];
+  states.length = 0;
+  const alive = () => sockets.at(-1).onmessage({ data: '{"kind":"alive"}' });
+  connectLive();
+  sockets.at(-1).onopen();
+  const n = sockets.length;
+  // an older hub sends no `alive`: a quiet connection stays
+  pass(120_000);
+  assert.equal(sockets.length, n);
+  again.n = 0;
+  states.length = 0;
+  for (let i = 0; i < 6; i++) { alive(); pass(10_000); }
+  assert.deepEqual([sockets.length, states.length, got.n], [n, 0, 0]); // pages do not get `alive`
+  // a request that hangs in the dead connection
+  globalThis.fetch = (path, { signal }) => new Promise((ok, no) => signal.addEventListener("abort", () => no(signal.reason)));
+  const hangs = api("api/x").then(() => "answer", (e) => e.name);
+  pass(25_000);
+  assert.deepEqual([sockets.length, states], [n + 1, [false]]);
+  assert.equal(sockets.at(-2).open, false);
+  // the new one does not open either: another one, and the text does not change
+  pass(25_000);
+  assert.deepEqual([sockets.length, states, again.n], [n + 2, [false], 0]);
+  sockets.at(-1).onopen();
+  assert.deepEqual([states, again.n], [[false, true], 1]);
+  assert.equal(await hangs, "AbortError");
+  off.forEach((f) => f());
 });

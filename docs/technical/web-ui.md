@@ -56,7 +56,8 @@ Navigation, in four groups:
 
 **Desktop** (≥ 760 px): a left sidebar (212 px) with the groups. At the bottom, it has:
 
-- the **receiver status**: one text, "All receivers are on", or how many do not report. Its box names them
+- the **receiver status**: one text, "All receivers are on", or how many do not report. Its box names them.
+  Without a connection to the hub, it is "No connection"
 - "Map off" while the map is off
 - the connection state with the time
 - the theme switch, and the list of [railroad colors](#railroad-colors)
@@ -89,6 +90,12 @@ The live socket stays open in a hidden tab. Its messages keep the data of the pa
 150 s. If the socket closes, it opens again when the tab is back. After more than 30 s, a new socket always replaces it, and the page loads
 again. The reason: a phone that was asleep can have a dead socket that looks open. The log's own socket for ITC packets does close, because it has
 much more data.
+
+### A dead connection
+
+A connection can end without a sign. The hub sends `alive` on the live socket each 10 s. When a page gets no message for 30 s, `js/api.js` tells
+the shell, opens a new socket, and tries again each 20 s. When the socket opens, it stops the requests that still wait, and the pages load again.
+A hub before 0.39.0 sends no `alive`. The page then does not check.
 
 ### The source rule
 

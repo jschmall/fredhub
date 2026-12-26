@@ -16,6 +16,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Hub API: each source in `/api/config` has `seen`. It is false when this receiver never sent something.
 - **What can I hear?** knows ACE, MARC, Sounder and Virginia Railway Express.
 - Data packs: a pack can have `any_order`, for a line whose group numbers are not in the order of the track.
+- `/api/live` sends `{"kind":"alive"}` each 10 seconds. API clients can ignore it.
 
 ### Changed
 - The track diagram, the signal history and the graphs are drawn for the width of your screen. Their letters keep the same size on a phone, a tablet and a computer.
@@ -23,6 +24,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - On a touch screen, buttons, filters and fold titles are at least 40 px high. The smallest letters on the pages are 11 px.
 
 ### Fixed
+- The pages notice a dead connection. After 30 seconds without a message they show "No connection", connect again and load the new data.
+  Before, a page could show "Connected" and old data, for example after a phone changed its network.
+- On a phone, the top bar shows "No connection" when the page has no connection to fredhub. Before, only the "More" list showed it.
 - A receiver that you did not set up does not count as "does not report" any more, and gives no warning on the pages.
   Before, a new fredhub showed "3 receivers do not report" and "They come back automatically".
 - Live map: when a signal covers a rail crossing, the box of the signal has a button that opens the crossing.

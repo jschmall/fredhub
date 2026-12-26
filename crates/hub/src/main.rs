@@ -2847,6 +2847,9 @@ async fn api_live(
 /// How often the live socket asks its client for a sign of life, and how long it waits for one.
 const LIVE_PING: std::time::Duration = std::time::Duration::from_secs(30);
 const LIVE_SILENT: std::time::Duration = std::time::Duration::from_secs(100);
+/// A browser does not show pings to its page. So the page gets a message too, and can see that the
+/// connection is dead (`static/js/api.js` waits 30 s).
+const LIVE_ALIVE: std::time::Duration = std::time::Duration::from_secs(10);
 
 async fn live(
     mut socket: WebSocket,
@@ -2855,6 +2858,7 @@ async fn live(
     topics: raw::Topics,
 ) {
     let mut ping = tokio::time::interval(LIVE_PING);
+    let mut alive = tokio::time::interval(LIVE_ALIVE);
     let mut heard = tokio::time::Instant::now();
     loop {
         let pk = async {
@@ -2881,6 +2885,9 @@ async fn live(
                 Some(Ok(_)) => heard = tokio::time::Instant::now(),
                 _ => break,
             },
+            _ = alive.tick() => {
+                if socket.send(WsMessage::Text(r#"{"kind":"alive"}"#.into())).await.is_err() { break }
+            }
             _ = ping.tick() => {
                 if heard.elapsed() > LIVE_SILENT
                     || socket.send(WsMessage::Ping(Default::default())).await.is_err()
@@ -4295,6 +4302,41 @@ pub(crate) mod tests {
         })
         .await
         .unwrap();
+    }
+
+    /// A page sees at once, and then every 10 s, that its live socket is alive.
+    #[tokio::test]
+    async fn the_live_socket_says_that_it_is_alive() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let never = std::future::pending::<()>();
+        tokio::spawn(super::serve::serve(
+            l,
+            super::app(state("")),
+            Default::default(),
+            never,
+        ));
+        let got = tokio::task::spawn_blocking(move || {
+            use std::io::{Read, Write};
+            let mut c = std::net::TcpStream::connect(at).unwrap();
+            c.set_read_timeout(Some(std::time::Duration::from_secs(14)))
+                .unwrap();
+            write!(
+                c,
+                "GET /api/live HTTP/1.1\r\nhost: hub\r\nconnection: upgrade\r\nupgrade: websocket\r\n\
+                 sec-websocket-version: 13\r\nsec-websocket-key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n"
+            )
+            .unwrap();
+            let (mut b, mut one) = (Vec::new(), [0u8]);
+            let count = |b: &[u8]| String::from_utf8_lossy(b).matches(r#"{"kind":"alive"}"#).count();
+            while count(&b) < 2 && matches!(c.read(&mut one), Ok(1)) {
+                b.push(one[0]);
+            }
+            count(&b)
+        })
+        .await
+        .unwrap();
+        assert_eq!(got, 2);
     }
 
     /// Long histories are cut, and the answer says so.

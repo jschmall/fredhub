@@ -53,6 +53,9 @@ A web page can open this socket only when it comes from the hub itself: the name
 `X-Forwarded-Host`, or be in [`FREDHUB_ALLOWED_HOSTS`](../configuration.md#network). Else the answer is 403. A program that sends no `Origin` can
 always connect. The hub sends a WebSocket ping each 30 seconds and closes a socket that does not answer for 100 seconds.
 
+The hub also sends `{"kind":"alive"}` at the start and each 10 seconds, because a browser does not show pings to its page. A client that gets
+no message for 30 seconds can connect again, as the web pages do. Ignore this message, and each `kind` that you do not know, if you do not use it.
+
 `/api/live` sends one JSON object for each event, with its `kind`: `frame` (EOT and HOT), `dpu`, `probe`, `itc` (a beacon),
 `decoder` (a stats message), `train`, `wayside` and `loco` (a change), and `itc_packet` only on request, as in
 [Message log](#message-log). `train` follows changes of `/api/trains/active`.

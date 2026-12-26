@@ -2,7 +2,7 @@
 // state current (/api/config every 30 s + `decoder` events + a tick) and routes the hash. The
 // pages subscribe to the live socket messages they use.
 
-import { api, connectLive, onLive, onLiveState } from "./api.js";
+import { api, connectLive, onLive, onLiveState, onReconnect } from "./api.js";
 import { esc, setZone, setSpeedUnits, setMaxMiles, setStationLabel, withStation } from "./fmt.js";
 import { redirectFor, resolve } from "./router.js";
 import { fromConfig, applyDecoder, tick } from "./sources.js";
@@ -18,6 +18,7 @@ import { onLiveBeacon, parkMap } from "./map.js";
 let $page = document.getElementById("page");
 let current = null; // resolved route on screen
 let seq = 0;
+let failed = false; // the page on screen could not load
 const errDetails = (e) => `<details><summary>Technical details</summary><p class="mono faint">${esc(e.message)}</p></details>`;
 
 async function render() {
@@ -25,6 +26,7 @@ async function render() {
   if (to) { location.replace(to); return; } // replace: Back does not bounce through the old route
   const r = resolve(location.hash);
   const n = ++seq;
+  failed = false;
   current = { ...r, hash: location.hash };
   const P = PAGES[r.page] || PAGES.live;
   parkMap();
@@ -45,6 +47,7 @@ async function render() {
     await P.render(r.params, r.query, $page);
   } catch (e) {
     if (n !== seq) return;
+    failed = true;
     $page.innerHTML = /: 404$/.test(e.message) || e.status === 404
       ? `<section class="card placeholder"><h2>Not found</h2><div class="body"><p>fredhub does not have this item. fredhub deletes old data after some time.</p>${errDetails(e)}</div></section>`
       : `<section class="card"><div class="body err-box"><p>fredhub cannot show this page now. Try again in one minute.</p>${errDetails(e)}</div></section>`;
@@ -82,6 +85,7 @@ onLive((m) => {
   // the pages that use the other messages subscribe themselves
 });
 onLiveState((up) => { renderConn(up); if (up) loadConfig(); });
+onReconnect(() => { if (failed) render(); });
 
 buildShell();
 initTips();
