@@ -12,7 +12,7 @@ It needs a Linux computer with Docker, and one to three low-cost USB radio recei
 
 | Live on a phone | One train |
 |---|---|
-| <img src="docs/screenshots/live-phone.png" alt="Live page on a phone (demo data)" width="300"> | <img src="docs/screenshots/train-phone.png" alt="Train details page on a phone (demo data)" width="300"> |
+| <img src="docs/screenshots/live-phone.png" alt="Live page on a phone (demo data)" width="240"> | <img src="docs/screenshots/train-phone.png" alt="Train details page on a phone (demo data)" width="240"> |
 
 *Demo data: the trains, the line, the place and the map are made up. Positions like these work on one real line today:
 [see below](#what-works-where).*
