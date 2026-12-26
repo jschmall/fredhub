@@ -106,25 +106,33 @@ ${rows ? `<div class="scroll"><table class="cards"><thead><tr><th>Receiver</th><
 <div class="body su-help"><p>A receiver without its USB radio sends no report, so it is not in this list. Its log tells the problem:</p>${copyHtml("su-cmd-log", "docker logs --tail 20 fredd-eot")}</div></section>`;
 }
 
-/** The services of docker-compose.example.yml. */
+/** The services of docker-compose.example.yml, and the start of their names in .env. */
 export const ROLES = {
-  eot: { service: "fredd-eot", serial: "00000101", env: [["FREDD_PROTOCOLS", "eot"], ["FREDD_DPU", "457925000,457950000"]] },
-  hot: { service: "fredd-hot", serial: "00000102", env: [["FREDD_PROTOCOLS", "hot"], ["FREDD_DPU", "452925000,452950000"]] },
-  itc: { service: "fredd-itc", serial: "00000103", env: [["FREDD_PROTOCOLS", "itc"]] },
+  eot: { service: "fredd-eot", env: "FREDD_EOT" },
+  hot: { service: "fredd-hot", env: "FREDD_HOT" },
+  itc: { service: "fredd-itc", env: "FREDD_ITC" },
 };
 
-/** The lines for `environment:` of one service. A serial number has letters, digits and few signs: the others are left out. */
-export function composeText(role, serial = "") {
-  const r = ROLES[role] || ROLES.eot;
-  const sn = String(serial).replace(/[^\w.-]/g, "") || r.serial;
-  return [["FREDD_ENABLED", "true"], ["FREDD_INPUT", `rtlsdr:${sn}`], ...r.env].map(([k, v]) => `      ${k}: "${v}"`).join("\n");
+/** The input of fredd. A serial number has letters, digits and few signs: the others are left out. Without one: the first USB radio. */
+const inputOf = (serial) => `rtlsdr:${String(serial).replace(/[^\w.-]/g, "") || "index=0"}`;
+
+/** The two lines for the file .env. */
+export function envText(role, serial = "") {
+  const { env } = ROLES[role] || ROLES.eot;
+  return `${env}_ENABLED=true\n${env}_INPUT=${inputOf(serial)}`;
 }
 
+/** The same two values in a compose file that does not read them from .env. */
+export const composeText = (serial = "") => `      FREDD_ENABLED: "true"\n      FREDD_INPUT: "${inputOf(serial)}"`;
+
 export function composeHtml(names) {
-  return `<section class="card"><h2>USB radios and channels</h2><p class="card-intro">fredhub cannot change the receivers. Copy these lines into your compose file, then start the receiver again.</p><div class="body su-help">
+  const mono = (t) => `<span class="mono">${t}</span>`;
+  return `<section class="card"><h2>USB radios</h2><p class="card-intro">fredhub cannot change the receivers. Copy these lines into the file ${mono(".env")}, then start the receiver again.</p><div class="body su-help">
 <div class="su-row"><label for="su-role">Receiver</label> <select class="input" id="su-role">${Object.keys(ROLES).map((k) => `<option value="${k}">${esc(names(k))}</option>`).join("")}</select>
 <label for="su-serial">Serial number of its USB radio</label> <input class="input" id="su-serial" autocomplete="off" spellcheck="false" placeholder="00000101"></div>
-<p>The log of a receiver lists the serial numbers of all USB radios:</p>${copyHtml("su-cmd-serial", "docker logs fredd-eot 2>&1 | grep rtlsdr")}
-<p>Put these lines below <span class="mono">environment:</span> of the service <b class="mono" id="su-service">fredd-eot</b>:</p>${copyHtml("su-compose", composeText("eot"))}
-<p>Then start it again:</p>${copyHtml("su-cmd-up", "docker compose up -d fredd-eot")}</div></section>`;
+<p>The log of a receiver lists the serial numbers of all USB radios. Without a serial number, the lines use the first USB radio (${mono("index=0")}). That is correct only if you have one.</p>${copyHtml("su-cmd-serial", "docker logs fredd-eot 2>&1 | grep rtlsdr")}
+<p>Put these lines in the file ${mono(".env")}, in the folder of ${mono("docker-compose.yml")}. If the file has lines with these names, replace them:</p>${copyHtml("su-env", envText("eot"))}
+<p>Then start it again:</p>${copyHtml("su-cmd-up", "docker compose up -d fredd-eot")}
+<details class="su-old"><summary>For a compose file from version 0.38.1 or older</summary>
+<p>It does not have the name <span class="mono" id="su-name">FREDD_EOT_INPUT</span>, so it does not read these lines. Change the compose file: find <span class="mono">environment:</span> of the service <b class="mono" id="su-service">fredd-eot</b>, and <b>replace</b> its lines ${mono("FREDD_ENABLED")} and ${mono("FREDD_INPUT")}. If a name is there two times, Docker cannot read the file.</p>${copyHtml("su-compose", composeText())}</details></div></section>`;
 }

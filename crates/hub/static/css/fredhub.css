@@ -669,6 +669,7 @@ table.cards tr.more { display: table-row; }
 #ws-rail .rail-export { border-top: 1px solid var(--line); } .rail-export .links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 0; } .rail-export .links b { flex-basis: 100%; }
 #ws-rail { scroll-margin-top: 64px; }
 #ws-rail .bad { color: var(--bad); } #ws-rail .ok { color: var(--ok); }
+.su-old { margin-top: 14px; } .su-old summary { cursor: pointer; font-size: 13.5px; } .su-old p { margin-top: 8px; }
 .su-note { border-bottom: 0; } .banner.su-ok { margin: 0; border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
 @media (max-width: 760px) {
   .su-f { grid-template-columns: minmax(0, 1fr); }
@@ -690,7 +691,7 @@ table.cards tr.more { display: table-row; }
   .mob-top .src { min-height: 40px; } .sig-key > * { min-height: 32px; }
   .cross-link { min-height: 40px; }
   .linkish.tog { min-width: 40px; min-height: 40px; } tr[data-base] .linkish { min-height: 32px; }
-  .fold > summary, .tech summary, .ws-detail summary { min-height: 40px; }
-  .tech summary, .ws-detail summary { padding-block: 10px; }
+  .fold > summary, .tech summary, .ws-detail summary, .su-old summary { min-height: 40px; }
+  .tech summary, .ws-detail summary, .su-old summary { padding-block: 10px; }
   input[type="radio"], input[type="checkbox"] { width: 22px; height: 22px; }
 }

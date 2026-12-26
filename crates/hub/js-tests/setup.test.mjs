@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as S from "../static/js/setup-model.js";
 import * as F from "../static/js/fmt.js";
 
@@ -67,10 +68,26 @@ test("receivers: reports and decoded messages are two facts", () => {
   assert.match(S.receiversHtml([], { now: NOW }), /No receiver sent a report[\s\S]*docker logs/);
 });
 
-test("the lines for the compose file", () => {
-  assert.equal(S.composeText("hot", " EOT1\"\n x: ").split("\n")[1], '      FREDD_INPUT: "rtlsdr:EOT1x"');
-  assert.match(S.composeText("eot"), /FREDD_DPU: "457925000,457950000"/);
-  assert.doesNotMatch(S.composeText("itc"), /FREDD_DPU/);
+test("the lines for .env have names that the example files have", () => {
+  const file = (n) => readFileSync(new URL(`../../../${n}`, import.meta.url), "utf8");
+  const example = file(".env.example").split("\n"), compose = file("docker-compose.example.yml");
+  for (const role of Object.keys(S.ROLES)) {
+    const lines = S.envText(role, "EOT1").split("\n");
+    assert.equal(lines.length, 2);
+    for (const l of lines) {
+      const name = l.split("=")[0];
+      assert.equal(example.filter((e) => e.startsWith(`${name}=`)).length, 1, `${name} in .env.example`);
+      assert.ok(compose.includes(`"\${${name}:-`), `${name} in docker-compose.example.yml`);
+    }
+    assert.ok(compose.includes(`\n  ${S.ROLES[role].service}:\n`));
+  }
+  for (const l of S.envText("eot").split("\n")) assert.ok(example.includes(l), `${l} in .env.example`);
+  assert.equal(S.envText("hot", " EOT1\"\n x: "), "FREDD_HOT_ENABLED=true\nFREDD_HOT_INPUT=rtlsdr:EOT1x");
+});
+
+test("the lines for an older compose file: only the two to replace", () => {
+  assert.equal(S.composeText(" EOT1\"\n x: "), '      FREDD_ENABLED: "true"\n      FREDD_INPUT: "rtlsdr:EOT1x"');
+  assert.match(S.composeHtml((k) => k), /<details[\s\S]*<b>replace<\/b>[\s\S]*id="su-compose"[\s\S]*<\/details>/);
 });
 
 test("without a name, the hub sends \"station\" and the pages say \"the receiver\"", () => {

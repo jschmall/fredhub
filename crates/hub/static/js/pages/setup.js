@@ -6,7 +6,7 @@ import { copyFrom } from "../copy.js";
 import { esc } from "../fmt.js";
 import { config } from "../store.js";
 import { rxName } from "../words.js";
-import { ROLES, changesOf, composeHtml, composeText, formHtml, receiversHtml, refusal } from "../setup-model.js";
+import { ROLES, changesOf, composeHtml, composeText, envText, formHtml, receiversHtml, refusal } from "../setup-model.js";
 
 const SAVED = "fredhub-setup-saved"; // for the text after the page loads again
 const RESTART_MS = 90_000;
@@ -95,8 +95,10 @@ ${formHtml(settings, { geo: window.isSecureContext && "geolocation" in navigator
   el.querySelector("#su-geo")?.addEventListener("click", () => locate(form));
   const role = el.querySelector("#su-role"), serial = el.querySelector("#su-serial");
   const compose = () => {
-    const { service } = ROLES[role.value];
-    el.querySelector("#su-compose").textContent = composeText(role.value, serial.value);
+    const { service, env } = ROLES[role.value];
+    el.querySelector("#su-compose").textContent = composeText(serial.value);
+    el.querySelector("#su-env").textContent = envText(role.value, serial.value);
+    el.querySelector("#su-name").textContent = `${env}_INPUT`;
     el.querySelector("#su-service").textContent = service;
     el.querySelector("#su-cmd-up").textContent = `docker compose up -d ${service}`;
   };
