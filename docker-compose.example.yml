@@ -17,7 +17,7 @@
 # There is no frequency to work out: fredd tunes each dongle by itself. The commented FREDD_CENTER and
 # FREDD_SAMPLE_RATE lines only show the values it uses.
 x-fredd: &fredd
-  image: ghcr.io/jschmall/fredd:${FREDHUB_VERSION:-0.38.0}
+  image: ghcr.io/jschmall/fredd:${FREDHUB_VERSION:-0.38.1}
   restart: unless-stopped
   device_cgroup_rules:
     - "c 189:* rwm"              # USB devices, so a dongle can be replugged
@@ -101,7 +101,7 @@ services:
   # Alternative input: an existing rtlsdr-airband channel on 457.9375 MHz with
   #   outputs: ({ type = "udp_stream"; dest_address = "<fredd host>"; dest_port = 5555; continuous = false; });
   # fredd-airband:
-  #   image: ghcr.io/jschmall/fredd:${FREDHUB_VERSION:-0.38.0}
+  #   image: ghcr.io/jschmall/fredd:${FREDHUB_VERSION:-0.38.1}
   #   restart: unless-stopped
   #   ports: ["5555:5555/udp"]
   #   environment:
@@ -110,7 +110,7 @@ services:
   #     FREDD_OUTPUT: "json:udp:fredhub:5550"
 
   fredhub:
-    image: ghcr.io/jschmall/fredhub:${FREDHUB_VERSION:-0.38.0}
+    image: ghcr.io/jschmall/fredhub:${FREDHUB_VERSION:-0.38.1}
     container_name: fredhub
     restart: unless-stopped
     ports:

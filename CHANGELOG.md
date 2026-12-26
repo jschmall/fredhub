@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-25
+
+Trains leave the Live page when their rear device is silent, also when a front device still sends commands to it.
+
 ### Added
 - `/api/trains/active` and the `train` live messages have `eot.first_ms`, `eot.heard_ms` and `eot.motion`: the first and the newest message of the rear device
   itself, and whether the newest one reports motion.
@@ -1434,7 +1438,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.38.1...HEAD
+[0.38.1]: https://github.com/jschmall/fredhub/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/jschmall/fredhub/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/jschmall/fredhub/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/jschmall/fredhub/compare/v0.35.0...v0.36.0
