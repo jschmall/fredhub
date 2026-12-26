@@ -784,9 +784,14 @@ fn a_train_on_a_learned_route_on_the_live_page() {
     assert!(here["head_ms"].is_i64(), "{here}");
     assert_ne!(here["state"], "approaching");
     assert!(state(h + 40 * MIN).is_none());
+    // the record as it is stored: without the arrival
+    let mut rec = on_way.clone();
+    for k in ["eta_s", "eta_error_s", "eta_ms"] {
+        rec.as_object_mut().unwrap().remove(k);
+    }
     // far out: not shown, with the reason
     let far: Value = {
-        let mut r = on_way.clone();
+        let mut r = rec.clone();
         r["line"]["minutes_left"] = json!(45.0);
         activate(&r, &geo, h - 30_000).unwrap()
     };
@@ -795,7 +800,7 @@ fn a_train_on_a_learned_route_on_the_live_page() {
 
     // half as fast as usual: the minutes left count double
     let with = |pace: f64, left: f64, next: f64, after_ms: i64| -> Value {
-        let mut r = on_way.clone();
+        let mut r = rec.clone();
         r["line"]["pace"] = json!(pace);
         r["line"]["minutes_left"] = json!(left);
         r["line"]["minutes_to_next"] = json!(next);
