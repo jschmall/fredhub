@@ -23,8 +23,6 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - The pages open faster on a slow connection. The browser keeps the page files, and loads the code of a page when you open the page.
 - An open page loads again by itself after an update of fredhub, also in the app on the Home Screen. Text that you write on a page is not lost:
   the page then waits until you open another page.
-
-### Changed
 - The track diagram, the signal history and the graphs are drawn for the width of your screen. Their letters keep the same size on a phone, a tablet and a computer.
   Before, the letters were smaller than 6 px on many phones and tablets. The signal history fits on a phone without a sideways scroll.
 - On a touch screen, buttons, filters and fold titles are at least 40 px high. The smallest letters on the pages are 11 px.

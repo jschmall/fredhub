@@ -5,6 +5,10 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 mock.timers.enable({ apis: ["setTimeout", "setInterval"] }); // the modules start clocks, and node waits for them
+globalThis.window = globalThis;
+globalThis.addEventListener = () => {};
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
 globalThis.document = { addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
 const { checkFiles, hashOf, isOld, loadNew } = await import("../static/js/update.js");
 const { PAGES } = await import("../static/js/pages.js");
