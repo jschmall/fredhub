@@ -684,6 +684,7 @@ table.cards tr.more { display: table-row; }
 /* A finger needs a larger target than a mouse */
 @media (pointer: coarse) {
   .seg button, .chip, .btn, .input, .ld-flip, .side .src { min-height: 40px; }
+  a.btn { display: inline-flex; align-items: center; }
   .chip { padding-inline: 13px; }
   .mob-top .src { min-height: 40px; } .sig-key > * { min-height: 32px; }
   .linkish.tog { min-width: 40px; min-height: 40px; } tr[data-base] .linkish { min-height: 32px; }
