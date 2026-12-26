@@ -49,7 +49,8 @@ The [plan for data packs](technical/data-packs.md) has the format, the order of 
   confidence. Local corrections always win
 - [ ] Better pages on lines without imported data: a readable name for a signal, and an estimated arrival time in minutes (issue 36)
 - [x] A [script](line-data.md#make-a-data-pack) that makes a data pack and does a check of it
-- [ ] A public collection of data packs. The license, the location and the first line are not decided (issue 37)
+- [x] A public collection of data packs: [fredhub-packs](https://github.com/jschmall/fredhub-packs), with the ODbL 1.0 license
+- [ ] The first pack in the collection. The line is not decided (issue 37)
 - [ ] Code tables in a data pack
 - [ ] Load a pack by location, from a public collection
 - [x] [Export a line](line-data.md#export-a-line), so that users can contribute
