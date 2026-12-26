@@ -341,6 +341,9 @@ A train on a line without line data ([how](itc-railroads.md#trains-on-a-learned-
 | `direction.value` | null |
 | `direction.towards` | `wiu`, `name`: the last signal site of the learned part in the direction of the train |
 | `line.minutes_left` | The usual minutes of travel from the last site that it passed to the receiver. Negative after the receiver, null while the place of the receiver is not known |
+| `line.minutes_to_next` | The usual minutes from the last site to the next one with a signal for this direction |
+| `line.pace` | The time that the train took between its last sites, as a multiple of the usual time (0.67 to 2) |
+| `eta_s`, `eta_error_s`, `eta_ms` | An estimate from the usual minutes and the pace. Null when the train is late at the next site |
 | `at_station.method` | `learned_place` |
 | `none` | `no_mileposts` (speed, length, legs), `no_compass` (direction), `place_not_known` (`at_station`) |
 | `hidden` | `too_far_time` |

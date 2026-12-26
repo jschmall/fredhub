@@ -75,6 +75,9 @@ pub const HOLD_NEAR_MI: f64 = 3.0;
 /// The least error of an ETA: this share of the time left plus a constant (seconds).
 pub const ETA_MIN_ERROR_FRAC: f64 = 0.5;
 pub const ETA_MIN_ERROR_S: f64 = 30.0;
+/// On a learned route, a train that needs more than this share of the time to the next site, plus
+/// one minute, is late: no ETA.
+const LATE_FRAC: f64 = 1.5;
 /// A locomotive heard this recently, on no train, is listed.
 pub const LOCO_RECENT_MS: i64 = 15 * MIN;
 /// A train is parked when its rear device reported no motion for this long. (In 9 days of one
@@ -506,6 +509,12 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
         if left > APPROACH_MAX_MIN {
             out["hidden"] = json!("too_far_time");
             out["none"]["position"] = json!("too_far_time");
+        } else if resumed.is_none() {
+            if let Some((t, e)) = learned_eta(r, now) {
+                out["eta_s"] = json!(t.round());
+                out["eta_error_s"] = json!(e.round());
+                out["eta_ms"] = json!(now + (t * 1000.0) as i64);
+            }
         }
     }
 
@@ -600,6 +609,20 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
         .map(|c| c + LEAVE_MS));
     out["last_ms"] = json!(last);
     Some(out)
+}
+
+/// Seconds until the front of a train on a learned route is at the receiver, and the error. From
+/// the usual minutes and the pace of this train between its last sites. None when the train is
+/// late at the next site: then it is slow or stands, and nobody knows for how long.
+fn learned_eta(r: &Value, now: i64) -> Option<(f64, f64)> {
+    let l = |k: &str| r["line"][k].as_f64();
+    let pace = l("pace")?;
+    let gone = (now - heads(r).filter(|h| *h <= now).max()?) as f64 / MIN as f64;
+    if l("minutes_to_next").is_some_and(|n| gone > LATE_FRAC * n * pace.max(1.0) + 1.0) {
+        return None;
+    }
+    let t = (l("minutes_left")? * pace - gone) * 60.0;
+    (t > 0.0).then_some((t, ETA_MIN_ERROR_FRAC * t + ETA_MIN_ERROR_S))
 }
 
 /// Every active train at `now`, the newest evidence first.

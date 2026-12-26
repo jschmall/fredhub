@@ -9,7 +9,7 @@
 
 import { thin } from "./fit.js";
 import { esc, num, fmtTime, fmtHm, fmtDate, fmtValue, fmtMph, fmtErr, noneMark, srcChip, disagreeBadge, dur, reasonText, LEGEND, MAX_LENGTH_MI, METHODS, stationName, term, tip, withStation } from "./fmt.js";
-import { RECEIVERS, SIGNALS, cap, confidence, count, powerText, signalClass, shortSite, towards, trainPhrase, wordText } from "./words.js";
+import { RECEIVERS, SIGNALS, cap, confidence, count, powerText, signalClass, siteName, siteWord, towards, trainPhrase, wordText } from "./words.js";
 import { locosInOrder, roadHtml, stateBadge, stateOf } from "./live-model.js";
 import { risingMileposts } from "./trains-model.js";
 
@@ -44,7 +44,6 @@ const why = (r, k, fallback) => noneMark(r?.none?.[k] || fallback);
 const words = (s) => String(s ?? "").replace(/_/g, " ");
 const plainRoad = (l) => (l.number ? `${String(l.railroad || "").toUpperCase()} ${l.number}` : `Locomotive with radio ID ${l.radio_id}`);
 const mile = (w) => `Mile ${num(w.milepost, 1)}`;
-const siteName = (w) => { const n = String(w.name || "").trim(); return n && !/^intermediate\b/i.test(n) ? n : w.milepost != null ? mile(w) : `Signal site ${w.wiu}`; };
 
 /** Title of a record that is not a train. */
 const CLASS_TITLE = { locos_only: "Locomotives without a train", polling: "Front device only", idle: "Rear device that does not move", dpu_only: "Remote locomotives only" };
@@ -338,7 +337,7 @@ export function directionHtml(r) {
   const d = r.direction;
   if (towards(d)) {
     const n = count((r.waysides || []).length, "signal site");
-    return { head: "", body: `<p class="body">The train passed ${n} towards <a href="#/wayside/${esc(d.towards.wiu)}">${esc(shortSite(d.towards))}</a>, the last site in this direction. `
+    return { head: "", body: `<p class="body">The train passed ${n} towards <a href="#/wayside/${esc(d.towards.wiu)}">${esc(siteWord(d.towards))}</a>, the last site in this direction. `
       + `fredhub learned the order of the sites from the trains, so this direction is estimated. ${reasonText("no_compass")} <a href="#/waysides?info=1">See the rail information →</a></p>` };
   }
   if (!d?.value) return { head: "", body: reasonBody(r, "direction", "not_measured") };

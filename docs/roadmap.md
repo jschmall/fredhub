@@ -47,7 +47,8 @@ The [plan for data packs](technical/data-packs.md) has the format, the order of 
 - [x] Use a learned line on Live and Trains when no line data is imported. Tested on one line only, with its import removed
 - [x] Import a [data pack](line-data.md#data-packs) of one line from a file: directions and wayside positions, each value with evidence and
   confidence. Local corrections always win
-- [ ] Better pages on lines without imported data: a readable name for a signal, and an estimated arrival time in minutes (issue 36)
+- [x] Better pages on lines without imported data: a short name for a signal site, and an estimated arrival time in minutes. Tested on one line only,
+  without its import
 - [x] A [script](line-data.md#make-a-data-pack) that makes a data pack and does a check of it
 - [x] A public collection of data packs: [fredhub-packs](https://github.com/jschmall/fredhub-packs), with the ODbL 1.0 license
 - [ ] The first pack in the collection. The line is not decided (issue 37)

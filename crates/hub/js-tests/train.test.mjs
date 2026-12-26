@@ -420,7 +420,7 @@ test("a record on a line without line data: title, direction and reasons", () =>
   r.at_station = { head_ms: NOW - 32 * MIN, error_s: 27, method: "learned_place" };
   for (const w of r.waysides) Object.assign(w, { milepost: null, mp_cont: null, name: null, leg: null });
   const h = P.pageHtml(r, src(["eot", "hot", "dpu", "itc"]), { now: NOW });
-  assert.match(h, /Train towards site 799900204003/);
+  assert.match(h, /Train towards site 40[^0-9]/);
   assert.match(h, /fredhub learned the order of the sites from the trains/);
   assert.match(h, /Estimated from the place where the rear devices are nearest/);
   assert.doesNotMatch(h, /undefined|NaN|nullbound/);
