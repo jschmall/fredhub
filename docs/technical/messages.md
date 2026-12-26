@@ -1,7 +1,8 @@
 # JSON messages
 
 fredd sends each decoded frame as one JSON line to its outputs (`FREDD_OUTPUT`). The number `schema` changes only when the
-format breaks. The formats on the air are in [protocols.md](protocols.md). For example:
+format breaks. The formats on the air are in [protocols.md](protocols.md). [Use the data elsewhere](../use-the-data.md) shows how to
+receive the messages in your own program. For example:
 
 ```json
 {"schema":1,"type":"eot","time":"2026-12-05T22:07:13.842Z","station":"my-station","freq_hz":457937500,
