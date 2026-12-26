@@ -127,7 +127,7 @@ Test on the confirmed line, with its line data removed (4 days), against the rec
 | Rear device of the found trains | 42 the same, 2 different, 6 missing, 4 more |
 | Locomotives | 124 the same, 21 missing, 17 more |
 | Arrival time, up to 7 minutes before | In 88% of the checks, the real time was in the range that Live shows |
-| Arrival time, 7 to 20 minutes before | In 73% of the checks. Most of the others stopped on the way, and came later |
+| Arrival time, 7 to 20 minutes before | In 72% of the checks. Most of the others came later |
 
 The arrival times are from a different set of days: learned from the first 60% of the days, and checked each 30 seconds with the 67 trains after them.
 
