@@ -54,7 +54,7 @@ test("labels: own names, generic intermediate signals by milepost, WIU parts", (
   assert.deepEqual(W.label({ name: "intermediate", milepost: 123.4 }), { text: "Mile 123.4", kind: "intermediate", own: false });
   assert.deepEqual(W.label({ name: "Intermediate signal", milepost: 3 }), { text: "Mile 3", kind: "intermediate", own: false });
   assert.equal(W.label({ name: "", milepost: 12.34 }).text, "Mile 12.3");
-  assert.equal(W.label({ name: null }).text, "Name unknown");
+  assert.equal(W.label({ name: null, wiu: "799900101603" }).text, "Signal site 16");
   assert.equal(W.wiuText("799900101203"), "7 999 001 012 03");
   assert.equal(W.wiuText("x"), "x");
 });

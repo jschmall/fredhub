@@ -74,14 +74,14 @@ export const isGeneric = (name) => /^\s*intermediate\b/i.test(String(name || "")
 
 /**
  * The name of a signal site: its own name (a control point), else "Mile 123.4" (generic
- * "intermediate" signals and unnamed ones), else "Name unknown". `kind`: "intermediate" when the
+ * "intermediate" signals and unnamed ones), else "Signal site 40". `kind`: "intermediate" when the
  * import file says so.
  */
 export function label(w) {
   const n = String(w?.name || "").trim();
   const kind = isGeneric(n) ? "intermediate" : null;
   if (n && !kind) return { text: n, kind, own: true };
-  return { text: w?.milepost != null ? siteName({ milepost: w.milepost }) : "Name unknown", kind, own: false };
+  return { text: siteName({ wiu: w?.wiu, milepost: w?.milepost }), kind, own: false };
 }
 
 /** The mile marker of a signal site, with ~ when it is approximate. */
@@ -309,7 +309,7 @@ export function tableHtml(rows, v, sel = null, now = Date.now()) {
   const none = `<span class="none">None</span>`;
   const tr = (w) => `<tr class="row${w.wiu === sel ? " sel" : ""}${v.itcLive ? "" : " stale"}" data-wiu="${esc(w.wiu)}">`
     + `<td class="num c1">${w.milepost != null ? `<b>${esc(mileText(w, 1))}</b>` : `<span class="muted">Not on the map</span>`}</td>`
-    + `<td data-l="Name">${w.label.own ? esc(w.label.text) : `<span class="muted">${w.milepost != null ? "Signal" : "Name unknown"}</span>`}</td>`
+    + `<td data-l="Name">${w.label.own ? esc(w.label.text) : w.milepost != null ? `<span class="muted">Signal</span>` : esc(w.label.text)}</td>`
     + `<td data-l="Signals now"><span class="sigs">${signals(w.devices).map((d) => aspectHtml(d)).join("") || none}</span></td>`
     + `<td data-l="Switches">${switches(w.devices).map(switchHtml).join("") || none}</td>`
     + `<td data-l="Last change">${changeCell(w, v, now)}</td></tr>`;

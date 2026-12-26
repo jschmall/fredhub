@@ -485,6 +485,9 @@ fn apart(
     worst.map(|w| w.1)
 }
 
+/// A train is not taken as faster or slower than this against the usual time (see [`Route::pace`]).
+const PACE: (f64, f64) = (0.67, 2.0);
+
 /// A learned part as the train model uses it: the sites by name, not by index.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Route {
@@ -538,6 +541,32 @@ impl Route {
     pub fn minutes_left(&self, wiu: &str, rising: bool) -> Option<f64> {
         let d = self.station? - self.minutes(wiu)?;
         Some(if rising { d } else { -d })
+    }
+
+    /// The usual minutes from a site to the next one with a signal for this direction.
+    pub fn minutes_to_next(&self, wiu: &str, rising: bool) -> Option<f64> {
+        let at = self.minutes(wiu)?;
+        self.order
+            .iter()
+            .filter(|s| {
+                self.facing
+                    .iter()
+                    .any(|(n, up)| n.0 == s.wiu && *up == rising)
+            })
+            .map(|s| (s.minutes - at) * if rising { 1.0 } else { -1.0 })
+            .filter(|d| *d > 0.05)
+            .min_by(f64::total_cmp)
+    }
+
+    /// The time that a train took between its last sites (up to three), as a multiple of the usual
+    /// time: 1.2 = 20% slower than usual. The usual minutes come from the median of all trains.
+    pub fn pace(&self, passages: &[train_model::Passage]) -> Option<f64> {
+        let [a, .., b] = &passages[passages.len().saturating_sub(3)..] else {
+            return None;
+        };
+        let usual = (self.minutes(&b.wiu)? - self.minutes(&a.wiu)?).abs();
+        let took = (b.drop_ms - a.drop_ms) as f64 / MIN as f64;
+        (usual > 0.05).then(|| (took / usual).clamp(PACE.0, PACE.1))
     }
 
     /// The site that a train goes towards: an end of the list.

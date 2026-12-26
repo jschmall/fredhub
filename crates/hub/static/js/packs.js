@@ -3,7 +3,7 @@
 // Pure: no DOM, testable with node.
 
 import { esc, fmtDate, num } from "./fmt.js";
-import { cap, count } from "./words.js";
+import { cap, count, siteWord } from "./words.js";
 
 const VALUE = {
   name: "name", milepost: "mile marker", position: "position", layout: "number of switches and signals",
@@ -23,7 +23,7 @@ export function valueText(what, v) {
 /** The local values that are not the same as those of the pack. */
 export function differencesHtml(list) {
   if (!list?.length) return "";
-  const li = (d) => `<li>${d.wiu ? `${esc(d.name || `Site ${d.wiu}`)}, ` : ""}${VALUE[d.value] || esc(d.value)}: yours is ${esc(valueText(d.value, d.local))}, the pack has ${esc(valueText(d.value, d.pack))}</li>`;
+  const li = (d) => `<li>${d.wiu ? `${esc(cap(siteWord(d)))}, ` : ""}${VALUE[d.value] || esc(d.value)}: yours is ${esc(valueText(d.value, d.local))}, the pack has ${esc(valueText(d.value, d.pack))}</li>`;
   return `<details><summary>${count(list.length, "value")} of yours ${list.length === 1 ? "is" : "are"} different. fredhub uses yours.</summary><ul>${list.slice(0, SHOWN).map(li).join("")}</ul>`
     + `${list.length > SHOWN ? `<p>And ${list.length - SHOWN} more.</p>` : ""}</details>`;
 }
