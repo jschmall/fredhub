@@ -7,6 +7,7 @@
 // while the record has a value from it (its chip then dashed). A section that
 // is shown but has no value says why ("—" with the reason, the API's `none`, A5).
 
+import { thin } from "./fit.js";
 import { esc, num, fmtTime, fmtHm, fmtDate, fmtValue, fmtMph, fmtErr, noneMark, srcChip, disagreeBadge, dur, reasonText, LEGEND, MAX_LENGTH_MI, METHODS, stationName, term, tip, withStation } from "./fmt.js";
 import { RECEIVERS, SIGNALS, cap, confidence, count, powerText, signalClass, shortSite, towards, trainPhrase, wordText } from "./words.js";
 import { locosInOrder, roadHtml, stateBadge, stateOf } from "./live-model.js";
@@ -261,7 +262,7 @@ export function chartSvg(m, { stationLabel = "the receiver", label = "Movement o
   const { w, h, l, r: R, t: T, b: B } = m.size;
   const grid = m.yticks.map((v) => `<line x1="${l}" x2="${w - R}" y1="${m.sy(v).toFixed(1)}" y2="${m.sy(v).toFixed(1)}"/>`).join("");
   const ylab = m.yticks.map((v, i) => `<text x="${l - 6}" y="${(m.sy(v) + 4).toFixed(1)}" text-anchor="end">${i === 0 ? "Mile " : ""}${num(v, 1)}</text>`).join("");
-  const xlab = m.xticks.map((t) => `<text x="${m.sx(t).toFixed(1)}" y="${h - 8}" text-anchor="middle">${esc(fmtHm(t))}</text>`).join("");
+  const xlab = thin(m.xticks.map((t) => ({ t, x: m.sx(t) })), 58).map((k) => `<text x="${k.x.toFixed(1)}" y="${h - 8}" text-anchor="middle">${esc(fmtHm(k.t))}</text>`).join("");
   let body = "";
   if (m.station) {
     body += `<line class="tp-station" x1="${l}" x2="${w - R}" y1="${m.station.y}" y2="${m.station.y}"/>`
@@ -373,7 +374,7 @@ export function waysidesHtml(r) {
 export function brakeSvg(bursts) {
   const pts = (bursts || []).filter((b) => b.pressure != null).sort((a, b) => a.ts_ms - b.ts_ms);
   if (pts.length < 2) return null;
-  const W = 420, H = 120, L = 34, R = 6, T = 10, B = 20;
+  const W = 320, H = 120, L = 34, R = 6, T = 10, B = 20;
   const x0 = pts[0].ts_ms, x1 = pts.at(-1).ts_ms;
   let y0 = Math.min(...pts.map((p) => p.pressure)), y1 = Math.max(...pts.map((p) => p.pressure));
   if (y1 - y0 < 10) { const c = (y0 + y1) / 2; y0 = c - 5; y1 = c + 5; }
@@ -505,12 +506,12 @@ const card = (title, body, { id = "", head = "" } = {}) => `<section class="card
 const fold = (key, title, body, { head = "" } = {}) => `<details class="card fold" data-fold="${key}" id="tp-${key}"><summary>${title}${head}</summary>${body}</details>`;
 
 /** The whole page for a record (/api/trains/{id}) and the source store. */
-export function pageHtml(r, src, { now = Date.now(), stationLabel = stationName() } = {}) {
+export function pageHtml(r, src, { now = Date.now(), stationLabel = stationName(), chartWidth = CHART.w } = {}) {
   const vis = visibility(r, src);
   const chip = (s) => srcChip(s, src.isLive(s));
   const parts = [heroHtml(r, vis, src), tilesHtml(r, vis)];
   if (vis.itc.show) {
-    const m = chartModel(r, { now, withEot: vis.eot.show });
+    const m = chartModel(r, { now, withEot: vis.eot.show, size: { ...CHART, w: chartWidth } });
     parts.push(card("Movement of the train", m
       ? `<p class="card-intro">Each point shows when the train passed a signal site.</p><div class="body"><div class="scroll"><div class="tp-wrap">${chartSvg(m, { stationLabel, label: "Movement of the train: the front and the rear at each signal site" })}</div></div>${chartLegend(m)}</div>`
       : waysidesHtml(r), { id: "tp-chart" }), card("Locomotives", locosHtml(r)));

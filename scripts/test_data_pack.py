@@ -218,6 +218,11 @@ class Check(unittest.TestCase):
         code, err = check(bad, "--any-order")
         self.assertEqual(code, 0)
         self.assertIn("warning: mileposts are not in the order", err)
+        self.assertEqual(check(bad)[0], 1)
+        code, err = check({**bad, "any_order": True})
+        self.assertEqual(code, 0, "the pack says so itself")
+        self.assertIn("warning: mileposts are not in the order", err)
+        self.assertEqual(check({**bad, "any_order": 1})[0], 1)
         # a value that is unknown is not used
         bad["sites"][0]["milepost"]["confidence"] = "unknown"
         self.assertEqual(check(bad)[0], 0)

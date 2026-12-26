@@ -9,7 +9,7 @@ import { sources, config } from "./store.js";
 import { api, onReconnect } from "./api.js";
 import { every } from "./hidden.js";
 import { loadTracks } from "./tracks.js";
-import { CROSSING_CREDIT, CROSSING_KEY, crossingsOn, drawCrossings, keepCrossings, selectCrossings, sizeCrossings } from "./crossings.js";
+import { CROSSING_CREDIT, CROSSING_KEY, coveredHtml, crossingsOn, crossingsUnder, drawCrossings, keepCrossings, selectCrossings, sizeCrossings } from "./crossings.js";
 import { esc, num, ago, fmtHm as clock, hasStationLabel, stationName } from "./fmt.js";
 import { SIGNALS, count, signalLabel } from "./words.js";
 
@@ -78,7 +78,7 @@ export async function initMap() {
   map.createPane("bands").style.zIndex = 420;
   M.crossings = L.layerGroup([], { attribution: CROSSING_CREDIT });
   M.crossOn = crossingsOn();
-  selectCrossings(L, map, () => (M.crossOn && M.crossList) || []);
+  selectCrossings(L, map, shownCrossings);
   map.on("zoomend", () => sizeCrossings(M.crossings, map.getZoom()));
   doubleTapZoom(L, map);
   if (M.crossOn) showCrossings();
@@ -105,6 +105,16 @@ export async function initMap() {
 
 /** OpenStreetMap track kinds in words. */
 const TRACK = { main: "Main line", branch: "Branch line", industrial: "Industrial track", siding: "Siding", yard: "Yard track", spur: "Side track", crossover: "Crossover" };
+
+const shownCrossings = () => (M.crossOn && M.crossList) || [];
+/** A signal marker can cover the dot of a crossing: buttons for the box of the signal. */
+function crossingsAt(w) {
+  const px = (x) => M.map.latLngToContainerPoint([x.lat, x.lon]);
+  return coveredHtml(crossingsUnder(shownCrossings(), px(w), px));
+}
+
+/** The box of a signal is longer than a small map: then the box scrolls. */
+const boxSize = () => ({ maxHeight: Math.max(160, M.map.getSize().y - 50) });
 
 /** The crossings layer, on. The hub can still be waiting for the list: then the next look, a minute later, asks again. */
 async function showCrossings() {
@@ -271,7 +281,7 @@ export async function loadWaysides() {
     if (x.lat == null || x.lon == null) continue;
     const st = wsState(x), [color, what] = WS_STATES[st];
     L.circleMarker([x.lat, x.lon], { radius: 6, color: "#111827", weight: 1, fillColor: color, fillOpacity: st === "none" ? 0.3 : 0.95 })
-      .bindTooltip(`${esc(siteName(x))} · ${what}`).bindPopup(() => wsPopup(x)).addTo(M.waysides);
+      .bindTooltip(`${esc(siteName(x))} · ${what}`).bindPopup(() => wsPopup(x) + crossingsAt(x), boxSize()).addTo(M.waysides);
   }
 }
 
@@ -348,7 +358,7 @@ function drawLineWaysides() {
     for (const w of waysides) {
       if (w.lat == null || w.lon == null) continue;
       L.marker([w.lat, w.lon], { icon: wsIcon(w), alt: siteName(w), keyboard: false })
-        .bindTooltip(`<b>${esc(siteName(w))}</b><br>${esc(sides)}`, { className: "ws-lbl" }).bindPopup(() => wsPopup(w, line)).addTo(M.waysides);
+        .bindTooltip(`<b>${esc(siteName(w))}</b><br>${esc(sides)}`, { className: "ws-lbl" }).bindPopup(() => wsPopup(w, line) + crossingsAt(w), boxSize()).addTo(M.waysides);
     }
   }
 }

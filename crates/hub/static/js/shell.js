@@ -3,7 +3,7 @@
 // clock in the station's zone, and the banner when the view drops to tables.
 
 import { esc, fmtClock, fmtHm, tip, zoneName } from "./fmt.js";
-import { NO_CONNECTION, bannerText, down, fullView, silent, statusText, statusTip } from "./sources.js";
+import { NO_CONNECTION, bannerText, down, fullView, noneSeen, silent, statusText, statusTip } from "./sources.js";
 import { PAGE_WORDS as W } from "./words.js";
 
 const I = {
@@ -87,7 +87,7 @@ export function renderSources(s) {
   shown = s;
   const off = connUp === false; // then nobody knows what the receivers do
   document.querySelectorAll("[data-srcs]").forEach((el) => {
-    el.innerHTML = `<a class="src${off || silent(s).length ? " down" : ""}" href="#/decoders"${tip(off ? NO_CONNECTION.tip : statusTip(s), { link: true })}>${esc(off ? NO_CONNECTION.text : statusText(s))}</a>`;
+    el.innerHTML = `<a class="src${off || silent(s).length ? " down" : noneSeen(s) ? " new" : ""}" href="#/decoders"${tip(off ? NO_CONNECTION.tip : statusTip(s), { link: true })}>${esc(off ? NO_CONNECTION.text : statusText(s))}</a>`;
   });
   mapOff = !fullView(s);
   showChip();

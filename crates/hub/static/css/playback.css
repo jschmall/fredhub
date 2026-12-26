@@ -45,5 +45,4 @@ path.pb-band { stroke: var(--passing); stroke-opacity: .6; stroke-dasharray: 5 4
   .pb-bar input { height: 32px; }
   .pb-time { flex: 1 1 100%; order: 3; font-size: 16px; } .pb-side { order: 4; margin-left: 0; width: 100%; }
   .pb-top a { min-height: 24px; }
-  .pb-diagram svg.ld { min-width: 900px; }
 }

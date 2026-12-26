@@ -91,7 +91,7 @@ while time.time() - started < args.seconds:
         all_stats(n)
         next_stats = now + 10
     if n % 20 == 0 and "eot" not in down:
-        eot_burst(12345, 88 - n // 20)
+        eot_burst(12345, 88 - n // 20 % 8)
     if n % 45 == 5 and "hot" not in down:
         send({"type": "hot", "level_dbfs": -30.5, "raw": "%016x" % rnd.getrandbits(64),
               "hot": {"unit_addr": 12345, "command": "status_request", "command_code": 0, "header": 3, "parity_ok": True}})

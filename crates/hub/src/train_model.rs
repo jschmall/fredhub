@@ -1046,11 +1046,17 @@ fn legs(t: &Track) -> Vec<Value> {
         .collect()
 }
 
+/// No train is longer than this (as `MAX_LENGTH_MI` in js/fmt.js). A longer result comes from signals
+/// that something held after the train.
+const MAX_LENGTH_MI: f64 = 4.0;
+
 /// Train length from block clearing: the signal at wayside k returns to proceed when the tail
 /// clears the block to k+1, so (clear at k - head at k+1) x speed is the length. Median over
 /// the pairs at the station (the pair around it and one on either side), where the speed is
 /// known; further away the train may have stopped. A pair with a wayside missing between them
-/// does not count: the tail cleared a block that ends at the missing one.
+/// does not count: the tail cleared a block that ends at the missing one. When every signal was held,
+/// their delays agree and [`rear_clears`] cannot see it: a pair that gives more than
+/// [`MAX_LENGTH_MI`] does not count either.
 pub fn block_length(
     t: &Track,
     around: (usize, usize),
@@ -1068,8 +1074,9 @@ pub fn block_length(
             continue;
         };
         let d = (c - p[1].drop_ms) as f64 / 1000.0;
-        if d > 0.0 && d < 20.0 * 60.0 {
-            v.push((d, speed_mph * d / 3600.0));
+        let miles = speed_mph * d / 3600.0;
+        if d > 0.0 && d < 20.0 * 60.0 && miles <= MAX_LENGTH_MI {
+            v.push((d, miles));
         }
     }
     if v.is_empty() {

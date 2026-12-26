@@ -11,6 +11,7 @@
 import { api, onLive, onReconnect } from "../api.js";
 import { every, reloader, whenShown } from "../hidden.js";
 import { esc, LEGEND, stationName, tip } from "../fmt.js";
+import { onWidth, widthFor } from "../fit.js";
 import { count } from "../words.js";
 import { config, sources, live } from "../store.js";
 import { showMap, drawTracks, setLine, setTrains, refreshWaysides, M } from "../map.js";
@@ -19,7 +20,8 @@ import {
   fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
   emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel, liveTitle, parkedButton, setPlace, stateBadge,
 } from "../live-model.js";
-import { RAIL_LINK, emptyHtml, trainReasons } from "../empty.js";
+import { RAIL_LINK, emptyHtml, startHtml, trainReasons } from "../empty.js";
+import { noneSeen, silent } from "../sources.js";
 import { emptyFacts } from "../empty-data.js";
 import { CROSSING_KEY } from "../crossings.js";
 import { layout, diagramSvg, diagramSub, diagramSides, signalKey, applyWayside, linesOf, lineName, stationPlace } from "../line-view.js";
@@ -120,11 +122,15 @@ function draw() {
   }
   else if (full) passing = `<div class="tcs">${trains.map((t) => cardHtml(t, src, { fresh: s.fresh.has(t.id), tech })).join("")}</div>`;
   else passing = tableHtml(trains, src, { fresh: s.fresh })
-    + (hidden.length ? `<p class="hidden-now muted">Not shown now: ${esc(hidden.join(", "))}. A receiver does not report. <a href="#/decoders">See Receivers →</a></p>` : "");
+    + (hidden.length ? `<p class="hidden-now muted">Not shown now: ${esc(hidden.join(", "))}. ${silent(src.get()).length ? "A receiver does not report." : "This needs a receiver that is not set up."} <a href="#/decoders">See Receivers →</a></p>` : "");
   if (!activeError) passing += heldHtml(heldList(s), src);
   if (lay.note) passing += `<p class="live-note">${esc(lay.note)}${RAIL_LINK}</p>`;
   const locos = src.visible("itc") ? locosHtml(s.locos) : "";
   const $ = (id) => el.querySelector(`#${id}`);
+  const start = noneSeen(src.get()) && !activeError && !trains.length && !today.length; // a new installation
+  $("ln-start").hidden = !start;
+  $("ln-grid").hidden = $("ln-earlier-card").hidden = start;
+  if (start) $("ln-start-body").innerHTML = startHtml(config.current?.lat != null);
   $("ln-grid").classList.toggle("full", full);
   showLayout(lay, trains);
   $("ln-now").innerHTML = passing;
@@ -160,7 +166,7 @@ function showLayout(lay, trains) {
     const lines = linesOf(line), one = lines.length < 2;
     $("ln-diagram-sub").innerHTML = one ? esc(diagramSub(line, { flip })) : "";
     $("ln-diagram").innerHTML = lines.map((l) => (one ? "" : `<p class="ld-line"><b>${esc(lineName(l))}</b> <span class="muted">${esc(diagramSub(l, { flip }))}</span></p>`)
-      + diagramSvg(l, trains, { label: (t) => diagramLabel(t, sources), flip, stationLabel: stationName() })
+      + diagramSvg(l, trains, { label: (t) => diagramLabel(t, sources), flip, stationLabel: stationName(), w: widthFor($("ln-diagram"), { min: 540 }) })
       + `<p class="muted ld-sides">${esc(diagramSides(l))}</p>`).join("");
   }
 }
@@ -201,6 +207,7 @@ export async function renderLive(page) {
   s.skew = s.now_ms ? s.now_ms - Date.now() : 0;
   mapShown = mapVisible = false;
   el.innerHTML = `
+    <section class="card" id="ln-start" hidden><header>Start here</header><div id="ln-start-body"></div></section>
     <div class="live-grid" id="ln-grid">
       <div class="live-map" id="ln-map" hidden><div id="mapslot"></div>${signalKey(undefined, CROSSING_KEY)}</div>
       <section class="card live-now"><header>Trains now <span class="right"><span class="auto">This list changes automatically.</span><button type="button" class="ld-flip" id="ln-parked" hidden></button></span></header><div id="ln-now"></div></section>
@@ -209,7 +216,7 @@ export async function renderLive(page) {
       <span class="right"><button type="button" class="ld-flip"${tip("Change the left end and the right end of the diagram.", { link: true })}>⇄ Reverse</button></span></header>
       <div class="body"><div id="ln-diagram"></div>${signalKey()}</div></section>
     <section class="card" id="ln-locos-card" hidden><header>Locomotives, train unknown</header><div id="ln-locos"></div></section>
-    <section class="card"><header>Earlier today <span class="right"><a href="#/trains">All trains →</a></span></header><div id="ln-earlier"></div></section>
+    <section class="card" id="ln-earlier-card"><header>Earlier today <span class="right"><a href="#/trains">All trains →</a></span></header><div id="ln-earlier"></div></section>
     ${LEGEND}`;
   el.querySelector("#ln-parked").addEventListener("click", () => {
     showParked = !showParked;
@@ -258,6 +265,7 @@ export async function renderLive(page) {
   // the line data changes only with an import; its wayside states come with the events
   unsub.push(every(async () => { if (onScreen()) { await loadLine(); draw(); } }, 5 * 60_000, { reloads: true }));
   unsub.push(sources.subscribe(() => draw()));
+  unsub.push(onWidth(draw));
   unsub.push(every(tick, 5_000));
   fetchTracks();
   unsub.push(every(fetchTracks, 60_000));

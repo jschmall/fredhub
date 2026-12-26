@@ -32,7 +32,7 @@ KINDS = ("name", "milepost", "position", "layout", "signal_directions")
 LINE_KINDS = ("rising", "falling", "first_signal", "equations")
 CONFIDENCE = ("confirmed", "inferred", "unknown")
 WAYS = ("rising", "falling")
-FIELDS = {"format", "kind", "revision", "license", "attribution", "railroad", "line", "name", "area", "sources", "sites", *LINE_KINDS}
+FIELDS = {"format", "kind", "revision", "license", "attribution", "railroad", "line", "name", "area", "sources", "any_order", "sites", *LINE_KINDS}
 NEEDED = ("format", "kind", "revision", "license", "railroad", "line", "name", "area", "sources", "sites")
 SITE_FIELDS = {"wiu", *KINDS}
 OSM = "© OpenStreetMap contributors"
@@ -153,6 +153,8 @@ class Check:
     def top(self):
         p, need = self.pack, self.need
         missing = [k for k in NEEDED if k not in p]
+        need(isinstance(p.get("any_order", False), bool), "any_order: true or false")
+        self.any_order = self.any_order or p.get("any_order") is True
         need(not missing, f"missing: {', '.join(missing)}")
         for k in sorted(set(p) - FIELDS):
             self.errors.append(f"the format has no field {k!r}")
@@ -451,6 +453,8 @@ def make(a):
         raise Wrong(f"no source for: {', '.join(sorted(src.missing))}. Write --source TEXT for all values, or for example --source {sorted(src.missing)[0]}=TEXT")
     pack["sources"] = {k: t for t, k in src.keys.items()}
     pack["attribution"] = list(dict.fromkeys(([OSM] if re.search("osm|openstreetmap", " ".join(src.keys), re.I) else []) + a.attribution))
+    if a.any_order:
+        pack["any_order"] = True
     pack["sites"] = sites
     if empty:
         notes.append(f"{empty} signal sites without a value are not in the pack")
@@ -499,7 +503,7 @@ def main(argv=None):
     c = sub.add_parser("check", help="check a pack")
     c.add_argument("pack")
     for p in (m, c):
-        p.add_argument("--any-order", action="store_true", help="mileposts that are not in the order of the group numbers are only a warning")
+        p.add_argument("--any-order", action="store_true", help="mileposts that are not in the order of the group numbers are only a warning. The pack says so, and fredhub accepts it")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "make":
