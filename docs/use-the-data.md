@@ -266,6 +266,7 @@ For an alert 5 minutes before the train, use a `numeric_state` trigger on `senso
 - A value that the hub does not know is `null`.
 - `fredhub/trains` has the counts `near`, `coming`, `passing` and `parked`, the list `trains`, and `next`, the first train to arrive. A parked
   train is only in `parked`. A train in the list has the same fields as an event, with `state` in place of `event_type`.
+- If Live hides a train, because it is too far away or does not come nearer, the train is not in `near`. There is no `gone` at that moment.
 - A train that is near when the hub starts gives no `heard` or `coming`.
 - While the broker is off, the hub keeps an event for 60 seconds. After that, the event is lost. The hub sends `fredhub/trains` again after each
   new connection.
