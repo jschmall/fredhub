@@ -11,6 +11,7 @@ and each format is documented. fredd also operates alone, without fredhub.
 | Trains, signals, locomotives and history | [The hub](#the-hub) |
 | An alert when there is a train | [The hub](#an-alert-when-there-is-a-train) |
 | Each message in Home Assistant, Node-RED or a different MQTT client | [MQTT](#mqtt) |
+| Train sensors and alerts in Home Assistant | [The hub, with MQTT](#mqtt-and-home-assistant) |
 | Graphs and alerts about your receivers | [Prometheus](#prometheus), or the [web port of fredd](#the-web-port-of-fredd) without the hub |
 
 fredd sees only single messages. It does not know which messages come from the same train. The hub puts them together. Thus an alert
@@ -194,6 +195,86 @@ its port to the internet.
 
 ```sh
 curl -s http://192.0.2.10:8080/api/trains/active | jq '.trains[] | {id, state, eta_s, unit: .eot.unit_addr}'
+```
+
+### MQTT and Home Assistant
+
+The hub can send the trains to an MQTT broker. Set the address of your broker, and the user name and password if it needs them:
+
+```sh
+FREDHUB_MQTT=192.0.2.40
+FREDHUB_MQTT_USER=fredhub
+FREDHUB_MQTT_PASSWORD='the-password-of-your-broker'
+```
+
+With the example compose file, write these lines in `.env`. Then run `docker compose up -d`.
+The log of the hub shows `mqtt 192.0.2.40:1883: connected`.
+
+**Home Assistant.** If Home Assistant uses the same broker, it makes a device with the name "fredhub". You do not write a configuration.
+This needs the MQTT integration of Home Assistant. The device has these entities:
+
+| Entity | Value |
+|---|---|
+| Train near | On while the hub hears a train that is not parked |
+| Train passing | On from the time when the front of a train reaches you until its rear passed |
+| Trains near | How many trains |
+| Next train | Minutes until the next train arrives. Its direction, distance and locomotives are attributes |
+| Train | The last event: `heard`, `coming`, `passing` or `gone` |
+
+An automation that sends a message to your phone:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: event.fredhub_event
+    not_from: unavailable
+    not_to: unavailable
+conditions: "{{ trigger.to_state.attributes.event_type == 'coming' }}"
+actions:
+  - action: notify.notify
+    data:
+      message: "{{ trigger.to_state.attributes.text }}"
+```
+
+For an alert 5 minutes before the train, use a `numeric_state` trigger on `sensor.fredhub_next`, with `below: 6`.
+
+**Topics.** Other programs can use the same messages:
+
+| Topic | Content | Retained |
+|---|---|---|
+| `fredhub/event` | One JSON message for each event | No |
+| `fredhub/trains` | The trains near now, as JSON, when a value changes | Yes |
+| `fredhub/status` | `online` or `offline` | Yes |
+| `homeassistant/device/fredhub/config` | The description for Home Assistant | Yes |
+
+```json
+{"event_type":"coming","text":"Northbound train, about 10 minutes away","id":812,"direction":"northbound","minutes":10,"minutes_error":6,
+ "distance_mi":8.5,"speed_mph":null,"street":null,"locomotives":["UP 4417"],"rear_device":null}
+```
+
+| `event_type` | When |
+|---|---|
+| `heard` | The hub hears a train, but does not know where it is |
+| `coming` | The train comes nearer. This event comes when Live first shows the train as approaching |
+| `passing` | The front of the train reached you |
+| `gone` | The rear passed you, or the hub does not hear the train any more. `passed` tells which |
+
+- Each event comes one time for each train. If a train parks and then comes nearer again, it is `coming` again.
+- The hub sends `coming`, `passing` and the minutes only if it knows the signals of your line. This needs the ITC receiver. See
+  [railroads.md](railroads.md). With EOT, HOT and DPU only, a train is `heard`, and later `gone`.
+- `FREDHUB_LIVE_DISTANCE_MI` sets how far away a train can be for `coming`.
+- A value that the hub does not know is `null`.
+- `fredhub/trains` has the counts `near`, `coming`, `passing` and `parked`, the list `trains`, and `next`, the first train to arrive. A parked
+  train is only in `parked`. A train in the list has the same fields as an event, with `state` in place of `event_type`.
+- A train that is near when the hub starts gives no `heard` or `coming`.
+- While the broker is off, the hub keeps an event for 60 seconds. After that, the event is lost. The hub sends `fredhub/trains` again after each
+  new connection.
+
+**To remove the device from Home Assistant,** set `FREDHUB_MQTT` to an empty value, or `FREDHUB_MQTT_DISCOVERY` to `off`. Start the hub again.
+Then delete the message in the broker:
+
+```sh
+mosquitto_pub -h 192.0.2.40 -u fredhub -P the-password-of-your-broker -r -n -t homeassistant/device/fredhub/config
 ```
 
 ### An alert when there is a train

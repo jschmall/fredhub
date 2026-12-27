@@ -23,8 +23,10 @@ They are not settings of fredd or fredhub: the compose file gives their values t
 | `FREDD_STATION` | `my-station` | `FREDD_STATION` of all receivers |
 | `FREDHUB_PORT` | `8080` | The port of the web page on your computer |
 | `FREDHUB_LIVE_DISTANCE_MI` | `15` | `FREDHUB_LIVE_DISTANCE_MI` |
+| `FREDHUB_MQTT`, `FREDHUB_MQTT_USER`, `FREDHUB_MQTT_PASSWORD` | | [The same names](#mqtt-and-home-assistant) of the hub |
 
-A compose file from version 0.38.1 or older reads only `FREDHUB_VERSION` and `FREDHUB_LIVE_DISTANCE_MI`.
+A compose file from version 0.38.1 or older reads only `FREDHUB_VERSION` and `FREDHUB_LIVE_DISTANCE_MI`. One from version 0.39.0 does not read
+the `FREDHUB_MQTT` names. Add them to `environment` of the service `fredhub`, as in the example file.
 
 ## The compose file
 
@@ -153,6 +155,19 @@ You can also save these settings on the page **Setup** (`#/setup`), without a ch
 
 Behind a proxy, let the proxy keep the header `Host` or send `X-Forwarded-Host`, or put the public name in `FREDHUB_ALLOWED_HOSTS`. Else the pages
 do not get live messages. fredhub accepts 512 connections at a time, and closes a connection without data after 5 minutes.
+
+### MQTT and Home Assistant
+
+The hub sends the trains to an MQTT broker. [Use the data elsewhere](use-the-data.md#mqtt-and-home-assistant) shows the topics and the sensors.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FREDHUB_MQTT` | | Your broker: `HOST` or `HOST:PORT`, for example `192.0.2.40`. Without a port: 1883. Empty: off |
+| `FREDHUB_MQTT_USER`, `FREDHUB_MQTT_PASSWORD` | | User name and password for the broker. Empty: none |
+| `FREDHUB_MQTT_TOPIC` | `fredhub` | Start of the topics. If two hubs use one broker, give each hub a different value |
+| `FREDHUB_MQTT_DISCOVERY` | `homeassistant` | The discovery prefix of Home Assistant. `off`: no message for Home Assistant |
+
+There is no TLS. The password and the messages go over the network without encryption. Use a broker in your own network.
 
 ### Storage
 

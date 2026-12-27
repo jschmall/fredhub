@@ -66,6 +66,7 @@ The hub receives JSON on UDP and stores it in SQLite. Its web UI has a live feed
 - finds train passes: a burst of frames from one unit is one pass
 - draws a graph of the brake pipe pressure for each pass
 - gives Prometheus metrics on `/metrics`
+- sends the trains to an MQTT broker with `FREDHUB_MQTT` (`crates/hub/src/mqtt.rs`). The loop that makes the live messages of the Live page also makes these
 
 #### Trains
 

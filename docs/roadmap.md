@@ -105,7 +105,6 @@ The maintainer agreed to this order. No date is set. The other open items on thi
 - Work with ITCMon / ITC Watch servers (check the license first)
 - Transit feeds (BART, MTA) as an internet layer, marked as not received by radio
 - Does Norfolk Southern still use 161.115 MHz for EOT?
-- A "train passing" sensor for MQTT and Home Assistant
 - Doppler fit along the real shape of the track ([old plan](archive/positioning.md))
 - Airspy and HydraSDR without SoapySDR ([old plan](archive/native-sdr.md))
 - HOT fields other than address and command: the meaning is not confirmed
