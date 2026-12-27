@@ -52,10 +52,11 @@ Other documents: [protocols](protocols.md), [messages](messages.md), [HTTP API](
   - `--record-channels probe` records only the transmissions of the probes.
 - **Demodulator:** a band-pass prefilter, sliding mark/space correlators, a normalized difference, and a clock-recovery loop on the zero
   crossings. Several sync captures run at the same time. Thus a false sync never hides a real frame.
-- **Outputs:** JSON lines to stdout, UDP and TCP, several at the same time (`-o json:udp:hub:5550,json:stdout`).
+- **Outputs:** JSON lines to stdout, UDP, TCP and MQTT, several at the same time (`-o json:udp:hub:5550,json:stdout`).
   - UDP and TCP send from threads of their own, with a queue of 1024 messages. Thus a slow network does not stop the decoder.
   - The web port (`FREDD_HTTP`) is one more output. It keeps the last 500 messages of each type in memory, and the last stats message of each
     channel. It has threads of its own, at most 16 connections, and 10 s for each. The decoder waits for no client.
+  - MQTT (`-o mqtt:HOST`) uses the client in `crates/mqtt`: MQTT 3.1.1, QoS 0, publish only, no TLS. It has a thread and a queue of its own too.
   - UDP looks up the name of the hub for each message. When a lookup takes 1 s or more, fredd uses the last known address for 30 s.
 
 ### fredhub (web hub)

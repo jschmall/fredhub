@@ -41,7 +41,8 @@ struct Args {
     #[arg(short, long, env = "FREDD_INPUT", default_value = "rtlsdr:index=0")]
     input: String,
 
-    /// Output(s): json:stdout | json:udp:HOST:PORT | json:tcp:HOST:PORT. Repeat or comma-separate.
+    /// Output(s): json:stdout | json:udp:HOST:PORT | json:tcp:HOST:PORT | mqtt:HOST[:PORT].
+    /// Repeat or comma-separate.
     #[arg(
         short,
         long,
@@ -50,6 +51,9 @@ struct Args {
         default_value = "json:stdout"
     )]
     output: Vec<String>,
+
+    #[command(flatten)]
+    mqtt: output::MqttOptions,
 
     /// Address of a small web port, for example 0.0.0.0:8081: /metrics (Prometheus), /healthz and
     /// /api/messages (the latest messages as JSON). No login. Empty = off. With it, --output may be empty.
@@ -155,7 +159,7 @@ struct Args {
     hot_max_bch_errors: u8,
 
     /// Every N seconds: print decoder statistics to stderr, write the status file and send a
-    /// `"type":"stats"` message to the UDP/TCP outputs (shown in fredhub); 0 = off.
+    /// `"type":"stats"` message to all outputs but stdout (shown in fredhub); 0 = off.
     #[arg(long, env = "FREDD_STATS_INTERVAL", default_value_t = 60)]
     stats_interval: u64,
 
@@ -569,7 +573,7 @@ fn main() -> Result<()> {
         .map(|s| s.trim())
         // the web port alone is enough
         .filter(|s| !(s.is_empty() && http_on))
-        .map(Output::parse)
+        .map(|s| Output::parse(s, &args.mqtt))
         .collect::<Result<_>>()?;
     // SIGINT/SIGTERM end the loop, so sources (SDR streams, child processes) are closed cleanly.
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
