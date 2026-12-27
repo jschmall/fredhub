@@ -462,6 +462,7 @@ dependencies = [
  "clap",
  "flate2",
  "fredhub-core",
+ "fredhub-mqtt",
  "futures-util",
  "hyper",
  "hyper-util",

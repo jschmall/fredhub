@@ -15,6 +15,7 @@ mod itc_stats;
 mod itc_store;
 mod learn_line;
 mod line_export;
+mod mqtt;
 mod pack;
 mod place;
 mod playback;
@@ -147,6 +148,28 @@ struct Args {
         hide_env_values = true
     )]
     ingest_token: String,
+    /// MQTT broker, HOST or HOST:PORT: train events and the trains near now, also for Home
+    /// Assistant. Empty: off.
+    #[arg(long, env = "FREDHUB_MQTT", default_value = "")]
+    mqtt: String,
+    /// User name for the MQTT broker. Empty: none.
+    #[arg(long, env = "FREDHUB_MQTT_USER", default_value = "")]
+    mqtt_user: String,
+    /// Password for the MQTT broker. It goes over the network without encryption.
+    #[arg(
+        long,
+        env = "FREDHUB_MQTT_PASSWORD",
+        default_value = "",
+        hide_env_values = true
+    )]
+    mqtt_password: String,
+    /// Start of the MQTT topics.
+    #[arg(long, env = "FREDHUB_MQTT_TOPIC", default_value = "fredhub")]
+    mqtt_topic: String,
+    /// Discovery prefix of Home Assistant, which then makes the sensors by itself. `off`: no
+    /// message for Home Assistant.
+    #[arg(long, env = "FREDHUB_MQTT_DISCOVERY", default_value = "homeassistant")]
+    mqtt_discovery: String,
     /// ITC sightings of a locomotive closer together than this (minutes) are one visit.
     #[arg(long, env = "FREDHUB_ITC_VISIT_GAP", default_value_t = 10)]
     itc_visit_gap: i64,
@@ -241,6 +264,8 @@ struct AppState {
     model_stats: Mutex<ModelStats>,
     /// The last answer of `/api/itc/lines/learned`; none after a wayside or line import.
     learned: Mutex<Option<Value>>,
+    /// `FREDHUB_MQTT`: where the trains go too.
+    mqtt: Option<Mutex<mqtt::Output>>,
     /// The learned routes that the train model uses (`train_model_loop` works them out).
     routes: Mutex<Arc<Vec<Arc<learn_line::Route>>>>,
 }
@@ -548,6 +573,7 @@ async fn main() -> Result<()> {
     // now: after an update of the file, the system no longer knows its path
     let program = std::env::current_exe().context("path of this program")?;
     Config::from_args(&args)?;
+    let to_mqtt = mqtt::Config::from_args(&args)?;
     let mut db = Db::open(&args.db, args.pass_gap * 1000)
         .with_context(|| format!("open database {}", args.db))?;
     if let Some(path) = &args.import_locos {
@@ -635,6 +661,10 @@ async fn main() -> Result<()> {
         packets: broadcast::channel(1024).0,
         live_counts: Mutex::default(),
         model_stats: Mutex::default(),
+        mqtt: match to_mqtt {
+            Some(m) => Some(Mutex::new(m.start(&cfg.station_label)?)),
+            None => None,
+        },
         learned: Mutex::default(),
         routes: Mutex::default(),
     });
@@ -2244,6 +2274,9 @@ fn refresh_active(st: &AppState, now: i64, station: Option<(f64, f64)>) {
             return;
         }
     };
+    if let Some(m) = &st.mqtt {
+        m.lock().unwrap().update(&trains, now);
+    }
     let events = active::diff(&mut st.active.lock().unwrap(), &trains);
     st.model_stats.lock().unwrap().refreshes += 1;
     for e in events {
@@ -3278,6 +3311,7 @@ pub(crate) mod tests {
             packets: super::broadcast::channel(16).0,
             live_counts: Default::default(),
             model_stats: Default::default(),
+            mqtt: None,
             learned: Default::default(),
             routes: Default::default(),
         })

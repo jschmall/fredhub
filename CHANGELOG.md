@@ -15,6 +15,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - **Setting:** fredd can send its messages to an MQTT broker, for Home Assistant, Node-RED and similar programs. Add `mqtt:HOST:PORT` to `FREDD_OUTPUT`.
   Each type of message has its own topic, for example `fredd/eot`. `FREDD_MQTT_USER`, `FREDD_MQTT_PASSWORD` and `FREDD_MQTT_TOPIC` are optional.
   There is no TLS: use a broker in your own network. See `docs/use-the-data.md`.
+- **Setting:** `FREDHUB_MQTT` sends the trains from the hub to an MQTT broker: an event when a train is heard, comes, passes or is gone, and the
+  trains near now with the minutes to the next one. Home Assistant makes the sensors by itself. The default is off. `FREDHUB_MQTT_USER`,
+  `FREDHUB_MQTT_PASSWORD`, `FREDHUB_MQTT_TOPIC` and `FREDHUB_MQTT_DISCOVERY` are optional. The first three are also in the example `.env` and
+  compose files.
 
 ## [0.39.0] - 2026-12-25
 
