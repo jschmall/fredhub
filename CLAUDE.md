@@ -1,6 +1,7 @@
 # fredhub
 
-Rust workspace: `crates/core` (DSP + EOT/HOT protocols, no I/O), `crates/fredd` (decoder binary),
+Rust workspace: `crates/core` (DSP + EOT/HOT protocols, no I/O), `crates/mqtt` (small MQTT client, std only),
+`crates/fredd` (decoder binary),
 `crates/hub` (web hub binary `fredhub`). Documents: `docs/README.md` (index);
 architecture and frame formats are in `docs/technical/`, old plans in `docs/archive/`.
 

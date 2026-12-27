@@ -40,7 +40,9 @@ An empty default means "not set". For on/off settings of fredd, `true`, `1`, `on
 | Variable | Default | Meaning |
 |---|---|---|
 | `FREDD_INPUT` | `rtlsdr:index=0` | Where the signal comes from: see [inputs](#inputs) |
-| `FREDD_OUTPUT` | `json:stdout` | Where the messages go: `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `json:stdout`. More than one: separate them with commas. The example file uses `json:udp:fredhub:5550`. In Docker, `json:stdout` writes each message to the container log, which is a lot with ITC |
+| `FREDD_OUTPUT` | `json:stdout` | Where the messages go: `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `json:stdout`, or [`mqtt:HOST:PORT`](use-the-data.md#mqtt). More than one: separate them with commas. The example file uses `json:udp:fredhub:5550`. In Docker, `json:stdout` writes each message to the container log, which is a lot with ITC |
+| `FREDD_MQTT_USER`, `FREDD_MQTT_PASSWORD` | | User name and password for the broker of an `mqtt:` output. Empty: none |
+| `FREDD_MQTT_TOPIC` | `fredd` | Start of the MQTT topics. fredd adds the type of the message, for example `fredd/eot` |
 | `FREDD_HTTP` | | Address of a [web port](use-the-data.md#the-web-port-of-fredd) for metrics, health and the latest messages, for example `0.0.0.0:8081`. Empty: off. When it is on, `FREDD_OUTPUT` can be empty. It has no password |
 | `FREDD_STATION` | | Your station name, in each message |
 | `FREDD_NAME` | | Name of this fredd (the role of its dongle, for example `eot` or `hot-dpu`), in each message |

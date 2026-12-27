@@ -5,6 +5,7 @@ How the program works: [architecture.md](technical/architecture.md). Rules for t
 | Path | Content |
 |---|---|
 | `crates/core` | Signal processing and the EOT, HOT, DPU and ITC protocols. No input or output |
+| `crates/mqtt` | A small MQTT client that only publishes. No other libraries |
 | `crates/fredd` | The decoder program |
 | `crates/hub` | The hub program `fredhub`; its web pages are in `crates/hub/static` |
 | `docker/` | Dockerfile and start scripts of both images, and their license list |

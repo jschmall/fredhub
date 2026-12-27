@@ -150,7 +150,7 @@ the new names for old packets too.
 
 ## Stats
 
-Every `FREDD_STATS_INTERVAL` seconds, fredd sends one `"type":"stats"` message for each channel to its UDP and TCP outputs, and
+Every `FREDD_STATS_INTERVAL` seconds, fredd sends one `"type":"stats"` message for each channel to its UDP, TCP and MQTT outputs, and
 writes it to its log. The hub uses them for the Receivers page and to decide which receivers are on.
 
 The hub removes a field of the wrong type, for example text in a number field. It takes no stats message longer than 32 KB. It keeps the last

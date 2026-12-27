@@ -10,6 +10,7 @@ and each format is documented. fredd also operates alone, without fredhub.
 | Each decoded message, without the hub | [fredd alone](#fredd-alone) |
 | Trains, signals, locomotives and history | [The hub](#the-hub) |
 | An alert when there is a train | [The hub](#an-alert-when-there-is-a-train) |
+| Each message in Home Assistant, Node-RED or a different MQTT client | [MQTT](#mqtt) |
 | Graphs and alerts about your receivers | [Prometheus](#prometheus), or the [web port of fredd](#the-web-port-of-fredd) without the hub |
 
 fredd sees only single messages. It does not know which messages come from the same train. The hub puts them together. Thus an alert
@@ -29,12 +30,13 @@ FREDD_OUTPUT=json:udp:fredhub:5550,json:udp:192.0.2.30:5560
 | `json:stdout` | Each message as one line. No status reports | |
 | `json:udp:HOST:PORT` | Each message and each status report as one datagram, without a line end | The messages are lost |
 | `json:tcp:HOST:PORT` | Each message and each status report as one line | The messages are lost. fredd connects again for the next message |
+| `mqtt:HOST:PORT` | Each message and each status report to an [MQTT broker](#mqtt) | fredd keeps the messages for 60 seconds and connects again |
 
 For UDP and TCP, your program listens and fredd connects to it. [messages.md](technical/messages.md) describes each message. The field
 `type` tells what it is: `eot`, `hot`, `dpu`, `probe`, `itc`, `itc_packet`, or `stats` for a status report. Ignore each type and each
 field that you do not know. A later version can add more.
 
-The network outputs have no password and no encryption. Use them only in your own network.
+The UDP and TCP outputs have no password. No output has encryption. Use them only in your own network.
 
 ### Standard output
 
@@ -152,11 +154,29 @@ If you want only the web port, set `FREDD_OUTPUT` to an empty value.
 
 ### MQTT
 
-fredd has no MQTT output. `mosquitto_pub` can send its standard output to a broker, one MQTT message for each line:
+fredd can send each message to an MQTT broker. Put `mqtt:HOST:PORT` in `FREDD_OUTPUT`, alone or with other outputs:
 
 ```sh
-fredd -i rtlsdr:EOT1 -o json:stdout 2>/dev/null | mosquitto_pub -h 192.0.2.40 -t fredd/messages -l
+FREDD_OUTPUT=json:udp:fredhub:5550,mqtt:192.0.2.40:1883
+FREDD_MQTT_USER=fredd
+FREDD_MQTT_PASSWORD=the-password-of-your-broker
 ```
+
+Without a port, fredd uses 1883. If your broker needs no user name, leave out the last two lines.
+
+Each type of message has its own topic: `fredd/eot`, `fredd/hot`, `fredd/dpu`, `fredd/probe`, `fredd/itc`, `fredd/itc_packet` and
+`fredd/stats`. The content is the same JSON as in the other outputs. To see the EOT messages:
+
+```sh
+mosquitto_sub -h 192.0.2.40 -u fredd -P the-password-of-your-broker -v -t fredd/eot
+```
+
+- If you have more than one fredd, they use the same topics. The field `name` in each message is the `FREDD_NAME` of its fredd.
+- To change the start of the topics, set `FREDD_MQTT_TOPIC`, for example to `home/fredd`.
+- fredd uses MQTT 3.1.1 with QoS 0. The broker does not keep the messages (they are not retained).
+- When the broker is off, fredd connects again by itself. It keeps up to 1024 messages for 60 seconds, and then sends them.
+- There is no TLS. The password and the messages go over the network without encryption. Use a broker in your own network.
+- ITC can have 15 messages in one second. Subscribe only to the topics that you need, not to `fredd/#`.
 
 ## The hub
 

@@ -97,6 +97,36 @@ fn decodes_s16_from_stdin() {
     assert_matches_expected(&parse_lines(&out.stdout));
 }
 
+/// Each message goes to the topic of its type. The broker here only accepts and reads.
+#[test]
+fn mqtt_out() {
+    use std::io::Read;
+    let Some(wav) = demo_wav() else { return };
+    let broker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = broker.local_addr().unwrap();
+    let reader = std::thread::spawn(move || {
+        let (mut c, _) = broker.accept().unwrap();
+        c.write_all(&[0x20, 2, 0, 0]).unwrap();
+        let mut b = Vec::new();
+        c.read_to_end(&mut b).unwrap();
+        b
+    });
+    let out = Command::new(env!("CARGO_BIN_EXE_fredd"))
+        .args(["--stats-interval", "0", "--mqtt-topic", "rail/"])
+        .args(["-o", &format!("mqtt:{addr}"), "-i"])
+        .arg(format!("wav:{}", wav.display()))
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stdout.is_empty());
+    let got = reader.join().unwrap();
+    let text = String::from_utf8_lossy(&got);
+    let n = text
+        .matches("rail/eot{\"schema\":1,\"type\":\"eot\"")
+        .count();
+    assert_eq!(n, expected().len());
+    assert_eq!(got[got.len() - 2..], [0xe0, 0], "no clean end");
+}
+
 /// Simulates rtlsdr-airband `udp_stream` (f32 mono, 16 kHz) feeding fredd, with JSON out over UDP.
 #[test]
 fn udp_audio_in_udp_json_out() {

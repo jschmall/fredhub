@@ -11,6 +11,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- **Setting:** fredd can send its messages to an MQTT broker, for Home Assistant, Node-RED and similar programs. Add `mqtt:HOST:PORT` to `FREDD_OUTPUT`.
+  Each type of message has its own topic, for example `fredd/eot`. `FREDD_MQTT_USER`, `FREDD_MQTT_PASSWORD` and `FREDD_MQTT_TOPIC` are optional.
+  There is no TLS: use a broker in your own network. See `docs/use-the-data.md`.
+
 ## [0.39.0] - 2026-12-25
 
 An easier first installation with a file for the settings, faster pages that notice a dead connection, arrival times on lines without imported data,

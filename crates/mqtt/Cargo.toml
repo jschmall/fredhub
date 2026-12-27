@@ -1,0 +1,8 @@
+[package]
+name = "fredhub-mqtt"
+description = "Small MQTT 3.1.1 client that only publishes, for fredd and fredhub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false

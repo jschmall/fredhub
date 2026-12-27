@@ -1,7 +1,8 @@
-//! JSON-lines outputs: stdout, UDP, TCP client (with reconnect), and the web port.
+//! Where the JSON messages go: stdout, UDP, TCP client (with reconnect), MQTT, and the web port.
 
 use crate::web::Web;
 use anyhow::{bail, Context, Result};
+use serde::Deserialize;
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::mpsc::{channel, sync_channel, Receiver, SyncSender};
@@ -21,16 +22,25 @@ pub const FLUSH_STOP: Duration = Duration::from_secs(3);
 pub enum Output {
     Stdout,
     Net(NetOutput),
+    Mqtt(MqttOutput),
     /// The web port keeps the messages for its clients (`FREDD_HTTP`, not a part of `FREDD_OUTPUT`).
     Web(Arc<Web>),
 }
 
 impl Output {
-    /// `json:stdout`, `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`.
-    pub fn parse(spec: &str) -> Result<Self> {
+    /// `json:stdout`, `json:udp:HOST:PORT`, `json:tcp:HOST:PORT`, `mqtt:HOST[:PORT]`.
+    pub fn parse(spec: &str, mqtt: &MqttOptions) -> Result<Self> {
+        if let Some(broker) = spec.strip_prefix("mqtt:") {
+            // also as an address: mqtt://HOST
+            let broker = broker.strip_prefix("//").unwrap_or(broker);
+            let out = MqttOutput::start(broker, mqtt);
+            return Ok(Output::Mqtt(
+                out.with_context(|| format!("output '{spec}'"))?,
+            ));
+        }
         let rest = spec
             .strip_prefix("json:")
-            .with_context(|| format!("output '{spec}' must start with 'json:'"))?;
+            .with_context(|| format!("output '{spec}' must start with 'json:' or 'mqtt:'"))?;
         let (kind, target) = rest.split_once(':').unwrap_or((rest, ""));
         Ok(match kind {
             "stdout" => Output::Stdout,
@@ -55,17 +65,21 @@ impl Output {
                 let _ = writeln!(o, "{line}").and_then(|_| o.flush());
             }
             Output::Net(n) => n.send(line),
+            Output::Mqtt(m) => m.send(line),
             Output::Web(w) => w.send(line),
         }
     }
 }
 
-/// Send what the UDP and TCP outputs still hold, in `limit` at most.
+/// Send what the UDP, TCP and MQTT outputs still hold, in `limit` at most.
 pub fn flush(outputs: &mut [Output], limit: Duration) {
     let until = Instant::now() + limit;
     for o in outputs {
-        if let Output::Net(n) = o {
-            n.finish(until.saturating_duration_since(Instant::now()));
+        let left = until.saturating_duration_since(Instant::now());
+        match o {
+            Output::Net(n) => n.finish(left),
+            Output::Mqtt(m) => m.finish(left),
+            Output::Stdout | Output::Web(_) => {}
         }
     }
 }
@@ -81,6 +95,73 @@ fn lookup(target: &str) -> std::io::Result<Vec<SocketAddr>> {
         ));
     }
     Ok(a)
+}
+
+/// The settings of the MQTT output that are not in its address.
+#[derive(clap::Args, Debug)]
+pub struct MqttOptions {
+    /// User name for the MQTT broker of --output mqtt:HOST. Empty: none.
+    #[arg(long, env = "FREDD_MQTT_USER", default_value = "")]
+    mqtt_user: String,
+
+    /// Password for the MQTT broker. It goes over the network without encryption.
+    #[arg(
+        long,
+        env = "FREDD_MQTT_PASSWORD",
+        default_value = "",
+        hide_env_values = true
+    )]
+    mqtt_password: String,
+
+    /// Start of the MQTT topics. The type of the message follows it: fredd/eot, fredd/hot ...
+    #[arg(long, env = "FREDD_MQTT_TOPIC", default_value = "fredd")]
+    mqtt_topic: String,
+}
+
+/// Each message on the topic of its type, not retained.
+pub struct MqttOutput {
+    client: fredhub_mqtt::Client,
+    broker: String,
+    topic: String,
+}
+
+impl MqttOutput {
+    fn start(broker: &str, o: &MqttOptions) -> Result<Self> {
+        let mut s = fredhub_mqtt::Settings::new(broker, &o.mqtt_user, &o.mqtt_password)
+            .map_err(anyhow::Error::msg)?;
+        s.name = "fredd".into();
+        Ok(MqttOutput {
+            topic: fredhub_mqtt::topic(&o.mqtt_topic)
+                .map_err(anyhow::Error::msg)
+                .context("FREDD_MQTT_TOPIC")?,
+            broker: broker.into(),
+            client: fredhub_mqtt::Client::start(s)?,
+        })
+    }
+
+    fn send(&self, line: &str) {
+        #[derive(Deserialize)]
+        struct Head {
+            #[serde(rename = "type")]
+            kind: String,
+        }
+        if let Ok(Head { kind }) = serde_json::from_str(line) {
+            self.client.publish(&format!("{}/{kind}", self.topic), line);
+        }
+    }
+
+    fn finish(&self, limit: Duration) {
+        if !self.client.finish(limit) {
+            eprintln!(
+                "mqtt {}: stopped before all messages were sent",
+                self.broker
+            );
+        }
+        let n = self.client.dropped();
+        if n > 0 {
+            eprintln!("mqtt {}: {n} message(s) dropped in total", self.broker);
+        }
+    }
 }
 
 /// Sends from a thread of its own: a name server or a hub that does not answer blocks for some
@@ -281,6 +362,38 @@ mod tests {
         String::from_utf8_lossy(&b[..n]).into_owned()
     }
 
+    fn mqtt_options(topic: &str) -> MqttOptions {
+        MqttOptions {
+            mqtt_user: String::new(),
+            mqtt_password: String::new(),
+            mqtt_topic: topic.into(),
+        }
+    }
+
+    #[test]
+    fn output_specs() {
+        let parse = |spec: &str, topic: &str| {
+            let r = Output::parse(spec, &mqtt_options(topic));
+            r.map(|o| match o {
+                Output::Mqtt(m) => m.broker.clone(),
+                _ => String::new(),
+            })
+        };
+        // (nothing listens on port 1: the client tries again until it is dropped)
+        for ok in ["mqtt:127.0.0.1:1", "mqtt://127.0.0.1:1"] {
+            assert_eq!(parse(ok, "home/fredd").unwrap(), "127.0.0.1:1");
+        }
+        for (spec, topic) in [
+            ("mqtt:", "fredd"),
+            ("mqtts://127.0.0.1", "fredd"),
+            ("127.0.0.1:1883", "fredd"),
+            ("json:mqtt:127.0.0.1", "fredd"),
+            ("mqtt:127.0.0.1:1", "a/#"),
+        ] {
+            assert!(parse(spec, topic).is_err(), "{spec} {topic}");
+        }
+    }
+
     #[test]
     fn a_silent_name_server_does_not_block_and_nothing_is_lost() {
         let (hub, addr) = sink();
@@ -381,7 +494,7 @@ mod tests {
             c.read_to_string(&mut s).unwrap();
             s
         });
-        let mut out = [Output::parse(&spec).unwrap()];
+        let mut out = [Output::parse(&spec, &mqtt_options("fredd")).unwrap()];
         let line = "x".repeat(10_000);
         for _ in 0..1_000 {
             out[0].send(&line);

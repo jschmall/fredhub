@@ -445,6 +445,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "fredhub-core",
+ "fredhub-mqtt",
  "hound",
  "libloading",
  "serde",
@@ -480,6 +481,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "fredhub-mqtt"
+version = "0.39.0"
 
 [[package]]
 name = "futures-core"
