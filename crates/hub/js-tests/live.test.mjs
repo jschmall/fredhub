@@ -352,3 +352,48 @@ test("the street at the front of a train", () => {
   assert.doesNotMatch(line({ ...p, near: now }, src(["eot"])), /Main St/);
   assert.match(L.tableHtml([{ ...approaching(), near: now }], all), /near Main St/);
 });
+
+test("short list: from three trains that fredhub hears; parked, silent and held trains do not count", () => {
+  const t = (id, more) => ({ ...approaching(), id, ...more });
+  const count = (...trains) => L.heardCount(L.fromActive({ trains }), NOW);
+  assert.equal(count(t(1), t(2), t(3)), 3);
+  assert.equal(count(t(1), t(2), t(3, { parked: { since_ms: NOW - MIN } })), 2);
+  assert.equal(count(t(1), t(2), t(3, { last_ms: NOW - 11 * MIN })), 2);
+  assert.equal(count(t(1), t(2), t(3, { last_ms: NOW - 11 * MIN, live_eot_ms: NOW - MIN })), 3, "a new EOT message");
+  assert.equal(count(t(1), t(2), t(3, { hidden: "far" })), 2);
+});
+
+test("short list: it stays for two minutes after the number goes below three", () => {
+  let st = L.shortList(null, 2, NOW);
+  assert.equal(st.short, false);
+  st = L.shortList(st, 3, NOW);
+  assert.equal(st.short, true);
+  st = L.shortList(st, 2, NOW + MIN);
+  assert.equal(st.short, true);
+  st = L.shortList(st, 3, NOW + 2 * MIN); // back at three: the time starts again
+  st = L.shortList(st, 2, NOW + 3 * MIN);
+  assert.equal(L.shortList(st, 2, NOW + 4.9 * MIN).short, true);
+  assert.equal(L.shortList(st, 2, NOW + 5 * MIN).short, false);
+});
+
+test("short list: one line for each train, and the open one has its full card", () => {
+  const bare = { ...approaching(), id: 43, locos: [], direction: { value: "south" } };
+  const h = L.shortHtml([passing(), approaching(), bare], src(ALL4), { open: new Set([42]) });
+  assert.equal(h.match(/<summary class="hd">/g).length, 3);
+  assert.deepEqual([...h.matchAll(/<details class="tc[^>]*data-id="(\d+)" open>/g)].map((m) => m[1]), ["42"]);
+  assert.match(h, /XR 4417 \+2<small>Southbound · front passed at 7:58 AM</);
+  assert.match(h, /XR 7035<small>Northbound · 2\.7 mi · in 3 min</);
+  assert.match(h, /Southbound #43<small>2\.7 mi · in 3 min</);
+  assert.match(h, /Train details →/);
+  const parked = { ...passing(), parked: { since_ms: NOW - 30 * MIN, last_ms: NOW } };
+  assert.match(L.shortHtml([parked], src(ALL4)), /Southbound · since 7:30 AM</);
+  // without ITC: no number, direction, distance or arrival
+  assert.doesNotMatch(L.shortHtml([approaching()], src(["eot"])), /<summary[^]*?(7035|Northbound| mi | min)[^]*?<\/summary>/);
+});
+
+test("card and table: a train without a locomotive number shows the name that the map has", () => {
+  const bare = { ...approaching(), id: 43, locos: [] };
+  assert.match(L.cardHtml(bare, src(ALL4)), /Northbound train<small>#43</);
+  assert.match(L.tableHtml([bare], src(["itc"])), /#43</);
+  assert.doesNotMatch(L.cardHtml(approaching(), src(ALL4)), /#42</);
+});

@@ -11,6 +11,14 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Changed
+- Live: when fredhub hears three or more trains, "Trains now" is a short list with one line for each train. Tap a line to open the full card.
+  Parked trains and trains that fredhub did not hear for 10 minutes do not count. The full cards come back when fewer than three trains
+  are heard for 2 minutes.
+- Live: a train without a locomotive number has its own name on the map, the track diagram and the list. The name is the number of its rear
+  device, for example "Rear device 13579", or its direction and record number, for example "Southbound #5271". Before, two such trains
+  had the same label.
+
 ## [0.40.0] - 2026-12-28
 
 Trains and messages for Home Assistant and other programs over MQTT, and ITC packets that fredd could not decode before.

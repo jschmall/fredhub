@@ -141,7 +141,19 @@ test("labels: map band and diagram", () => {
   assert.equal(L.bandLabel(train({ position: { mp_cont: 1, rising_mileposts: false } }), s), "◀ XR 4417 +1");
   assert.equal(L.diagramLabel(train({ speeds: {} }), s), "XR 4417");
   // without ITC no locomotive numbers
-  assert.equal(L.diagramLabel(train({ unit_addr: 13579, eot: {} }), src(["eot", "hot"])), "Northbound train · 47 mph");
+  assert.equal(L.diagramLabel(train({ unit_addr: 13579, eot: {} }), src(["eot", "hot"])), "Rear device 13579 · 47 mph");
+});
+
+test("labels: two trains without a locomotive number have different names", () => {
+  const s = src(["eot", "hot", "itc"]), bare = { locos: [], unit_addr: null, eot: null, direction: { value: "south" } };
+  assert.equal(L.bandLabel(train({ ...bare, id: 5271 }), s), "Southbound #5271 ▶");
+  assert.equal(L.bandLabel(train({ ...bare, id: 5272 }), s), "Southbound #5272 ▶");
+  assert.equal(L.trainName(train({ ...bare, id: 5273, direction: null }), s), "Train #5273");
+  assert.equal(L.trainName(train({ ...bare, id: 5274, unit_addr: 13579 }), s), "Rear device 13579");
+  assert.equal(L.trainName(train({ ...bare, id: 5274, unit_addr: 13579 }), src(["itc"])), "Southbound #5274", "EOT off");
+  // the first locomotive has no number yet: the one with a number names the train
+  const locos = [{ radio_id: "49ff03", number: null, handover: { ms: 1 } }, { radio_id: "49ff01", railroad: "xr", number: "4417", handover: { ms: 2 } }];
+  assert.equal(L.trainName(train({ locos }), s), "XR 4417 +1");
 });
 
 test("full view and table view follow the sources in place (simulated stats gap)", () => {

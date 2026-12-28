@@ -1,6 +1,6 @@
 // Live page model and rendering (docs/technical/web-ui.md, "Live"): the active-train reducer that
 // applies `train` / `loco` / frame events to the /api/trains/active state, and the HTML of the
-// train cards (full view), the "Trains now" table (map off), "Locomotives, train unknown" and
+// train cards (full view), the "Trains now" table (map off), the short list (many trains), "Locomotives, train unknown" and
 // "Earlier today". Pure: no DOM, no fetch; `src` is the source store (or any object
 // with visible / isLive / chipLive), so node --test can render with any subset of sources.
 
@@ -120,18 +120,37 @@ export function heldHtml(held, src) {
   return `<p class="held-note">${held.map(one).join("<br>")}</p>`;
 }
 
+// ---------------------------------------------------------------- the short list
+
+/** Trains now is a short list from this many trains that fredhub hears. */
+const SHORT_FROM = 3;
+/** It stays short until fewer were heard for this time: the list does not change back and forth. */
+const SHORT_HOLD_MS = 2 * 60_000;
+/** The hub drops a silent train after this time (ACTIVE_MS in active.rs). A parked or stopped train can stay longer. */
+const HEARD_MS = 10 * 60_000;
+
+/** The trains on the page that fredhub hears now: not held back, not parked, and heard in the last 10 minutes. */
+export const heardCount = (s, now = Date.now()) =>
+  trainList(s, { parked: false }).filter((t) => t.last_ms == null || now - Math.max(t.last_ms, t.live_eot_ms ?? 0) < HEARD_MS).length;
+
+/** Short list or full cards: the next { short, since }. `since`: when the number went below the limit. */
+export function shortList(prev, heard, now = Date.now()) {
+  if (heard >= SHORT_FROM) return { short: true, since: null };
+  if (!prev?.short) return { short: false, since: null };
+  const since = prev.since ?? now;
+  return now - since < SHORT_HOLD_MS ? { short: true, since } : { short: false, since: null };
+}
+
 /** The label on the map band: "◀ XR 4417 +3" (the arrow: the way it moves on the track diagram). */
 export function bandLabel(t, src) {
   const arrow = t.position?.rising_mileposts == null ? "" : t.position.rising_mileposts ? "▶" : "◀";
-  const { lead, more } = trainName(t, src);
-  const name = lead?.number ? `${plainRoad(lead)}${more.length ? ` +${more.length}` : ""}` : trainPhrase(t.direction);
+  const name = trainName(t, src);
   return t.position?.rising_mileposts ? `${name} ${arrow}` : `${arrow} ${name}`.trim();
 }
 
 /** The label beside a bar on the track diagram: "XR 4417 · 47 mph". */
 export function diagramLabel(t, src) {
-  const { lead } = trainName(t, src);
-  const name = lead?.number ? plainRoad(lead) : trainPhrase(t.direction);
+  const name = trainName(t, src, { more: false });
   const v = t.speeds?.wayside?.mph;
   return v != null && !t.parked ? `${name} · ${Math.round(v)} mph` : name;
 }
@@ -192,11 +211,14 @@ export function locosInOrder(t) {
   return [...(t.locos || [])].sort((a, b) => (a.handover?.ms ?? Infinity) - (b.handover?.ms ?? Infinity));
 }
 
+/** The locomotive that names the train: the first with a number, a likely one before a possible one. */
+const namedLoco = (all) => all.find((l) => l.number && l.confidence !== "possible") || all.find((l) => l.number);
+
 /** "XR 4417 and 2 more"; "Number unknown" when fredhub heard only the radio; "" without a locomotive. */
 export function locosText(t, src, { past = false, cls = "" } = {}) {
   const all = src.visible("itc", { past }) ? locosInOrder(t) : [];
   if (!all.length) return "";
-  const lead = all.find((l) => l.number && l.confidence !== "possible") || all.find((l) => l.number), rest = all.filter((l) => l !== lead);
+  const lead = namedLoco(all), rest = all.filter((l) => l !== lead);
   if (!lead) return `<span class="muted">${all.length > 1 ? `${all.length}, numbers unknown` : "Number unknown"}</span>`;
   const others = rest.map((l) => (l.number ? plainRoad(l) : `number unknown (radio ID ${l.radio_id})`)).join(", ");
   return `${fmtValue(roadHtml(lead, cls), { source: "itc", ...lead })}${rest.length ? ` <span class="more term"${tip(`Other locomotives: ${others}.`)}>and ${rest.length} more</span>` : ""}`;
@@ -211,13 +233,18 @@ export function roadHtml(l, cls = "") {
 /** As plain text: the caller escapes it. */
 const plainRoad = (l) => (l.number ? `${String(l.railroad || "").toUpperCase()} ${l.number}` : `radio ${l.radio_id}`);
 
-/** The locomotives of the train, or the device that names it: rear device, else remote locomotives. */
-export function trainName(t, src, { past = false } = {}) {
-  const locos = locosInOrder(t);
-  if (locos.length && src.visible("itc", { past })) return { lead: locos[0], more: locos.slice(1) };
-  if (t.unit_addr != null && src.visible("eot", { past })) return { text: `Rear device ${t.unit_addr}` };
-  if (t.dpu?.train_key != null && src.visible("dpu", { past })) return { text: `Radio group ${t.dpu.train_key}` };
-  return { unnamed: true }; // nothing names it yet
+/** The name of a train without a locomotive number: its rear device, else its record number. "" when it has a number. */
+function otherName(t, src) {
+  if (src.visible("itc") && namedLoco(locosInOrder(t))) return "";
+  return t.unit_addr != null && src.visible("eot") ? `Rear device ${t.unit_addr}` : `#${t.id}`;
+}
+
+/** The short name that tells trains apart: "XR 4417 +2", "Rear device 13579" or "Southbound #5271". Plain text. */
+export function trainName(t, src, { more = true } = {}) {
+  const other = otherName(t, src);
+  if (other) return other[0] !== "#" ? other : `${src.visible("itc") && t.direction?.value ? bound(t.direction.value) : "Train"} ${other}`;
+  const n = t.locos.length - 1;
+  return `${plainRoad(namedLoco(locosInOrder(t)))}${more && n ? ` +${n}` : ""}`;
 }
 
 // ---------------------------------------------------------------- fields
@@ -405,8 +432,28 @@ export function techRows(t, src) {
   return rows;
 }
 
-/** One train card (full view). `tech`: the fold "Technical details" is open. */
-export function cardHtml(t, src, { fresh = false, tech = false } = {}) {
+/** The second line of a train on the short list: "Southbound · 2.7 mi · in 3 min", without a direction that the name has. */
+export function shortPlace(t, src, key = stateParts(t, src).key) {
+  const itc = src.visible("itc"), out = [];
+  if (itc && t.direction?.value && otherName(t, src)[0] !== "#") out.push(bound(t.direction.value));
+  if (key === "approaching" && itc) {
+    if (t.distance_mi != null) out.push(`${num(t.distance_mi, 1)} mi`);
+    if (t.eta_s != null) out.push(t.eta_s < 60 ? "in less than 1 min" : `in ${Math.round(t.eta_s / 60)} min`);
+  } else if (key === "parked") out.push(`since ${fmtWhen(t.parked.since_ms)}`);
+  else if (t.clear_ms != null && t.clear_ms <= Date.now() && t.eot?.closest && src.visible("eot")) out.push(`rear passed at ${fmtWhen(t.clear_ms)}`);
+  else if (t.head_ms != null && itc && key !== "away") out.push(`front passed at ${fmtWhen(t.head_ms)}`);
+  else if (t.position?.milepost != null && itc) out.push(`near mile marker ${num(t.position.milepost, 0)}`);
+  else if (t.last_ms != null) out.push(`last heard at ${fmtWhen(Math.max(t.last_ms, t.live_eot_ms ?? 0))}`);
+  return out.join(" · ");
+}
+
+/** The short list: one line for each train; `open` has the IDs of the trains that show their full card. */
+export function shortHtml(trains, src, { fresh = new Set(), open = new Set(), tech = false } = {}) {
+  return `<div class="tcs short">${trains.map((t) => cardHtml(t, src, { fresh: fresh.has(t.id), tech, fold: true, open: open.has(t.id) })).join("")}</div>`;
+}
+
+/** One train card. `tech`: the fold "Technical details" is open. `fold`: a line of the short list that opens the card. */
+export function cardHtml(t, src, { fresh = false, tech = false, fold = false, open = false } = {}) {
   const f = liveFields(src);
   const st = stateParts(t, src);
   const rising = t.position?.rising_mileposts;
@@ -425,12 +472,20 @@ export function cardHtml(t, src, { fresh = false, tech = false } = {}) {
   const e = f.eot ? eotParts(t) : null;
   if (e?.motion && !t.parked) notes.push(e.motion);
   const rows = techRows(t, src);
-  return `<article class="tc${fresh ? " arrive" : ""} st-${esc(st.key)}" data-id="${esc(t.id)}">
-    <div class="hd">${dirTile}<div class="who">${esc(phraseOf(t, f))}</div><div class="right">${st.badge}</div></div>
-    ${st.line ? `<p class="st-line">${st.line}</p>` : ""}
+  const other = otherName(t, src);
+  const cls = `tc${fresh ? " arrive" : ""} st-${esc(st.key)}`;
+  const body = `${st.line ? `<p class="st-line">${st.line}</p>` : ""}
     ${facts.length ? `<div class="facts">${facts.join("")}</div>` : ""}
     ${notes.length ? `<p class="notes">${notes.join(" ")}</p>` : ""}
-    <div class="ft">${rows.length ? `<details class="tech"${tech ? " open" : ""}><summary>Technical details</summary><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></details>` : ""}<a class="open" href="${trainLink(t)}">Train details →</a></div>
+    <div class="ft">${rows.length ? `<details class="tech"${tech ? " open" : ""}><summary>Technical details</summary><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></details>` : ""}<a class="open" href="${trainLink(t)}">Train details →</a></div>`;
+  if (fold) {
+    const place = shortPlace(t, src, st.key);
+    return `<details class="${cls}" data-id="${esc(t.id)}"${open ? " open" : ""}><summary class="hd">${dirTile}<div class="who">${esc(trainName(t, src))}${place ? `<small>${esc(place)}</small>` : ""}</div><div class="right">${st.badge}</div></summary>
+    ${body}</details>`;
+  }
+  return `<article class="${cls}" data-id="${esc(t.id)}">
+    <div class="hd">${dirTile}<div class="who">${esc(phraseOf(t, f))}${other ? `<small>${esc(other)}</small>` : ""}</div><div class="right">${st.badge}</div></div>
+    ${body}
   </article>`;
 }
 
@@ -440,7 +495,7 @@ export function cardHtml(t, src, { fresh = false, tech = false } = {}) {
 export function tableHtml(trains, src, { fresh = new Set() } = {}) {
   const f = liveFields(src);
   const cols = [
-    ["Train", (t) => `<b>${esc(phraseOf(t, f))}</b>`, "c1"],
+    ["Train", (t) => `<b>${esc(phraseOf(t, f))}</b>${otherName(t, src) ? ` <span class="muted">${esc(otherName(t, src))}</span>` : ""}`, "c1"],
     ["Position", (t) => { const s = stateParts(t, src); return `${s.badge} <span class="st-line">${s.line}</span>`; }, "wrap"],
     f.locos && ["Locomotives", (t) => locosText(t, src) || noneMark("not_heard_yet"), "", "Locomotives"],
     f.speed && ["Speed", (t) => (t.parked ? noneMark("parked") : speedHtml(t, src)), "", "Speed"],
