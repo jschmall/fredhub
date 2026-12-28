@@ -57,13 +57,18 @@ x³+x+1, init 0, over the whole word (remainder 0 = valid). The receiver also re
 
 ## Body (confirmed)
 
-- **Size:** L = header length = payload bytes + CRC. B = ⌈L/12⌉ RS codewords. The encoded body occupies E = L + 4B bytes.
-  For example, L = 60 fills five codewords and takes 80 bytes on air.
+- **Size:** L = header length = payload bytes + CRC. B = ⌈L/12⌉ RS codewords. The encoded body has E = L + 4B bytes on air.
+  For example, L = 60 fills 5 codewords, which are 80 bytes on air.
+  - **Confirmed** for a multiple of 12 at L = 60 only, with one packet of type 0x07 from the recording of a contributor. With B = 5, the
+    5 codewords have no errors and the CRC-16 is correct. With B = 6 (the rule ⌊L/12⌋ + 1 before this change), all codewords fail.
+    The signal also stops after byte 80.
+  - **Reported** by the same contributor, not examined here: 38 such packets, all with L = 60.
+  - **Not seen:** other multiples of 12. The 657 test recordings have no header with such a length.
 - **Code:** RS(16,12) over GF(2⁸), polynomial 0x11d, α = 2, generator roots α⁰..α³ (fcr 0). It is systematic: 12 data bytes, then 4 parity
-  bytes. Byte 0 is the highest-degree coefficient. For a partial last codeword, zeros fill the unused data positions and are omitted on air.
+  bytes. Byte 0 is the highest-degree coefficient. In a partial last codeword, zeros fill the unused data positions. The radio does not send these zeros.
 - **Interleaving** is on bytes, in groups of at most 6 codewords (96 bytes on air). For each group, write the codeword stream row by row into
   rows of 16. Read it column by column, and skip the positions past E. The next group starts after the last byte of the group before it.
-  A body with L up to 71 has only one group.
+  A body with L up to 72 has only one group.
   - **Confirmed** on the 657 test recordings, with the CRC-16: lengths L from 95 to 191, thus 2 or 3 groups. Of 569 headers of type 0x70 with
     these lengths, 445 packets are good. With one group for the full body, none was good. One packet of a different type (L = 82) is also good.
   - **Unknown:** the reason for the other 124 failures. Many of these packets also have errors in the header, thus a weak signal is probable.

@@ -247,6 +247,8 @@ mod tests {
     fn six_codewords_are_one_group() {
         // L = 71: 5 full codewords and one with 11 data bytes, so position 95 does not exist
         check_air_order(71, &ONE_GROUP[..95]);
+        // L = 72: 6 full codewords and no seventh
+        check_air_order(72, &ONE_GROUP);
     }
 
     #[test]
@@ -274,6 +276,8 @@ mod tests {
         let mut order = ONE_GROUP.to_vec();
         order.extend(ONE_GROUP.map(|p| p + 96));
         check_air_order(143, &order[..191]);
+        // L = 144: 12 full codewords and no thirteenth
+        check_air_order(144, &order);
         order.extend([192, 193, 194, 195, 196, 197, 198, 199, 200, 201]);
         check_air_order(150, &order);
     }
