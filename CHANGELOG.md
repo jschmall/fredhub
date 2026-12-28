@@ -29,7 +29,9 @@ Trains and messages for Home Assistant and other programs over MQTT, and ITC pac
   radio to one other radio (type 0x70). On our test recordings, 445 of 569 such packets now decode, and no other packet is lost or different. You see more of these messages
   in the message log, and sometimes a locomotive that was not named before. The database grows a little faster.
 - fredd: ITC packets with a length that is a multiple of 12 bytes now decode. Before, all of them failed. A real base timing packet of 60 bytes
-  (type 0x07) confirms the fix. We did not see other such lengths. Thanks to ryanwoolley for the fix and the recording.
+  (type 0x07) confirms the fix. We did not see other such lengths.
+  Thanks to @ryanwoolley for the fix and the recording ([pull request 5](https://github.com/jschmall/fredhub/pull/5)), and for the notes on the
+  long form of type 0x07 ([pull request 6](https://github.com/jschmall/fredhub/pull/6)).
 
 ## [0.39.0] - 2026-12-25
 

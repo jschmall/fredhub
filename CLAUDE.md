@@ -22,6 +22,8 @@ architecture and frame formats are in `docs/technical/`, old plans in `docs/arch
   adds its entry under `## [Unreleased]` in `CHANGELOG.md`, **in the same commit**. No entry for refactors, tests or lint.
   - Groups: Added, Changed, Deprecated, Removed, Fixed, Security. No others ("Docs" is not a group).
   - Marks at the start of an entry: `**Breaking:**`, `**Database:**` (say if a rollback is possible), `**Setting:**`, `**Update:**`.
+  - Work of another person (pull request, issue, recording): thank them in the entry with `@` and their GitHub name, and link the pull
+    request or issue that they opened with the full GitHub address.
   - Plain words, short sentences. No private issue numbers (`#8`), no site details, no guesses.
 - Only the owner merges to `main` and makes tags. Never push to `main`, never merge, never create a tag.
 - Release, only when the owner asks (all steps: `docs/development.md`, "Releases"). On a branch: heading `## [X.Y.Z] - YYYY-MM-DD` with one
