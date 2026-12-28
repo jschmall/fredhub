@@ -29,6 +29,10 @@ x-fredd: &fredd
 
 x-fredd-env: &fredd-env
   FREDD_OUTPUT: "json:udp:fredhub:5550"   # add ",json:stdout" to see every frame in `docker logs` (debugging)
+  # Each message also to an MQTT broker (docs/use-the-data.md): add ",mqtt:192.0.2.40:1883" to FREDD_OUTPUT, with your broker.
+  # The user name and the password come from .env, the same as for the hub.
+  FREDD_MQTT_USER: "${FREDHUB_MQTT_USER:-}"
+  FREDD_MQTT_PASSWORD: "${FREDHUB_MQTT_PASSWORD:-}"
   # FREDD_HTTP: "0.0.0.0:8081"           # a web port in each fredd: metrics, health, latest messages (docs/use-the-data.md)
   FREDD_STATION: "${FREDD_STATION:-my-station}"
   FREDD_GAIN: "${FREDD_GAIN:-auto}"   # or a tuner gain in dB, e.g. 40.2
