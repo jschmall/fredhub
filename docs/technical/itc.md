@@ -90,19 +90,32 @@ L − 6 bytes. The tail is the HMAC for the wayside types. For the others it is 
 | 0x04 | ACQ | remote ID at byte 1, base ID at byte 4 | probable |
 | 0x05 | CNTL | base ID 3, sequence 1, unknown 1, total 1, unknown 2, `11` + number of entries (6 bits), unknown 3, then per entry: remote ID 3, amount 1 (slots, probably). The total is the sum of the amounts | layout confirmed (12,000 of 12,000 stored packets); meaning of the amount probable |
 | 0x06 | TIME | radio ID 3, then yy mm dd hh mm ss (UTC) | probable (matches receive time) |
-| 0x07 | base timing (name probable) | At L = 10, the 8-byte body contains the base ID, a wrapping sequence number, raw byte 4, an offset in units of about 4 ms (`offset_dsu`, probable), the local channel and raw byte 7. Longer packets remain raw. | ID and sequence confirmed, channel probable |
+| 0x07 | base timing (name probable) | L = 10: payload L-2 = 8 bytes, no tail: base ID (3, confirmed), sequence (+1 per packet, wraps, confirmed), byte 4 (raw, 0 in the test recordings), offset to the base's slot cycle in ~4 ms units (`offset_dsu`, probable; `offset_ms` = x4), local channel (probable, matches the beacon), byte 7 (raw, 0 in the test recordings). Seen from one base, at the start of a 4 s superframe. Longer packets: raw, see below | partly |
 | 0x33, 0x34 | wayside status (0x33 always half rate, 0x34 always full rate, same body) | WIU address (40 bits = 12 decimal digits `7 RRR LLL GGG SS`), TTL 1, vital message type 6, version 5, time mod 16 (4), sequence 8, device status | layout confirmed; signal code names inferred |
 | 0x70 | unicast | radio header `src 3 dst 3`, message serial 1 (`seq`), position of the first segment 1 (`segment`), priority 4 bits + number of segments 4 bits (`priority`, `segments`), then the segments of 12 bytes; on first packets (segment 0) the network header `src 3 dst 3 seq 2 ?? 2 len 2`, then `$HS,` handshake (`03 id 03 len address`) or `18 00 00 ?? ?? ?? ??`, destination address NUL, source address NUL, EMP header (`04 | type 2 | version 1 | flags 1 | length 3 | number 4 | Unix time 4`) | headers probable (the length fits the segment count in 4,000 of 4,000 packets); addresses and EMP layout confirmed. `frag` and `len` are older names of the same two bytes |
 | others | | raw bytes only | unknown |
 
-**Long 0x07 packets.** A candidate full-rate layout has an 8-byte prefix and N entries of 5 bytes each. To check it,
-join `payload` and `tail` and use zero-based offsets. Compare bytes 0–2 and 6 with the base ID and channel of a local beacon.
-Byte 3 appears to be a sequence number modulo 256. Byte 7 gives the entry count N, so L = 10 + 5N including the CRC.
-A second check compares byte 4 with the sum of the second byte of each entry divided by four, rounded up.
+**Long 0x07 packets.** A contributor reported 377 full-rate packets of type 0x07 that are longer than 10 bytes, all from one base. The
+657 test recordings of this project have none. We examined one of the contributor's packets (L = 60). Only the short form is parsed as
+`base_timing`. The long form stays raw.
 
-The second byte of an entry may reserve time in milliseconds. A way to test this is to sum those values from one matched entry
-up to (but excluding) the next, including any intervening entries. Compare the sum with the spacing of the corresponding half-rate
-status messages. The meaning of the other entry bytes is still uncertain. Only the short form is parsed as `base_timing`.
+The packet has a prefix of 8 bytes and then N entries of 5 bytes. To read it, join `payload` and `tail`. Offsets start at 0.
+
+| Field | Meaning | Evidence |
+|---|---|---|
+| bytes 0-2 | base ID, as in the short form | reported: it matches the beacon of that base. The examined recording has no beacon |
+| byte 3 | sequence number, as in the short form | inferred by the contributor. One packet cannot show it |
+| byte 4 | sum of the second bytes of all entries, divided by 4, rounded up | reported for all 377 packets, correct in the examined packet |
+| byte 5 | not known in the long form | unknown |
+| byte 6 | local channel | reported: it matches the beacon. In the examined packet it is the channel of the recording |
+| byte 7 | number of entries N, thus L = 10 + 5N with the CRC | reported for all 377 packets, correct in the examined packet |
+| second byte of an entry | reserved time in milliseconds | inferred by the contributor, see below |
+| other bytes of an entry | not known | unknown |
+
+The rules for bytes 4 and 7 also agree with the 5 short packets in the test recordings: N = 0, and the two bytes are 0.
+
+For the reserved time, the contributor compared the entries with the half-rate wayside status messages that followed. The sum of the second
+bytes from one entry to the next gave 111 of 112 intervals between messages within 1 ms. We did not repeat this comparison.
 
 If a QSTAT, ACK, ACQ or CNTL does not fit its layout, the parser looks for IDs with a known prefix instead: 48 base, 49 UP locomotive, 83
 Amtrak locomotive, 4c21 UP wayside radio. Until 0.25.0 it always did this, and missed one in five of the radios that CNTL packets name.
