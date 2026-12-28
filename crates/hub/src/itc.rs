@@ -2712,11 +2712,11 @@ pub(crate) mod tests {
             } else {
                 "a1b2c3d4"
             };
-            let blocks = r["len"].as_u64().unwrap_or(0) / 12 + 1;
+            let blocks = fredhub_core::itc::frame::blocks(r["len"].as_u64().unwrap_or(0) as usize);
             let msg = json!({"schema": 1, "type": "itc_packet", "time": r["t"], "stream_offset_s": 1234.5678,
                              "station": "my-station", "name": "itc", "channel_hz": r["channel_hz"],
                              "mode": r["mode"], "link_type": ty, "link_type_name": crate::itc::type_name(ty as i64),
-                             "len": r["len"], "payload": hex, "tail": tail, "rs": vec![0; blocks as usize],
+                             "len": r["len"], "payload": hex, "tail": tail, "rs": vec![0; blocks],
                              "rs_corrected": 0, "sync_errors": r["sync_err"], "header_errors": 0,
                              "level_dbfs": -42.3, "freq_offset_hz": -54.1, "fields": fields});
             let ts = ms(&r["t"]);
