@@ -24,6 +24,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd: ITC packets longer than 71 bytes now decode. Before, all of them failed. Almost all of them are messages from one
   radio to one other radio (type 0x70). On our test recordings, 445 of 569 such packets now decode, and no other packet is lost or different. You see more of these messages
   in the message log, and sometimes a locomotive that was not named before. The database grows a little faster.
+- fredd: ITC packets with a length that is a multiple of 12 bytes now decode. Before, all of them failed. A real base timing packet of 60 bytes
+  (type 0x07) confirms the fix. We did not see other such lengths. Thanks to ryanwoolley for the fix and the recording.
 
 ## [0.39.0] - 2026-12-25
 
