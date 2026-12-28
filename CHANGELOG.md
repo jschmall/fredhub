@@ -20,6 +20,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
   `FREDHUB_MQTT_PASSWORD`, `FREDHUB_MQTT_TOPIC` and `FREDHUB_MQTT_DISCOVERY` are optional. The first three are also in the example `.env` and
   compose files.
 
+### Fixed
+- fredd: ITC packets longer than 71 bytes now decode. Before, all of them failed. Almost all of them are messages from one
+  radio to one other radio (type 0x70). On our test recordings, 445 of 569 such packets now decode, and no other packet is lost or different. You see more of these messages
+  in the message log, and sometimes a locomotive that was not named before. The database grows a little faster.
+
 ## [0.39.0] - 2026-12-25
 
 An easier first installation with a file for the settings, faster pages that notice a dead connection, arrival times on lines without imported data,
