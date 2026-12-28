@@ -198,7 +198,22 @@ If you are not sure, ask: must a person who updates know this, or can that perso
 - No issue numbers from the private issue list: on GitHub they point to other issues. Explain the item in words.
 - Nothing that identifies a site, as in [Ground rules](#ground-rules). That includes times of real trains, and entries that say where
   such data was before.
-- Correct a released entry only when it is wrong.
+- Correct a released entry only when it is wrong, or when the credit for a contributor is missing.
+
+**Credit for contributors.** When a change comes from a pull request or an issue of another person, end the entry with a thank-you:
+
+- Name the person with their GitHub name and an `@`, for example `@octocat`. GitHub then links the name in the release and shows the
+  person as a contributor. Use only the public GitHub name.
+- Link the pull request or the issue that they opened, with the full GitHub address. A number alone, such as `#5`, is not sufficient: the
+  same number is a different item on the Forgejo server.
+- Say what the person did: the fix, the idea, the report or the recording.
+- If their work has no entry of its own, for example notes on a protocol, add the credit to the entry that is nearest to it.
+
+```markdown
+- fredd: what is correct now. Thanks to @octocat for the report ([issue 12](https://github.com/jschmall/fredhub/issues/12)).
+```
+
+The text goes to the GitHub release without changes. A release that exists does not change by itself: see [Releases](#releases).
 
 ## Releases
 
@@ -208,7 +223,8 @@ If you are not sure, ask: must a person who updates know this, or can that perso
 
 Prepare the release on a branch:
 
-1. Compare `git log vLAST..HEAD` with `## [Unreleased]`. Make sure that each visible change has an entry.
+1. Compare `git log vLAST..HEAD` with `## [Unreleased]`. Make sure that each visible change has an entry, and that each pull request
+   and issue of another person has its [credit](#changelog).
 2. In `CHANGELOG.md`, put `## [X.Y.Z] - YYYY-MM-DD` below `## [Unreleased]`. The entries then belong to the version.
 3. Below the new heading, write one sentence that tells what the version brings.
 4. At the end of the file, add the compare link of the version. Change the `[Unreleased]` link to start at `vX.Y.Z`.
