@@ -2,9 +2,9 @@
 //!
 //! Header word V (24 bits, first decoded bit = bit 23): length 9 | mode 4 | type 8 | CRC-3.
 //! Body: L = header length bytes (payload + CRC-16/ARC, low byte first), cut into
-//! B = L/12 + 1 RS(16,12) codewords (the last one shortened; when L is a multiple of 12 it
-//! holds no data), sent byte-interleaved: written row by row into rows of 16, read column
-//! by column. On air: E = L + 4B bytes, bits MSB first, no scrambling.
+//! B = ceil(L/12) RS(16,12) codewords. Only a partial last row is shortened.
+//! Write rows of 16 bytes and read column by column for byte interleaving.
+//! On air: E = L + 4B bytes, bits MSB first, no scrambling.
 
 use super::crc::{crc16_arc, crc3_append, crc3_rem};
 use super::rs;
@@ -48,7 +48,7 @@ pub fn parse_header(v: u32) -> Option<Header> {
 }
 
 pub fn blocks(len: usize) -> usize {
-    len / 12 + 1
+    len.div_ceil(12)
 }
 
 /// Body bytes on air for a header length.
@@ -202,9 +202,25 @@ mod tests {
     }
 
     #[test]
-    fn multiple_of_twelve_has_an_extra_block() {
-        assert_eq!(blocks(24), 3);
-        assert_eq!(air_bytes(24), 36);
-        assert_eq!(blocks(23), 2);
+    fn body_size_at_codeword_boundaries() {
+        for (len, size) in [(23, 31), (24, 32), (25, 37), (59, 79), (60, 80), (61, 85)] {
+            assert_eq!(air_bytes(len), size, "len {len}");
+        }
+    }
+
+    #[test]
+    fn decode_five_full_codewords() {
+        // Independent fixture: bytes 0..58 plus CRC-16/ARC, encoded as five
+        // RS(16,12) rows and read column by column. Do not use encode_body here.
+        let air = [
+            0, 12, 24, 36, 48, 1, 13, 25, 37, 49, 2, 14, 26, 38, 50, 3, 15, 27, 39, 51, 4, 16, 28,
+            40, 52, 5, 17, 29, 41, 53, 6, 18, 30, 42, 54, 7, 19, 31, 43, 55, 8, 20, 32, 44, 56, 9,
+            21, 33, 45, 57, 10, 22, 34, 46, 98, 11, 23, 35, 47, 225, 210, 55, 27, 178, 127, 220,
+            191, 144, 252, 42, 190, 146, 41, 134, 158, 176, 26, 162, 200, 73,
+        ];
+        let body = decode_body(&air, 60);
+        assert!(body.crc_ok);
+        assert_eq!(body.rs, [0; 5]);
+        assert_eq!(body.data, (0..58).chain([98, 225]).collect::<Vec<u8>>());
     }
 }

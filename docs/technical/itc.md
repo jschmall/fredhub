@@ -57,10 +57,10 @@ x³+x+1, init 0, over the whole word (remainder 0 = valid). The receiver also re
 
 ## Body (confirmed)
 
-- **Size:** L = header length = payload bytes + CRC. B = ⌊L/12⌋ + 1 RS codewords. When L is a multiple of 12, the last codeword holds no
-  data. On air: E = L + 4B bytes.
+- **Size:** L = header length = payload bytes + CRC. B = ⌈L/12⌉ RS codewords. The encoded body occupies E = L + 4B bytes.
+  For example, L = 60 fills five codewords and takes 80 bytes on air.
 - **Code:** RS(16,12) over GF(2⁸), polynomial 0x11d, α = 2, generator roots α⁰..α³ (fcr 0). It is systematic: 12 data bytes, then 4 parity
-  bytes. Byte 0 is the highest-degree coefficient. The last codeword is shortened: zeros fill the data bytes that it does not carry.
+  bytes. Byte 0 is the highest-degree coefficient. For a partial last codeword, zeros fill the unused data positions and are omitted on air.
 - **Interleaving** is on bytes. Write the codeword stream row by row into rows of 16. Read it column by column, and skip the positions past E.
 - **CRC:** CRC-16/ARC (0x8005 reflected, init 0, no final XOR) over the L bytes, CRC last, low byte first.
 - **Second try:** when errors-only decoding of a block fails, the receiver tries again with the 2 least reliable bytes as erasures. It does not

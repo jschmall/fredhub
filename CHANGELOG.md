@@ -20,6 +20,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   `FREDHUB_MQTT_PASSWORD`, `FREDHUB_MQTT_TOPIC` and `FREDHUB_MQTT_DISCOVERY` are optional. The first three are also in the example `.env` and
   compose files.
 
+### Fixed
+- fredd could miss ITC packets when the length including the CRC was a multiple of 12. This affected 60-byte base timing packets.
+
 ## [0.39.0] - 2026-12-25
 
 An easier first installation with a file for the settings, faster pages that notice a dead connection, arrival times on lines without imported data,
