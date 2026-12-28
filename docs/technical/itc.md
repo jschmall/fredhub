@@ -34,8 +34,8 @@ The parser in `link.rs` tags every field with one of these.
   - The known symbols give the carrier phase and a finer frequency error.
   - The receiver then detects the body coherently. A second-order loop follows the carrier, and each symbol is compared with the decided
     symbol before it. If the CRC fails, the receiver tries the differential bits.
-  - On the 657 test recordings this, with the filters and sync limit above, gives 5,350 good packets. The differential detector gave
-    4,743. Two hours of noise give none.
+  - On the 657 test recordings this, with the filters and sync limit above, gives 5,796 good packets. Two hours of noise give none.
+  - Before the receiver knew the interleaving groups (see [Body](#body-confirmed)), it gave 5,350, and the differential detector gave 4,743.
 
 ## Header (confirmed)
 
@@ -61,7 +61,14 @@ x³+x+1, init 0, over the whole word (remainder 0 = valid). The receiver also re
   data. On air: E = L + 4B bytes.
 - **Code:** RS(16,12) over GF(2⁸), polynomial 0x11d, α = 2, generator roots α⁰..α³ (fcr 0). It is systematic: 12 data bytes, then 4 parity
   bytes. Byte 0 is the highest-degree coefficient. The last codeword is shortened: zeros fill the data bytes that it does not carry.
-- **Interleaving** is on bytes. Write the codeword stream row by row into rows of 16. Read it column by column, and skip the positions past E.
+- **Interleaving** is on bytes, in groups of at most 6 codewords (96 bytes on air). For each group, write the codeword stream row by row into
+  rows of 16. Read it column by column, and skip the positions past E. The next group starts after the last byte of the group before it.
+  A body with L up to 71 has only one group.
+  - **Confirmed** on the 657 test recordings, with the CRC-16: lengths L from 95 to 191, thus 2 or 3 groups. Of 569 headers of type 0x70 with
+    these lengths, 445 packets are good. With one group for the full body, none was good. One packet of a different type (L = 82) is also good.
+  - **Unknown:** the reason for the other 124 failures. Many of these packets also have errors in the header, thus a weak signal is probable.
+  - **Unknown:** the number of codewords when L is a multiple of 12. The recordings have no good packet with such a length.
+    The receiver uses the rule for B above.
 - **CRC:** CRC-16/ARC (0x8005 reflected, init 0, no final XOR) over the L bytes, CRC last, low byte first.
 - **Second try:** when errors-only decoding of a block fails, the receiver tries again with the 2 least reliable bytes as erasures. It does not
   go further: 4 erasures would accept any block and leave only the CRC.
@@ -323,9 +330,11 @@ The endpoints that serve this data are in [http-api.md](http-api.md#train-contro
 ## Tests
 
 - **Unit tests** (no data needed): code tables, layout fit and detection, wayside import, layout override, CRC check values, RS with errors and
-  erasures, tail-biting Viterbi, interleaver round trips for every length, link parsing from made-up payloads, and modulate → receive round
+  erasures, tail-biting Viterbi, interleaver round trips for every length, the interleaver against
+  a byte order written by hand (6, 7, 8, 12 and 13 codewords), link parsing from made-up payloads, and modulate → receive round
   trips at both rates. They also test that the history is read again after a layout or code table change.
 - `crates/core/tests/itc_fixtures.rs` decodes private test recordings (not in this repository) and compares the results with a reference decoder.
+  At least 75% of the type 0x70 headers with L of 72 or more must give a good packet.
   Set `FREDHUB_ITC_FIXTURES` (and optionally `FREDHUB_ITC_ADDRESSES`):
   `FREDHUB_ITC_FIXTURES=/path/to/fixtures cargo test --release -p fredhub-core --test itc_fixtures -- --nocapture`.
   For the container, see [development.md](../development.md#build-and-test).

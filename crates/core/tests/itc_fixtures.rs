@@ -307,6 +307,15 @@ fn decodes_the_fixtures() {
         }
     }
 
+    // type 0x70 packets of more than 6 codewords (L of 72 or more): [headers found, good]
+    let mut long = [0usize; 2];
+    for p in results.iter().flat_map(|r| &r.packets) {
+        if p.ty == 0x70 && p.len >= 72 {
+            long[0] += 1;
+            long[1] += p.ok as usize;
+        }
+    }
+
     eprintln!("mode type   expected  matched  beyond_ref  other_extra");
     let mut tot = [0usize; 4];
     for ((m, t), v) in &table {
@@ -400,6 +409,17 @@ fn decodes_the_fixtures() {
         assert_eq!(differ, 0);
     }
 
+    eprintln!(
+        "unicast packets longer than 71 bytes: {} good of {} headers",
+        long[1], long[0]
+    );
+    // the others are mostly weak: many of them have errors in the header too
+    assert!(
+        long[1] > 0 && long[1] * 100 >= long[0] * 75,
+        "long unicast packets: {} good of {}",
+        long[1],
+        long[0]
+    );
     assert_eq!(false_packets, 0, "packets decoded on no_decode files");
     let explained = tot[1] + type_diff.len();
     assert!(

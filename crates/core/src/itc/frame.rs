@@ -3,8 +3,9 @@
 //! Header word V (24 bits, first decoded bit = bit 23): length 9 | mode 4 | type 8 | CRC-3.
 //! Body: L = header length bytes (payload + CRC-16/ARC, low byte first), cut into
 //! B = L/12 + 1 RS(16,12) codewords (the last one shortened; when L is a multiple of 12 it
-//! holds no data), sent byte-interleaved: written row by row into rows of 16, read column
-//! by column. On air: E = L + 4B bytes, bits MSB first, no scrambling.
+//! holds no data), sent byte-interleaved in groups of at most 6 codewords: each group is
+//! written row by row into rows of 16 and read column by column, one group after the other.
+//! On air: E = L + 4B bytes, bits MSB first, no scrambling.
 
 use super::crc::{crc16_arc, crc3_append, crc3_rem};
 use super::rs;
@@ -13,6 +14,8 @@ pub const SYNC: u64 = 0xf337_eeb6_3766_0672;
 pub const SYNC_BITS: usize = 64;
 pub const HEADER_CODED_BITS: usize = 48;
 pub const MAX_LEN: usize = 192;
+/// Codewords interleaved together. A longer body starts a new group after each 6.
+const GROUP: usize = 6;
 /// The only mode value seen in valid packets (it does not tell the data rate).
 pub const MODE: u8 = 1;
 
@@ -60,7 +63,15 @@ pub fn air_bytes(len: usize) -> usize {
 fn air_order(len: usize) -> impl Iterator<Item = usize> {
     let e = air_bytes(len);
     let rows = blocks(len);
-    (0..16).flat_map(move |c| (0..rows).map(move |r| c + 16 * r).filter(move |&p| p < e))
+    (0..rows).step_by(GROUP).flat_map(move |first| {
+        let group = first..(first + GROUP).min(rows);
+        (0..16).flat_map(move |c| {
+            group
+                .clone()
+                .map(move |r| c + 16 * r)
+                .filter(move |&p| p < e)
+        })
+    })
 }
 
 /// Encode L body bytes (payload + CRC) to E air bytes.
@@ -199,6 +210,72 @@ mod tests {
             assert!(b.crc_ok, "len {len}");
             assert_eq!(b.data, d);
         }
+    }
+
+    /// The codeword stream in air order, written out by hand: columns of 16-byte rows, at most
+    /// 6 rows in a group, the next group after the last byte of the one before it.
+    const ONE_GROUP: [usize; 96] = [
+        0, 16, 32, 48, 64, 80, 1, 17, 33, 49, 65, 81, 2, 18, 34, 50, 66, 82, 3, 19, 35, 51, 67, 83,
+        4, 20, 36, 52, 68, 84, 5, 21, 37, 53, 69, 85, 6, 22, 38, 54, 70, 86, 7, 23, 39, 55, 71, 87,
+        8, 24, 40, 56, 72, 88, 9, 25, 41, 57, 73, 89, 10, 26, 42, 58, 74, 90, 11, 27, 43, 59, 75,
+        91, 12, 28, 44, 60, 76, 92, 13, 29, 45, 61, 77, 93, 14, 30, 46, 62, 78, 94, 15, 31, 47, 63,
+        79, 95,
+    ];
+
+    /// Encode and decode a made-up body of `len` bytes against a byte order given from outside.
+    fn check_air_order(len: usize, order: &[usize]) {
+        let mut data: Vec<u8> = (0..len - 2).map(|i| (i * 7 + len) as u8).collect();
+        data.extend(crc16_arc(&data).to_le_bytes());
+        // the codeword stream: 12 data bytes and 4 parity bytes each, the last one shortened
+        let mut stream = Vec::new();
+        for chunk in data.chunks(12) {
+            let mut d = [0u8; rs::K];
+            d[..chunk.len()].copy_from_slice(chunk);
+            stream.extend_from_slice(chunk);
+            stream.extend_from_slice(&rs::encode(&d));
+        }
+        assert_eq!(stream.len(), order.len(), "len {len}");
+        let air: Vec<u8> = order.iter().map(|&p| stream[p]).collect();
+        assert_eq!(encode_body(&data), air, "encoded, len {len}");
+        let b = decode_body(&air, len);
+        assert!(b.crc_ok, "decoded, len {len}: {:?}", b.rs);
+        assert_eq!(b.data, data);
+        assert!(b.rs.iter().all(|&n| n == 0));
+    }
+
+    #[test]
+    fn six_codewords_are_one_group() {
+        // L = 71: 5 full codewords and one with 11 data bytes, so position 95 does not exist
+        check_air_order(71, &ONE_GROUP[..95]);
+    }
+
+    #[test]
+    fn the_seventh_codeword_starts_a_new_group() {
+        // L = 80: 6 full codewords, then 8 data bytes and 4 parity bytes alone in their group
+        let mut order = ONE_GROUP.to_vec();
+        order.extend([96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107]);
+        check_air_order(80, &order);
+    }
+
+    #[test]
+    fn a_short_last_group_is_interleaved_by_its_own_rows() {
+        // L = 95: 6 full codewords, then a group of one full codeword and one of 11 + 4 bytes
+        let mut order = ONE_GROUP.to_vec();
+        order.extend([
+            96, 112, 97, 113, 98, 114, 99, 115, 100, 116, 101, 117, 102, 118, 103, 119, 104, 120,
+            105, 121, 106, 122, 107, 123, 108, 124, 109, 125, 110, 126, 111,
+        ]);
+        check_air_order(95, &order);
+    }
+
+    #[test]
+    fn twelve_codewords_are_two_groups_and_the_thirteenth_starts_a_third() {
+        // L = 143: 12 codewords, the last one with 11 data bytes. L = 150: 12 full ones and 6 + 4 bytes
+        let mut order = ONE_GROUP.to_vec();
+        order.extend(ONE_GROUP.map(|p| p + 96));
+        check_air_order(143, &order[..191]);
+        order.extend([192, 193, 194, 195, 196, 197, 198, 199, 200, 201]);
+        check_air_order(150, &order);
     }
 
     #[test]
