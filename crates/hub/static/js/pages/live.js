@@ -17,7 +17,7 @@ import { config, sources, live } from "../store.js";
 import { showMap, drawTracks, setLine, setTrains, refreshWaysides, M } from "../map.js";
 import { tracks, loadTracks } from "../tracks.js";
 import {
-  fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, locosHtml, earlierToday, earlierHtml,
+  fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, shortHtml, shortList, heardCount, locosHtml, earlierToday, earlierHtml,
   emptyText, hiddenNow, onlyVisits, bandLabel, diagramLabel, liveTitle, parkedButton, setPlace, stateBadge,
 } from "../live-model.js";
 import { RAIL_LINK, emptyHtml, startHtml, trainReasons } from "../empty.js";
@@ -36,6 +36,8 @@ let mapShown = false; // the map has been put in its slot (it stays there, hidde
 let mapVisible = false;
 let tech = localStorage.getItem("fredhub-live-tech") === "1"; // "Technical details" of the cards open
 let showParked = localStorage.getItem("fredhub-live-parked") !== "0"; // parked trains are on the list, the map and the diagram
+let short = null; // Trains now as a short list: { short, since } (shortList)
+const openTrains = new Set(); // trains of the short list that show their full card
 let flip = localStorage.getItem("fredhub-diagram-flip") === "1";
 
 const shownTrains = () => trainList(live.get(), { parked: showParked });
@@ -112,6 +114,10 @@ function draw() {
   const activeIds = new Set(s.trains.keys());
   const today = earlierToday([...s.gone.filter((g) => !earlier.some((e) => e.id === g.id)), ...earlier], activeIds);
   const hidden = hiddenNow(src);
+  const notShown = hidden.length ? `<p class="hidden-now muted">Not shown now: ${esc(hidden.join(", "))}. ${silent(src.get()).length ? "A receiver does not report." : "This needs a receiver that is not set up."} <a href="#/decoders">See Receivers →</a></p>` : "";
+  const now = Date.now() + (s.skew || 0);
+  short = shortList(short, heardCount(s, now), now);
+  for (const id of openTrains) if (!activeIds.has(id)) openTrains.delete(id);
   let passing;
   if (activeError) passing = `<div class="body"><p class="muted">fredhub cannot show the trains now. The page tries again automatically.</p><details><summary>Technical details</summary><p class="mono faint">${esc(activeError)}</p></details></div>`;
   else if (!trains.length && parkedButton(s, showParked)) passing = `<div class="body"><p class="muted">Only parked trains are near ${esc(stationName())} now, and they are hidden.</p></div>`;
@@ -120,9 +126,10 @@ function draw() {
     const facts = today.length ? null : emptyFacts(() => draw());
     passing = emptyHtml(emptyText(today[0], src), today.length ? [] : trainReasons(src, facts && { ...facts, line: lay.note ? null : line }));
   }
+  else if (short.short) passing = shortHtml(trains, src, { fresh: s.fresh, open: openTrains, tech }) + (full ? "" : notShown);
   else if (full) passing = `<div class="tcs">${trains.map((t) => cardHtml(t, src, { fresh: s.fresh.has(t.id), tech })).join("")}</div>`;
   else passing = tableHtml(trains, src, { fresh: s.fresh })
-    + (hidden.length ? `<p class="hidden-now muted">Not shown now: ${esc(hidden.join(", "))}. ${silent(src.get()).length ? "A receiver does not report." : "This needs a receiver that is not set up."} <a href="#/decoders">See Receivers →</a></p>` : "");
+    + notShown;
   if (!activeError) passing += heldHtml(heldList(s), src);
   if (lay.note) passing += `<p class="live-note">${esc(lay.note)}${RAIL_LINK}</p>`;
   const locos = src.visible("itc") ? locosHtml(s.locos) : "";
@@ -133,7 +140,10 @@ function draw() {
   if (start) $("ln-start-body").innerHTML = startHtml(config.current?.lat != null);
   $("ln-grid").classList.toggle("full", full);
   showLayout(lay, trains);
+  // the list is drawn again with each message: the keyboard stays on the train it was on
+  const focused = document.activeElement?.closest?.("#ln-now details.tc > summary")?.parentElement.dataset.id;
   $("ln-now").innerHTML = passing;
+  if (focused) $("ln-now").querySelector(`details.tc[data-id="${CSS.escape(focused)}"] > summary`)?.focus({ preventScroll: true });
   const parked = $("ln-parked"), label = parkedButton(s, showParked);
   parked.hidden = !label;
   parked.previousElementSibling.hidden = !!label; // no room for the two on a phone
@@ -206,6 +216,7 @@ export async function renderLive(page) {
   const s = live.get();
   s.skew = s.now_ms ? s.now_ms - Date.now() : 0;
   mapShown = mapVisible = false;
+  short = null;
   el.innerHTML = `
     <section class="card" id="ln-start" hidden><header>Start here</header><div id="ln-start-body"></div></section>
     <div class="live-grid" id="ln-grid">
@@ -230,6 +241,11 @@ export async function renderLive(page) {
   });
   // the choice is kept, and holds for every card (they are drawn again with each message)
   el.addEventListener("toggle", (e) => {
+    if (e.target.matches?.("details.tc")) {
+      const id = Number(e.target.dataset.id);
+      if (e.target.open) openTrains.add(id); else openTrains.delete(id);
+      return;
+    }
     if (!e.target.matches?.("details.tech") || e.target.open === tech) return;
     tech = e.target.open;
     localStorage.setItem("fredhub-live-tech", tech ? "1" : "0");

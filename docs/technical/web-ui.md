@@ -214,7 +214,7 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - the monitored line, thicker than other rail
   - signal sites (two halves, one for each direction)
   - the receiver
-  - each train as a band from front to rear, with an arrow and its first locomotive number
+  - each train as a band from front to rear, with an arrow and the name of the train (`trainName`)
   - with **Rail crossings** on: a dot for each crossing (`js/crossings.js`, one canvas). It is off at first; the browser keeps the choice.
     The dots are above the rail lines, but their canvas takes no events. The map finds the crossing at the pointer, so a click on the line there
     opens the box of the crossing. The box shows the kind of road in words, from the FRA Crossing Inventory Guide. It shows no placeholder (`NA`, `TBD`)
@@ -223,7 +223,15 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   The control on the map is Map / Satellite. The buttons Radio towers and Rail crossings are below the map. A key has the signal names and the
   crossing dots. On a phone, the key is under these buttons. The crossing dots are larger at a high zoom (`crossingRadius`).
   A double tap zooms in (`js/double-tap.js`): Leaflet alone needs two taps within 200 ms when the browser sends no `dblclick`. On a narrow map, the controls hide while a box is open.
-- **Trains now** (right): one card for each train.
+- **Name of a train** (map, track diagram, short list): the first locomotive with a number ("XR 4417 +2"). A likely locomotive comes before a
+  possible one. Without a number, it is the rear device ("Rear device 13579"), else the direction and the record number ("Southbound #5271").
+  The card and the table show the rear device or the record number too, so that you can find the train on the map.
+- **Trains now** (right): one card for each train, or a short list.
+  - The list is short when fredhub hears three or more trains (`heardCount`, `shortList`). Parked trains, trains that are not shown, and trains
+    without a message for 10 minutes do not count.
+  - The list stays short until fewer than three trains are heard for 2 minutes. Thus it does not change back and forth.
+  - Each line has the name, the direction, the state, and the distance and the arrival time or the last known place. A tap opens the full card.
+    The page keeps the open trains open when it draws the list again. The short list is the same with the map off.
   - First the direction and the state. Then one or two sentences that tell where the train is and when it arrives.
     With `near`, one more sentence names the street: "The front is near …", or "The front was near … at" the time of the last signal.
   - Then locomotives, speed and length. Then what the rear of the train does.
