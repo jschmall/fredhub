@@ -18,7 +18,7 @@ It needs a Linux computer with Docker, and one to three low-cost USB radio recei
 [see below](#what-works-where).*
 
 [What works where](#what-works-where) · [Hardware](#hardware) · [Get started](#get-started) · [App on your phone](#app-on-your-phone) ·
-[Update](#update) · [Settings](#settings) · [Documents](#documents) · [How to help](#how-to-help)
+[Update](#update) · [Settings](#settings) · [MQTT](#mqtt) · [Documents](#documents) · [How to help](#how-to-help)
 
 If you know ADS-B: **fredd** is the decoder (as dump1090 or acarsdec), and **fredhub** is the web page and the
 history (as tar1090 or acarshub). fredhub only receives.
@@ -155,6 +155,37 @@ Open fredhub in the browser of your phone and add it to the Home Screen. It then
 
 After a change in `.env`, run `docker compose up -d`. [Configuration](docs/configuration.md) has all settings, how long fredhub keeps data, and
 what it sends to other servers.
+
+## MQTT
+
+fredhub can send its data to an MQTT broker, for Home Assistant, Node-RED or your own programs. MQTT is off by default. It has two parts, and you can
+use one or both:
+
+| What you get | Topics | How to start it |
+|---|---|---|
+| **Raw messages:** each EOT, HOT, DPU and ITC message as JSON, from fredd | `fredd/#` | In `docker-compose.yml`, add your broker to `FREDD_OUTPUT`: `"json:udp:fredhub:5550,mqtt:192.0.2.40:1883"` |
+| **Trains:** a train is heard, comes, passes or is gone, and the trains near you now, from the hub | `fredhub/#` | In `.env`, write your broker: `FREDHUB_MQTT=192.0.2.40` |
+
+If your broker needs a user name and a password, write them in `.env`. The two parts use the same ones:
+
+```sh
+FREDHUB_MQTT_USER=fredhub
+FREDHUB_MQTT_PASSWORD='the-password-of-your-broker'
+```
+
+Then run `docker compose up -d`. To see the messages, subscribe to the topics:
+
+```sh
+mosquitto_sub -h 192.0.2.40 -u fredhub -P 'the-password-of-your-broker' -v -t 'fredd/#' -t 'fredhub/#'
+```
+
+- There is no TLS. The password and the messages go over the network without encryption. Use a broker in your own network.
+- If Home Assistant uses the same broker, it makes sensors for the trains by itself.
+- ITC can send 15 messages in one second. In your program, subscribe only to the topics that you need, for example `fredd/eot`.
+- MQTT needs version 0.40.0 or later. If your compose file is older, add the lines that [The file .env](docs/configuration.md#the-file-env) names.
+
+[Use the data elsewhere](docs/use-the-data.md#mqtt) shows the topics and the messages. Configuration has all MQTT settings:
+[fredd](docs/configuration.md#input-and-output) and [the hub](docs/configuration.md#mqtt-and-home-assistant).
 
 ## Documents
 

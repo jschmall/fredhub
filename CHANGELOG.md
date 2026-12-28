@@ -12,6 +12,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ## [Unreleased]
 
 ### Changed
+- Example compose file: `FREDHUB_MQTT_USER` and `FREDHUB_MQTT_PASSWORD` in `.env` are now also for the `mqtt:` output of fredd. Before, you had to add
+  `FREDD_MQTT_USER` and `FREDD_MQTT_PASSWORD` to the compose file. The README tells how to start MQTT.
 - Live: when fredhub hears three or more trains, "Trains now" is a short list with one line for each train. Tap a line to open the full card.
   Parked trains and trains that fredhub did not hear for 10 minutes do not count. The full cards come back when fewer than three trains
   are heard for 2 minutes.

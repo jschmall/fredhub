@@ -23,10 +23,12 @@ They are not settings of fredd or fredhub: the compose file gives their values t
 | `FREDD_STATION` | `my-station` | `FREDD_STATION` of all receivers |
 | `FREDHUB_PORT` | `8080` | The port of the web page on your computer |
 | `FREDHUB_LIVE_DISTANCE_MI` | `15` | `FREDHUB_LIVE_DISTANCE_MI` |
-| `FREDHUB_MQTT`, `FREDHUB_MQTT_USER`, `FREDHUB_MQTT_PASSWORD` | | [The same names](#mqtt-and-home-assistant) of the hub |
+| `FREDHUB_MQTT` | | [`FREDHUB_MQTT`](#mqtt-and-home-assistant) of the hub |
+| `FREDHUB_MQTT_USER`, `FREDHUB_MQTT_PASSWORD` | | The same names of the hub, and `FREDD_MQTT_USER` and `FREDD_MQTT_PASSWORD` of all receivers |
 
 A compose file from version 0.38.1 or older reads only `FREDHUB_VERSION` and `FREDHUB_LIVE_DISTANCE_MI`. One from version 0.39.0 does not read
 the `FREDHUB_MQTT` names. Add them to `environment` of the service `fredhub`, as in the example file.
+One from version 0.40.0 does not give the user name and the password to the receivers. Add the two `FREDD_MQTT` lines to `x-fredd-env`.
 
 ## The compose file
 

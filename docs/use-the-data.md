@@ -165,6 +165,9 @@ FREDD_MQTT_PASSWORD=the-password-of-your-broker
 
 Without a port, fredd uses 1883. If your broker needs no user name, leave out the last two lines.
 
+With the example compose file, change only `FREDD_OUTPUT` in `docker-compose.yml`. The user name and the password come from
+`FREDHUB_MQTT_USER` and `FREDHUB_MQTT_PASSWORD` in `.env`.
+
 Each type of message has its own topic: `fredd/eot`, `fredd/hot`, `fredd/dpu`, `fredd/probe`, `fredd/itc`, `fredd/itc_packet` and
 `fredd/stats`. The content is the same JSON as in the other outputs. To see the EOT messages:
 
@@ -177,6 +180,7 @@ mosquitto_sub -h 192.0.2.40 -u fredd -P the-password-of-your-broker -v -t fredd/
 - fredd uses MQTT 3.1.1 with QoS 0. The broker does not keep the messages (they are not retained).
 - When the broker is off, fredd connects again by itself. It keeps up to 1024 messages for 60 seconds, and then sends them.
 - There is no TLS. The password and the messages go over the network without encryption. Use a broker in your own network.
+- Before you go back to a version older than 0.40.0, remove the `mqtt:` output from `FREDD_OUTPUT`. An older fredd does not start with it.
 - ITC can have 15 messages in one second. Subscribe only to the topics that you need, not to `fredd/#`.
 
 ## The hub
