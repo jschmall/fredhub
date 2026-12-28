@@ -491,7 +491,7 @@ fn beacon(p: &[u8]) -> Option<Beacon> {
     })
 }
 
-/// Only the 8-byte body of a length-10 packet; other lengths are misread headers (raw).
+/// Parse the 8-byte body of the short form. Other lengths, including the longer form, stay raw.
 fn base_timing(p: &[u8]) -> Option<BaseTiming> {
     if p.len() != 8 {
         return None;
@@ -1014,7 +1014,7 @@ mod tests {
         assert_eq!((b.b4.v.as_str(), b.b4.c), ("00", Confidence::Unknown));
         assert_eq!(b.b7.v, "00");
         assert_eq!(type_name(BASE_TIMING), "base_timing");
-        // other lengths are misread headers of other types
+        // only the short form is parsed
         assert_eq!(parse(BASE_TIMING, &p[..4]), Message::Raw);
         assert_eq!(parse(BASE_TIMING, &[0; 12]), Message::Raw);
         assert_eq!(crate::itc::frame::payload_len(BASE_TIMING, 10), 8);
