@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-28
+
+Trains and messages for Home Assistant and other programs over MQTT, and ITC packets that fredd could not decode before.
+
 ### Added
 - **Setting:** fredd can send its messages to an MQTT broker, for Home Assistant, Node-RED and similar programs. Add `mqtt:HOST:PORT` to `FREDD_OUTPUT`.
   Each type of message has its own topic, for example `fredd/eot`. `FREDD_MQTT_USER`, `FREDD_MQTT_PASSWORD` and `FREDD_MQTT_TOPIC` are optional.
@@ -1501,7 +1505,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/jschmall/fredhub/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/jschmall/fredhub/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/jschmall/fredhub/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/jschmall/fredhub/compare/v0.37.0...v0.38.0
