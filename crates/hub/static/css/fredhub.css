@@ -192,7 +192,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .tc .who { font-size: 20px; font-weight: 700; line-height: 1.2; align-self: center; }
 .tc .who small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
 /* the short list: one line for each train, a tap opens the card */
-.tcs.short { gap: 6px; padding: 8px; }
+.live-now .tcs.short { gap: 6px; padding: 8px; grid-template-columns: minmax(0, 1fr); }
 .tcs.short summary.hd { padding: 8px 12px; align-items: center; cursor: pointer; list-style: none; }
 .tcs.short summary.hd::-webkit-details-marker { display: none; }
 .tcs.short summary.hd::after { content: "▸"; color: var(--muted); } .tcs.short [open] > summary.hd::after { content: "▾"; }
