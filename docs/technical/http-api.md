@@ -30,6 +30,7 @@ milliseconds. There is no login; only the requests that change something need a 
 | `/api/raw/{kind}` | [Message log](#message-log) |
 | `/api/tracks` | Rail lines around the station (OpenStreetMap) and the nearest ones. With an ETag, as `/api/crossings` |
 | `/api/crossings` | [Rail crossings](#rail-crossings) around the station and along its line |
+| `/api/mileposts` | [Mileposts](#mileposts) around the station and along its line |
 | `POST /api/place` | [Position of an address](#position-of-an-address) |
 | `/api/live` | WebSocket with [live messages](#live-websocket) |
 | `POST /api/ingest` | Take one ITC beacon: [messages.md](messages.md#itc-base-station-beacons). Needs the token |
@@ -330,6 +331,11 @@ until the hub has the list, without a position, and with `FREDHUB_MAP=off`. Each
 - `street`, `highway`, `city`, `railroad`: as in the inventory, with usual capital letters. Each can be null. `highway` can be a code or a
   placeholder of the inventory (`LS`, `NA`, `TBD`)
 - `road`: false for a path or a station crossing for people on foot
+
+### Mileposts
+
+`/api/mileposts` has `fetched_ms`, `radius_m` and `mileposts`: the mileposts of the FRA file. It is 404 in the same cases as `/api/crossings`. Each
+milepost has `mp` (whole miles), `lat` and `lon`. The positions are approximate. The file does not give the railroad.
 
 ### Learned lines
 

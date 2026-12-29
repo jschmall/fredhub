@@ -24,6 +24,7 @@ import { RAIL_LINK, emptyHtml, startHtml, trainReasons } from "../empty.js";
 import { noneSeen, silent } from "../sources.js";
 import { emptyFacts } from "../empty-data.js";
 import { CROSSING_KEY } from "../crossings.js";
+import { MILEPOST_KEY } from "../mileposts.js";
 import { layout, diagramSvg, diagramSub, diagramSides, signalKey, applyWayside, linesOf, lineName, stationPlace } from "../line-view.js";
 
 let el = null; // the page element while Live is on screen
@@ -220,7 +221,7 @@ export async function renderLive(page) {
   el.innerHTML = `
     <section class="card" id="ln-start" hidden><header>Start here</header><div id="ln-start-body"></div></section>
     <div class="live-grid" id="ln-grid">
-      <div class="live-map" id="ln-map" hidden><div id="mapslot"></div>${signalKey(undefined, CROSSING_KEY)}</div>
+      <div class="live-map" id="ln-map" hidden><div id="mapslot"></div>${signalKey(undefined, MILEPOST_KEY + CROSSING_KEY)}</div>
       <section class="card live-now"><header>Trains now <span class="right"><span class="auto">This list changes automatically.</span><button type="button" class="ld-flip" id="ln-parked" hidden></button></span></header><div id="ln-now"></div></section>
     </div>
     <section class="card strip-card" id="ln-diagram-card" hidden><header>Track diagram <span class="muted sub" id="ln-diagram-sub"></span>

@@ -385,6 +385,15 @@ them in `crossings.json`. It asks with `within_box` only: a filter on `latitude`
   after 2, 5, 15, 60 min, then each 4 hours. The old list stays until a complete new one is there.
 - It keeps open, public crossings at grade with a position. About 1 of 6 rows in the inventory has no position.
 
+#### Mileposts
+
+`mileposts.rs` gets the FRA Rail Mileposts (the BTS layer `NTAD_Rail_Mileposts`, a US government work) for the same areas, and keeps them in
+`mileposts.json`. The areas, the tries and the times are those of the rail crossings (`keep_current`, `ask`).
+
+- It asks for the number of rows of a box first, then for pages of at most 2,000 rows. A different number of rows is an error.
+- ArcGIS sends its errors with HTTP 200 and an `error` object.
+- It keeps only the number and the position. The file has no railroad, and its subdivision is often a filler value.
+
 ### Containers
 
 Both images build on Debian trixie slim, fixed to one day: the image by its digest, the packages by a date of snapshot.debian.org.

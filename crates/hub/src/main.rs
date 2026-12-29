@@ -15,6 +15,7 @@ mod itc_stats;
 mod itc_store;
 mod learn_line;
 mod line_export;
+mod mileposts;
 mod mqtt;
 mod pack;
 mod place;
@@ -136,6 +137,14 @@ struct Args {
         default_value = "https://data.transportation.gov/resource/m2f8-22s6.json"
     )]
     crossings_url: String,
+    /// The Rail Mileposts of the Federal Railroad Administration (an ArcGIS layer of the
+    /// Bureau of Transportation Statistics).
+    #[arg(
+        long,
+        env = "FREDHUB_MILEPOSTS_URL",
+        default_value = "https://services.arcgis.com/xOi1kZaI0eWDREZv/arcgis/rest/services/NTAD_Rail_Mileposts/FeatureServer/0"
+    )]
+    mileposts_url: String,
     /// Radius around the station for railway lines, metres.
     #[arg(long, env = "FREDHUB_TRACKS_RADIUS_M", default_value_t = 25_000.0)]
     tracks_radius_m: f64,
@@ -244,6 +253,8 @@ struct AppState {
     tracks: Arc<Mutex<Option<tracks::Tracks>>>,
     /// Rail crossings near the station (background fetch, see crossings.rs).
     crossings: crossings::Slot,
+    /// Mileposts near the station (background fetch, see mileposts.rs).
+    mileposts: crossings::Slot<mileposts::Mileposts>,
     /// The ITC model has applied every stored packet: new ones are applied as they arrive.
     itc_ready: AtomicBool,
     itc_gap_ms: i64,
@@ -651,6 +662,7 @@ async fn main() -> Result<()> {
         itc_last: Mutex::default(),
         tracks: Arc::new(Mutex::new(None)),
         crossings: Arc::default(),
+        mileposts: Arc::default(),
         itc_ready: AtomicBool::new(false),
         itc_gap_ms: args.itc_visit_gap.max(1) * 60_000,
         trains_ready: AtomicBool::new(false),
@@ -709,6 +721,20 @@ async fn main() -> Result<()> {
         };
         *state.crossings.lock().unwrap() = src.load_cache().map(Arc::new);
         let slot = state.crossings.clone();
+        std::thread::spawn(move || src.run(slot));
+        let src = mileposts::Source {
+            cache: std::path::Path::new(&args.db).with_file_name("mileposts.json"),
+            url: args.mileposts_url.clone(),
+            lat,
+            lon,
+            radius_m: args.tracks_radius_m.clamp(1_000.0, 100_000.0),
+            corridor: {
+                let st = state.clone();
+                Box::new(move || line_corridor(&st, lat, lon))
+            },
+        };
+        *state.mileposts.lock().unwrap() = src.load_cache().map(Arc::new);
+        let slot = state.mileposts.clone();
         std::thread::spawn(move || src.run(slot));
     }
     {
@@ -815,6 +841,7 @@ fn app(state: St) -> Router {
         )
         .route("/api/tracks", get(api_tracks))
         .route("/api/crossings", get(api_crossings))
+        .route("/api/mileposts", get(api_mileposts))
         .route(
             "/api/place",
             post(place::api_place).layer(axum::extract::DefaultBodyLimit::max(4096)),
@@ -1873,6 +1900,22 @@ async fn api_crossings(State(st): State<St>, req: HeaderMap) -> ApiResult<Respon
     };
     let v = serde_json::json!({
         "fetched_ms": c.fetched_ms, "radius_m": c.radius_m, "crossings": c.crossings,
+    });
+    Ok(json_with_etag(&req, &v))
+}
+
+/// Mileposts near the station, from the milepost file of the Federal Railroad Administration.
+async fn api_mileposts(State(st): State<St>, req: HeaderMap) -> ApiResult<Response> {
+    let c = st.mileposts.lock().unwrap().clone();
+    let Some(c) = c else {
+        return Ok((
+            StatusCode::NOT_FOUND,
+            "no mileposts (FREDHUB_LAT/LON unset, FREDHUB_MAP=off, or not fetched yet)",
+        )
+            .into_response());
+    };
+    let v = serde_json::json!({
+        "fetched_ms": c.fetched_ms, "radius_m": c.radius_m, "mileposts": c.mileposts,
     });
     Ok(json_with_etag(&req, &v))
 }
@@ -3304,6 +3347,7 @@ pub(crate) mod tests {
             itc_last: Default::default(),
             tracks: Default::default(),
             crossings: Default::default(),
+            mileposts: Default::default(),
             itc_ready: std::sync::atomic::AtomicBool::new(true),
             itc_gap_ms: 600_000,
             trains_ready: std::sync::atomic::AtomicBool::new(false),

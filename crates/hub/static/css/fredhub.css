@@ -371,12 +371,16 @@ path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
   font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: nowrap; white-space: nowrap; }
 .map-key span { display: inline-flex; align-items: center; gap: 4px; }
 .map-key .k-base { color: var(--src-itc); }
-.map-key .k-cross, .sig-key .k-cross { display: none; }
-.with-crossings .map-key .k-cross, .live-map:has(.with-crossings) .sig-key .k-cross { display: inline-flex; }
-/* two more entries: a second line where the map is narrow, clear of the (i) button */
-.with-crossings .leaflet-bottom.leaflet-left { right: 44px; }
-.with-crossings .map-key { gap: 3px 8px; flex-wrap: wrap; }
+.map-key .k-cross, .sig-key .k-cross, .map-key .k-mp, .sig-key .k-mp { display: none; }
+.with-crossings .map-key .k-cross, .live-map:has(.with-crossings) .sig-key .k-cross,
+.with-mileposts .map-key .k-mp, .live-map:has(.with-mileposts) .sig-key .k-mp { display: inline-flex; }
+/* more entries: a second line where the map is narrow, clear of the (i) button */
+.with-crossings .leaflet-bottom.leaflet-left, .with-mileposts .leaflet-bottom.leaflet-left { right: 44px; }
+.with-crossings .map-key, .with-mileposts .map-key { gap: 3px 8px; flex-wrap: wrap; }
 .k-cross i { width: 9px; height: 9px; border-radius: 50%; background: #fde047; border: 1.5px solid #1f2937; } .k-cross i.foot { background: #fff; }
+/* like the sign at the track: white in dark mode too */
+.mp-sign { font: normal 650 11px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; color: #1f2937; background: #fff; border: 1.5px solid #1f2937; border-radius: 3px; padding: 2px 4px; }
+.mp-mk .mp-sign { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; }
 .leaflet-container.at-crossing { cursor: pointer; } .at-crossing .rail-lbl { display: none; }
 .leaflet-container.box-open .leaflet-control-container { visibility: hidden; }
 /* the boxes of the map are white in dark mode too */

@@ -10,6 +10,7 @@ import { api, onReconnect } from "./api.js";
 import { every } from "./hidden.js";
 import { loadTracks } from "./tracks.js";
 import { CROSSING_CREDIT, CROSSING_KEY, coveredHtml, crossingsOn, crossingsUnder, drawCrossings, keepCrossings, selectCrossings, sizeCrossings } from "./crossings.js";
+import { MILEPOST_CREDIT, MILEPOST_KEY, keepMileposts, milepostSigns, milepostsOn } from "./mileposts.js";
 import { esc, num, ago, fmtHm as clock, hasStationLabel, stationName } from "./fmt.js";
 import { SIGNALS, count, signalLabel } from "./words.js";
 
@@ -76,12 +77,17 @@ export async function initMap() {
   map.createPane("rail").style.zIndex = 405;
   Object.assign(map.createPane("crossings").style, { zIndex: 406, pointerEvents: "none" }); // a canvas: what is under it stays selectable
   map.createPane("bands").style.zIndex = 420;
+  Object.assign(map.createPane("mileposts").style, { zIndex: 410, pointerEvents: "none" });
   M.crossings = L.layerGroup([], { attribution: CROSSING_CREDIT });
   M.crossOn = crossingsOn();
   selectCrossings(L, map, shownCrossings);
   map.on("zoomend", () => sizeCrossings(M.crossings, map.getZoom()));
+  M.mileposts = L.layerGroup([], { attribution: MILEPOST_CREDIT });
+  M.mpOn = milepostsOn();
+  M.drawMileposts = milepostSigns(L, map, M.mileposts, () => (M.mpOn && M.mpList) || [], "mileposts");
   doubleTapZoom(L, map);
   if (M.crossOn) showCrossings();
+  if (M.mpOn) showMileposts();
   M.rail = L.layerGroup().addTo(map);
   M.monitored = L.layerGroup().addTo(map);
   M.beacons = L.layerGroup().addTo(map);
@@ -126,12 +132,19 @@ async function showCrossings() {
   } catch (_) { /* see the note */ }
   if (M.crossOn) setNote(!M.crossList ? "The rail crossings are not on the map yet. fredhub tries again automatically." : M.crossList.length ? "" : "The inventory has no open public rail crossings near here.", "crossings");
 }
-every(() => { if (M.map && M.crossOn && !M.crossList) showCrossings(); }, 60000);
+/** The mileposts layer, on; as for the crossings. */
+async function showMileposts() {
+  M.mileposts.addTo(M.map);
+  try { M.mpList ||= (await api("api/mileposts")).mileposts; } catch (_) { /* see the note */ }
+  M.drawMileposts();
+  if (M.mpOn) setNote(!M.mpList ? "The mile markers are not on the map yet. fredhub tries again automatically." : M.mpList.length ? "" : "There are no mile markers for this area.", "mileposts");
+}
+every(() => { if (M.map && M.crossOn && !M.crossList) showCrossings(); if (M.map && M.mpOn && !M.mpList) showMileposts(); }, 60000);
 
-/** A problem with the railway lines or the crossings, under the map; empty when there is none. */
+/** A problem with the railway lines, the crossings or the mileposts, under the map; empty when there is none. */
 function setNote(text, of = "rail") {
   M.notes[of] = text;
-  text = M.note = [M.notes.rail, M.notes.crossings].filter(Boolean).join(" ");
+  text = M.note = [M.notes.rail, M.notes.crossings, M.notes.mileposts].filter(Boolean).join(" ");
   document.querySelectorAll(".mapnote").forEach((el) => { el.textContent = text; });
 }
 
@@ -285,7 +298,7 @@ export async function loadWaysides() {
   }
 }
 
-// ---- controls: Map / Satellite on the map, Radio towers and Rail crossings under it, a compact aspect legend
+// ---- controls: Map / Satellite on the map, Radio towers, Mileposts and Rail crossings under it, a compact aspect legend
 const seg = (...buttons) => `<span class="seg">${buttons.map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join("")}</span>`;
 /** Give the buttons of `div` their state now and after each click. `on[k]()`: is it on, `click[k]()`: change it. */
 function wireButtons(div, on, click) {
@@ -306,13 +319,22 @@ function setSatellite(map, sat) {
 function layerButtons(map) {
   const div = document.createElement("div");
   div.className = "map-ctl below";
-  div.innerHTML = seg(["bases", "Radio towers"]) + seg(["cross", "Rail crossings"]);
-  const inKey = () => map.getContainer().classList.toggle("with-crossings", M.crossOn); // its entries in the key
-  wireButtons(div, { bases: () => M.basesOn, cross: () => M.crossOn }, {
+  div.innerHTML = seg(["bases", "Radio towers"]) + seg(["mp", "Mile markers"]) + seg(["cross", "Rail crossings"]);
+  const inKey = () => { // their entries in the key
+    map.getContainer().classList.toggle("with-crossings", M.crossOn);
+    map.getContainer().classList.toggle("with-mileposts", M.mpOn);
+  };
+  wireButtons(div, { bases: () => M.basesOn, mp: () => M.mpOn, cross: () => M.crossOn }, {
     bases() {
       M.basesOn = !M.basesOn;
       localStorage.setItem("fredhub-bases", M.basesOn ? "1" : "0");
       if (M.basesOn) M.beacons.addTo(map); else M.beacons.remove();
+    },
+    mp() {
+      M.mpOn = !M.mpOn;
+      keepMileposts(M.mpOn);
+      if (M.mpOn) showMileposts(); else { M.mileposts.remove(); setNote("", "mileposts"); }
+      inKey();
     },
     cross() {
       M.crossOn = !M.crossOn;
@@ -339,7 +361,7 @@ function addControls(map) {
   const k = L.control({ position: "bottomleft" });
   k.onAdd = () => {
     const div = L.DomUtil.create("div", "map-key");
-    div.innerHTML = MAP_KEY.map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ${MAP_KEY_BASE}</span>${CROSSING_KEY}`;
+    div.innerHTML = MAP_KEY.map(([c, t]) => `<span><i class="asp ${c}"></i> ${t}</span>`).join("") + `<span class="k-base">◉ ${MAP_KEY_BASE}</span>${MILEPOST_KEY}${CROSSING_KEY}`;
     return div;
   };
   k.addTo(map);
