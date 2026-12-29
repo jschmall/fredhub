@@ -91,7 +91,7 @@ L − 6 bytes. The tail is the HMAC for the wayside types. For the others it is 
 | 0x05 | CNTL | base ID 3, sequence 1, unknown 1, total 1, unknown 2, `11` + number of entries (6 bits), unknown 3, then per entry: remote ID 3, amount 1 (slots, probably). The total is the sum of the amounts | layout confirmed (12,000 of 12,000 stored packets); meaning of the amount probable |
 | 0x06 | TIME | radio ID 3, then yy mm dd hh mm ss (UTC) | probable (matches receive time) |
 | 0x07 | base timing (name probable) | L = 10: payload L-2 = 8 bytes, no tail: base ID (3, confirmed), sequence (+1 per packet, wraps, confirmed), byte 4 (raw, 0 in the test recordings), offset to the base's slot cycle in ~4 ms units (`offset_dsu`, probable; `offset_ms` = x4), local channel (probable, matches the beacon), byte 7 (raw, 0 in the test recordings). Seen from one base, at the start of a 4 s superframe. Longer packets: raw, see below | partly |
-| 0x33, 0x34 | wayside status (0x33 always half rate, 0x34 always full rate, same body) | WIU address (40 bits = 12 decimal digits `7 RRR LLL GGG SS`), TTL 1, vital message type 6, version 5, time mod 16 (4), sequence 8, device status | layout confirmed; signal code names inferred |
+| 0x33, 0x34 | wayside status (same body, [rate](#wayside-rate) below) | WIU address (40 bits = 12 decimal digits `7 RRR LLL GGG SS`), TTL 1, vital message type 6, version 5, time mod 16 (4), sequence 8, device status | layout confirmed; signal code names inferred |
 | 0x70 | unicast | radio header `src 3 dst 3`, message serial 1 (`seq`), position of the first segment 1 (`segment`), priority 4 bits + number of segments 4 bits (`priority`, `segments`), then the segments of 12 bytes; on first packets (segment 0) the network header `src 3 dst 3 seq 2 ?? 2 len 2`, then `$HS,` handshake (`03 id 03 len address`) or `18 00 00 ?? ?? ?? ??`, destination address NUL, source address NUL, EMP header (`04 | type 2 | version 1 | flags 1 | length 3 | number 4 | Unix time 4`) | headers probable (the length fits the segment count in 4,000 of 4,000 packets); addresses and EMP layout confirmed. `frag` and `len` are older names of the same two bytes |
 | others | | raw bytes only | unknown |
 
@@ -124,6 +124,19 @@ Only 0x33 and 0x34 carry wayside status. We examined the output of our own decod
 1,109 wayside packets of the test recordings. There was no other wayside type. Older notes name the types 0x30–0x32 and 0x35–0x38. These were
 headers that the reference decoder misread, and the same packets decode as 0x33/0x34 here. Status lengths seen: 2, 3 and 4 bytes (link lengths
 16, 17, 18).
+
+#### Wayside rate
+
+The type does not give the rate. Read the rate from the packet (`mode`).
+
+| Type | Our Union Pacific line | A report from Atlanta ([issue 7](https://github.com/jschmall/fredhub/issues/7)) |
+|---|---|---|
+| 0x33 | Half rate (all of the newest 25,000 packets) | Half rate (all 150,330 packets) |
+| 0x34 | Full rate (all of the newest 25,000 packets) | Full rate, and half rate for 90,232 of 318,792 packets (28.3%) |
+
+- **Confirmed by the report, not seen in our own recordings:** 0x34 also comes at half rate. 61,574 of these packets had no error in the header
+  or the sync word, and no repaired byte.
+- **Unknown:** why a site uses half rate for 0x34, and what the difference between the two types is.
 
 ### Wayside device status
 

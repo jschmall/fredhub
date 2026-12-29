@@ -102,7 +102,7 @@ impl ItcPrune {
     }
 }
 
-/// `link_type` filter value for both wayside types (0x33 half rate, 0x34 full rate).
+/// `link_type` filter value for both wayside types (0x33 and 0x34).
 pub const ANY_WAYSIDE: i64 = -1;
 
 /// A link type with fewer stored packets than this is read with its index.
