@@ -186,7 +186,7 @@ struct Args {
 
     /// false: don't open the input; only send `"enabled":false` stats and keep the status file
     /// fresh (a dongle switched off in compose stays healthy and shows as disabled in fredhub).
-    #[arg(long, env = "FREDD_ENABLED", default_value = "true", value_parser = parse_bool)]
+    #[arg(long, env = "FREDD_ENABLED", default_value = "true", value_parser = parse_bool, action = clap::ArgAction::Set)]
     enabled: bool,
 
     /// Name of this fredd (dongle role, e.g. eot, hot-dpu), added to every message. Tells
