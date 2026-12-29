@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-29
+
+A short list on the Live page when there are many trains, a name for each train, and a script that drafts the signal sites of a line from public lists.
+
 ### Added
 - `scripts/fcc-sites.py`: a draft of the signal site file from the public site lists that the railroads gave the FCC. It finds the positions of
   the signal sites that fredhub received, and estimates their mileposts. See `docs/line-data.md`. Thanks to @ryanwoolley, who found
@@ -1527,7 +1531,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/jschmall/fredhub/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/jschmall/fredhub/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/jschmall/fredhub/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/jschmall/fredhub/compare/v0.38.0...v0.38.1
