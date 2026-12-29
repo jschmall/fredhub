@@ -42,7 +42,7 @@ export const PARSED = {
   0x70: [["Locomotive addresses", "confirmed"], ["start of the message", "probable"]],
 };
 /** Plain names of the message types, with the technical name second (the Message log uses them too). */
-export const TYPE_NAMES = { 0x01: "Queue status (QSTAT)", 0x02: "Tower ID message (beacon)", 0x03: "Receipt (ACK)", 0x04: "Channel request (ACQ)", 0x05: "Control (CNTL)", 0x06: "Time (TIME)", 0x07: "Tower timing (base timing)", 0x33: "Signal report (HR)", 0x34: "Signal report (FR)", 0x70: "Direct message (unicast)" };
+export const TYPE_NAMES = { 0x01: "Queue status (QSTAT)", 0x02: "Tower ID message (beacon)", 0x03: "Receipt (ACK)", 0x04: "Channel request (ACQ)", 0x05: "Control (CNTL)", 0x06: "Time (TIME)", 0x07: "Tower timing (base timing)", 0x33: "Signal report", 0x34: "Signal report", 0x70: "Direct message (unicast)" };
 
 /** A base heard this few times without a beacon is most likely a misread radio ID. */
 export const RARE = 10;

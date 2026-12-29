@@ -152,6 +152,15 @@ test("ITC rows: summary per link type, the payload with its IDs in bold", () => 
   assert.match(R.itcRowHtml(cntl), /220\.4125/);
 });
 
+test("signal reports: the name of the type does not say a rate, the Rate column does", () => {
+  for (const link_type of [0x33, 0x34]) for (const mode of ["HR", "FR"]) {
+    const row = R.itcRowHtml({ id: 1, ts_ms: NOW, channel_hz: 220_412_500, mode, link_type, fields: {} });
+    assert.match(row, new RegExp(`data-l="Rate">${mode}<`));
+    assert.match(row, /data-l="Type"><b>Signal report<\/b>/);
+    assert.ok(row.includes(`0x${link_type.toString(16)}`));
+  }
+});
+
 test("front device rows: the codes and the parity open with the row", () => {
   const f = { id: 6, ts_ms: NOW, unit_addr: 13579, pass_id: 7, msg: { raw: "2ac1", hot: { command: "emergency", command_code: 170, header: 3, parity_ok: false } } };
   const closed = R.hotRowHtml(f);

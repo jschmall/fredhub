@@ -115,8 +115,8 @@ export const CODES = {
   0x05: "Control data between the towers and the radios. This is the most frequent type.",
   0x06: "The UTC time.",
   0x07: "The time offset and the sequence number of a tower.",
-  0x33: "The state of the signals and the switches of one site, at half rate.",
-  0x34: "The same report at full rate.",
+  0x33: "The state of the signals and the switches of one site.",
+  0x34: "The same report with a different code.",
   0x70: "A message from one radio to one other radio. Some of these messages have a locomotive number.",
 };
 

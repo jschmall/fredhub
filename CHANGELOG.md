@@ -21,6 +21,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
   device, for example "Rear device 13579", or its direction and record number, for example "Southbound #5271". Before, two such trains
   had the same label.
 
+### Fixed
+- Message log and ITC statistics: the types 0x33 and 0x34 both have the name "Signal report". Before, the name of 0x34 had "(FR)", also when the
+  Rate column showed HR. Type 0x34 can come at half rate and at full rate. The glossary and `docs/technical/itc.md` are correct now too.
+  Thanks to @ryanwoolley for the report and the measurements ([issue 7](https://github.com/jschmall/fredhub/issues/7)).
+
 ## [0.40.0] - 2026-12-28
 
 Trains and messages for Home Assistant and other programs over MQTT, and ITC packets that fredd could not decode before.

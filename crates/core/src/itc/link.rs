@@ -429,7 +429,7 @@ pub fn type_name(ty: u8) -> &'static str {
         0x05 => "cntl",
         0x06 => "time",
         BASE_TIMING => "base_timing",
-        WAYSIDE_HR | WAYSIDE_FR => "wayside",
+        WAYSIDE_33 | WAYSIDE_34 => "wayside",
         0x70 => "unicast",
         _ => "raw",
     }
@@ -438,12 +438,12 @@ pub fn type_name(ty: u8) -> &'static str {
 /// Base timing (see [`BaseTiming`]).
 pub const BASE_TIMING: u8 = 0x07;
 
-/// Wayside status at half rate. The only wayside link types seen: 0x33 is always sent at half
-/// rate and 0x34 at full rate, with the same body (types 0x30-0x32 and 0x35-0x38 in older notes
-/// were misread headers of these two).
-pub const WAYSIDE_HR: u8 = 0x33;
-/// Wayside status at full rate.
-pub const WAYSIDE_FR: u8 = 0x34;
+/// Wayside status. 0x33 and 0x34 are the only wayside link types seen, with the same body (types
+/// 0x30-0x32 and 0x35-0x38 in older notes were misread headers of these two). The type does not
+/// give the rate: 0x34 comes at half rate too on some lines. Read the rate from the packet.
+pub const WAYSIDE_33: u8 = 0x33;
+/// Wayside status, see [`WAYSIDE_33`].
+pub const WAYSIDE_34: u8 = 0x34;
 
 /// Parse a link payload (CRC and, for types other than 0x01-0x05 and 0x70, the 4-byte tail
 /// already removed, as [`super::ItcPacket::payload`] gives it).
@@ -465,7 +465,7 @@ pub fn parse(ty: u8, p: &[u8]) -> Message {
         }),
         0x06 => time(p).map_or(Message::Raw, Message::Time),
         BASE_TIMING => base_timing(p).map_or(Message::Raw, Message::BaseTiming),
-        WAYSIDE_HR | WAYSIDE_FR => wayside(p).map_or(Message::Raw, Message::Wayside),
+        WAYSIDE_33 | WAYSIDE_34 => wayside(p).map_or(Message::Raw, Message::Wayside),
         0x70 => unicast(p).map_or(Message::Raw, |u| Message::Unicast(Box::new(u))),
         _ => Message::Raw,
     }
