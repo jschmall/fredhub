@@ -17,6 +17,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
   show at all before that message. API: new field `inferred`. Thanks to @ryanwoolley, who found the rules
   ([issue 9](https://github.com/jschmall/fredhub/issues/9)).
 
+### Fixed
+- fredd: the option `--enabled false` works. Before, it gave the error "unexpected argument", and only `FREDD_ENABLED=false` worked. The option
+  now always needs a value: `true` or `false`.
+
 ### Security
 - hub: a newer copy of the database library SQLite (3.54), with the fix for
   [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459). The risk was low, because the hub opens only its own database. The
