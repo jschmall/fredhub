@@ -1,6 +1,6 @@
 //! End-to-end tests of the fredd binary.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -423,6 +423,27 @@ fn empty_probe_list_means_no_probes() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("--probe"), "{stderr}");
     assert!(stderr.contains("nonexistent"), "{stderr}");
+}
+
+#[test]
+fn enabled_option_accepts_a_value() {
+    // the input does not exist: an enabled fredd stops with an error, a disabled one says so first
+    for (value, disabled) in [("false", true), ("off", true), ("true", false)] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fredd"))
+            .env_remove("FREDD_ENABLED")
+            .args(["--enabled", value, "-i", "wav:/nonexistent.wav"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stderr.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let _ = child.kill();
+        child.wait().unwrap();
+        assert_eq!(line.contains("disabled"), disabled, "{value}: {line}");
+        assert!(line.contains("nonexistent"), "{value}: {line}");
+    }
 }
 
 #[test]

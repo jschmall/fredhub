@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Fixed
+- fredd: the option `--enabled false` works. Before, it gave the error "unexpected argument", and only `FREDD_ENABLED=false` worked. The option
+  now always needs a value: `true` or `false`.
+
 ## [0.41.0] - 2026-12-29
 
 A short list on the Live page when there are many trains, a name for each train, and a script that drafts the signal sites of a line from public lists.
