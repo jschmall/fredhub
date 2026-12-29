@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-29
+
+Estimated road numbers for NS, CSX, BNSF and Amtrak locomotives, mile markers on the Live map, and a security update of the database library.
+
 ### Added
 - Live, Trains and Equipment: the number of an NS, CSX, BNSF or Amtrak locomotive before its radio sends it. fredhub works it out from
   the radio ID and marks it "estimated", because it can be wrong. A number from a message always replaces it. NS, CSX and BNSF locomotives did not
@@ -1551,7 +1555,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/jschmall/fredhub/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/jschmall/fredhub/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/jschmall/fredhub/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/jschmall/fredhub/compare/v0.38.1...v0.39.0
