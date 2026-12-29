@@ -42,7 +42,7 @@ export const hiddenSources = (vis) => SOURCES.filter((s) => !vis[s].show);
 
 const why = (r, k, fallback) => noneMark(r?.none?.[k] || fallback);
 const words = (s) => String(s ?? "").replace(/_/g, " ");
-const plainRoad = (l) => (l.number ? `${String(l.railroad || "").toUpperCase()} ${l.number}` : `Locomotive with radio ID ${l.radio_id}`);
+const plainRoad = (l) => (l.number ? `${String(l.railroad || "").toUpperCase()} ${l.number}` : l.inferred ? `${plainRoad(l.inferred)} (estimated)` : `Locomotive with radio ID ${l.radio_id}`);
 const mile = (w) => `Mile ${num(w.milepost, 1)}`;
 
 /** Title of a record that is not a train. */

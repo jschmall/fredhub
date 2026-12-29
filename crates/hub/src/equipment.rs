@@ -20,6 +20,7 @@ use rusqlite::params;
 use serde_json::{json, Value};
 
 use crate::db::Db;
+use crate::itc::inferred;
 
 const MIN: i64 = 60_000;
 
@@ -244,18 +245,29 @@ impl Db {
                       "sightings": r.get::<_, i64>(4)?, "number": Value::Null}),
             )
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut out: Vec<Value> = rows.collect::<rusqlite::Result<_>>()?;
+        for k in self.inferred_radios(0)? {
+            out.push(json!({"radio_id": k.radio_id, "first_ms": k.first_ms,
+                "last_sighting_ms": k.last_ms, "visits": k.visits, "sightings": k.sightings,
+                "number": Value::Null}));
+        }
+        out.iter_mut().for_each(inferred::add);
+        out.sort_by_key(|r| std::cmp::Reverse(r["last_sighting_ms"].as_i64()));
+        Ok(out)
     }
 
     /// The radio's latest visit that started by `now_ms`: (id, start, end, the serving base by
     /// then and since when).
     fn latest_visit(&self, radio: &str, now_ms: i64) -> Result<Option<LatestVisit>> {
         use rusqlite::OptionalExtension;
+        let (visits, bases) = self.visit_table_names(radio)?;
         let v: Option<(i64, i64, i64)> = self
             .conn
             .query_row(
-                "SELECT id, start_ms, end_ms FROM itc_visits WHERE radio_id = ?1 AND start_ms <= ?2
-                 ORDER BY end_ms DESC LIMIT 1",
+                &format!(
+                    "SELECT id, start_ms, end_ms FROM {visits} WHERE radio_id = ?1 AND start_ms <= ?2
+                     ORDER BY end_ms DESC LIMIT 1"
+                ),
                 params![radio, now_ms],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -264,8 +276,10 @@ impl Db {
         let base = self
             .conn
             .query_row(
-                "SELECT base_id, start_ms FROM itc_visit_bases WHERE visit_id = ?1 AND start_ms <= ?2
-                 ORDER BY seq DESC LIMIT 1",
+                &format!(
+                    "SELECT base_id, start_ms FROM {bases} WHERE visit_id = ?1 AND start_ms <= ?2
+                     ORDER BY seq DESC LIMIT 1"
+                ),
                 params![id, now_ms],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

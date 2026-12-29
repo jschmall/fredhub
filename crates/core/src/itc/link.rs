@@ -84,6 +84,27 @@ pub fn by_prefix(id: u32) -> (RadioKind, Option<&'static str>) {
         .map_or((RadioKind::Unknown, None), |(_, k, rr)| (*k, *rr))
 }
 
+/// Radio IDs that hold the road number: railroad, first ID, last ID, and what to subtract from the
+/// ID. Inferred from decoded addresses, not from a document. A few Amtrak radios do not follow
+/// it, so an address always wins. UP has no such rule.
+pub const ROAD_RANGES: [(&str, u32, u32, u32); 5] = [
+    // the decimal digits 374, then the number without zeros in front: seen with 3 and 4 digits
+    ("ns", 374_100, 374_999, 374_000),
+    ("ns", 3_741_000, 3_749_999, 3_740_000),
+    ("csxt", 2_700_001, 2_709_999, 2_700_000),
+    ("bnsf", 0x190001, 0x190000 + 9_999, 0x190000),
+    ("amtk", 8_600_001, 8_609_999, 8_600_000),
+];
+
+/// The railroad and road number that a radio ID suggests, by [`ROAD_RANGES`]. It is no proof: the
+/// radio can also be no locomotive.
+pub fn inferred_road(id: u32) -> Option<(&'static str, u32)> {
+    ROAD_RANGES
+        .iter()
+        .find(|(_, first, last, _)| (*first..=*last).contains(&id))
+        .map(|(rr, _, _, zero)| (*rr, id - zero))
+}
+
 pub fn radio_kind(id: u32) -> RadioKind {
     by_prefix(id).0
 }
@@ -890,6 +911,26 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn road_numbers_from_radio_ids() {
+        for (id, want) in [
+            (374_999, Some(("ns", 999))),
+            (3_749_999, Some(("ns", 9999))),
+            (2_700_042, Some(("csxt", 42))),
+            (0x190000 + 1234, Some(("bnsf", 1234))),
+            (8_600_123, Some(("amtk", 123))),
+            // no number, a zero in front (NS), one past the end, and UP
+            (2_700_000, None),
+            (374_099, None),
+            (3_740_999, None),
+            (0x190000 + 10_000, None),
+            (8_610_000, None),
+            (0x49f0aa, None),
+        ] {
+            assert_eq!(inferred_road(id), want, "{id}");
+        }
     }
 
     #[test]

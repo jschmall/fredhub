@@ -397,3 +397,11 @@ test("card and table: a train without a locomotive number shows the name that th
   assert.match(L.tableHtml([bare], src(["itc"])), /#43</);
   assert.doesNotMatch(L.cardHtml(approaching(), src(ALL4)), /#42</);
 });
+
+test("an estimated number shows with its mark, but a decoded one names the train", () => {
+  const guess = { radio_id: "8339cd", railroad: null, number: null, inferred: { railroad: "xr", number: "13" }, last_ms: NOW - MIN };
+  assert.match(L.locosHtml([guess], NOW), /XR<\/span>13<\/span>.*>estimated</);
+  assert.match(L.roadHtml(guess), />estimated</);
+  assert.equal(L.plainRoad(guess), "XR 13 (estimated)");
+  assert.doesNotMatch(L.roadHtml({ ...guess, railroad: "xr", number: "77" }), /estimated/);
+});

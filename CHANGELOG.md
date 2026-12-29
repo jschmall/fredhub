@@ -11,6 +11,12 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Live, Trains and Equipment: the number of an NS, CSX, BNSF or Amtrak locomotive before its radio sends it. fredhub works it out from
+  the radio ID and marks it "estimated", because it can be wrong. A number from a message always replaces it. NS, CSX and BNSF locomotives did not
+  show at all before that message. API: new field `inferred`. Thanks to @ryanwoolley, who found the rules
+  ([issue 9](https://github.com/jschmall/fredhub/issues/9)).
+
 ## [0.41.0] - 2026-12-29
 
 A short list on the Live page when there are many trains, a name for each train, and a script that drafts the signal sites of a line from public lists.

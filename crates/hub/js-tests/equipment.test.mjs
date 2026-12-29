@@ -205,3 +205,15 @@ test("locomotive detail: numbers and radio IDs are escaped", () => {
   assert.match(h, /This radio had the number &lt;IMG/);
   assert.doesNotMatch(h, /<img|&amp;lt;/i);
 });
+
+test("an estimated number has its mark, and a decoded number wins", () => {
+  const row = { radio_id: "2932ea", last_sighting_ms: NOW - MIN, visits: 1, trains: 0, inferred: { railroad: "xr", number: "10" } };
+  const rows = E.locoRows({ locos: [], without_number: [row] });
+  const html = E.locoTableHtml(rows, { nowBadges: true }, null, NOW);
+  assert.match(html, /XR<\/span>10<\/span>.*>estimated</);
+  assert.doesNotMatch(html, /Number unknown/);
+  assert.deepEqual(E.railroads(rows), ["xr"]);
+  assert.equal(E.filterLocos(rows, { f: "all", q: "XR 10" }, NOW).length, 1);
+  assert.equal(E.filterLocos(rows, { f: "all", rr: "xa" }, NOW).length, 0);
+  assert.doesNotMatch(E.locoTableHtml([{ ...rows[0], railroad: "xr", number: "77" }], { nowBadges: true }, null, NOW), /estimated/);
+});

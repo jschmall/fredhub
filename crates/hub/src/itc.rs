@@ -14,6 +14,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+pub mod inferred;
+
 /// Bump to rebuild the derived tables (sightings, visits, wayside state and history) from the
 /// stored packets. What is older than those stays (see [`Db::itc_model_prepare`]), as do locomotive
 /// bindings, known bases and wayside registry rows.
@@ -82,7 +84,8 @@ CREATE TABLE IF NOT EXISTS itc_visit_bases (
     PRIMARY KEY (visit_id, seq)
 );
 -- The same for the radios that nothing shows to be locomotives (yet): waysides, and locomotives with
--- an unknown prefix that did not give an address. No page or route reads these two tables. When such a
+-- an unknown prefix that did not give an address. Pages and routes read them only for a radio ID that
+-- suggests a road number (`itc/inferred.rs`). When such a
 -- radio turns out to be a locomotive, its rows move to `itc_visits` (`prove_loco`).
 CREATE TABLE IF NOT EXISTS itc_radio_visits (
     id INTEGER PRIMARY KEY,
@@ -904,9 +907,15 @@ impl Db {
         if bindings.is_empty() && sightings.is_empty() {
             return Ok(None);
         }
-        Ok(Some(json!({
+        let mut v = json!({
             "radio_id": radio, "bindings": bindings, "visits": visits, "sightings": sightings,
-        })))
+        });
+        if bindings.is_empty() {
+            if let Some(i) = inferred::of(radio) {
+                v["inferred"] = i;
+            }
+        }
+        Ok(Some(v))
     }
 
     /// The binding of `radio` at `ts_ms`: the latest that started before then, else the first.
@@ -936,11 +945,16 @@ impl Db {
         min_sightings: i64,
         limit: i64,
     ) -> Result<Vec<Value>> {
-        let mut st = self.conn.prepare(
-            "SELECT id, radio_id, start_ms, end_ms, sightings FROM itc_visits
+        let t = match radio {
+            Some(r) => self.visit_tables(r)?,
+            None => LOCO_VISITS,
+        };
+        let mut st = self.conn.prepare(&format!(
+            "SELECT id, radio_id, start_ms, end_ms, sightings FROM {}
              WHERE (?1 IS NULL OR radio_id = ?1) AND end_ms >= ?2 AND start_ms <= ?3 AND sightings >= ?4
              ORDER BY end_ms DESC LIMIT ?5",
-        )?;
+            t.visits
+        ))?;
         let rows: Vec<(i64, String, i64, i64, i64)> = st
             .query_map(
                 params![
@@ -953,9 +967,10 @@ impl Db {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )?
             .collect::<rusqlite::Result<_>>()?;
-        let mut bst = self.conn.prepare_cached(
-            "SELECT base_id, start_ms, end_ms, sightings, via FROM itc_visit_bases WHERE visit_id = ?1 ORDER BY seq",
-        )?;
+        let mut bst = self.conn.prepare_cached(&format!(
+            "SELECT base_id, start_ms, end_ms, sightings, via FROM {} WHERE visit_id = ?1 ORDER BY seq",
+            t.bases
+        ))?;
         let mut out = Vec::new();
         for (id, radio, start, end, n) in rows {
             let bases: Vec<Value> = bst
@@ -2056,6 +2071,59 @@ pub(crate) mod tests {
         );
         assert!(!known_base(&d.conn, "39aa01").unwrap());
         assert!(known_base(&d.conn, "38aa01").unwrap());
+    }
+
+    /// A radio ID that suggests a road number: shown as inferred, stored nowhere, gone with the address.
+    #[test]
+    fn inferred_numbers_are_shown_but_not_stored() {
+        let m = 60_000;
+        let (base, me, other) = ("48aa01", "2932ea", "21bb01"); // 2932ea = 2700010
+        let mut d = db();
+        for i in 0..2 {
+            feed(&mut d, i * m, 5, radios("cntl", base, me));
+            feed(&mut d, i * m, 5, radios("cntl", base, other));
+        }
+        let live = |d: &Db| {
+            d.live_now(4 * m, None, None, crate::active::APPROACH_MAX_MI)
+                .unwrap()
+                .1
+        };
+        assert!(live(&d).is_empty(), "two sightings are too few");
+        feed(&mut d, 2 * m, 5, radios("cntl", base, me));
+        feed(&mut d, 2 * m, 5, radios("cntl", base, other));
+
+        let l = live(&d);
+        assert_eq!(l.len(), 1, "{l:#?}");
+        assert_eq!(l[0]["radio_id"], me);
+        assert_eq!(
+            l[0]["inferred"],
+            json!({"railroad": "csxt", "number": "10"})
+        );
+        assert!(l[0]["number"].is_null() && l[0]["visit_id"].is_null());
+        let e = d.equipment_locos(4 * m, GAP).unwrap();
+        assert_eq!(e["locos"], json!([]));
+        assert_eq!(e["without_number"].as_array().unwrap().len(), 1);
+        assert_eq!(e["without_number"][0]["inferred"]["number"], "10");
+        assert_eq!(e["without_number"][0]["now"]["base_id"], base);
+        let one = d.equipment_loco(me, 10, 4 * m, GAP).unwrap().unwrap();
+        assert_eq!(one["inferred"]["railroad"], "csxt");
+        assert_eq!(one["visits"][0]["sightings"], 3);
+        // nothing stored: no binding, no locomotive visit
+        assert!(d.itc_locos().unwrap().is_empty());
+        assert!(d.itc_visits(None, None, None, 1, 10).unwrap().is_empty());
+
+        // the decoded number wins, also when it is another one
+        feed(&mut d, 3 * m, 0x70, unicast(me, base, Some((me, "77"))));
+        let l = live(&d);
+        assert_eq!(l.len(), 1, "{l:#?}");
+        assert_eq!(l[0]["number"], "77");
+        assert!(l[0].get("inferred").is_none());
+        let e = d.equipment_locos(4 * m, GAP).unwrap();
+        assert_eq!(e["without_number"], json!([]));
+        assert_eq!(e["locos"][0]["number"], "77");
+        let one = d.equipment_loco(me, 10, 4 * m, GAP).unwrap().unwrap();
+        assert!(one.get("inferred").is_none());
+        assert_eq!(one["visits"][0]["start_ms"], 0);
     }
 
     /// Radios with an unknown prefix: a visit only for one whose own address is a locomotive's.
