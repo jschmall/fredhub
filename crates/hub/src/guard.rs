@@ -81,7 +81,7 @@ pub fn origin_allowed(h: &HeaderMap, allowed: &[String]) -> bool {
 pub fn log_refused(text: impl FnOnce() -> String) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap();
-    if last.map_or(true, |t| t.elapsed() >= Duration::from_secs(60)) {
+    if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
         *last = Some(Instant::now());
         eprintln!("fredhub: {}", text());
     }

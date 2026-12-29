@@ -172,7 +172,7 @@ pub fn frame_bits(cw: u64) -> [u8; SYNC_BITS as usize + PAYLOAD_BITS] {
 pub fn air_bits(frame: &EotFrame, preamble_bits: usize) -> Vec<u8> {
     let preamble_bits = preamble_bits.max(6);
     let mut out: Vec<u8> = (0..preamble_bits)
-        .map(|i| ((preamble_bits - i) % 2 == 0) as u8)
+        .map(|i| (preamble_bits - i).is_multiple_of(2) as u8)
         .collect();
     out.extend((0..11).rev().map(|i| ((FRAME_SYNC >> i) & 1) as u8));
     let data = frame.to_data();

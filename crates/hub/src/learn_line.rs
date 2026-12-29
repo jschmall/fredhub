@@ -134,7 +134,7 @@ fn drops(sites: &[Site], class: &dyn Fn(u8) -> Class) -> BTreeMap<Node, Vec<i64>
                 continue;
             }
             let v = out.entry((si, i)).or_default();
-            if v.last().map_or(true, |l| t - l > SAME_MS) {
+            if v.last().is_none_or(|l| t - l > SAME_MS) {
                 v.push(*t);
             }
         }
@@ -196,7 +196,7 @@ fn link(a: &[i64], b: &[i64], span: f64) -> Option<Link> {
         if trains >= need {
             let p = 1.0 - (-rate * (top - lags[lo].0 as f64)).exp();
             let score = unlikely(a.len(), trains, p);
-            if best.map_or(true, |b| score > b.score) {
+            if best.is_none_or(|b| score > b.score) {
                 let lag = lags[(lo + hi - 1) / 2].0 as f64;
                 best = Some(Link { score, trains, lag });
             }
@@ -477,7 +477,7 @@ fn apart(
                 of += a.len().min(b.len());
             }
             let share = hit as f64 / of.max(1) as f64;
-            if of >= APART_DROPS && share < APART_SHARE && worst.map_or(true, |w| share < w.0) {
+            if of >= APART_DROPS && share < APART_SHARE && worst.is_none_or(|w| share < w.0) {
                 worst = Some((share, if total(u) < total(v) { u } else { v }));
             }
         }

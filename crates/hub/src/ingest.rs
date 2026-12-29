@@ -233,7 +233,7 @@ fn receive(sock: &UdpSocket, inbox: &Inbox, stop: &AtomicBool) {
             // such as an ICMP error: the socket stays usable
             Err(_) => std::thread::sleep(Duration::from_millis(1)),
         }
-        if lost > 0 && (stopping || logged.map_or(true, |t| t.elapsed() >= LOG_EVERY)) {
+        if lost > 0 && (stopping || logged.is_none_or(|t| t.elapsed() >= LOG_EVERY)) {
             eprintln!(
                 "fredhub: {lost} messages lost: the database is too slow, {} messages wait",
                 inbox.counts().0

@@ -410,9 +410,8 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
             None => (0.0, MP_ERR_MI),
         };
         // it moves again, but no signal change came where it should have been long ago
-        let late = spd.map_or(true, |(v, _)| {
-            dt_h > next / v.max(1.0) + RESUME_SLACK_MS as f64 / 3_600_000.0
-        });
+        let late = spd
+            .is_none_or(|(v, _)| dt_h > next / v.max(1.0) + RESUME_SLACK_MS as f64 / 3_600_000.0);
         if resumed.is_some() {
             lost = if went_without_rear(r, t0) {
                 Some("front_without_rear")
@@ -540,7 +539,7 @@ pub fn activate(r: &Value, geo: &Geo, now: i64) -> Option<Value> {
     let stays = clear_ms.is_some_and(|c| c <= now)
         && near_stop.is_some_and(|s| {
             // with a track: until it moves again and passes a signal, or after a long stop
-            last_head.map_or(true, |h| {
+            last_head.is_none_or(|h| {
                 parked.is_none() && resumed.is_none() && (still.is_some() || h <= s)
             })
         });

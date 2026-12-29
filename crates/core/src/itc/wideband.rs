@@ -68,7 +68,7 @@ pub fn kaiser_lowpass(pass_hz: f64, stop_hz: f64, rate: f64, atten_db: f64) -> V
 /// Split a decimation into two stages: the second (sharp) one by 2-6, the first by the rest.
 fn split_decim(total: usize) -> (usize, usize) {
     for d2 in [5, 4, 6, 3, 2] {
-        if total % d2 == 0 && total / d2 >= 2 {
+        if total.is_multiple_of(d2) && total / d2 >= 2 {
             return (total / d2, d2);
         }
     }

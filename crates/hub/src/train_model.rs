@@ -395,7 +395,7 @@ pub fn station_on_lines(inp: &Inputs) -> Vec<StationOnLine> {
             let t = (-(x1 * dx + y1 * dy) / l2).clamp(0.0, 1.0);
             let (px, py) = (x1 + t * dx, y1 + t * dy);
             let off = (px * px + py * py).sqrt();
-            if best.map_or(true, |b| off < b.0.off_m) {
+            if best.is_none_or(|b| off < b.0.off_m) {
                 let past_end = (t <= 0.0 && m1 <= first) || (t >= 1.0 && m2 >= last);
                 let s = StationOnLine {
                     line: li,
@@ -1364,7 +1364,7 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
                     continue; // the other way: not this train
                 }
                 let score = (d - 5 * MIN).abs() as f64;
-                if best.map_or(true, |b| score < b.0) {
+                if best.is_none_or(|b| score < b.0) {
                     best = Some((score, k, dir));
                 }
             }
@@ -1428,7 +1428,7 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
             }
             let (a, b) = span.unwrap();
             let gap = (a - v.end_ms).max(v.start_ms - b).max(0);
-            if gap <= FRAGMENT_GAP_MS && best.map_or(true, |(g, _)| gap < g) {
+            if gap <= FRAGMENT_GAP_MS && best.is_none_or(|(g, _)| gap < g) {
                 best = Some((gap, ri));
             }
         }
@@ -1504,7 +1504,7 @@ pub fn build(inp: &Inputs) -> Vec<Value> {
         cand.sort_by(|a, b| a.0.total_cmp(&b.0));
         match cand.as_slice() {
             [(s, ri)] | [(s, ri), ..]
-                if *s <= 0.5 && cand.get(1).map_or(true, |c| c.0 - s >= 0.2) =>
+                if *s <= 0.5 && cand.get(1).is_none_or(|c| c.0 - s >= 0.2) =>
             {
                 let conf = if recs[*ri].eot.is_some() && recs[*ri].track.is_some() {
                     "probable"

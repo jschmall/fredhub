@@ -365,7 +365,7 @@ impl Db {
                 };
                 let hit = lines
                     .iter()
-                    .find(|v| v["line"] == l && rr.map_or(true, |rr| v["railroad"] == rr));
+                    .find(|v| v["line"] == l && rr.is_none_or(|rr| v["railroad"] == rr));
                 match hit {
                     Some(v) => (v["railroad"].as_i64(), v["line"].as_i64()),
                     None => return Ok(None),

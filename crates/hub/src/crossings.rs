@@ -333,7 +333,7 @@ impl Source {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .map_or(true, |c| c.fetched_ms < old || c.corridor != want);
+                .is_none_or(|c| c.fetched_ms < old || c.corridor != want);
             let mut wait = Duration::from_secs(CHECK_S);
             if need {
                 match self.fetch(want, PAUSE) {
