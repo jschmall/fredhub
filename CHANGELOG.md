@@ -11,6 +11,11 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- `scripts/fcc-sites.py`: a draft of the signal site file from the public site lists that the railroads gave the FCC. It finds the positions of
+  the signal sites that fredhub received, and estimates their mileposts. See `docs/line-data.md`. Thanks to @ryanwoolley, who found
+  that the site numbers agree ([issue 8](https://github.com/jschmall/fredhub/issues/8)).
+
 ### Changed
 - Example compose file: `FREDHUB_MQTT_USER` and `FREDHUB_MQTT_PASSWORD` in `.env` are now also for the `mqtt:` output of fredd. Before, you had to add
   `FREDD_MQTT_USER` and `FREDD_MQTT_PASSWORD` to the compose file. The README tells how to start MQTT.

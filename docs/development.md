@@ -36,9 +36,10 @@ scripts/test_check_changelog.py                    # tests of the next script
 scripts/check-changelog.py                         # CHANGELOG.md, the version tags and Cargo.toml agree
 scripts/test_github_releases.py                    # tests of the script that makes the GitHub releases
 scripts/test_data_pack.py                          # tests of the script that makes data packs
+scripts/test_fcc_sites.py                          # tests of the script that reads FCC site lists
 ```
 
-With [just](https://just.systems/), one command runs the checks for each change: formatting, clippy, Rust tests, browser code, changelog and the data pack script.
+With [just](https://just.systems/), one command runs the checks for each change: formatting, clippy, Rust tests, browser code, changelog and the two scripts for line data.
 It stops at the first check that fails:
 
 ```sh
