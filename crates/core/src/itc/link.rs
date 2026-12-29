@@ -843,20 +843,27 @@ fn network(p: &[u8]) -> Option<Network> {
     })
 }
 
-/// Which end of a unicast is the locomotive its address names: the radio a handshake gives for
-/// itself, else the end whose own address is the locomotive's, else the end that is not a base
-/// by its prefix. `None` when that is not clear.
+/// Which end of a unicast is a locomotive: the radio a handshake gives for itself, else the end
+/// whose own address is a locomotive's, else the end that is not a base by its prefix. `None`
+/// when that is not clear.
 fn loco_end(src: u32, dst: u32, net: Option<&Network>) -> Option<u32> {
-    let is_loco = |a: &F<String>| loco_address(&a.v).is_some();
     match net.map(|n| &n.form) {
         Some(UnicastForm::Handshake { radio, .. }) => {
             let r = u32::from_str_radix(&radio.v, 16).ok()?;
             return (r == src || r == dst).then_some(r);
         }
         Some(UnicastForm::Addressed {
-            dst: to, src: from, ..
-        }) if is_loco(to) != is_loco(from) => {
-            return Some(if is_loco(from) { src } else { dst });
+            dst: to,
+            src: from,
+            truncated,
+            ..
+        }) => {
+            let is_loco = |a: &str| loco_address(a).is_some();
+            // a source address that is cut short can be a locomotive's too
+            let cut = *truncated && (from.v.is_empty() || from.v.starts_with('l'));
+            if is_loco(&to.v) != is_loco(&from.v) && !cut {
+                return Some(if is_loco(&from.v) { src } else { dst });
+            }
         }
         _ => {}
     }
@@ -867,6 +874,33 @@ fn loco_end(src: u32, dst: u32, net: Option<&Network>) -> Option<u32> {
     }
 }
 
+/// The locomotive a unicast names, with its radio. A message can name two locomotives, one at
+/// each end: the number is then the one of the end that [`loco_end`] gives.
+fn unicast_loco(
+    src: u32,
+    dst: u32,
+    net: Option<&Network>,
+    addresses: &[Address],
+) -> Option<F<Loco>> {
+    let end = loco_end(src, dst, net)?;
+    let own = match net.map(|n| &n.form) {
+        Some(UnicastForm::Addressed {
+            dst: to, src: from, ..
+        }) => Some(if end == src { &from.v } else { &to.v }),
+        _ => None,
+    };
+    let (railroad, number, address) = addresses
+        .iter()
+        .filter(|a| !a.truncated && own.is_none_or(|o| *o == a.text))
+        .find_map(|a| loco_address(&a.text))?;
+    Some(prob(Loco {
+        radio: format!("{end:06x}"),
+        railroad,
+        number,
+        address,
+    }))
+}
+
 fn unicast(p: &[u8]) -> Option<Unicast> {
     if p.len() < 9 {
         return None;
@@ -874,19 +908,7 @@ fn unicast(p: &[u8]) -> Option<Unicast> {
     let (src, dst) = (u24(p), u24(&p[3..]));
     let network = if p[7] == 0 { network(&p[9..]) } else { None };
     let addresses = scan_addresses(p);
-    let loco = addresses
-        .iter()
-        .filter(|a| !a.truncated)
-        .find_map(|a| loco_address(&a.text))
-        .and_then(|(railroad, number, address)| {
-            let end = loco_end(src, dst, network.as_ref())?;
-            Some(prob(Loco {
-                radio: format!("{end:06x}"),
-                railroad,
-                number,
-                address,
-            }))
-        });
+    let loco = unicast_loco(src, dst, network.as_ref(), &addresses);
     Some(Unicast {
         src: prob(format!("{src:06x}")),
         dst: prob(format!("{dst:06x}")),
@@ -1340,5 +1362,33 @@ mod tests {
         let o = b"\x01\x02l.xx.xx+55\0\0";
         assert_eq!(end(loco, base, o), None);
         assert_eq!(end(0x48aa01, loco, o).as_deref(), Some("21bb02"));
+    }
+
+    /// A message that names two locomotives: each number belongs to the radio of its own end.
+    #[test]
+    fn unicast_between_two_locomotives() {
+        let msg = |tail: &[u8]| {
+            let mut b = vec![0x18, 0, 0, 1, 2, 3, 0xc0];
+            b.extend(b"l.xx.xx+55.mdm\0");
+            b.extend(tail);
+            b
+        };
+        let got = |src, dst, b: &[u8]| match parse(0x70, &unicast_packet(src, dst, b)) {
+            Message::Unicast(u) => u.loco.map(|l| (l.v.radio, l.v.number)),
+            _ => panic!(),
+        };
+        let is = |radio: &str, number: &str| Some((radio.to_string(), number.to_string()));
+        let (loco, base, other) = (0x21bb02, 0x48aa01, 0x38aa01);
+        let two = msg(b"l.xx.xx+77.mdm\0\0\0");
+        assert_eq!(got(base, loco, &two), is("21bb02", "55"));
+        assert_eq!(got(loco, base, &two), is("21bb02", "77"));
+        // no end is a base by its prefix
+        assert_eq!(got(loco, other, &two), None);
+        // the source address is cut short: it can be a locomotive too
+        for cut in [&b"l.xx.xx+7"[..], b"l.xx", b""] {
+            assert_eq!(got(base, loco, &msg(cut)), is("21bb02", "55"));
+            assert_eq!(got(loco, base, &msg(cut)), None);
+            assert_eq!(got(loco, other, &msg(cut)), None);
+        }
     }
 }

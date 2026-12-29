@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Fixed
+- fredd: if an ITC message names two locomotives, each radio gets the number of its own locomotive. Before, the radio of the locomotive that
+  sent the message could get the number of the other locomotive.
+
 ## [0.42.0] - 2026-12-29
 
 Estimated road numbers for NS, CSX, BNSF and Amtrak locomotives, mile markers on the Live map, and a security update of the database library.
