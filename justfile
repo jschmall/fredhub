@@ -12,3 +12,4 @@ check:
     scripts/js-test.sh
     scripts/check-changelog.py
     scripts/test_data_pack.py
+    scripts/test_fcc_sites.py

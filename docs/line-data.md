@@ -129,6 +129,51 @@ wiu	name	signal_directions
 To find such signals, open **Signals** and select **Rail information**. **Learned from the trains** shows each signal
 that does not agree with your files, with the value for this column. This is an estimate. Look at the number of trains first.
 
+### Positions from a public FCC list
+
+PTC-220, LLC is the company of the railroads that has the radio licenses. It gave the FCC lists of its radio sites, with the position of each
+site. If your sites are in these lists, `scripts/fcc-sites.py` can write their positions and estimate their mileposts. The lists have many
+sites of Union Pacific, BNSF and Norfolk Southern. They have almost no signal sites of CSX.
+
+1. Open the [license search of the FCC](https://wireless2.fcc.gov/UlsApp/ApplicationSearch/searchAppl.jsp) in your browser. Scripts cannot download from it.
+2. Search for the file number of your region. The regions have large areas in common, so more than one can apply:
+
+   | AMTS region | File number | States with sites |
+   |---|---|---|
+   | 1 | 0010856225 | NJ, NY, PA |
+   | 2 and 5 | 0008962575, 0008962604 | Region 2: DE, DC, MD, NC, PA, SC, VA, WV. Region 5: IL, IN, MI, MN, NY, OH, PA, WI |
+   | 3 | 0010226683 | FL, GA, SC, parts of AL and NC |
+   | 4 | 0008962578 | AL, AR, IL, IA, IN, KS, KY, LA, MN, MS, MO, NE, ND, OH, OK, PA, SD, TN, TX, VA, WV, WI |
+   | 6 | 0008962547 | AZ, CA, OR |
+   | 10 | 0009583919 | AZ, CA, CO, ID, MN, MT, ND, NE, NM, NV, OK, OR, SD, TX, UT, WY |
+
+3. Download the newest attachment with the name "Schedule D PTC Site Data".
+4. Install `pdftotext` (on Debian and Ubuntu: `apt install poppler-utils`).
+5. Download the mileposts, with the area of your line (south, west, north, east):
+
+   ```sh
+   scripts/fetch-rail-data.py fetch --railroad UP --bbox 41.0,-100.5,41.3,-99.5 --only mileposts --out rail-data
+   ```
+
+6. Read the list, then make the file of the signal sites. Write your own line after `--line`:
+
+   ```sh
+   scripts/fcc-sites.py read region.pdf -o sites.tsv
+   scripts/fcc-sites.py draft --sites sites.tsv --hub http://<hub>:8080 --line 802:999 \
+       --railroad UP --mileposts rail-data/mileposts.csv -o waysides.tsv
+   ```
+
+7. Read the report. It tells which sites are not in the list, and why a site has no milepost.
+8. Compare the mileposts with the times of trains: `scripts/wayside-mileposts.py`.
+
+The file has only sites that fredhub received and that have no position yet. Thus the import does not change a position that you have.
+
+> **The result is a draft.** The list shows planned radio sites. In a check on one line, approximately 1 in 10 positions was 0.6 to 1.5 miles wrong.
+> Thus each position has the confidence `inferred` and an error of 1,600 m.
+
+Do not publish the list or a copy of it. The company wrote it, not the US government. For a data pack, read the
+[permitted sources](https://github.com/jschmall/fredhub-packs/blob/main/CONTRIBUTING.md#permitted-sources).
+
 ## 4. Describe the line
 
 Make `lines.tsv` (made-up example):
