@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MILEPOST_KEY, fittingMileposts, keepMileposts, milepostSigns, milepostsOn } from "../static/js/mileposts.js";
+import { MILEPOST_KEY, fittingMileposts, keepMileposts, milepostSigns, milepostsOn, placeSigns } from "../static/js/mileposts.js";
 
 const line = Array.from({ length: 41 }, (_, i) => ({ mp: 80 + i, lat: 40 + i / 70, lon: -100.5 }));
 const at = (pxPerMile) => (m) => ({ x: 0, y: (m.mp - 80) * pxPerMile });
@@ -26,6 +26,21 @@ test("signs never cover each other, also with the same number twice", () => {
   fit.forEach((a, i) => fit.slice(i + 1).forEach((b) => assert.ok(Math.abs(a.x - b.x) >= 44 || Math.abs(a.y - b.y) >= 24)));
 });
 
+test("a sign that a signal would cover goes beside it, across the line", () => {
+  const down = [0, 1, 2].map((i) => ({ mp: 100 + i, x: 200, y: 100 + i * 60 })), across = [0, 1, 2].map((i) => ({ mp: 100 + i, x: 100 + i * 60, y: 200 }));
+  const at1 = (list, signals) => placeSigns(list, signals, (m) => m).find((s) => s.m.mp === 101);
+  assert.deepEqual(at1(down, [{ x: 200, y: 400 }]), { m: down[1], dx: 0, dy: 0 });
+  // to the side that is nearer, clear of the icon (12 by 24 pixels)
+  let s = at1(down, [{ x: 196, y: 165 }]);
+  assert.ok(s.dx > 18 && s.dx < 30 && s.dy === 0, JSON.stringify(s));
+  s = at1(across, [{ x: 160, y: 196 }]);
+  assert.ok(s.dy > 18 && s.dy < 30 && s.dx === 0, JSON.stringify(s));
+  // the other side, when a second signal is there; none, when nothing is free
+  assert.ok(at1(down, [{ x: 196, y: 165 }, { x: 225, y: 160 }]).dx < -18);
+  const ring = [-30, 0, 30].flatMap((x) => [-30, 0, 30].map((y) => ({ x: 200 + x, y: 160 + y })));
+  assert.equal(at1(down, ring), undefined);
+});
+
 test("only the part of the map that shows gets signs, and none while the layer is off", () => {
   const made = [], group = { clearLayers: () => { made.length = 0; } };
   const L = { divIcon: (o) => o, marker: (p, o) => ({ addTo: () => made.push(o) }) };
@@ -34,7 +49,7 @@ test("only the part of the map that shows gets signs, and none while the layer i
     on: (_, f) => { moved = f; }, getZoom: () => 12, project: ([lat]) => ({ x: 0, y: lat * 5000 }),
     getBounds: () => ({ pad: () => ({ contains: ([lat]) => lat < 40.1 }) }),
   };
-  milepostSigns(L, map, group, () => list, "mileposts")();
+  milepostSigns(L, map, group, () => list, () => [], "mileposts")();
   assert.equal(made.length, 7);
   assert.ok(made.every((o) => o.interactive === false));
   assert.match(made[0].icon.html, />\d+</);
