@@ -96,26 +96,27 @@ L − 6 bytes. The tail is the HMAC for the wayside types. For the others it is 
 | others | | raw bytes only | unknown |
 
 **Long 0x07 packets.** A contributor reported 377 full-rate packets of type 0x07 that are longer than 10 bytes, all from one base. The
-657 test recordings of this project have none. We examined one of the contributor's packets (L = 60). Only the short form is parsed as
-`base_timing`. The long form stays raw.
+657 test recordings of this project have none. We examined a recording of 7 seconds from the contributor. It has one beacon and four long
+packets of the same base, with L = 60, 40, 50 and 50. Only the short form is parsed as `base_timing`. The long form stays raw.
 
 The packet has a prefix of 8 bytes and then N entries of 5 bytes. To read it, join `payload` and `tail`. Offsets start at 0.
 
 | Field | Meaning | Evidence |
 |---|---|---|
-| bytes 0-2 | base ID, as in the short form | reported: it matches the beacon of that base. The examined recording has no beacon |
-| byte 3 | sequence number, as in the short form | inferred by the contributor. One packet cannot show it |
-| byte 4 | sum of the second bytes of all entries, divided by 4, rounded up | reported for all 377 packets, correct in the examined packet |
+| bytes 0-2 | base ID, as in the short form | confirmed: it matches the beacon in all four examined packets |
+| byte 3 | sequence number, as in the short form | confirmed: it increases by 1 from each examined packet to the next |
+| byte 4 | sum of the second bytes of all entries, divided by 4, rounded up | reported for all 377 packets, correct in the four examined packets |
 | byte 5 | not known in the long form | unknown |
-| byte 6 | local channel | reported: it matches the beacon. In the examined packet it is the channel of the recording |
-| byte 7 | number of entries N, thus L = 10 + 5N with the CRC | reported for all 377 packets, correct in the examined packet |
+| byte 6 | local channel | confirmed: it matches the beacon and the channel of the recording in all four examined packets |
+| byte 7 | number of entries N, thus L = 10 + 5N with the CRC | reported for all 377 packets, correct in the four examined packets |
 | second byte of an entry | reserved time in milliseconds | inferred by the contributor, see below |
 | other bytes of an entry | not known | unknown |
 
 The rules for bytes 4 and 7 also agree with the 5 short packets in the test recordings: N = 0, and the two bytes are 0.
 
 For the reserved time, the contributor compared the entries with the half-rate wayside status messages that followed. The sum of the second
-bytes from one entry to the next gave 111 of 112 intervals between messages within 1 ms. We did not repeat this comparison.
+bytes from one entry to the next gave 111 of 112 intervals between messages within 1 ms. We did not repeat the full comparison. The examined recording has only four such
+intervals. Each one agrees with a sum of consecutive entries within 0.2 ms. This supports the meaning, but four intervals do not prove it.
 
 If a QSTAT, ACK, ACQ or CNTL does not fit its layout, the parser looks for IDs with a known prefix instead: 48 base, 49 UP locomotive, 83
 Amtrak locomotive, 4c21 UP wayside radio. Until 0.25.0 it always did this, and missed one in five of the radios that CNTL packets name.
@@ -123,7 +124,7 @@ Amtrak locomotive, 4c21 UP wayside radio. Until 0.25.0 it always did this, and m
 Only 0x33 and 0x34 carry wayside status. We examined the output of our own decoder (1.5 h of live traffic, 30,413 wayside packets) and the
 1,109 wayside packets of the test recordings. There was no other wayside type. Older notes name the types 0x30–0x32 and 0x35–0x38. These were
 headers that the reference decoder misread, and the same packets decode as 0x33/0x34 here. Status lengths seen: 2, 3 and 4 bytes (link lengths
-16, 17, 18).
+16, 17, 18). The recording from the contributor in Atlanta also has 5 and 6 bytes (link lengths 19 and 20).
 
 #### Wayside rate
 
@@ -136,6 +137,15 @@ The type does not give the rate. Read the rate from the packet (`mode`).
 
 - **Confirmed by the report, not seen in our own recordings:** 0x34 also comes at half rate. 61,574 of these packets had no error in the header
   or the sync word, and no repaired byte.
+- **Reported from Atlanta, not examined here:** the rate of 0x34 for each WIU address, in approximately 8.5 hours:
+
+  | Railroad | Only half rate | Only full rate | Both rates | Total |
+  |---|---|---|---|---|
+  | CSX (125) | 68 | 9 | 0 | 77 |
+  | Norfolk Southern (550) | 0 | 53 | 5 | 58 |
+
+  The five addresses with both rates used different channels for the two rates. No address used both rates on one channel. One channel
+  carried half rate from some addresses and full rate from others. Thus the railroad alone or the channel alone does not give the rate.
 - **Unknown:** why a site uses half rate for 0x34, and what the difference between the two types is.
 
 ### Wayside device status
