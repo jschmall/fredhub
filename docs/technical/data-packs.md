@@ -152,7 +152,7 @@ Checked on 2026-12-22. This is not legal advice.
 | OpenStreetMap | `wayside-positions.py` moves each crossing to the rail and measures along the shape of the rail. So **each position that it calculates comes from OpenStreetMap geometry** | **Confirmed:** ODbL 1.0; a public database derived from a substantial part must have the same license and name the source |
 | | Is a pack with such positions a "derived database"? | **Not confirmed.** The guideline of the OpenStreetMap Foundation calls a one-time extract of fewer than 100 features not substantial. A collection of packs grows past that, so the plan treats it as yes |
 | FRA crossing inventory | Milepost and position of road crossings | **Confirmed:** its data page says public domain |
-| FRA mileposts | Position of whole mileposts | **Not confirmed:** its data page names no license, and says that the points come from several sources |
+| FRA mileposts | Position of whole mileposts | **Confirmed** for the copy of the BTS (`NTAD_Rail_Mileposts`): US government work, "available for unrestricted public use". The older copy on the data page of the FRA names no license |
 | NTAD rail network (BTS) | Subdivision names, sidings | **Confirmed:** its service text says a work of the US government, free to use |
 | Timetables and track charts of a railroad | Mileposts typed by a user | **Not confirmed:** a document can have a copyright, and its use can have limits. Do not send copies of pages |
 | Site numbers and codes heard on the radio | All packs | **Not confirmed:** whether a rule limits the publication of such data |

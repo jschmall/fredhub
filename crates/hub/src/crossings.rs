@@ -12,7 +12,7 @@
 
 use crate::tracks::{corridor_from, distance_to, CorridorFn, CORRIDOR_M};
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -23,11 +23,11 @@ const REFRESH_DAYS: i64 = 30;
 const RETRY_MIN: [u64; 5] = [2, 5, 15, 60, 240];
 /// Tries of one request, and the pause before the second one (the third waits 4 times as long).
 const TRIES: u32 = 3;
-const PAUSE: Duration = Duration::from_secs(5);
+pub(crate) const PAUSE: Duration = Duration::from_secs(5);
 /// Between two looks at the station's line, seconds (as for the railway lines).
 const CHECK_S: u64 = 300;
 /// Rows of one request at most; a box with more is an error.
-const MAX_ROWS: usize = 50_000;
+pub(crate) const MAX_ROWS: usize = 50_000;
 /// A box along the line is at most about this large, degrees.
 const BOX_DEG: f64 = 0.25;
 const M_PER_DEG: f64 = 111_195.0;
@@ -63,7 +63,7 @@ pub struct Crossings {
 }
 
 /// The newest list; None until there is one.
-pub type Slot = Arc<Mutex<Option<Arc<Crossings>>>>;
+pub type Slot<T = Crossings> = Arc<Mutex<Option<Arc<T>>>>;
 
 /// North, west, south, east.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -236,6 +236,83 @@ pub(crate) fn no_address(e: ureq::Error) -> anyhow::Error {
     }
 }
 
+/// One request, with some tries: the server is often busy. Its error does not tell the area.
+pub(crate) fn ask<T: DeserializeOwned>(
+    url: &str,
+    params: &[(&str, &str)],
+    pause: Duration,
+) -> Result<T> {
+    let mut wait = pause;
+    for n in 1.. {
+        let mut q = ureq::get(url)
+            .set("User-Agent", concat!("fredhub/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(90));
+        for (k, v) in params {
+            q = q.query(k, v);
+        }
+        // an answer that is cut off is an error here: it is no JSON
+        let r = q
+            .call()
+            .map_err(no_address)
+            .and_then(|r| r.into_json::<T>().map_err(anyhow::Error::from));
+        match r {
+            Err(_) if n < TRIES => std::thread::sleep(wait),
+            r => return r,
+        }
+        wait *= 4;
+    }
+    unreachable!()
+}
+
+/// Keep `slot` current: fetch when there is no copy, when it is old and when the line moved.
+/// `made` gives the time and the line of a copy, `what` names the data in the log.
+/// Runs on its own thread for as long as the hub.
+pub(crate) fn keep_current<T>(
+    slot: Slot<T>,
+    corridor: &CorridorFn,
+    what: &str,
+    made: fn(&T) -> (i64, &[[f64; 2]]),
+    count: fn(&T) -> usize,
+    fetch: impl Fn(Vec<[f64; 2]>) -> Result<T>,
+) {
+    let mut failures = 0usize;
+    loop {
+        let want = corridor_from(&corridor());
+        let old = chrono::Utc::now().timestamp_millis() - REFRESH_DAYS * 86_400_000;
+        let need = slot.lock().unwrap().as_ref().is_none_or(|c| {
+            let (ms, line) = made(c);
+            ms < old || line != want
+        });
+        let mut wait = Duration::from_secs(CHECK_S);
+        if need {
+            match fetch(want) {
+                Ok(c) => {
+                    eprintln!(
+                        "fredhub: {} {what} from the Federal Railroad Administration",
+                        count(&c)
+                    );
+                    *slot.lock().unwrap() = Some(Arc::new(c));
+                    failures = 0;
+                }
+                Err(e) => {
+                    eprintln!("fredhub: {what} not fetched: {e:#}");
+                    let m = RETRY_MIN[failures.min(RETRY_MIN.len() - 1)];
+                    failures += 1;
+                    wait = Duration::from_secs(60 * m);
+                }
+            }
+        }
+        std::thread::sleep(wait);
+    }
+}
+
+/// Is the place in one of the two areas: near the station, or along its line?
+pub(crate) fn in_reach(p: [f64; 2], station: [f64; 2], radius_m: f64, line: &[[f64; 2]]) -> bool {
+    let far = |l: &[[f64; 2]]| distance_to(p[0], p[1], l).map(|d| d.0);
+    far(&[station]).is_some_and(|d| d <= radius_m)
+        || (line.len() >= 2 && far(line).is_some_and(|d| d <= CORRIDOR_M))
+}
+
 impl Source {
     /// The cached crossings, if they are for this position and radius.
     pub fn load_cache(&self) -> Option<Crossings> {
@@ -246,47 +323,23 @@ impl Source {
         same.then_some(c)
     }
 
-    /// One request, with some tries: the server is often busy. Its error does not tell the area.
-    fn get(&self, params: &[(&str, &str)], pause: Duration) -> Result<Vec<Value>> {
-        let mut wait = pause;
-        for n in 1.. {
-            let mut q = ureq::get(&self.url)
-                .set("User-Agent", concat!("fredhub/", env!("CARGO_PKG_VERSION")))
-                .timeout(Duration::from_secs(90));
-            for (k, v) in params {
-                q = q.query(k, v);
-            }
-            // an answer that is cut off is an error here: it is no JSON
-            let r = q
-                .call()
-                .map_err(no_address)
-                .and_then(|r| r.into_json::<Vec<Value>>().map_err(anyhow::Error::from));
-            match r {
-                Err(_) if n < TRIES => std::thread::sleep(wait),
-                r => return r.context("crossing inventory"),
-            }
-            wait *= 4;
-        }
-        unreachable!()
-    }
-
     /// Every row of a box: as many as the server counts there.
     fn rows(&self, a: &Area, pause: Duration) -> Result<Vec<Value>> {
         let w = format!(
             "within_box(geocoded_lat_long, {}, {}, {}, {})",
             a.n, a.w, a.s, a.e
         );
-        let c = self.get(&[("$select", "count(*) AS n"), ("$where", &w)], pause)?;
+        let get = |params: &[(&str, &str)]| {
+            ask::<Vec<Value>>(&self.url, params, pause).context("crossing inventory")
+        };
+        let c = get(&[("$select", "count(*) AS n"), ("$where", &w)])?;
         let n: usize = c
             .first()
             .and_then(|r| r["n"].as_str()?.parse().ok())
             .context("the crossing inventory gave no count")?;
         anyhow::ensure!(n <= MAX_ROWS, "{n} crossings in one box are too many");
         let limit = MAX_ROWS.to_string();
-        let rows = self.get(
-            &[("$select", COLUMNS), ("$where", &w), ("$limit", &limit)],
-            pause,
-        )?;
+        let rows = get(&[("$select", COLUMNS), ("$where", &w), ("$limit", &limit)])?;
         anyhow::ensure!(
             rows.len() == n,
             "the answer is not complete: {} of {n} crossings",
@@ -299,11 +352,8 @@ impl Source {
         let mut found = std::collections::BTreeMap::new();
         for a in areas(self.lat, self.lon, self.radius_m, &corridor) {
             for c in self.rows(&a, pause)?.iter().filter_map(crossing) {
-                let far = |line: &[[f64; 2]]| distance_to(c.lat, c.lon, line).map(|d| d.0);
-                let near_station = far(&[[self.lat, self.lon]]).is_some_and(|d| d <= self.radius_m);
-                let on_line =
-                    corridor.len() >= 2 && far(&corridor).is_some_and(|d| d <= CORRIDOR_M);
-                if near_station || on_line {
+                let station = [self.lat, self.lon];
+                if in_reach([c.lat, c.lon], station, self.radius_m, &corridor) {
                     found.insert(c.id.clone(), c);
                 }
             }
@@ -322,41 +372,18 @@ impl Source {
         Ok(c)
     }
 
-    /// Keep `slot` current: fetch when there is no copy, when it is old and when the line moved.
-    /// Runs on its own thread for as long as the hub.
+    /// Keep `slot` current, for as long as the hub runs.
     pub fn run(self, slot: Slot) {
-        let mut failures = 0usize;
-        loop {
-            let want = corridor_from(&(self.corridor)());
-            let old = chrono::Utc::now().timestamp_millis() - REFRESH_DAYS * 86_400_000;
-            let need = slot
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_none_or(|c| c.fetched_ms < old || c.corridor != want);
-            let mut wait = Duration::from_secs(CHECK_S);
-            if need {
-                match self.fetch(want, PAUSE) {
-                    Ok(c) => {
-                        eprintln!(
-                            "fredhub: {} rail crossings from the Federal Railroad Administration",
-                            c.crossings.len()
-                        );
-                        *slot.lock().unwrap() = Some(Arc::new(c));
-                        failures = 0;
-                    }
-                    Err(e) => {
-                        eprintln!("fredhub: rail crossings not fetched: {e:#}");
-                        let m = RETRY_MIN[failures.min(RETRY_MIN.len() - 1)];
-                        failures += 1;
-                        wait = Duration::from_secs(60 * m);
-                    }
-                }
-            }
-            std::thread::sleep(wait);
-        }
+        keep_current(
+            slot,
+            &self.corridor,
+            "rail crossings",
+            |c| (c.fetched_ms, &c.corridor),
+            |c| c.crossings.len(),
+            |line| self.fetch(line, PAUSE),
+        );
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

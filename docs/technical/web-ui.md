@@ -218,9 +218,11 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - with **Rail crossings** on: a dot for each crossing (`js/crossings.js`, one canvas). It is off at first; the browser keeps the choice.
     The dots are above the rail lines, but their canvas takes no events. The map finds the crossing at the pointer, so a click on the line there
     opens the box of the crossing. The box shows the kind of road in words, from the FRA Crossing Inventory Guide. It shows no placeholder (`NA`, `TBD`)
+  - with **Mile markers** on: a sign with the number of each milepost (`js/mileposts.js`). It is off at first; the browser keeps the choice.
+    A sign that would cover another one is left out. Multiples of 10 come first, then multiples of 5. The signs take no clicks
 
   A signal marker can cover a dot. Then the box of the signal has a button for each crossing under it.
-  The control on the map is Map / Satellite. The buttons Radio towers and Rail crossings are below the map. A key has the signal names and the
+  The control on the map is Map / Satellite. The buttons Radio towers, Mile markers and Rail crossings are below the map. A key has the signal names and the
   crossing dots. On a phone, the key is under these buttons. The crossing dots are larger at a high zoom (`crossingRadius`).
   A double tap zooms in (`js/double-tap.js`): Leaflet alone needs two taps within 200 ms when the browser sends no `dblclick`. On a narrow map, the controls hide while a box is open.
 - **Name of a train** (map, track diagram, short list): the first locomotive with a number ("XR 4417 +2"). A likely locomotive comes before a

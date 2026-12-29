@@ -93,7 +93,9 @@ fn boxes_around_the_station_and_along_the_line() {
 }
 
 /// A server on this computer that gives these answers (status, body), one for each request.
-fn server(answers: Vec<(u16, String)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+pub(crate) fn server(
+    answers: Vec<(u16, String)>,
+) -> (String, std::thread::JoinHandle<Vec<String>>) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/crossings.json", l.local_addr().unwrap());
     let h = std::thread::spawn(move || {

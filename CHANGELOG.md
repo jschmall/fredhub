@@ -16,6 +16,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
   the radio ID and marks it "estimated", because it can be wrong. A number from a message always replaces it. NS, CSX and BNSF locomotives did not
   show at all before that message. API: new field `inferred`. Thanks to @ryanwoolley, who found the rules
   ([issue 9](https://github.com/jschmall/fredhub/issues/9)).
+- Live: a button "Mile markers" below the map shows the mileposts near you and along your line, from the milepost file of the Federal Railroad
+  Administration. It works in the United States, except Hawaii. It is off at first. The hub sends the approximate area to get them, as for the
+  rail crossings. With `FREDHUB_MAP=off`, it does not. API: `/api/mileposts`.
+- **Setting:** `FREDHUB_MILEPOSTS_URL`, the server for the mile markers. You do not have to set it.
 
 ### Fixed
 - fredd: the option `--enabled false` works. Before, it gave the error "unexpected argument", and only `FREDD_ENABLED=false` worked. The option

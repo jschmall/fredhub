@@ -74,6 +74,9 @@ You can add fredhub to the Home Screen. It then opens in full screen, without th
   on a train can also show as parked.
 - **Rail crossings:** the button below the map of Live shows the open public crossings at road level, from the inventory of the Federal Railroad
   Administration. A crossing can be missing (about 1 of 6 has no position in the inventory) or can have a wrong position or street name.
+- **Mile markers:** the button below the map of Live shows the mileposts of the Federal Railroad Administration. The positions are approximate, and
+  some mileposts are missing. The file does not tell which railroad a milepost belongs to. When you zoom out, the map shows fewer of them:
+  the multiples of 10 stay the longest.
 - **Street of a train:** Trains now names the street of the nearest crossing, at most 0.3 miles away. fredhub knows the place of a train well only near a
   signal. For a train between two signals, it gives the street and the time of the last signal. The inventory can have an old street name.
 - **More than one line:** Live and Trains show when a train passes you on the nearest line, and on each other line that passes you at most
