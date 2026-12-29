@@ -84,7 +84,7 @@ export async function initMap() {
   map.on("zoomend", () => sizeCrossings(M.crossings, map.getZoom()));
   M.mileposts = L.layerGroup([], { attribution: MILEPOST_CREDIT });
   M.mpOn = milepostsOn();
-  M.drawMileposts = milepostSigns(L, map, M.mileposts, () => (M.mpOn && M.mpList) || [], "mileposts");
+  M.drawMileposts = milepostSigns(L, map, M.mileposts, () => (M.mpOn && M.mpList) || [], () => signalPlaces(), "mileposts");
   doubleTapZoom(L, map);
   if (M.crossOn) showCrossings();
   if (M.mpOn) showMileposts();
@@ -131,6 +131,13 @@ async function showCrossings() {
     drawCrossings(L, M.crossings, M.crossList, "crossings", M.map.getZoom());
   } catch (_) { /* see the note */ }
   if (M.crossOn) setNote(!M.crossList ? "The rail crossings are not on the map yet. fredhub tries again automatically." : M.crossList.length ? "" : "The inventory has no open public rail crossings near here.", "crossings");
+}
+/** The [lat, lon] of each signal site on the map. */
+const signalPlaces = () => M.waysides.getLayers().map((l) => l.getLatLng()).map((p) => [p.lat, p.lng]);
+/** The signal sites on the map were drawn again: when their places changed, the signs of the mileposts move out of their way. */
+function signalsDrawn() {
+  const key = signalPlaces().join(" ");
+  if (key !== M.signalKey) { M.signalKey = key; M.drawMileposts(); }
 }
 /** The mileposts layer, on; as for the crossings. */
 async function showMileposts() {
@@ -284,7 +291,7 @@ export function wsPopup(w, line = M.line?.line) {
 export async function loadWaysides() {
   if (!M.map) return;
   // the state of a wayside is only current while ITC is live (the source rule, js/sources.js)
-  if (!sources.isLive("itc")) { M.waysides.clearLayers(); return; }
+  if (!sources.isLive("itc")) { M.waysides.clearLayers(); signalsDrawn(); return; }
   // with the station's line, the Live page draws its waysides (two halves, setLine)
   if (hasLine(M.line)) { drawLineWaysides(); return; }
   let w;
@@ -296,6 +303,7 @@ export async function loadWaysides() {
     L.circleMarker([x.lat, x.lon], { radius: 6, color: "#111827", weight: 1, fillColor: color, fillOpacity: st === "none" ? 0.3 : 0.95 })
       .bindTooltip(`${esc(siteName(x))} · ${what}`).bindPopup(() => wsPopup(x) + crossingsAt(x), boxSize()).addTo(M.waysides);
   }
+  signalsDrawn();
 }
 
 // ---- controls: Map / Satellite on the map, Radio towers, Mileposts and Rail crossings under it, a compact aspect legend
@@ -383,6 +391,7 @@ function drawLineWaysides() {
         .bindTooltip(`<b>${esc(siteName(w))}</b><br>${esc(sides)}`, { className: "ws-lbl" }).bindPopup(() => wsPopup(w, line) + crossingsAt(w), boxSize()).addTo(M.waysides);
     }
   }
+  signalsDrawn();
 }
 /** The station's lines (a /api/itc/line response, with `more`): drawn now, or when the map is made. */
 export function setLine(line) {
@@ -396,7 +405,7 @@ export function setLine(line) {
     const pts = line.map((p) => [p.lat, p.lon]);
     if (pts.length >= 2) L.polyline(pts, { className: "mon-line", weight: 4, pane: "rail", interactive: false }).addTo(M.monitored);
   }
-  if (sources.isLive("itc")) drawLineWaysides(); else M.waysides.clearLayers();
+  if (sources.isLive("itc")) drawLineWaysides(); else { M.waysides.clearLayers(); signalsDrawn(); }
 }
 /** A wayside changed (already applied to M.line): redraw its symbol. */
 export function refreshWaysides() { if (M.map && hasLine(M.line) && sources.isLive("itc")) drawLineWaysides(); }

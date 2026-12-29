@@ -14,6 +14,7 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Fixed
 - fredd: if an ITC message names two locomotives, each radio gets the number of its own locomotive. Before, the radio of the locomotive that
   sent the message could get the number of the other locomotive.
+- Live: signal icons do not cover the mile markers on the map. A mile marker that is too close to a signal is now beside it.
 
 ## [0.42.0] - 2026-12-29
 

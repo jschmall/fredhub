@@ -30,11 +30,42 @@ export function fittingMileposts(list, toPoint) {
   return out;
 }
 
+/** Half the size of a signal icon with its border, half the height of a sign, and the space between the two, pixels. */
+const SIGNAL = { w: 8, h: 14 }, SIGN_H = 9, GAP = 2;
+const signW = (mp) => (11 + 7 * String(Number(mp)).length) / 2;
+const covers = (a, b) => Math.abs(a.x - b.x) < a.w + b.w && Math.abs(a.y - b.y) < a.h + b.h;
+
+/**
+ * Where each sign of `fit` goes, so that no signal icon covers it: at its milepost, else beside the signal. First the two places
+ * across the line, then the two along it. Returns [{ m, dx, dy }], the move in pixels. A sign without a free place is left out.
+ * `signals`: the places of the icons in pixels, as `toPoint(m)`.
+ */
+export function placeSigns(fit, signals, toPoint) {
+  const icons = signals.map((s) => ({ x: s.x, y: s.y, ...SIGNAL }));
+  const all = fit.map((m) => ({ m, ...toPoint(m), w: signW(m.mp), h: SIGN_H }));
+  const hidden = (b) => icons.some((s) => covers(s, b));
+  const placed = all.filter((b) => !hidden(b));
+  const out = placed.map((b) => ({ m: b.m, dx: 0, dy: 0 }));
+  const near = (b, list) => list.map((o) => [Math.hypot(o.x - b.x, o.y - b.y), o]).sort((p, q) => p[0] - q[0]).map(([, o]) => o);
+  for (const b of all.filter(hidden)) {
+    const s = near(b, icons.filter((i) => covers(i, b)))[0], n = near(b, all.filter((o) => o !== b))[0];
+    const x = s.w + b.w + GAP, y = s.h + b.h + GAP;
+    const sides = near(b, [{ ...b, x: s.x - x }, { ...b, x: s.x + x }]), ends = near(b, [{ ...b, y: s.y - y }, { ...b, y: s.y + y }]);
+    const flat = n && Math.abs(n.x - b.x) > Math.abs(n.y - b.y); // the line goes from left to right here
+    const spot = (flat ? [...ends, ...sides] : [...sides, ...ends]).find((c) => !hidden(c) && !placed.some((o) => covers(o, c)));
+    if (!spot) continue;
+    placed.push(spot);
+    out.push({ m: b.m, dx: Math.round(spot.x - b.x), dy: Math.round(spot.y - b.y) });
+  }
+  return out;
+}
+
 /**
  * Keep the signs in `group` right for the part of the map that shows. `list()` gives the mileposts, empty while the layer is off.
+ * `signals()` gives the [lat, lon] of each signal icon on the map.
  * Returns the function that draws them. The signs take no clicks: a line, a crossing or a signal under one stays selectable.
  */
-export function milepostSigns(L, map, group, list, pane) {
+export function milepostSigns(L, map, group, list, signals, pane) {
   let fit = null, zoom = null, of = null;
   const draw = () => {
     group.clearLayers();
@@ -45,9 +76,10 @@ export function milepostSigns(L, map, group, list, pane) {
       fit = fittingMileposts(all, (m) => map.project([m.lat, m.lon], zoom));
     }
     const view = map.getBounds().pad(0.1);
-    for (const m of fit) {
-      if (!view.contains([m.lat, m.lon])) continue;
-      const icon = L.divIcon({ className: "mp-mk", html: `<i class="mp-sign">${Number(m.mp)}</i>`, iconSize: [0, 0] });
+    const toPoint = (m) => map.project([m.lat, m.lon], zoom);
+    const shown = fit.filter((m) => view.contains([m.lat, m.lon]));
+    for (const { m, dx, dy } of placeSigns(shown, signals().map((p) => map.project(p, zoom)), toPoint)) {
+      const icon = L.divIcon({ className: "mp-mk", html: `<i class="mp-sign">${Number(m.mp)}</i>`, iconSize: [0, 0], iconAnchor: [-dx, -dy] });
       L.marker([m.lat, m.lon], { icon, pane, interactive: false, keyboard: false }).addTo(group);
     }
   };
