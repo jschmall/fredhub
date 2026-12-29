@@ -626,6 +626,7 @@ fn locomotives_on_no_train() {
         end_ms: end,
         base: Some("48aa01".into()),
         bases: 1,
+        kept: false,
     };
     let visits = vec![
         v(1, now - MIN, now - 20 * MIN),

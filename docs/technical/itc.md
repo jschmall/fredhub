@@ -278,8 +278,21 @@ twice goes into `itc_known_bases`. The prefix 48 counts as a base too.
   These things are no proof, and the hub does not use them:
   - The radio moves between bases. In 4 days of data on one line, 26 of 31 radios with a wayside prefix registered at two bases or more.
   - The radio has the same first byte as a known locomotive. One prefix can have several kinds of radio. This is not known for other railroads.
+- **Inferred road numbers**: on some railroads the radio ID holds the road number n. All are **inferred** from decoded addresses:
+
+  | Railroad | Radio ID (decimal) | Agrees with the decoded number |
+  |---|---|---|
+  | NS | the digits 374, then n (3 or 4 digits) | 101 of 101 |
+  | CSXT | 2700000 + n | 33 of 33 |
+  | BNSF | 1638400 (0x190000) + n | 11 of 11 |
+  | Amtrak | 8600000 + n | 4 of 4, and 14 of 16 radios in other data |
+
+  Source: [issue 9](https://github.com/jschmall/fredhub/issues/9). UP has no such rule. A decoded address always wins, and the hub never stores an
+  inferred number as a binding. A radio of this form shows as a locomotive from 3 sightings in one visit, also without an address, but it goes on no
+  train until it gives one. It is **unknown** if these ranges also have radios that are not locomotives.
 - **Visits of other radios** (`itc_radio_visits`, `itc_radio_visit_bases`): the hub keeps the visits of each radio that is not a base and not a
-  known locomotive apart. No page and no route shows them, because most are waysides.
+  known locomotive apart. Pages and routes show only those with an inferred road number,
+  because most others are waysides.
   - When the radio turns out to be a locomotive, they move to the locomotive visits. Thus its visit starts at its first packet, not at the one
     with the number. A number that comes later goes to the same visit.
   - Train records of the last day get the locomotive at once, older ones at the next start of the hub.

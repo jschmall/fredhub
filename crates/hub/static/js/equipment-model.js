@@ -93,26 +93,30 @@ export function locoRows(resp) {
 
 const norm = (s) => String(s || "").toLowerCase().replace(/\s+/g, "");
 
+/** The number of a row: the one that a message gave, else the inferred one. */
+const roadNow = (r) => (r.number ? r : r.inferred || r);
+
 /** Filter rows: f (24h / all / imported), rr (railroad), q (number, "XR 4417" or radio ID). */
 export function filterLocos(rows, { f = "24h", rr = "", q = "" } = {}, now = Date.now()) {
   const qq = norm(q);
   return rows.filter((r) => {
     if (f === "24h" && !(r.heard_ms >= now - 24 * H)) return false;
     if (f === "imported" && !(String(r.source || "").includes("import") && !r.last_sighting_ms)) return false;
-    if (rr && String(r.railroad || "").toLowerCase() !== rr.toLowerCase()) return false;
+    if (rr && String(roadNow(r).railroad || "").toLowerCase() !== rr.toLowerCase()) return false;
     if (!qq) return true;
-    return [r.number, `${r.railroad || ""}${r.number || ""}`, r.radio_id].some((x) => x && norm(x).includes(qq));
+    const n = roadNow(r);
+    return [n.number, `${n.railroad || ""}${n.number || ""}`, r.radio_id].some((x) => x && norm(x).includes(qq));
   });
 }
 
-export const railroads = (rows) => [...new Set(rows.map((r) => r.railroad).filter(Boolean))].sort();
+export const railroads = (rows) => [...new Set(rows.map((r) => roadNow(r).railroad).filter(Boolean))].sort();
 
 export function filterUnits(units, { f = "24h", q = "" } = {}, now = Date.now()) {
   const qq = String(q || "").trim();
   return units.filter((u) => (f !== "24h" || u.last_ms >= now - 24 * H) && (!qq || String(u.unit_addr).includes(qq)));
 }
 
-const roadOf = (r) => roadHtml({ radio_id: r.radio_id, number: r.number, railroad: r.railroad }, "mid");
+const roadOf = (r) => roadHtml({ radio_id: r.radio_id, number: r.number, railroad: r.railroad, inferred: r.inferred }, "mid");
 
 /** "2:32 PM", with the date when it is not today. */
 export function lastCell(r, now = Date.now()) {
@@ -129,7 +133,7 @@ export function nowBadge(r, v) {
 export function locoTableHtml(rows, v, sel = null, now = Date.now()) {
   const fits = (n) => (n ? ` <span class="muted"${tip("The time of this locomotive agrees with more than one train.", { word: "match" })}>possible on ${n} more</span>` : "");
   const tr = (r) => `<tr class="row${r.radio_id === sel ? " sel" : ""}" data-radio="${esc(r.radio_id)}">`
-    + `<td class="c1">${r.number ? roadOf(r) : `<span class="muted">Number unknown (radio <span class="mono">${esc(r.radio_id)}</span>)</span>`}${nowBadge(r, v)}</td>`
+    + `<td class="c1">${r.number || r.inferred ? roadOf(r) : `<span class="muted">Number unknown (radio <span class="mono">${esc(r.radio_id)}</span>)</span>`}${nowBadge(r, v)}</td>`
     + `<td data-l="Last heard">${lastCell(r, now)}</td>`
     + `<td data-l="Trains">${r.trains ?? 0}${fits(r.fits_notes)}</td></tr>`;
   return `<div class="scroll eq-list"><table class="cards"><thead><tr><th>Locomotive</th><th>Last heard</th><th>Trains</th></tr></thead><tbody>${rows.map(tr).join("")}</tbody></table></div>`;
@@ -272,7 +276,7 @@ export function itemHtml(it, { now = Date.now(), itcLive = true } = {}) {
 /** The locomotive detail: facts, its trains by day, and a fold with the radio data. */
 export function locoDetailHtml(d, v, { now = Date.now(), page = false } = {}) {
   const b = [...(d.bindings || [])].sort((x, y) => y.first_ms - x.first_ms)[0];
-  const title = b ? roadHtml({ radio_id: d.radio_id, number: b.number, railroad: b.railroad }, "mid") : `<span class="muted">Number unknown</span>`;
+  const title = b ? roadHtml({ radio_id: d.radio_id, number: b.number, railroad: b.railroad }, "mid") : d.inferred ? roadHtml(d, "mid") : `<span class="muted">Number unknown</span>`;
   const hist = bindingHistory(d).map((h) => `<div>${esc(h.text)}</div>`).join("");
   const nowLine = v.nowBadges && d.now
     ? `<dt>Now</dt><dd>${d.now.train ? `On the <a href="#/train/${esc(d.now.train.id)}">${d.now.train.direction ? `${esc(d.now.train.direction)}bound ` : ""}train of ${fmtHm(d.now.train.anchor_ms)}</a>` : "Heard now, but not on a train"}</dd>`
@@ -284,14 +288,14 @@ export function locoDetailHtml(d, v, { now = Date.now(), page = false } = {}) {
   return `<section class="card loco-detail">
     <header>${page ? `<a class="btn" href="#/equipment/locos" aria-label="Back to the list">←</a> ` : ""}${title}</header>
     <div class="body stack" style="gap:12px">
-      <dl class="kv"><dt>Railroad</dt><dd>${b ? `<span${tip(`Radio address: ${b.address}.`)}>${esc(String(b.railroad).toUpperCase())}</span>` : "No data"}</dd>
+      <dl class="kv"><dt>Railroad</dt><dd>${b ? `<span${tip(`Radio address: ${b.address}.`)}>${esc(String(b.railroad).toUpperCase())}</span>` : esc(d.inferred ? String(d.inferred.railroad).toUpperCase() : "No data")}</dd>
         ${nowLine}
         <dt>First heard</dt><dd>${d.first_ms != null ? `${fmtDate(d.first_ms)}, ${fmtHm(d.first_ms)}` : "No data"}</dd>
         <dt>Trains</dt><dd>${count((d.trains || []).length, "train")}${d.fits ? `, possible on ${d.fits.n} more` : ""}</dd></dl>
       <details><summary>Technical details</summary><dl class="kv" style="margin-top:8px">
         <dt>Radio ID</dt><dd class="mono">${esc(d.radio_id)}</dd>
         ${d.now?.base_id && v.nowBadges ? `<dt>Radio tower now</dt><dd class="mono">${esc(d.now.base_id)}</dd>` : ""}
-        <dt>Number source</dt><dd>${b ? esc(numberFrom(b.source) || "No data") : "No data"}</dd>
+        <dt>Number source</dt><dd>${b ? esc(numberFrom(b.source) || "No data") : d.inferred ? "Estimated from the radio ID" : "No data"}</dd>
         <dt>Radio history</dt><dd>${hist}</dd>
         <dt>Messages</dt><dd>Messages that gave the locomotive number: ${num(d.packets ?? 0, 0)}. Messages that name this radio: ${num(d.sightings_total ?? 0, 0)}.</dd></dl></details>
       <div>

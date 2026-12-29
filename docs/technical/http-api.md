@@ -480,6 +480,11 @@ by `id` without `since` looks at one day for each page: see [Message log](#messa
 
 ### Locomotives and their trains
 
+**`inferred`.** A locomotive without a decoded number can have `inferred: {railroad, number}`. The hub calculates it from the radio ID on each
+read and does not store it. `number` and `railroad` stay `null`. When a message gives the number, `inferred` is gone. It is in the locomotives of
+`/api/trains`, `/api/trains/active` and `/api/trains/{id}`, in `without_number`, and in `/api/itc/locos/{radio}`. The rules are in
+[itc.md](itc.md). A locomotive on no train that has only an inferred number has no `visit_id` and no `record_id`.
+
 `/api/itc/locos` gives one row for each binding (radio -> road number). Radios heard with no number are in `without_number`. A row has:
 
 - `now`: the open visit (heard within the visit gap), with its base and the train that it is on
