@@ -1980,7 +1980,8 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
             let ids = db.train_ids(&lq)?;
             return Ok(TrainsReply::Csv(csv_body(st.clone(), lq, ids)));
         }
-        let list = db.train_list(&lq)?;
+        let mut list = db.train_list(&lq)?;
+        itc::inferred::add_to_trains(&mut list.trains);
         return Ok(TrainsReply::Json(Json(serde_json::json!({
             "since_ms": lq.since, "until_ms": q.until, "sort": if lq.sort == train_list::Sort::End { "end" } else { "anchor" },
             "track_distance_m": track_m, "model_ready": true, "trains": list.trains,
@@ -1990,7 +1991,8 @@ async fn api_trains(State(st): State<St>, Query(q): Query<TrainsQuery>) -> ApiRe
     }
     if st.trains_ready.load(Ordering::Acquire) {
         let since = now - hours * 3_600_000;
-        let list = db.train_records(since, HISTORY_LIMIT as i64)?;
+        let mut list = db.train_records(since, HISTORY_LIMIT as i64)?;
+        itc::inferred::add_to_trains(&mut list);
         let total = if list.len() < HISTORY_LIMIT {
             list.len() as i64
         } else {
@@ -2132,6 +2134,7 @@ async fn api_train_record(State(st): State<St>, Path(id): Path<i64>) -> ApiResul
             r["hot"] = d["hot"].clone();
         }
     }
+    itc::inferred::add_to_trains([&mut r]);
     let mut visits = Vec::new();
     for l in r["locos"].as_array().cloned().unwrap_or_default() {
         if let (Some(radio), Some(vid)) = (l["radio_id"].as_str(), l["visit_id"].as_i64()) {

@@ -34,6 +34,7 @@
 //! passes the stored records, the line data and the time.
 
 use crate::crossings::Crossings;
+use crate::itc::inferred;
 use crate::train_model::{station_on_lines, Inputs, Line, StationOnLine, Wayside};
 use crate::trains;
 use serde_json::{json, Value};
@@ -643,6 +644,8 @@ pub struct OpenVisit {
     pub end_ms: i64,
     pub base: Option<String>,
     pub bases: i64,
+    /// Of a radio that gave no address yet: `id` is of another table, and no record holds it.
+    pub kept: bool,
 }
 
 /// "Locomotives heard, not on a train": visits heard in the last [`LOCO_RECENT_MS`] that no
@@ -657,19 +660,22 @@ pub fn loose_locos(visits: &[OpenVisit], recs: &[Value], now: i64) -> Vec<Value>
     let mut out: Vec<Value> = visits
         .iter()
         .filter(|v| {
-            now - v.end_ms < LOCO_RECENT_MS && !on_train.contains(&format!("visit:{}", v.id))
+            now - v.end_ms < LOCO_RECENT_MS
+                && (v.kept || !on_train.contains(&format!("visit:{}", v.id)))
         })
         .map(|v| {
-            let rec = recs.iter().find(|r| {
+            let rec = recs.iter().filter(|_| !v.kept).find(|r| {
                 r["parts"].as_array().is_some_and(|p| {
                     p.iter()
                         .any(|k| k.as_str() == Some(&format!("visit:{}", v.id)))
                 })
             });
-            json!({"radio_id": v.radio_id, "railroad": v.railroad, "number": v.number,
-                "base": v.base, "visit_id": v.id, "start_ms": v.start_ms, "last_ms": v.end_ms,
+            let mut l = json!({"radio_id": v.radio_id, "railroad": v.railroad, "number": v.number,
+                "base": v.base, "visit_id": (!v.kept).then_some(v.id), "start_ms": v.start_ms, "last_ms": v.end_ms,
                 "parked": v.end_ms - v.start_ms > PARKED_MS && v.bases <= 1,
-                "record_id": rec.and_then(|r| r["id"].as_i64())})
+                "record_id": rec.and_then(|r| r["id"].as_i64())});
+            inferred::add(&mut l);
+            l
         })
         .collect();
     out.sort_by_key(|v| std::cmp::Reverse(v["last_ms"].as_i64().unwrap_or(0)));
@@ -749,10 +755,42 @@ impl crate::db::Db {
                     bases: r.get(5)?,
                     railroad: r.get(6)?,
                     number: r.get(7)?,
+                    kept: false,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(v)
+    }
+
+    /// The latest visit of each radio heard since `since` that gave no address yet, but whose ID
+    /// suggests a road number.
+    fn open_inferred(&self, since: i64) -> anyhow::Result<Vec<OpenVisit>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT v.id, v.start_ms, v.end_ms, v.base_id,
+               (SELECT COUNT(*) FROM itc_radio_visit_bases b WHERE b.visit_id = v.id)
+             FROM itc_radio_visits v WHERE v.radio_id = ?1 AND v.sightings >= ?2
+             ORDER BY v.end_ms DESC LIMIT 1",
+        )?;
+        let mut out = Vec::new();
+        for k in self.inferred_radios(since)? {
+            out.push(st.query_row(
+                rusqlite::params![k.radio_id, inferred::MIN_SIGHTINGS],
+                |r| {
+                    Ok(OpenVisit {
+                        id: r.get(0)?,
+                        radio_id: k.radio_id.clone(),
+                        railroad: None,
+                        number: None,
+                        start_ms: r.get(1)?,
+                        end_ms: r.get(2)?,
+                        base: r.get(3)?,
+                        bases: r.get(4)?,
+                        kept: true,
+                    })
+                },
+            )?);
+        }
+        Ok(out)
     }
 
     /// The Live page's data at `now`: active trains and locomotives on no train.
@@ -772,8 +810,10 @@ impl crate::db::Db {
         let mut geo = Geo::new(self.itc_lines()?, self.model_waysides()?, station);
         geo.crossings = crossings;
         geo.max_mi = max_mi;
-        let trains = active(&recs, &geo, now);
-        let visits = self.open_visits(now - LOCO_RECENT_MS)?;
+        let mut trains = active(&recs, &geo, now);
+        inferred::add_to_trains(&mut trains);
+        let mut visits = self.open_visits(now - LOCO_RECENT_MS)?;
+        visits.extend(self.open_inferred(now - LOCO_RECENT_MS)?);
         Ok((trains, loose_locos(&visits, &recs, now)))
     }
 

@@ -219,19 +219,25 @@ export function locosText(t, src, { past = false, cls = "" } = {}) {
   const all = src.visible("itc", { past }) ? locosInOrder(t) : [];
   if (!all.length) return "";
   const lead = namedLoco(all), rest = all.filter((l) => l !== lead);
+  const guess = lead ? null : all.find((l) => l.inferred);
+  if (guess) return `${roadHtml(guess, cls)}${all.length > 1 ? ` <span class="more">and ${all.length - 1} more</span>` : ""}`;
   if (!lead) return `<span class="muted">${all.length > 1 ? `${all.length}, numbers unknown` : "Number unknown"}</span>`;
-  const others = rest.map((l) => (l.number ? plainRoad(l) : `number unknown (radio ID ${l.radio_id})`)).join(", ");
+  const others = rest.map((l) => (l.number || l.inferred ? plainRoad(l) : `number unknown (radio ID ${l.radio_id})`)).join(", ");
   return `${fmtValue(roadHtml(lead, cls), { source: "itc", ...lead })}${rest.length ? ` <span class="more term"${tip(`Other locomotives: ${others}.`)}>and ${rest.length} more</span>` : ""}`;
 }
 
-/** A locomotive number: "XR 4417" with the railroad small; the radio ID when no number is known. */
+/** The mark of a number that comes from the radio ID (`inferred`), not from a message. */
+const INFERRED = ` <span class="muted term"${tip("fredhub worked out this number from the radio ID. No message gave the number yet, so it can be wrong.", { word: "estimated" })}>estimated</span>`;
+
+/** A locomotive number: "XR 4417" with the railroad small; the inferred one with its mark; the radio ID when no number is known. */
 export function roadHtml(l, cls = "") {
+  if (!l.number && l.inferred) return `${roadHtml(l.inferred, cls)}${INFERRED}`;
   if (!l.number) return `<span class="road${cls ? ` ${cls}` : ""}"><span class="rr">number unknown, radio</span> <span class="mono">${esc(l.radio_id)}</span></span>`;
   return `<span class="road${cls ? ` ${cls}` : ""}"><span class="rr">${esc(String(l.railroad || "").toUpperCase())}</span>${esc(l.number)}</span>`;
 }
 
 /** As plain text: the caller escapes it. */
-const plainRoad = (l) => (l.number ? `${String(l.railroad || "").toUpperCase()} ${l.number}` : `radio ${l.radio_id}`);
+export const plainRoad = (l) => (l.number ? `${String(l.railroad || "").toUpperCase()} ${l.number}` : l.inferred ? `${plainRoad(l.inferred)} (estimated)` : `radio ${l.radio_id}`);
 
 /** The name of a train without a locomotive number: its rear device, else its record number. "" when it has a number. */
 function otherName(t, src) {
@@ -515,8 +521,8 @@ export function locosHtml(locos, now = Date.now()) {
     const heard = l.parked ? `First heard: ${fmtHm(l.start_ms)}` : `${fmtHm(l.last_ms)} · ${ago(l.last_ms, now)}`;
     const parked = l.parked ? ` <span class="muted"${tip("fredhub heard this locomotive for more than 1 hour, and it used the same radio tower.", { word: "possible" })}>Possibly parked</span>` : "";
     const ids = `Radio ID: ${l.radio_id}.${l.base ? ` Radio tower: ${l.base}.` : ""}`;
-    const name = l.number ? roadHtml(l) : `<span class="muted">Number unknown</span>`;
-    return `<tr class="row"><td class="c1"><span class="term"${tip(ids, { word: "radio-id" })}>${name}</span>${parked}</td><td data-l="Last heard">${heard}</td></tr>`;
+    const name = l.number ? roadHtml(l) : l.inferred ? roadHtml(l.inferred) : `<span class="muted">Number unknown</span>`;
+    return `<tr class="row"><td class="c1"><span class="term"${tip(ids, { word: "radio-id" })}>${name}</span>${!l.number && l.inferred ? INFERRED : ""}${parked}</td><td data-l="Last heard">${heard}</td></tr>`;
   }).join("");
   return `<table class="cards"><thead><tr><th>Locomotive</th><th>Last heard</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
