@@ -229,7 +229,7 @@ impl NetOutput {
         let mut d = self.dropped.borrow_mut();
         d.total += 1;
         if d.logged
-            .map_or(true, |t| t.elapsed() >= Duration::from_secs(60))
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
         {
             d.logged = Some(Instant::now());
             eprintln!(
@@ -278,7 +278,7 @@ fn udp_writer(
     let mut socks: [Option<UdpSocket>; 2] = [None, None];
     let mut pause: Option<Instant> = None;
     for line in rx {
-        if pause.map_or(true, |until| Instant::now() >= until) {
+        if pause.is_none_or(|until| Instant::now() >= until) {
             let t0 = Instant::now();
             let found = lookup(target);
             // a quick failure is a hub that restarts: look again for the next message

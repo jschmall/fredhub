@@ -499,7 +499,7 @@ impl Db {
                 ),
             };
             for u in eot_units_of(&keys) {
-                if unit.map_or(true, |x| x == u) {
+                if unit.is_none_or(|x| x == u) {
                     out.entry(u).or_default().push(t.clone());
                 }
             }

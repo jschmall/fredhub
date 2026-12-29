@@ -87,7 +87,7 @@ fn signals(groups: &[i64], runs: &[Run]) -> Vec<Site> {
             let mut changes: Vec<(i64, Vec<u8>)> = Vec::new();
             for t in times {
                 let s = at(t);
-                if changes.last().map_or(true, |c| c.1 != s) {
+                if changes.last().is_none_or(|c| c.1 != s) {
                     changes.push((t, s));
                 }
             }

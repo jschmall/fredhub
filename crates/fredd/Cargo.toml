@@ -22,3 +22,6 @@ ctrlc = { version = "3", features = ["termination"] }
 [dev-dependencies]
 hound = "3"
 serde_json = { workspace = true }
+
+[lints]
+workspace = true

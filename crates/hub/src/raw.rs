@@ -114,11 +114,8 @@ impl Topics {
     /// Whether this socket gets the packet.
     pub fn wants(&self, p: &LivePacket) -> bool {
         self.itc_packet
-            && self
-                .types
-                .as_ref()
-                .map_or(true, |t| t.contains(&p.link_type))
-            && self.channel_hz.map_or(true, |c| c == p.channel_hz)
+            && self.types.as_ref().is_none_or(|t| t.contains(&p.link_type))
+            && self.channel_hz.is_none_or(|c| c == p.channel_hz)
     }
 }
 
@@ -329,13 +326,13 @@ impl Db {
         gap_ms: i64,
     ) -> Result<Vec<Value>> {
         let keep = |id: i64, ts: i64, addr: &str, freq: i64| {
-            q.before.map_or(true, |b| id < b)
-                && q.since.map_or(true, |s| ts >= s)
-                && q.until.map_or(true, |u| ts < u)
+            q.before.is_none_or(|b| id < b)
+                && q.since.is_none_or(|s| ts >= s)
+                && q.until.is_none_or(|u| ts < u)
                 && q.addr
                     .as_deref()
-                    .map_or(true, |a| a.eq_ignore_ascii_case(addr))
-                && channel.map_or(true, |c| c == freq)
+                    .is_none_or(|a| a.eq_ignore_ascii_case(addr))
+                && channel.is_none_or(|c| c == freq)
         };
         let row = |d: &crate::db::DpuRow| {
             json!({

@@ -405,7 +405,7 @@ impl Pack {
         for (what, d) in [("rising", r), ("falling", f)] {
             // "north" becomes "Northbound" on the pages
             ensure!(
-                d.map_or(true, |d| (1..=20).contains(&d.value.len())
+                d.is_none_or(|d| (1..=20).contains(&d.value.len())
                     && d.value.bytes().all(|b| b.is_ascii_lowercase())),
                 "{what}: one word in small letters, such as north"
             );

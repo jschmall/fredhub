@@ -1715,7 +1715,7 @@ fn sources(decoders: &BTreeMap<String, (i64, Value)>, now: i64) -> Value {
             let e = bands
                 .entry(band.to_owned())
                 .or_insert_with(|| serde_json::json!({"live": false, "last_ms": null}));
-            if enabled && e["last_ms"].as_i64().map_or(true, |l| *ms > l) {
+            if enabled && e["last_ms"].as_i64().is_none_or(|l| *ms > l) {
                 e["last_ms"] = (*ms).into();
             }
             if enabled && now - ms < SOURCE_LIVE_MS {
@@ -1724,7 +1724,7 @@ fn sources(decoders: &BTreeMap<String, (i64, Value)>, now: i64) -> Value {
         }
         let kind = if ch.starts_with("dpu-") { "dpu" } else { ch };
         let Some(e) = out.get_mut(kind) else { continue };
-        if enabled && e["last_ms"].as_i64().map_or(true, |l| *ms > l) {
+        if enabled && e["last_ms"].as_i64().is_none_or(|l| *ms > l) {
             e["last_ms"] = (*ms).into();
         }
         if enabled && now - ms < SOURCE_LIVE_MS {

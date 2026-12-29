@@ -92,7 +92,7 @@ pub fn uncovered(r: &Value) -> Vec<&'static str> {
 }
 
 fn set(r: &mut Value, k: &str, why: &str) {
-    if r["none"].get(k).map_or(true, Value::is_null) {
+    if r["none"].get(k).is_none_or(Value::is_null) {
         r["none"][k] = json!(why);
     }
 }
@@ -253,7 +253,7 @@ pub fn detail(r: Value, lines: &[Line], active: Option<&Value>) -> Value {
         set(&mut r, "length_eot", &why);
     }
     if has_eot {
-        if r["transmitters"].as_array().map_or(true, |t| t.is_empty()) {
+        if r["transmitters"].as_array().is_none_or(|t| t.is_empty()) {
             set(&mut r, "transmitters", "no_eot_frames");
         }
         if r["moving_frames"].is_null() && r["eot_frames"].as_i64().unwrap_or(0) == 0 {
@@ -267,7 +267,7 @@ pub fn detail(r: Value, lines: &[Line], active: Option<&Value>) -> Value {
     if r["dpu"].is_null() {
         set(&mut r, "dpu", "no_dpu");
     }
-    if r["locos"].as_array().map_or(true, |l| l.is_empty()) {
+    if r["locos"].as_array().is_none_or(|l| l.is_empty()) {
         set(&mut r, "locos", "not_heard");
     }
     if r["direction"].is_null() {

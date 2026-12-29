@@ -114,7 +114,7 @@ impl Trains {
         let mut parked = 0;
         // (here, because nobody calls this while there are no trains)
         self.seen
-            .retain(|s| s.left_ms.map_or(true, |t| now - t < REMEMBER_MS));
+            .retain(|s| s.left_ms.is_none_or(|t| now - t < REMEMBER_MS));
         let ids: Vec<Option<i64>> = trains.iter().map(|t| t["id"].as_i64()).collect();
         // which of `seen` is still in the list
         let mut here = vec![false; self.seen.len()];

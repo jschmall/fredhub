@@ -172,8 +172,8 @@ impl Query {
     /// Whether the record passes the search and the direction.
     fn finds(&self, r: &Value) -> bool {
         let dir = self.dir.as_deref().filter(|d| !d.is_empty());
-        self.q.as_deref().map_or(true, |x| matches(r, x))
-            && dir.map_or(true, |d| {
+        self.q.as_deref().is_none_or(|x| matches(r, x))
+            && dir.is_none_or(|d| {
                 r["direction"]["value"]
                     .as_str()
                     .is_some_and(|v| v.eq_ignore_ascii_case(d))

@@ -557,7 +557,7 @@ impl Threaded {
                                 held_s += lost;
                             }
                             losses.add_ms(before, gaps.lost_s * 1000.0);
-                            if held > 0 && quiet_until.map_or(true, |t| now >= t) {
+                            if held > 0 && quiet_until.is_none_or(|t| now >= t) {
                                 eprintln!("fredd: samples lost before fredd read them (USB overflow): {held} time(s), about {held_s:.2} s");
                                 (held, held_s) = (0, 0.0);
                                 quiet_until = Some(now + std::time::Duration::from_secs(60));

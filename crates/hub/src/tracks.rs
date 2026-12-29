@@ -93,10 +93,10 @@ impl Tracks {
                 usage: l.usage.clone(),
                 point: p,
             };
-            if any.as_ref().map_or(true, |a| d < a.distance_m) {
+            if any.as_ref().is_none_or(|a| d < a.distance_m) {
                 any = Some(n.clone());
             }
-            if l.is_main() && main.as_ref().map_or(true, |a| d < a.distance_m) {
+            if l.is_main() && main.as_ref().is_none_or(|a| d < a.distance_m) {
                 main = Some(n);
             }
         }
@@ -172,7 +172,7 @@ pub fn distance_to(lat: f64, lon: f64, coords: &[[f64; 2]]) -> Option<(f64, [f64
         };
         let (px, py) = (a.0 + t * dx, a.1 + t * dy);
         let d = (px * px + py * py).sqrt();
-        if best.map_or(true, |(bd, _)| d < bd) {
+        if best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, [lat + py / ky, lon + px / kx]));
         }
     }
@@ -335,8 +335,8 @@ impl Source {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .map_or(true, |t| stale(t, &want, now_ms));
-            if need && retry_at.map_or(true, |r| std::time::Instant::now() >= r) {
+                .is_none_or(|t| stale(t, &want, now_ms));
+            if need && retry_at.is_none_or(|r| std::time::Instant::now() >= r) {
                 let s = src.clone();
                 let res = tokio::task::spawn_blocking(move || s.fetch(want))
                     .await

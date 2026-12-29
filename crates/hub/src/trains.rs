@@ -558,7 +558,7 @@ pub fn speed(bursts: &[Burst], d: f64) -> Result<Speed, NoSpeed> {
                     let ratio = sse / sse0.max(1e-9);
                     if best
                         .as_ref()
-                        .map_or(true, |(b, _)| (sse / ts.len() as f64) < *b)
+                        .is_none_or(|(b, _)| (sse / ts.len() as f64) < *b)
                     {
                         best = Some((
                             sse / ts.len() as f64,

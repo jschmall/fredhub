@@ -123,7 +123,7 @@ impl Store {
             .iter()
             .filter(|(t, _)| q.types.is_empty() || q.types.contains(t))
             .flat_map(|(_, t)| &t.kept)
-            .filter(|k| after.map_or(true, |a| k.id > a))
+            .filter(|k| after.is_none_or(|a| k.id > a))
             .collect();
         found.sort_unstable_by_key(|k| k.id);
         let mut next = self.last_id;
