@@ -191,6 +191,9 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
 .tc .facts b { font-size: 15px; font-weight: 650; }
 .tc .who { font-size: 20px; font-weight: 700; line-height: 1.2; align-self: center; }
 .tc .who small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+/* "Go to train": moves the map */
+.tc .go { font: inherit; font-size: 12.5px; font-weight: 600; color: var(--accent); background: none; border: 0; padding: 2px 0; cursor: pointer; white-space: nowrap; }
+.tc .go:hover { text-decoration: underline; }
 /* the short list: one line for each train, a tap opens the card */
 .live-now .tcs.short { gap: 6px; padding: 8px; grid-template-columns: minmax(0, 1fr); }
 .tcs.short summary.hd { padding: 8px 12px; align-items: center; cursor: pointer; list-style: none; }
@@ -324,6 +327,7 @@ svg text { font-family: system-ui, sans-serif; }
 /* map */
 /* the map while Live is not open (parkMap in js/map.js) */
 #mapbox.hidden { display: none; }
+#mapbox { scroll-margin: 64px 0 72px; } /* "Go to train": not under the bars of a phone */
 /* isolation: Leaflet stacks its layers up to z-index 1000; keep them inside the map, under the phone's "More" sheet and bars */
 .leaflet-container { font: inherit; background: var(--map-land); isolation: isolate; }
 path.osm-rail { stroke: var(--map-rail); stroke-opacity: 1; fill: none; }
@@ -698,6 +702,7 @@ table.cards tr.more { display: table-row; }
 @media (pointer: coarse) {
   .seg button, .chip, .btn, .input, .ld-flip, .side .src { min-height: 40px; }
   a.btn { display: inline-flex; align-items: center; }
+  .tc .go { min-height: 40px; padding: 0 9px; margin: -4px -9px -8px 0; }
   .chip { padding-inline: 13px; }
   .mob-top .src { min-height: 40px; } .sig-key > * { min-height: 32px; }
   .cross-link { min-height: 40px; }

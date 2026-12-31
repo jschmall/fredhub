@@ -11,6 +11,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Live: "Go to train" in "Trains now" centers the map on that train. A train with an unknown position does not have this button.
+
 ### Fixed
 - fredd: if an ITC message names two locomotives, each radio gets the number of its own locomotive. Before, the radio of the locomotive that
   sent the message could get the number of the other locomotive.
