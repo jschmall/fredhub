@@ -766,7 +766,7 @@ mod tests {
         assert_eq!(gone, 0);
         // the imported locomotive is kept; the model starts again from the stored packets
         assert_eq!(
-            db.itc_binding_at("49aaaa", 5).unwrap().unwrap().source,
+            db.itc_binding_in("49aaaa", 5, 5).unwrap().unwrap().source,
             "import"
         );
         assert_eq!(db.itc_model_prepare().unwrap(), 0);

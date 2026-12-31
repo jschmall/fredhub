@@ -27,9 +27,15 @@ pub const MODEL_VERSION: i64 = 6;
 /// as it happened from one first heard in a later keepalive.
 pub const BURST_MS: i64 = 130_000;
 
+/// A number that a radio gave before, and gives again within this time, is the same binding: two
+/// locomotives with one radio ID take turns for as long as both are near.
+const RETURN_MS: i64 = 12 * 3_600_000;
+
 pub const SCHEMA: &str = "
 -- Locomotive radio ID -> road number. One row per binding: a radio that is heard with a new
--- number (or a number on a new radio) gets a new row; old rows keep their time range.
+-- number (or a number on a new radio) gets a new row; old rows keep their time range. The ranges
+-- of a radio that gives two numbers at the same time overlap. Older versions gave such
+-- a radio a row for each change: `bindings_of` reads them together.
 CREATE TABLE IF NOT EXISTS itc_locos (
     id INTEGER PRIMARY KEY,
     radio_id TEXT NOT NULL,
@@ -311,6 +317,61 @@ fn binding_row(r: &rusqlite::Row) -> rusqlite::Result<LocoBinding> {
 const BIND_COLS: &str =
     "id, radio_id, railroad, number, address, first_ms, last_ms, packets, source";
 
+/// The bindings of a radio, oldest first. Rows with the same number and no more than `RETURN_MS`
+/// between them are one binding.
+fn bindings_of(c: &Connection, radio: &str) -> Result<Vec<LocoBinding>> {
+    let mut st = c.prepare_cached(&format!(
+        "SELECT {BIND_COLS} FROM itc_locos WHERE radio_id = ?1 ORDER BY first_ms, id"
+    ))?;
+    let mut out: Vec<LocoBinding> = Vec::new();
+    for b in st.query_map([radio], binding_row)? {
+        let b = b?;
+        let before = out
+            .iter_mut()
+            .rev()
+            .find(|x| x.railroad == b.railroad && x.number == b.number)
+            .filter(|x| b.first_ms - x.last_ms <= RETURN_MS);
+        let Some(x) = before else {
+            out.push(b);
+            continue;
+        };
+        x.last_ms = x.last_ms.max(b.last_ms);
+        x.packets += b.packets;
+        for s in b.source.split(',') {
+            if !x.source.split(',').any(|y| y == s) {
+                x.source = format!("{},{s}", x.source);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The binding of `radio` from `start` to `end`: the latest that was heard in that time, else the
+/// latest from before it, else the first. When the radio gave two numbers at the same time, it is
+/// the one that started first, so that the name does not change with each message.
+pub fn binding_in(
+    c: &Connection,
+    radio: &str,
+    start: i64,
+    end: i64,
+) -> Result<Option<LocoBinding>> {
+    let mut all = bindings_of(c, radio)?;
+    let latest = all
+        .iter()
+        .rposition(|b| b.first_ms <= end && b.last_ms >= start)
+        .or_else(|| all.iter().rposition(|b| b.first_ms <= start));
+    let Some(mut at) = latest else {
+        return Ok((!all.is_empty()).then(|| all.swap_remove(0)));
+    };
+    for i in (0..at).rev() {
+        let (b, cur) = (&all[i], &all[at]);
+        if b.last_ms > cur.first_ms && b.last_ms >= cur.last_ms.min(end) - RETURN_MS {
+            at = i;
+        }
+    }
+    Ok(Some(all.swap_remove(at)))
+}
+
 /// What a binding call did (for logs and tests).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Bind {
@@ -347,20 +408,33 @@ pub fn bind_loco(
             binding_row,
         )
         .optional()?;
-    if let Some(b) = &cur {
-        if b.railroad == railroad && b.number == number {
-            let src = if b.source.split(',').any(|s| s == source) {
-                b.source.clone()
-            } else {
-                format!("{},{source}", b.source)
-            };
-            tx.execute(
-                "UPDATE itc_locos SET first_ms = MIN(first_ms, ?2), last_ms = MAX(last_ms, ?3),
+    // the same number: in force, or given again soon after another one
+    let same: Option<LocoBinding> = match &cur {
+        Some(b) if b.railroad == railroad && b.number == number => cur.clone(),
+        Some(_) => tx
+            .prepare_cached(&format!(
+                "SELECT {BIND_COLS} FROM itc_locos WHERE radio_id = ?1 AND railroad = ?2 AND number = ?3
+                 AND first_ms <= ?4 AND last_ms >= ?5 ORDER BY first_ms DESC LIMIT 1"
+            ))?
+            .query_row(
+                params![radio, railroad, number, last_ms, first_ms - RETURN_MS],
+                binding_row,
+            )
+            .optional()?,
+        None => None,
+    };
+    if let Some(b) = same {
+        let src = if b.source.split(',').any(|s| s == source) {
+            b.source.clone()
+        } else {
+            format!("{},{source}", b.source)
+        };
+        tx.execute(
+            "UPDATE itc_locos SET first_ms = MIN(first_ms, ?2), last_ms = MAX(last_ms, ?3),
                  packets = packets + ?4, source = ?5 WHERE id = ?1",
-                params![b.id, first_ms, last_ms, packets, src],
-            )?;
-            return Ok(Bind::Extended);
-        }
+            params![b.id, first_ms, last_ms, packets, src],
+        )?;
+        return Ok(Bind::Extended);
     }
     tx.execute(
         "INSERT INTO itc_locos (radio_id, railroad, number, address, first_ms, last_ms, packets, source)
@@ -854,12 +928,17 @@ impl Db {
 
     /// Every binding, newest first, with sighting counts over the retained data.
     pub fn itc_locos(&self) -> Result<Vec<Value>> {
-        let mut st = self.conn.prepare(&format!(
-            "SELECT {BIND_COLS} FROM itc_locos ORDER BY last_ms DESC"
-        ))?;
-        let rows: Vec<LocoBinding> = st
-            .query_map([], binding_row)?
+        let mut st = self
+            .conn
+            .prepare("SELECT DISTINCT radio_id FROM itc_locos")?;
+        let radios: Vec<String> = st
+            .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        let mut rows = Vec::new();
+        for r in radios {
+            rows.extend(bindings_of(&self.conn, &r)?);
+        }
+        rows.sort_by_key(|b| std::cmp::Reverse((b.last_ms, b.id)));
         let mut out = Vec::new();
         for b in rows {
             let (n, last): (i64, Option<i64>) = self.conn.query_row(
@@ -883,12 +962,7 @@ impl Db {
 
     /// One radio: its bindings (oldest first), latest visits and latest sightings.
     pub fn itc_loco(&self, radio: &str, limit: i64) -> Result<Option<Value>> {
-        let mut st = self.conn.prepare(&format!(
-            "SELECT {BIND_COLS} FROM itc_locos WHERE radio_id = ?1 ORDER BY first_ms"
-        ))?;
-        let bindings: Vec<LocoBinding> = st
-            .query_map([radio], binding_row)?
-            .collect::<rusqlite::Result<_>>()?;
+        let bindings = self.itc_bindings(radio)?;
         let visits = self.itc_visits(Some(radio), None, None, 1, limit)?;
         let mut st = self.conn.prepare(
             "SELECT first_ms, last_ms, n, base_id, channel_hz, link_type, packet_id FROM itc_sightings
@@ -918,21 +992,14 @@ impl Db {
         Ok(Some(v))
     }
 
-    /// The binding of `radio` at `ts_ms`: the latest that started before then, else the first.
-    pub fn itc_binding_at(&self, radio: &str, ts_ms: i64) -> Result<Option<LocoBinding>> {
-        let q = |sql: &str| {
-            self.conn
-                .query_row(sql, params![radio, ts_ms], binding_row)
-                .optional()
-        };
-        Ok(match q(&format!(
-            "SELECT {BIND_COLS} FROM itc_locos WHERE radio_id = ?1 AND first_ms <= ?2 ORDER BY first_ms DESC LIMIT 1"
-        ))? {
-            Some(b) => Some(b),
-            None => q(&format!(
-                "SELECT {BIND_COLS} FROM itc_locos WHERE radio_id = ?1 AND ?2 = ?2 ORDER BY first_ms LIMIT 1"
-            ))?,
-        })
+    /// The bindings of a radio, oldest first.
+    pub fn itc_bindings(&self, radio: &str) -> Result<Vec<LocoBinding>> {
+        bindings_of(&self.conn, radio)
+    }
+
+    /// The binding of `radio` from `start` to `end` ([`binding_in`]).
+    pub fn itc_binding_in(&self, radio: &str, start: i64, end: i64) -> Result<Option<LocoBinding>> {
+        binding_in(&self.conn, radio, start, end)
     }
 
     /// Visits, newest first: for one radio, or those that end after `since` (and start before
@@ -983,7 +1050,7 @@ impl Db {
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             let loco = self
-                .itc_binding_at(&radio, start)?
+                .itc_binding_in(&radio, start, end)?
                 .map(|b| json!({"railroad": b.railroad, "number": b.number, "address": b.address}));
             out.push(json!({
                 "id": id, "radio_id": radio, "loco": loco, "start_ms": start, "end_ms": end,
@@ -1275,12 +1342,13 @@ fn loco_event(
     visit_id: Option<i64>,
     ts: i64,
 ) -> Result<Value> {
-    let num: Option<(String, String)> = tx
+    let start: Option<i64> = tx
         .prepare_cached(
-            "SELECT railroad, number FROM itc_locos WHERE radio_id = ?1 ORDER BY last_ms DESC LIMIT 1",
+            "SELECT start_ms FROM itc_visits WHERE radio_id = ?1 ORDER BY end_ms DESC LIMIT 1",
         )?
-        .query_row([radio], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row([radio], |r| r.get(0))
         .optional()?;
+    let num = binding_in(tx, radio, start.unwrap_or(ts).min(ts), ts)?;
     let (visit_id, base) = match visit_id {
         Some(v) => (Some(v), base.map(str::to_owned)),
         None => tx
@@ -1293,7 +1361,7 @@ fn loco_event(
     };
     Ok(
         json!({"kind": "loco", "event": what, "ms": ts, "radio_id": radio,
-        "railroad": num.as_ref().map(|n| n.0.clone()), "number": num.map(|n| n.1),
+        "railroad": num.as_ref().map(|n| n.railroad.clone()), "number": num.map(|n| n.number),
         "base": base, "visit_id": visit_id}),
     )
 }
@@ -1977,16 +2045,22 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(
-            d.itc_binding_at("49aaaa", 3_000).unwrap().unwrap().number,
+            d.itc_binding_in("49aaaa", 3_000, 3_000)
+                .unwrap()
+                .unwrap()
+                .number,
             "100"
         );
         assert_eq!(
-            d.itc_binding_at("49aaaa", 9_200).unwrap().unwrap().number,
+            d.itc_binding_in("49aaaa", 9_200, 9_200)
+                .unwrap()
+                .unwrap()
+                .number,
             "200"
         );
         // a sighting before the first binding gets the first one
         assert_eq!(
-            d.itc_binding_at("49aaaa", 10).unwrap().unwrap().number,
+            d.itc_binding_in("49aaaa", 10, 10).unwrap().unwrap().number,
             "100"
         );
         // an import that agrees extends the range and adds its source; one that disagrees is a new row
@@ -1995,15 +2069,153 @@ pub(crate) mod tests {
                    49cccc\tl.xx.xx+300.mdm\t1\t1970-01-01T00:00:01Z\t1970-01-01T00:00:01Z\n\
                    zzzz\tl.xx.xx+1\t1\t\t\n# a comment\n";
         assert_eq!(d.import_locos(tsv, 0).unwrap(), (1, 1, 1));
-        let b = d.itc_binding_at("49aaaa", 9_200).unwrap().unwrap();
+        let b = d.itc_binding_in("49aaaa", 9_200, 9_200).unwrap().unwrap();
         assert_eq!(
             (b.first_ms, b.last_ms, b.source.as_str()),
             (8_000, 12_000, "live,import")
         );
         assert_eq!(
-            d.itc_binding_at("49cccc", 0).unwrap().unwrap().number,
+            d.itc_binding_in("49cccc", 0, 0).unwrap().unwrap().number,
             "300"
         );
+    }
+
+    /// Two locomotives with one radio ID: their messages alternate for as long as both are near.
+    #[test]
+    fn two_numbers_on_one_radio_make_two_rows() {
+        const MIN: i64 = 60_000;
+        let mut d = db();
+        let say = |d: &mut Db, ts: i64, n: &str| {
+            feed(
+                d,
+                ts,
+                0x70,
+                unicast("49aaaa", "48aa01", Some(("49aaaa", n))),
+            )
+        };
+        let rows = |d: &Db| -> Vec<(String, i64, i64, i64)> {
+            let mut v: Vec<_> = d
+                .itc_locos()
+                .unwrap()
+                .iter()
+                .map(|l| {
+                    let i = |k: &str| l[k].as_i64().unwrap();
+                    (
+                        l["number"].as_str().unwrap().to_owned(),
+                        i("first_ms") / MIN,
+                        i("last_ms") / MIN,
+                        i("packets"),
+                    )
+                })
+                .collect();
+            v.sort_by_key(|r| r.1);
+            v
+        };
+        // an earlier number, then a trip with two numbers
+        say(&mut d, 0, "300");
+        let day = 1_440;
+        for i in 0..20 {
+            say(&mut d, (day + 2 * i) * MIN, "100");
+            say(&mut d, (day + 2 * i + 1) * MIN, "200");
+            // the number that Live and the visits show does not change with each message
+            if i > 0 {
+                let v = d.open_visits(0).unwrap();
+                assert_eq!(v[0].number.as_deref(), Some("100"), "message {i}");
+                let v = d.itc_visits(None, None, None, 1, 1).unwrap();
+                assert_eq!(v[0]["loco"]["number"], "100");
+            }
+        }
+        assert_eq!(
+            rows(&d),
+            [
+                ("300".into(), 0, 0, 1),
+                ("100".into(), day, day + 38, 20),
+                ("200".into(), day + 1, day + 39, 20)
+            ]
+        );
+        // two days later one of them comes back alone: it is the number at that time
+        say(&mut d, 3 * day * MIN, "200");
+        assert_eq!(rows(&d).len(), 3);
+        let v = d.open_visits(0).unwrap();
+        assert_eq!(v[0].number.as_deref(), Some("200"));
+        let at = |ts: i64| d.itc_binding_in("49aaaa", ts, ts).unwrap().unwrap().number;
+        assert_eq!(at(5 * MIN), "300");
+        assert_eq!(at((day + 20) * MIN), "100");
+        assert_eq!(at(3 * day * MIN), "200");
+    }
+
+    /// Rows that an older version stored, one for each change, are read as one row for each number.
+    #[test]
+    fn stored_changes_are_read_together() {
+        let mut d = db();
+        for i in 0..30 {
+            d.conn
+                .execute(
+                    "INSERT INTO itc_locos (radio_id, railroad, number, address, first_ms, last_ms, packets, source)
+                     VALUES ('49aaaa', 'xx', ?1, 'l.xx.xx+' || ?1, ?2, ?2, 2, 'live')",
+                    params![["100", "200"][i % 2], 1_000 * i as i64],
+                )
+                .unwrap();
+        }
+        let read = |d: &Db| -> Vec<(String, i64, i64, i64)> {
+            d.itc_loco("49aaaa", 10).unwrap().unwrap()["bindings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| {
+                    let i = |k: &str| b[k].as_i64().unwrap();
+                    let n = b["number"].as_str().unwrap().to_owned();
+                    (n, i("first_ms"), i("last_ms"), i("packets"))
+                })
+                .collect()
+        };
+        feed(
+            &mut d,
+            30_000,
+            0x70,
+            unicast("49aaaa", "48aa01", Some(("49aaaa", "100"))),
+        );
+        assert_eq!(
+            read(&d),
+            [
+                ("100".into(), 0, 30_000, 31),
+                ("200".into(), 1_000, 29_000, 30)
+            ]
+        );
+        assert_eq!(d.itc_locos().unwrap().len(), 2);
+        // the stored rows stay
+        let n: i64 = d
+            .conn
+            .query_row("SELECT COUNT(*) FROM itc_locos", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 30);
+    }
+
+    /// The radio is heard before it gives its number: the visit gets the number that it gave in the
+    /// visit, not the one of the trip before.
+    #[test]
+    fn a_visit_has_the_number_that_was_heard_in_it() {
+        const H: i64 = 3_600_000;
+        let mut d = db();
+        let say = |d: &mut Db, ts: i64, n: Option<&str>| {
+            feed(
+                d,
+                ts,
+                0x70,
+                unicast("48aa01", "49aaaa", n.map(|n| ("49aaaa", n))),
+            )
+        };
+        say(&mut d, 0, Some("100"));
+        say(&mut d, 48 * H, None);
+        let now = |d: &Db| {
+            let v = d.itc_visits(None, None, None, 1, 1).unwrap();
+            let o = d.open_visits(0).unwrap();
+            assert_eq!(v[0]["loco"]["number"].as_str(), o[0].number.as_deref());
+            o[0].number.clone().unwrap()
+        };
+        assert_eq!(now(&d), "100");
+        say(&mut d, 48 * H + 60_000, Some("200"));
+        assert_eq!(now(&d), "200");
     }
 
     /// Radio IDs outside the known prefixes: bases are learned from what only a base sends.

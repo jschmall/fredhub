@@ -217,3 +217,31 @@ test("an estimated number has its mark, and a decoded number wins", () => {
   assert.equal(E.filterLocos(rows, { f: "all", rr: "xa" }, NOW).length, 0);
   assert.doesNotMatch(E.locoTableHtml([{ ...rows[0], railroad: "xr", number: "77" }], { nowBadges: true }, null, NOW), /estimated/);
 });
+
+test("a radio that gives two numbers at the same time: both numbers, in one order", () => {
+  const b = (number, first_ms, last_ms) => ({ radio_id: "4900aa", railroad: "xr", number, address: `l.xr.xr+${number}`, first_ms, last_ms, last_sighting_ms: NOW, source: "live", packets: 5 });
+  const [old, one, two] = [b("3300", NOW - 90 * H, NOW - 80 * H), b("4401", NOW - 2 * H, NOW - H), b("4402", NOW - 1.9 * H, NOW - 0.5 * H)];
+  for (const locos of [[two, one, old], [one, two, old]]) {
+    const rows = E.locoRows({ locos, without_number: [] });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].number, "4401");
+    assert.deepEqual(rows[0].also.map((x) => x.number), ["4402"]);
+    const html = E.locoTableHtml(rows, E.view(src(S.ALL)), null, NOW);
+    assert.match(html, /4401.*also.*4402/s);
+    assert.doesNotMatch(html, /3300/);
+    // each of the two numbers finds it, an old one does not
+    assert.equal(E.filterLocos(rows, { q: "XR4402" }, NOW).length, 1);
+    assert.equal(E.filterLocos(rows, { q: "3300" }, NOW).length, 0);
+  }
+  const d = { ...detail(), bindings: [old, one, two], number_history: [] };
+  const h = E.bindingHistory(d).map((x) => x.text);
+  assert.match(h[0], /^This radio gives 2 numbers at the same time: XR 4401 and XR 4402\. Possibly two locomotives have the same radio ID\.$/);
+  assert.match(h[1], /^This radio has the number XR 4402 since /);
+  assert.match(h[2], /^This radio has the number XR 4401 since /);
+  assert.match(h[3], /^This radio had the number XR 3300 from /);
+  assert.match(E.locoDetailHtml(d, E.view(src(S.ALL)), { now: NOW }), /<header>.*4401.*also.*4402.*<\/header>/s);
+  // one number after the other is a change, as before
+  const c = E.locoRows({ locos: [b("4402", NOW - H, NOW), b("4401", NOW - 9 * H, NOW - 2 * H)], without_number: [] });
+  assert.equal(c[0].number, "4402");
+  assert.deepEqual(c[0].also, []);
+});

@@ -277,7 +277,14 @@ twice goes into `itc_known_bases`. The prefix 48 counts as a base too.
   (`fields.loco`). Each row has first and last seen, packet count and source (`live`, `import`).
   - Road numbers are reused and radios move. A radio heard with a new number, or a number on a new radio, gets a new row and a log line. Old rows
     keep their time range.
-  - The name of a radio at a time is the binding that started last before it.
+  - Some radios give two numbers in turn. A number that comes back within 12 hours continues its row, so the time ranges of the two rows overlap.
+    Older versions stored a row for each change. The hub reads such rows as one.
+    - **Confirmed** on one radio, on two days: each message names one locomotive, the message serial (`seq`) counts separately for each number
+      with the same base, and the frequency offset is different.
+    - **Inferred**: two locomotives on one train send with the same radio ID.
+    - **Unknown**: why they have the same ID.
+  - The name of a radio in a visit is the last binding that was heard in the visit, else the last one from before it. If two bindings overlap, it
+    is the one that started first. Thus the name does not change with each message.
   - Seed: `fredhub --import-locos FILE` or `POST /api/itc/locos/import` (needs the ingest token). The file is a TSV with the columns `radio` and
     `address` (optional `packets`, `first_utc`, `last_utc`). The hub skips `#` lines.
 - **Sightings** (`itc_sightings`): each radio that is not a base, named by a QSTAT, ACK, ACQ, CNTL or unicast packet. A sighting has the base that

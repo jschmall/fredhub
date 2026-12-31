@@ -21,6 +21,12 @@ changed setting) and **Update** (something to do). Entries use the file names an
 ### Fixed
 - ITC: fredhub reads the tower ID messages that start with the byte `8a`. Before, it kept them as raw data. Only a few messages in each 10,000
   have this byte. Its meaning is unknown.
+- An ITC radio that gives two locomotive numbers at the same time no longer changes from one to the other with each message. Possibly
+  two locomotives have the same radio ID. Equipment shows both numbers. Live and Trains always show the same one of the two.
+  - The hub no longer stores a new entry for each change. Entries from before stay in the database, and the pages show them together.
+  - `/api/itc/locos` gives one row for each number of such a radio, not one for each change.
+- Trains: a train shows the number that its locomotive gives on that trip. Before, it could show the number of an earlier trip if the
+  locomotive had a new number.
 
 ## [0.43.0] - 2026-12-31
 

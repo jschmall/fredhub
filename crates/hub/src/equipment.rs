@@ -424,19 +424,29 @@ impl Db {
         v["serving_base"] = base;
         // the same road numbers on other radios (numbers are reused, radios swapped)
         let mut st = self.conn.prepare(
-            "SELECT o.radio_id, o.railroad, o.number, o.first_ms, o.last_ms, o.source FROM itc_locos o
+            "SELECT DISTINCT o.radio_id FROM itc_locos o
              WHERE o.radio_id <> ?1 AND EXISTS (SELECT 1 FROM itc_locos m WHERE m.radio_id = ?1
-                   AND m.railroad = o.railroad AND m.number = o.number) ORDER BY o.first_ms",
+                   AND m.railroad = o.railroad AND m.number = o.number)",
         )?;
-        let hist: Vec<Value> = st
-            .query_map([radio], |r| {
-                Ok(
-                    json!({"radio_id": r.get::<_, String>(0)?, "railroad": r.get::<_, String>(1)?,
-                          "number": r.get::<_, String>(2)?, "first_ms": r.get::<_, i64>(3)?,
-                          "last_ms": r.get::<_, i64>(4)?, "source": r.get::<_, String>(5)?}),
-                )
-            })?
+        let others: Vec<String> = st
+            .query_map([radio], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        let mine = self.itc_bindings(radio)?;
+        let mut hist = Vec::new();
+        for o in others {
+            hist.extend(self.itc_bindings(&o)?.into_iter().filter(|b| {
+                mine.iter()
+                    .any(|m| m.railroad == b.railroad && m.number == b.number)
+            }));
+        }
+        hist.sort_by_key(|b| b.first_ms);
+        let hist: Vec<Value> = hist
+            .iter()
+            .map(|b| {
+                json!({"radio_id": b.radio_id, "railroad": b.railroad, "number": b.number,
+                       "first_ms": b.first_ms, "last_ms": b.last_ms, "source": b.source})
+            })
+            .collect();
         v["number_history"] = json!(hist);
         let (first, packets): (Option<i64>, i64) = self.conn.query_row(
             "SELECT MIN(f), (SELECT COALESCE(SUM(packets), 0) FROM itc_locos WHERE radio_id = ?1) FROM (
