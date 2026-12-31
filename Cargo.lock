@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "fredd"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "fredhub"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "fredhub-core"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "rustfft",
  "serde",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "fredhub-mqtt"
-version = "0.43.0"
+version = "0.44.0"
 
 [[package]]
 name = "futures-core"

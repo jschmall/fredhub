@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-31
+
+A button that brings the Live map back to the receiver, less CPU for ITC decoding, and corrections for radios with two locomotive numbers.
+
 ### Added
 - Live: the map has a button "Go to receiver", with a house on it. It goes back to the position of the receiver and to the first zoom.
 
@@ -23,8 +27,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
   have this byte. Its meaning is unknown.
 - An ITC radio that gives two locomotive numbers at the same time no longer changes from one to the other with each message. Possibly
   two locomotives have the same radio ID. Equipment shows both numbers. Live and Trains always show the same one of the two.
-  - The hub no longer stores a new entry for each change. Entries from before stay in the database, and the pages show them together.
-  - `/api/itc/locos` gives one row for each number of such a radio, not one for each change.
+- Hub: a radio with two locomotive numbers no longer gets a new entry in the database for each change. Entries from before stay in the
+  database, and the pages show them together.
+- Hub API: `/api/itc/locos` gives one row for each number of such a radio, not one for each change.
 - Trains: a train shows the number that its locomotive gives on that trip. Before, it could show the number of an earlier trip if the
   locomotive had a new number.
 
@@ -1585,7 +1590,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/jschmall/fredhub/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/jschmall/fredhub/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/jschmall/fredhub/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/jschmall/fredhub/compare/v0.40.0...v0.41.0
