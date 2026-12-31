@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thank you. Everything here is public: give the region only, not your address or coordinates.
-        Do not post live train positions.
+        Do not post live train positions, a recording, or a link to a recording.
   - type: input
     id: region
     attributes:

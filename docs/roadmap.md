@@ -75,7 +75,8 @@ The [plan for data packs](technical/data-packs.md) has the format, the order of 
 - [x] Published images for amd64 and arm64 (0.31.0)
 - [x] First-run setup page
 - [ ] One tester each in BNSF, CSX and NS territory
-- [ ] An upload server, so that volunteers can send recordings with a private link (issue 38). The work is paused: the owner must decide if it continues
+- An upload server for recordings is not planned any more (issue 38). Volunteers send a Dropbox link in private: the
+  [ITC capture kit](https://github.com/jschmall/itc-capture) shows how
 - [ ] A test on a real Raspberry Pi: hub, decoder and capture kit (issue 39)
 
 One receiver site cannot prove steps 1 and 3 for other railroads. Recordings from another region are necessary:
