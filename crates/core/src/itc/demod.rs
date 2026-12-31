@@ -135,6 +135,72 @@ impl Demod {
     }
 
     fn interpolate(&mut self, input: &[C32]) {
+        match (self.pre.len(), self.up) {
+            (PRE_TAPS_48K, 2) => self.interpolate_block::<2>(input),
+            (PRE_TAPS_48K, 4) => self.interpolate_block::<4>(input),
+            _ => self.interpolate_scalar(input),
+        }
+    }
+
+    /// Filter adjacent samples in parallel so each sum follows the scalar tap order.
+    fn interpolate_block<const UP: usize>(&mut self, input: &[C32]) {
+        const LANES: usize = 16;
+        const TILE: usize = 256;
+        const A: usize = PRE_TAPS_48K;
+        const B: usize = TAPS_PER_PHASE;
+        const { assert!(TILE.is_multiple_of(LANES)) };
+
+        // History is newest first. Reverse it for chronological windows.
+        // Visit the windows from newest to oldest so tap zero comes first.
+        #[inline(always)]
+        fn fir<const STEP: usize>(x: &[C32], taps: &[f32]) -> [C32; LANES] {
+            let mut sum = [C32::default(); LANES];
+            for (h, &t) in x.windows(LANES).rev().zip(taps.iter().step_by(STEP)) {
+                for i in 0..LANES {
+                    sum[i].re += t * h[i].re;
+                    sum[i].im += t * h[i].im;
+                }
+            }
+            sum
+        }
+
+        self.buf.reserve(input.len() * UP);
+        let mut raw = [C32::default(); A + TILE];
+        let mut filtered = [C32::default(); B + TILE];
+        raw[..A].copy_from_slice(&self.pre_hist);
+        raw[..A].reverse();
+        filtered[..B].copy_from_slice(&self.hist);
+        filtered[..B].reverse();
+        for part in input.chunks(TILE) {
+            let n = part.len();
+            raw[A..A + n].copy_from_slice(part);
+            for j in (0..n).step_by(LANES) {
+                let pre = fir::<1>(&raw[j + 1..j + A + LANES], &self.pre);
+                filtered[j + B..j + B + LANES].copy_from_slice(&pre);
+                let phases: [[C32; LANES]; UP] = std::array::from_fn(|p| {
+                    fir::<UP>(&filtered[j + 1..j + B + LANES], &self.taps[p..])
+                });
+                // The last tile may be short. Extra lanes affect neither
+                // the emitted stream nor history carried into the next call.
+                let mut out = [[C32::default(); UP]; LANES];
+                for (p, values) in phases.iter().enumerate() {
+                    for i in 0..LANES {
+                        out[i][p] = values[i];
+                    }
+                }
+                self.buf
+                    .extend_from_slice(out[..(n - j).min(LANES)].as_flattened());
+            }
+            raw.copy_within(n..n + A, 0);
+            filtered.copy_within(n..n + B, 0);
+        }
+        self.pre_hist.copy_from_slice(&raw[..A]);
+        self.pre_hist.reverse();
+        self.hist.copy_from_slice(&filtered[..B]);
+        self.hist.reverse();
+    }
+
+    fn interpolate_scalar(&mut self, input: &[C32]) {
         self.buf.reserve(input.len() * self.up);
         for &x in input {
             self.pre_hist.rotate_right(1);
@@ -465,8 +531,53 @@ fn decode_symbols(z: &[C32], len: usize) -> frame::Body {
 
 #[cfg(test)]
 mod tests {
+    use super::Demod;
     use crate::iq::C32;
     use crate::itc::{modulate, packet_bits, ItcReceiver, Mode};
+
+    fn noise(seed: &mut u32) -> C32 {
+        let mut draw = || {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 17;
+            *seed ^= *seed << 5;
+            *seed as i32 as f32 / 2_147_483_648.0
+        };
+        C32 {
+            re: draw(),
+            im: draw(),
+        }
+    }
+
+    #[test]
+    fn interpolation_matches_scalar_across_short_blocks() {
+        let mut seed = 12345;
+        for (mode, rate) in [
+            (Mode::HR, 48_000.0),
+            (Mode::FR, 48_000.0),
+            (Mode::HR, 24_000.0),
+        ] {
+            let mut slow = Demod::new(mode, rate);
+            let mut fast = Demod::new(mode, rate);
+            for n in [0, 1, 15, 16, 17, 49, 255, 256, 257, 1300, 2400, 3] {
+                let input: Vec<_> = (0..n).map(|_| noise(&mut seed)).collect();
+                slow.interpolate_scalar(&input);
+                fast.interpolate(&input);
+                for (s, f) in [
+                    (&slow.buf, &fast.buf),
+                    (&slow.hist, &fast.hist),
+                    (&slow.pre_hist, &fast.pre_hist),
+                ] {
+                    assert_eq!(s.len(), f.len());
+                    for (a, b) in s.iter().zip(f) {
+                        assert_eq!(a.re.to_bits(), b.re.to_bits());
+                        assert_eq!(a.im.to_bits(), b.im.to_bits());
+                    }
+                }
+                slow.buf.clear();
+                fast.buf.clear();
+            }
+        }
+    }
 
     /// Packets decoded of `n` sent in noise of this level, each with its own carrier offset.
     fn decoded(mode: Mode, noise: f32, n: u32) -> usize {
