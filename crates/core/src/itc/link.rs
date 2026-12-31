@@ -280,7 +280,8 @@ pub struct Beacon {
     /// The byte before the channel list (0x30 = count 6 in the upper bits).
     pub list_byte: F<u8>,
     pub channels: F<Vec<u8>>,
-    /// Bytes after the channel list.
+    /// Bytes after the channel list: first a CRC-16/ARC of all bytes before it, low byte first
+    /// (CONFIRMED), then 1 to 3 bytes with an unknown meaning.
     pub rest: F<String>,
 }
 
@@ -492,9 +493,13 @@ pub fn parse(ty: u8, p: &[u8]) -> Message {
     }
 }
 
+/// First byte of a beacon. CONFIRMED: both have the same layout, and the checksum of the beacon
+/// covers this byte. UNKNOWN: what 0x8a means (docs/technical/itc.md).
+pub const BEACON_TAGS: [u8; 2] = [0x88, 0x8a];
+
 fn beacon(p: &[u8]) -> Option<Beacon> {
-    if p.len() < 16 || p[0] != 0x88 {
-        return None; // type 0x02 packets without the 0x88 tag exist; their layout is unknown
+    if p.len() < 16 || !BEACON_TAGS.contains(&p[0]) {
+        return None; // type 0x02 packets with other first bytes exist; their layout is unknown
     }
     let i32be = |b: &[u8]| i32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f64 / 600_000.0;
     let n = (p[15] >> 3) as usize;
@@ -972,6 +977,41 @@ mod tests {
         assert_eq!(b.rest.v, "aabb28");
         assert_eq!(channel_hz(102), 220_137_500);
         assert_eq!(parse(2, &unhex("4901004800010000")), Message::Raw);
+    }
+
+    /// A made-up beacon with its own checksum after the channel list.
+    fn beacon_with_tag(tag: u8) -> Vec<u8> {
+        let mut p = vec![tag, 0x48, 0x01, 0x23];
+        p.extend(24_000_000i32.to_be_bytes()); // 40.0
+        p.extend((-72_000_000i32).to_be_bytes()); // -120.0
+        p.extend([0x66, 0x01, 0x05, 0x30, 1, 2, 3, 4, 5, 6]);
+        let crc = crate::itc::crc::crc16_arc(&p);
+        p.extend(crc.to_le_bytes());
+        p.push(0x28);
+        p
+    }
+
+    #[test]
+    fn beacon_with_tag_8a_has_the_same_layout() {
+        let Message::Beacon(a) = parse(2, &beacon_with_tag(0x88)) else {
+            panic!("88 is not read")
+        };
+        let Message::Beacon(b) = parse(2, &beacon_with_tag(0x8a)) else {
+            panic!("8a is not read")
+        };
+        // only the checksum, which covers the tag, differs
+        assert_ne!(a.rest, b.rest);
+        assert_eq!(
+            Beacon {
+                rest: a.rest.clone(),
+                ..b
+            },
+            a
+        );
+        // other tags are not known to have this layout
+        for tag in [0x00, 0x48, 0x80, 0x89, 0x8b, 0x98] {
+            assert_eq!(parse(2, &beacon_with_tag(tag)), Message::Raw, "{tag:02x}");
+        }
     }
 
     #[test]

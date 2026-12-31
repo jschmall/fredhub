@@ -85,7 +85,7 @@ L − 6 bytes. The tail is the HMAC for the wayside types. For the others it is 
 | Type | Name | What is parsed | Confidence |
 |---|---|---|---|
 | 0x01 | QSTAT | remote ID at byte 0, base ID at byte 3 | confirmed |
-| 0x02 | beacon | `88` tag, base ID 3, lat and lon (int32 BE / 600000), local channel, rate, util, list byte, channel list, rest | position, channels confirmed; util, list byte probable; rest unknown. Type 0x02 without the `88` tag: raw |
+| 0x02 | beacon | tag `88` or `8a`, base ID 3, lat and lon (int32 BE / 600000), local channel, rate, util, list byte, channel list, rest | position, channels confirmed; util, list byte probable; rest: first a [checksum](#the-first-byte-and-the-checksum-of-a-beacon) (confirmed), then unknown. Type 0x02 with another tag: raw |
 | 0x03 | ACK | remote ID at byte 0, base ID at byte 3; byte 6 is not an ID | probable |
 | 0x04 | ACQ | remote ID at byte 1, base ID at byte 4 | probable |
 | 0x05 | CNTL | base ID 3, sequence 1, unknown 1, total 1, unknown 2, `11` + number of entries (6 bits), unknown 3, then per entry: remote ID 3, amount 1 (slots, probably). The total is the sum of the amounts | layout confirmed (12,000 of 12,000 stored packets); meaning of the amount probable |
@@ -207,7 +207,22 @@ The payload is never cut short: addresses start after about byte 28.
 - The specification lists 14 channels for the whole country: 102, 113, 114, 125, 126, 127, 136, 142, 153, 154, 165, 166, 167 and 176. Seven of
   them are not in fredd's default list: 220.9875, 221.1375, 221.4125, 221.4375, 221.7125, 221.7375 and 221.9875 MHz. Not tested on the
   air. All channels from 220 to 222 MHz are inside the default capture.
-- Some beacons (about 1 in 700) have the tag `8a` in place of `88`, and the same layout. The meaning is unknown, and the parser leaves them raw.
+
+### The first byte and the checksum of a beacon
+
+Most beacons start with the byte `88`. Some start with `8a`: 219 of 363,823 beacons in 13 days at one receiver, and 5 of 80,283 in one day at
+a second receiver in another region.
+
+| Fact | Evidence |
+|---|---|
+| The two bytes after the channel list are a CRC-16/ARC of all bytes before them, low byte first. The first byte is included | confirmed: correct for all 444,106 beacons |
+| The base station sends `8a`. It is not a reception error | confirmed: the checksum above and the CRC of the packet are both correct for all 224 beacons |
+| The layout is the same as with `88` | confirmed: in all 224 beacons, the position is the same as in the `88` beacons of the same base |
+| Bases send `8a` at the same time, and then send `88` again | first receiver: `8a` came in 23 different minutes, and in 21 of them from more than one base |
+| Meaning of `8a` | unknown |
+
+The parser reads both forms in the same way. It does not give the first byte a name. The first byte is in `payload`, and the checksum is in
+`rest`. The parser does not test this checksum, because it accepts only packets with a correct packet CRC.
 
 ## fredd
 

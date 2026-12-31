@@ -330,3 +330,21 @@ fn base_from_the_payload_when_fields_are_missing() {
     d.insert_itc_packet(T0 + MIN, T0 + MIN, &m).unwrap();
     assert_eq!(stats(&d)["bases"][0]["base_id"], "48f001");
 }
+
+#[test]
+fn a_beacon_with_tag_8a_is_the_newest_beacon_of_its_base() {
+    let mut d = crate::itc::tests::db();
+    let mut tag_8a = beacon();
+    tag_8a[0] = 0x8a;
+    store(
+        &mut d,
+        &[
+            (T0 + 3 * MIN, CH_A, 2, beacon()),
+            (T0 + 4 * MIN, CH_A, 2, tag_8a),
+        ],
+    );
+    let s = stats(&d);
+    let b = &s["bases"][0];
+    assert_eq!(b["beacon"]["last"]["ms"], T0 + 4 * MIN);
+    assert_eq!(b["beacon"]["last"]["fields"]["lat"]["v"], 40.0);
+}

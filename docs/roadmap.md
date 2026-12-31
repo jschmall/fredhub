@@ -97,7 +97,7 @@ The maintainer agreed to this order. No date is set. The other open items on thi
 
 ## Other open work
 
-- [ ] Small leftovers of finished work (issue 41)
+- [x] Small leftovers of finished work (issue 41)
 
 ## Later, not decided
 

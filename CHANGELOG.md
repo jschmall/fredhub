@@ -18,6 +18,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd uses less CPU to filter ITC channels, especially when the power gate is off. Thanks to @ryanwoolley for this change
   ([pull request 10](https://github.com/jschmall/fredhub/pull/10)).
 
+### Fixed
+- ITC: fredhub reads the tower ID messages that start with the byte `8a`. Before, it kept them as raw data. Only a few messages in each 10,000
+  have this byte. Its meaning is unknown.
+
 ## [0.43.0] - 2026-12-31
 
 A button that centers the Live map on a train, and corrections for locomotive numbers and mile markers.
