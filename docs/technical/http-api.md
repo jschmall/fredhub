@@ -491,7 +491,8 @@ read and does not store it. `number` and `railroad` stay `null`. When a message 
 `/api/trains`, `/api/trains/active` and `/api/trains/{id}`, in `without_number`, and in `/api/itc/locos/{radio}`. The rules are in
 [itc.md](itc.md). A locomotive on no train that has only an inferred number has no `visit_id` and no `record_id`.
 
-`/api/itc/locos` gives one row for each binding (radio -> road number). Radios heard with no number are in `without_number`. A row has:
+`/api/itc/locos` gives one row for each binding (radio -> road number). A radio that gives two numbers at the same time has two rows, and their times
+overlap. Radios heard with no number are in `without_number`. A row has:
 
 - `now`: the open visit (heard within the visit gap), with its base and the train that it is on
 - `serving_base`: the last base of the latest visit

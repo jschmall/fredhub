@@ -71,20 +71,33 @@ export function numberFrom(source) {
 const lastHeard = (r) => Math.max(r.last_sighting_ms ?? 0, r.source?.includes("live") ? r.last_ms ?? 0 : 0) || null;
 
 /**
- * One row per radio: its latest binding (number, railroad, source), how many bindings it had,
- * and the A9 fields; radios without a number last. Newest first by last heard.
+ * The numbers that a radio has now, the first one first. More than one when it gives them at the
+ * same time: their times overlap, and none is 12 hours older than the newest. The order is that of
+ * the hub (`binding_in` in itc.rs), so each page shows the same number first.
+ */
+export function numbersNow(bindings) {
+  const bs = [...(bindings || [])].sort((a, b) => a.first_ms - b.first_ms);
+  if (!bs.length) return [];
+  const same = (a, b) => a.railroad === b.railroad && a.number === b.number;
+  const at = bs.reduce((a, b) => (b.last_ms >= a.last_ms ? b : a));
+  return bs.filter((b, i) => b === at || (b.last_ms > at.first_ms && b.first_ms < at.last_ms && b.last_ms >= at.last_ms - 12 * H
+    && !bs.some((x, j) => j > i && same(x, b))));
+}
+
+/**
+ * One row per radio: its number now (number, railroad, source), the other numbers that it gives
+ * at the same time (`also`), how many bindings it had, and the A9 fields; radios without a number last. Newest first by last heard.
  */
 export function locoRows(resp) {
   const by = new Map();
   for (const b of resp?.locos || []) {
-    const r = by.get(b.radio_id);
-    if (!r) by.set(b.radio_id, { ...b, bindings: 1 });
-    else {
-      r.bindings += 1;
-      if (b.last_ms > r.last_ms) Object.assign(r, { ...b, bindings: r.bindings });
-    }
+    if (by.has(b.radio_id)) by.get(b.radio_id).push(b);
+    else by.set(b.radio_id, [b]);
   }
-  const rows = [...by.values()];
+  const rows = [...by.values()].map((bs) => {
+    const [b, ...also] = numbersNow(bs);
+    return { ...b, last_ms: Math.max(...bs.map((x) => x.last_ms)), also, bindings: bs.length };
+  });
   for (const w of resp?.without_number || []) rows.push({ ...w, number: null, railroad: null, source: null, bindings: 0 });
   for (const r of rows) r.heard_ms = lastHeard(r);
   rows.sort((a, b) => (b.heard_ms ?? -1) - (a.heard_ms ?? -1) || String(a.radio_id).localeCompare(b.radio_id));
@@ -105,7 +118,7 @@ export function filterLocos(rows, { f = "24h", rr = "", q = "" } = {}, now = Dat
     if (rr && String(roadNow(r).railroad || "").toLowerCase() !== rr.toLowerCase()) return false;
     if (!qq) return true;
     const n = roadNow(r);
-    return [n.number, `${n.railroad || ""}${n.number || ""}`, r.radio_id].some((x) => x && norm(x).includes(qq));
+    return [n, ...(r.also || [])].flatMap((x) => [x.number, `${x.railroad || ""}${x.number || ""}`]).concat(r.radio_id).some((x) => x && norm(x).includes(qq));
   });
 }
 
@@ -116,7 +129,9 @@ export function filterUnits(units, { f = "24h", q = "" } = {}, now = Date.now())
   return units.filter((u) => (f !== "24h" || u.last_ms >= now - 24 * H) && (!qq || String(u.unit_addr).includes(qq)));
 }
 
-const roadOf = (r) => roadHtml({ radio_id: r.radio_id, number: r.number, railroad: r.railroad, inferred: r.inferred }, "mid");
+const SAME_ID = "Possibly two locomotives have the same radio ID.";
+const alsoHtml = (also) => (also?.length ? ` <span class="muted"${tip(`This radio gives more than one number at the same time. ${SAME_ID}`)}>also ${also.map((b) => esc(rrNum(b))).join(", ")}</span>` : "");
+const roadOf = (r) => roadHtml({ radio_id: r.radio_id, number: r.number, railroad: r.railroad, inferred: r.inferred }, "mid") + alsoHtml(r.also);
 
 /** "2:32 PM", with the date when it is not today. */
 export function lastCell(r, now = Date.now()) {
@@ -167,10 +182,11 @@ const rrNum = (b) => `${String(b.railroad || "").toUpperCase()} ${b.number}`;
 export function bindingHistory(d) {
   const out = [];
   const bs = [...(d?.bindings || [])].sort((a, b) => a.first_ms - b.first_ms);
-  bs.forEach((b, i) => {
+  const now = numbersNow(bs);
+  bs.forEach((b) => {
     const from = numberFrom(b.source);
     const tail = from ? ` ${from}.` : "";
-    out.push(i === bs.length - 1
+    out.push(now.includes(b)
       ? { ms: b.first_ms, text: `This radio has the number ${rrNum(b)} since ${day(b.first_ms)}.${tail}` }
       : { ms: b.first_ms, text: `This radio had the number ${rrNum(b)} from ${day(b.first_ms)} to ${day(b.last_ms)}.${tail}` });
   });
@@ -178,6 +194,10 @@ export function bindingHistory(d) {
     out.push({ ms: h.first_ms, text: `${rrNum(h)} was on radio ${h.radio_id} from ${day(h.first_ms)} to ${day(h.last_ms)}. ${numberFrom(h.source) || h.source}.` });
   }
   out.sort((a, b) => b.ms - a.ms);
+  if (now.length > 1) {
+    const all = now.map(rrNum);
+    out.unshift({ ms: null, text: `This radio gives ${count(now.length, "number")} at the same time: ${all.slice(0, -1).join(", ")} and ${all.at(-1)}. ${SAME_ID}` });
+  }
   if (!bs.length) out.push({ ms: null, text: "fredhub does not know the number of this locomotive." });
   else if (out.length === 1) out.push({ ms: null, text: "fredhub heard no other number for this radio." });
   return out;
@@ -275,8 +295,8 @@ export function itemHtml(it, { now = Date.now(), itcLive = true } = {}) {
 
 /** The locomotive detail: facts, its trains by day, and a fold with the radio data. */
 export function locoDetailHtml(d, v, { now = Date.now(), page = false } = {}) {
-  const b = [...(d.bindings || [])].sort((x, y) => y.first_ms - x.first_ms)[0];
-  const title = b ? roadHtml({ radio_id: d.radio_id, number: b.number, railroad: b.railroad }, "mid") : d.inferred ? roadHtml(d, "mid") : `<span class="muted">Number unknown</span>`;
+  const [b, ...also] = numbersNow(d.bindings);
+  const title = b ? roadHtml({ radio_id: d.radio_id, number: b.number, railroad: b.railroad }, "mid") + alsoHtml(also) : d.inferred ? roadHtml(d, "mid") : `<span class="muted">Number unknown</span>`;
   const hist = bindingHistory(d).map((h) => `<div>${esc(h.text)}</div>`).join("");
   const nowLine = v.nowBadges && d.now
     ? `<dt>Now</dt><dd>${d.now.train ? `On the <a href="#/train/${esc(d.now.train.id)}">${d.now.train.direction ? `${esc(d.now.train.direction)}bound ` : ""}train of ${fmtHm(d.now.train.anchor_ms)}</a>` : "Heard now, but not on a train"}</dd>`

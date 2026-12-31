@@ -738,12 +738,10 @@ impl crate::db::Db {
     pub fn open_visits(&self, since: i64) -> anyhow::Result<Vec<OpenVisit>> {
         let mut st = self.conn.prepare(
             "SELECT v.id, v.radio_id, v.start_ms, v.end_ms, v.base_id,
-               (SELECT COUNT(*) FROM itc_visit_bases b WHERE b.visit_id = v.id),
-               (SELECT railroad FROM itc_locos l WHERE l.radio_id = v.radio_id ORDER BY last_ms DESC LIMIT 1),
-               (SELECT number FROM itc_locos l WHERE l.radio_id = v.radio_id ORDER BY last_ms DESC LIMIT 1)
+               (SELECT COUNT(*) FROM itc_visit_bases b WHERE b.visit_id = v.id)
              FROM itc_visits v WHERE v.end_ms >= ?1 ORDER BY v.end_ms DESC LIMIT 500",
         )?;
-        let v = st
+        let mut v = st
             .query_map([since], |r| {
                 Ok(OpenVisit {
                     id: r.get(0)?,
@@ -752,12 +750,17 @@ impl crate::db::Db {
                     end_ms: r.get(3)?,
                     base: r.get(4)?,
                     bases: r.get(5)?,
-                    railroad: r.get(6)?,
-                    number: r.get(7)?,
+                    railroad: None,
+                    number: None,
                     kept: false,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        for o in &mut v {
+            if let Some(b) = self.itc_binding_in(&o.radio_id, o.start_ms, o.end_ms)? {
+                (o.railroad, o.number) = (Some(b.railroad), Some(b.number));
+            }
+        }
         Ok(v)
     }
 

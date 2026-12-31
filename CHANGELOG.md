@@ -18,6 +18,14 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - fredd uses less CPU to filter ITC channels, especially when the power gate is off. Thanks to @ryanwoolley for this change
   ([pull request 10](https://github.com/jschmall/fredhub/pull/10)).
 
+### Fixed
+- An ITC radio that gives two locomotive numbers at the same time no longer changes from one to the other with each message. Possibly
+  two locomotives have the same radio ID. Equipment shows both numbers. Live and Trains always show the same one of the two.
+  - The hub no longer stores a new entry for each change. Entries from before stay in the database, and the pages show them together.
+  - `/api/itc/locos` gives one row for each number of such a radio, not one for each change.
+- Trains: a train shows the number that its locomotive gives on that trip. Before, it could show the number of an earlier trip if the
+  locomotive had a new number.
+
 ## [0.43.0] - 2026-12-31
 
 A button that centers the Live map on a train, and corrections for locomotive numbers and mile markers.
