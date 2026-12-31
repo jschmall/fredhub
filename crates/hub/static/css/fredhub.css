@@ -397,7 +397,9 @@ path.band.stub { stroke-dasharray: 2 12; stroke-opacity: .75; }
 .beacon path, .beacon-fit path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .beacon.stale svg { opacity: .45; }
 .leaflet-bar a.beacon-fit { color: var(--src-itc); background: var(--panel); }
-.beacon-fit svg { width: 18px; height: 18px; vertical-align: middle; }
+.leaflet-bar a.map-home { color: var(--text); background: var(--panel); }
+.map-home path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.beacon-fit svg, .map-home svg { width: 18px; height: 18px; vertical-align: middle; }
 .beacon .ring { position: absolute; left: 50%; top: 50%; width: 140px; height: 140px; margin: -70px 0 0 -70px; border-radius: 50%;
   border: 2px solid currentColor; background: radial-gradient(circle, transparent 45%, color-mix(in srgb, currentColor 28%, transparent));
   pointer-events: none; opacity: 0; animation: sonar 2.4s cubic-bezier(.15,.6,.4,1) forwards; }

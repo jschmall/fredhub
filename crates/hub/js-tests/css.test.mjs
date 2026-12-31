@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 const css = readFileSync(new URL("../static/css/fredhub.css", import.meta.url), "utf8");
 
 test("map classes have CSS rules", () => {
-  for (const sel of [".beacon ", ".beacon .disc", ".beacon-fit", ".beacon .ring", "@keyframes sonar", ".mapnote", ".tiles-dark"]) {
+  for (const sel of [".beacon ", ".beacon .disc", ".beacon-fit", ".map-home", ".beacon .ring", "@keyframes sonar", ".mapnote", ".tiles-dark"]) {
     assert.ok(css.includes(sel), `fredhub.css has no rule for ${sel}`);
   }
 });
