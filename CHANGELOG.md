@@ -15,7 +15,8 @@ changed setting) and **Update** (something to do). Entries use the file names an
 - Live: the map has a button "Go to receiver", with a house on it. It goes back to the position of the receiver and to the first zoom.
 
 ### Changed
-- fredd uses less CPU to filter ITC channels, especially when the power gate is off.
+- fredd uses less CPU to filter ITC channels, especially when the power gate is off. Thanks to @ryanwoolley for this change
+  ([pull request 10](https://github.com/jschmall/fredhub/pull/10)).
 
 ## [0.43.0] - 2026-12-31
 
