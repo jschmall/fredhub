@@ -6,6 +6,7 @@
 use crate::db::Db;
 use crate::itc::known_base;
 use anyhow::Result;
+use fredhub_core::itc::link::BEACON_TAGS;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -435,7 +436,8 @@ impl Db {
                 while let Some(row) = r.next()? {
                     let p = row.get_ref(1)?.as_blob().unwrap_or_default();
                     let id = match (lt, p) {
-                        (2, [0x88, a, b, c, ..]) | (7, [a, b, c, ..]) => [*a, *b, *c],
+                        (2, [tag, a, b, c, ..]) if BEACON_TAGS.contains(tag) => [*a, *b, *c],
+                        (7, [a, b, c, ..]) => [*a, *b, *c],
                         _ => continue,
                     };
                     let base = format!("{:02x}{:02x}{:02x}", id[0], id[1], id[2]);
