@@ -405,3 +405,20 @@ test("an estimated number shows with its mark, but a decoded one names the train
   assert.equal(L.plainRoad(guess), "XR 13 (estimated)");
   assert.doesNotMatch(L.roadHtml({ ...guess, railroad: "xr", number: "77" }), /estimated/);
 });
+
+test("Go to train: only for a train that the map draws and that has a known position", () => {
+  const go = />Go to train</;
+  for (const fold of [false, true]) {
+    const h = L.cardHtml(passing(), src(ALL4), { fold, onMap: true });
+    assert.match(h, /<button type="button" class="go" data-id="41" aria-label="Go to train XR 4417 \+2">Go to train</);
+    assert.doesNotMatch(L.cardHtml(passing(), src(ALL4), { fold }), go);
+  }
+  // on a line without the receiver: the page says "Position unknown", so there is no button beside it
+  const other = L.cardHtml({ ...passing(), head_ms: null }, src(ALL4), { onMap: true });
+  assert.match(other, />Position unknown</);
+  assert.doesNotMatch(other, go);
+  // the short list: a button for the trains on the map only
+  const list = L.shortHtml([passing(), approaching()], src(ALL4), { onMap: new Map([[42, [44, -99.6]]]) });
+  assert.deepEqual([...list.matchAll(/class="go" data-id="(\d+)"/g)].map((m) => m[1]), ["42"]);
+  assert.doesNotMatch(L.tableHtml([passing()], src(["eot", "itc"])), go); // no map
+});

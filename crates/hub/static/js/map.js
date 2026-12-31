@@ -48,7 +48,7 @@ export const SATELLITE = {
   url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
   attribution: 'Imagery &copy; <a href="https://www.esri.com/">Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community',
 };
-export const M = { map: null, groups: {}, kind: null, note: "", notes: {}, line: null, sat: false };
+export const M = { map: null, heads: new Map(), groups: {}, kind: null, note: "", notes: {}, line: null, sat: false };
 export const baseKinds = () => Object.keys(TILES).filter((k) => !TILES[k].needsKey || cfg.carto_key);
 export const isDark = () => document.documentElement.dataset.dark === "1";
 export const $mapbox = document.getElementById("mapbox");
@@ -414,6 +414,7 @@ export function refreshWaysides() { if (M.map && hasLine(M.line) && sources.isLi
 export function setTrains(trains, label = () => "") {
   M.pendingTrains = trains;
   M.trainLabel = label || M.trainLabel || (() => "");
+  M.heads.clear();
   if (!M.map || !hasLine(M.line)) return;
   M.trains.clearLayers();
   linesOf(M.line).forEach((l, i) => drawBands(trainsOn(l, trains), M.pts?.[i] || linePoints(l)));
@@ -427,12 +428,23 @@ function drawBands(trains, pts) {
     const cls = `band st-${t.state || "heard"}${s.stub ? " stub" : ""}`;
     L.polyline(band, { className: cls, weight: 9, lineCap: "round", lineJoin: "round", pane: "bands", interactive: false }).addTo(M.trains);
     const head = band[band.length - 1];
+    if (!M.heads.has(t.id)) M.heads.set(t.id, head); // the nearest line comes first
     const icon = L.divIcon({ className: `band-head st-${t.state || "heard"}`, html: `<i style="transform:rotate(${headBearing(pts, s).toFixed(0)}deg)"></i>`, iconSize: [18, 18] });
     const txt = M.trainLabel(t);
     const m = L.marker(head, { icon, keyboard: false, interactive: true, zIndexOffset: 800 }).addTo(M.trains);
     if (txt) m.bindTooltip(esc(txt), { permanent: true, direction: s.rising ? "right" : "left", offset: [s.rising ? 10 : -10, 0], className: `band-lbl st-${t.state || "heard"}` });
     m.on("click", () => { location.hash = `#/train/${t.id}`; });
   }
+}
+
+/** Center the map on the front of a train that is drawn (M.heads), and bring the map on the screen. The zoom stays. */
+export function goToTrain(id) {
+  const head = M.heads.get(id);
+  if (!M.map || !head) return;
+  const animate = !reducedMotion.matches;
+  M.map.closePopup();
+  M.map.setView(head, M.map.getZoom(), { animate });
+  $mapbox.scrollIntoView({ block: "nearest", behavior: animate ? "smooth" : "auto" });
 }
 
 /** Put the (single, long-lived) map into `slot` on the Live page. */

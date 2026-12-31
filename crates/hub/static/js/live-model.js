@@ -454,12 +454,13 @@ export function shortPlace(t, src, key = stateParts(t, src).key) {
 }
 
 /** The short list: one line for each train; `open` has the IDs of the trains that show their full card. */
-export function shortHtml(trains, src, { fresh = new Set(), open = new Set(), tech = false } = {}) {
-  return `<div class="tcs short">${trains.map((t) => cardHtml(t, src, { fresh: fresh.has(t.id), tech, fold: true, open: open.has(t.id) })).join("")}</div>`;
+export function shortHtml(trains, src, { fresh = new Set(), open = new Set(), tech = false, onMap = new Map() } = {}) {
+  return `<div class="tcs short">${trains.map((t) => cardHtml(t, src, { fresh: fresh.has(t.id), tech, fold: true, open: open.has(t.id), onMap: onMap.has(t.id) })).join("")}</div>`;
 }
 
-/** One train card. `tech`: the fold "Technical details" is open. `fold`: a line of the short list that opens the card. */
-export function cardHtml(t, src, { fresh = false, tech = false, fold = false, open = false } = {}) {
+/** One train card. `tech`: the fold "Technical details" is open. `fold`: a line of the short list that opens the card.
+ * `onMap`: the map shows the train. */
+export function cardHtml(t, src, { fresh = false, tech = false, fold = false, open = false, onMap = false } = {}) {
   const f = liveFields(src);
   const st = stateParts(t, src);
   const rising = t.position?.rising_mileposts;
@@ -479,6 +480,8 @@ export function cardHtml(t, src, { fresh = false, tech = false, fold = false, op
   if (e?.motion && !t.parked) notes.push(e.motion);
   const rows = techRows(t, src);
   const other = otherName(t, src);
+  // the page calls some trains "Position unknown" although the map can draw them: no button beside these words
+  const go = onMap && st.key !== "heard" ? `<button type="button" class="go" data-id="${esc(t.id)}" aria-label="${esc(`Go to train ${trainName(t, src)}`)}">Go to train</button>` : "";
   const cls = `tc${fresh ? " arrive" : ""} st-${esc(st.key)}`;
   const body = `${st.line ? `<p class="st-line">${st.line}</p>` : ""}
     ${facts.length ? `<div class="facts">${facts.join("")}</div>` : ""}
@@ -486,11 +489,11 @@ export function cardHtml(t, src, { fresh = false, tech = false, fold = false, op
     <div class="ft">${rows.length ? `<details class="tech"${tech ? " open" : ""}><summary>Technical details</summary><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></details>` : ""}<a class="open" href="${trainLink(t)}">Train details →</a></div>`;
   if (fold) {
     const place = shortPlace(t, src, st.key);
-    return `<details class="${cls}" data-id="${esc(t.id)}"${open ? " open" : ""}><summary class="hd">${dirTile}<div class="who">${esc(trainName(t, src))}${place ? `<small>${esc(place)}</small>` : ""}</div><div class="right">${st.badge}</div></summary>
+    return `<details class="${cls}" data-id="${esc(t.id)}"${open ? " open" : ""}><summary class="hd">${dirTile}<div class="who">${esc(trainName(t, src))}${place ? `<small>${esc(place)}</small>` : ""}</div><div class="right">${st.badge}${go}</div></summary>
     ${body}</details>`;
   }
   return `<article class="${cls}" data-id="${esc(t.id)}">
-    <div class="hd">${dirTile}<div class="who">${esc(phraseOf(t, f))}${other ? `<small>${esc(other)}</small>` : ""}</div><div class="right">${st.badge}</div></div>
+    <div class="hd">${dirTile}<div class="who">${esc(phraseOf(t, f))}${other ? `<small>${esc(other)}</small>` : ""}</div><div class="right">${st.badge}${go}</div></div>
     ${body}
   </article>`;
 }

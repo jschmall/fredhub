@@ -14,7 +14,7 @@ import { esc, LEGEND, stationName, tip } from "../fmt.js";
 import { onWidth, widthFor } from "../fit.js";
 import { count } from "../words.js";
 import { config, sources, live } from "../store.js";
-import { showMap, drawTracks, setLine, setTrains, refreshWaysides, M } from "../map.js";
+import { showMap, drawTracks, setLine, setTrains, refreshWaysides, goToTrain, M } from "../map.js";
 import { tracks, loadTracks } from "../tracks.js";
 import {
   fromActive, applyLive, trainList, heldList, heldHtml, counts, cardHtml, tableHtml, shortHtml, shortList, heardCount, locosHtml, earlierToday, earlierHtml,
@@ -119,6 +119,9 @@ function draw() {
   const now = Date.now() + (s.skew || 0);
   short = shortList(short, heardCount(s, now), now);
   for (const id of openTrains) if (!activeIds.has(id)) openTrains.delete(id);
+  // first the bands on the map: they tell which trains have a place on it
+  if (lay.map) setTrains(trains, (t) => bandLabel(t, sources));
+  const onMap = lay.map ? M.heads : new Map();
   let passing;
   if (activeError) passing = `<div class="body"><p class="muted">fredhub cannot show the trains now. The page tries again automatically.</p><details><summary>Technical details</summary><p class="mono faint">${esc(activeError)}</p></details></div>`;
   else if (!trains.length && parkedButton(s, showParked)) passing = `<div class="body"><p class="muted">Only parked trains are near ${esc(stationName())} now, and they are hidden.</p></div>`;
@@ -127,8 +130,8 @@ function draw() {
     const facts = today.length ? null : emptyFacts(() => draw());
     passing = emptyHtml(emptyText(today[0], src), today.length ? [] : trainReasons(src, facts && { ...facts, line: lay.note ? null : line }));
   }
-  else if (short.short) passing = shortHtml(trains, src, { fresh: s.fresh, open: openTrains, tech }) + (full ? "" : notShown);
-  else if (full) passing = `<div class="tcs">${trains.map((t) => cardHtml(t, src, { fresh: s.fresh.has(t.id), tech })).join("")}</div>`;
+  else if (short.short) passing = shortHtml(trains, src, { fresh: s.fresh, open: openTrains, tech, onMap }) + (full ? "" : notShown);
+  else if (full) passing = `<div class="tcs">${trains.map((t) => cardHtml(t, src, { fresh: s.fresh.has(t.id), tech, onMap: onMap.has(t.id) })).join("")}</div>`;
   else passing = tableHtml(trains, src, { fresh: s.fresh })
     + notShown;
   if (!activeError) passing += heldHtml(heldList(s), src);
@@ -142,9 +145,10 @@ function draw() {
   $("ln-grid").classList.toggle("full", full);
   showLayout(lay, trains);
   // the list is drawn again with each message: the keyboard stays on the train it was on
-  const focused = document.activeElement?.closest?.("#ln-now details.tc > summary")?.parentElement.dataset.id;
+  const active = document.activeElement?.closest?.("#ln-now .go, #ln-now details.tc > summary");
+  const focused = active?.closest(".tc").dataset.id, on = active?.matches(".go") ? ".go" : "summary.hd";
   $("ln-now").innerHTML = passing;
-  if (focused) $("ln-now").querySelector(`details.tc[data-id="${CSS.escape(focused)}"] > summary`)?.focus({ preventScroll: true });
+  if (focused) $("ln-now").querySelector(`.tc[data-id="${CSS.escape(focused)}"] ${on}`)?.focus({ preventScroll: true });
   const parked = $("ln-parked"), label = parkedButton(s, showParked);
   parked.hidden = !label;
   parked.previousElementSibling.hidden = !!label; // no room for the two on a phone
@@ -164,12 +168,11 @@ function showLayout(lay, trains) {
   wrap.hidden = !lay.map;
   if (lay.map && !mapShown) {
     mapShown = true;
-    showMap($("mapslot")).then(() => setTrains(shownTrains(), (t) => bandLabel(t, sources)));
+    showMap($("mapslot")).then(draw); // now with the trains on the map
   } else if (lay.map && !mapVisible && M.map) {
     M.map.invalidateSize(); // Leaflet measures again after being hidden
   }
   mapVisible = lay.map;
-  if (lay.map) setTrains(trains, (t) => bandLabel(t, sources));
   const card = $("ln-diagram-card");
   card.hidden = !lay.diagram;
   if (lay.diagram) {
@@ -239,6 +242,12 @@ export async function renderLive(page) {
     flip = !flip;
     localStorage.setItem("fredhub-diagram-flip", flip ? "1" : "0");
     draw();
+  });
+  el.querySelector("#ln-now").addEventListener("click", (e) => {
+    const go = e.target.closest(".go");
+    if (!go) return;
+    e.preventDefault(); // on a line of the short list: the card stays as it is
+    goToTrain(Number(go.dataset.id));
   });
   // the choice is kept, and holds for every card (they are drawn again with each message)
   el.addEventListener("toggle", (e) => {

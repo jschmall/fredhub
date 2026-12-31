@@ -235,6 +235,8 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   - The list stays short until fewer than three trains are heard for 2 minutes. Thus it does not change back and forth.
   - Each line has the name, the direction, the state, and the distance and the arrival time or the last known place. A tap opens the full card.
     The page keeps the open trains open when it draws the list again. The short list is the same with the map off.
+  - "Go to train" centers the map on the front of the train and keeps the zoom (`goToTrain`). On a phone, the page also scrolls to the map.
+    Only trains that the map shows have this button (`M.heads`). There is no button when the state is "Position unknown", or when the map is off.
   - First the direction and the state. Then one or two sentences that tell where the train is and when it arrives.
     With `near`, one more sentence names the street: "The front is near …", or "The front was near … at" the time of the last signal.
   - Then locomotives, speed and length. Then what the rear of the train does.
