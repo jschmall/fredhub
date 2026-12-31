@@ -11,12 +11,17 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-31
+
+A button that centers the Live map on a train, and corrections for locomotive numbers and mile markers.
+
 ### Added
 - Live: "Go to train" in "Trains now" centers the map on that train. A train with an unknown position does not have this button.
 
 ### Fixed
 - fredd: if an ITC message names two locomotives, each radio gets the number of its own locomotive. Before, the radio of the locomotive that
-  sent the message could get the number of the other locomotive.
+  sent the message could get the number of the other locomotive. Thanks to @ryanwoolley, whose measurements helped to find this error
+  ([issue 9](https://github.com/jschmall/fredhub/issues/9)).
 - Live: signal icons do not cover the mile markers on the map. A mile marker that is too close to a signal is now beside it.
 
 ## [0.42.0] - 2026-12-29
@@ -1563,7 +1568,8 @@ The first version: an EOT decoder and a web hub.
   Prometheus metrics, stored in SQLite.
 - Multi-arch Docker images (amd64, arm64) with healthchecks.
 
-[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/jschmall/fredhub/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/jschmall/fredhub/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/jschmall/fredhub/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/jschmall/fredhub/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/jschmall/fredhub/compare/v0.39.0...v0.40.0
