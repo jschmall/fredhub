@@ -225,6 +225,7 @@ the [matrix](#field--source-matrix). Links to a mockup show the layout, with the
   A signal marker can cover a dot. Then the box of the signal has a button for each crossing under it.
   The control on the map is Map / Satellite. The buttons Radio towers, Mile markers and Rail crossings are below the map. A key has the signal names and the
   crossing dots. On a phone, the key is under these buttons. The crossing dots are larger at a high zoom (`crossingRadius`).
+  "Go to receiver" (the house below the zoom buttons, `js/map-home.js`) shows the first view of the map again: the receiver in the center, at the first zoom.
   A double tap zooms in (`js/double-tap.js`): Leaflet alone needs two taps within 200 ms when the browser sends no `dblclick`. On a narrow map, the controls hide while a box is open.
 - **Name of a train** (map, track diagram, short list): the first locomotive with a number ("XR 4417 +2"). A likely locomotive comes before a
   possible one. Without a number, it is the rear device ("Rear device 13579"), else the direction and the record number ("Southbound #5271").

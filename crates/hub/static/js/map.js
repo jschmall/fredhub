@@ -5,6 +5,7 @@
 // page's slot (showMap) and parked when the page goes.
 import { addCreditsToggle } from "./map-credits.js";
 import { doubleTapZoom } from "./double-tap.js";
+import { HOME_ZOOM, addHomeButton } from "./map-home.js";
 import { sources, config } from "./store.js";
 import { api, onReconnect } from "./api.js";
 import { every } from "./hidden.js";
@@ -63,8 +64,9 @@ export function fillBase(kind) {
 }
 
 export async function initMap() {
-  const map = L.map($mapbox, { zoomControl: true }).setView([cfg.lat, cfg.lon], 12);
+  const map = L.map($mapbox, { zoomControl: true }).setView([cfg.lat, cfg.lon], HOME_ZOOM);
   M.map = map;
+  addHomeButton(L, map, () => [cfg.lat, cfg.lon], () => !reducedMotion.matches);
   // a small map has no room for a box beside the buttons: they hide while a box is open
   map.on("popupopen popupclose", (e) => map.getContainer().classList.toggle("box-open", e.type === "popupopen" && map.getSize().x <= 500));
   // CARTO tiles need a key (FREDHUB_CARTO_KEY); without one they are watermarked, so not offered

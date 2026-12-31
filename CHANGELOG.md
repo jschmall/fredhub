@@ -11,6 +11,9 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Added
+- Live: the map has a button "Go to receiver", with a house on it. It goes back to the position of the receiver and to the first zoom.
+
 ## [0.43.0] - 2026-12-31
 
 A button that centers the Live map on a train, and corrections for locomotive numbers and mile markers.
