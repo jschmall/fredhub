@@ -146,7 +146,7 @@ The pages can have the colors of a railroad: Amtrak, BNSF, CN, CPKC, CSX, Norfol
 **Railroad colors** below the light and dark switch. On a phone, the list is in **More**. Select **fredhub (standard)** to go back.
 
 - The choice applies to this browser only. Light and dark stay a separate choice.
-- The top of the menu, the open page in the menu, the links and the headings change.
+- The whole menu, the links and the headings change. The menu is the same in light and dark.
 - The colors of signals, trains, receivers and the map are the same for each railroad.
 - Some colors are approximate. [Railroad colors](technical/web-ui.md#railroad-colors) gives the source of each color.
 

@@ -42,7 +42,7 @@ test("contrast formula", () => {
   assert.equal(contrast("#767676", "#ffffff").toFixed(2), "4.54");
 });
 
-const PAIRS = [["on-header", "header"], ["on-fill", "fill"], ["accent", "bg"], ["accent", "panel"], ["accent", "panel-2"], ["accent", "accent-bg"],
+const PAIRS = [["on-header", "header"], ["on-side", "header"], ["group", "header"], ["on-fill", "fill"], ["on-foot", "foot"], ["accent", "bg"], ["accent", "panel"], ["accent", "panel-2"], ["accent", "accent-bg"],
   ["text", "bg"], ["text", "accent-bg"], ["muted", "bg"], ["muted", "accent-bg"],
   // the train cards (a parked train: muted on panel-2) and the Playback page: its texts, and the marks Measured and Estimated
   ["text", "panel"], ["muted", "panel"], ["muted", "panel-2"], ["passing", "panel"], ["passing", "passing-bg"]];
@@ -60,8 +60,17 @@ test("the gray line of Norfolk Southern is visible on its header and on the page
   assert.ok(contrast(c.trim, c.header) >= 3 && contrast(c.trim, c.bg) >= 3);
 });
 
+test("the entry of the open page and the stripe are visible on the sidebar", () => {
+  for (const code of codes) {
+    const c = look(code, false);
+    assert.ok(contrast(c.fill, c.header) >= 3, `${code}: fill ${contrast(c.fill, c.header).toFixed(2)}`);
+    assert.notEqual(c.stripe, c.header, code);
+    assert.notEqual(c.foot, c.header, code);
+  }
+});
+
 test("a railroad changes only the tokens of the shell", () => {
-  const allowed = new Set(["header", "on-header", "trim", "font", "fill", "on-fill", "accent", "accent-bg", "bg", "text"]);
+  const allowed = new Set(["header", "on-header", "on-side", "group", "trim", "font", "fill", "on-fill", "stripe", "foot", "on-foot", "accent", "accent-bg", "bg", "text"]);
   const set = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/[{;]\s*--([\w-]+):/g)].map((m) => m[1]);
   assert.ok(set.length > 50);
   assert.deepEqual([...new Set(set)].filter((k) => !allowed.has(k)), []);
@@ -92,8 +101,9 @@ test("each railroad has its colors, a font in the hub, and the license of the fo
   assert.equal(codes.length, 7);
   for (const code of codes) {
     const light = tokens(css, `:root[data-railroad="${code}"]`), dark = tokens(css, `:root[data-railroad="${code}"]${DARK}`);
-    assert.deepEqual(Object.keys(light).sort(), ["accent", "accent-bg", "fill", "font", "header", "on-fill", "on-header", "trim"], code);
-    assert.deepEqual(Object.keys(dark).sort(), ["accent", "accent-bg", "fill", "on-fill"], code);
+    assert.deepEqual(Object.keys(light).sort(), ["accent", "accent-bg", "fill", "font", "foot", "group", "header", "on-fill", "on-foot", "on-header", "on-side", "stripe", "trim"], code);
+    // the sidebar is the same in light and dark
+    assert.deepEqual(Object.keys(dark).sort(), ["accent", "accent-bg"], code);
     const file = css.match(new RegExp(`font-family: ${light.font}; src: url\\("\\.\\./(vendor/fonts/[a-z]+)\\.(woff2?)"\\)`));
     assert.ok(file, `${code}: no @font-face for ${light.font}`);
     assert.ok(existsSync(url(`${file[1]}.${file[2]}`)));
