@@ -11,6 +11,10 @@ changed setting) and **Update** (something to do). Entries use the file names an
 
 ## [Unreleased]
 
+### Changed
+- Railroad colors: the whole sidebar has the colors of the railroad, not only its top. On a phone, the tab bar and **More** have them too.
+  The sidebar is the same in light and dark. The page next to it follows the light and dark switch, as before.
+
 ## [0.44.0] - 2026-12-31
 
 A button that brings the Live map back to the receiver, less CPU for ITC decoding, and corrections for radios with two locomotive numbers.

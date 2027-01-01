@@ -430,8 +430,11 @@ The user can select the colors of a railroad. This choice is separate from light
 `?railroad=up` in the address shows a railroad and does not save it.
 
 - `css/railroads.css` has the tokens. `js/first.js` sets the attribute before the first paint, and `js/railroads.js` makes the list.
-- A railroad changes only the header, the open page in the menu, the accent, the headings, and the page background and text.
+- A railroad changes only the sidebar (on a phone: the top bar, the tab bar and More), the accent, the headings, and the page background
+  and text. The sidebar is the same in light and dark. The page follows the light and dark switch.
   Use `--accent` only for links and controls. For a color that has a meaning, use a different token, for example `--passing`.
+- The sidebar has the main color, then a double stripe, then a second color at the foot. The receiver status and the connection state keep
+  their own colors, on their own background.
 - Names only, no logos. The text "Not affiliated with any railroad" stays below the list.
 - `js-tests/railroads.test.mjs` does a check of the contrast, the tokens, the lists of codes and the font licenses.
 
@@ -455,8 +458,9 @@ A maximum of four colors comes from each railroad. "Official" means a document o
 | Union Pacific | Yellow, blue, red | `#ffcc00`, `#003399`, `#c61010` | Official: the brand colors in the style sheet of [up.com](https://www.up.com/) |
 | Union Pacific | Harbormist Gray | `#a3a8aa` | Approximate |
 
-These colors are our choice, and do not come from a railroad: the gray line of Norfolk Southern (`#8a8d8f`), the accents of the dark
-versions that are not in the table, the darker CN red for small text (`#c4141b`), and all `--accent-bg` colors.
+These colors are our choice, and do not come from a railroad: the grays of Norfolk Southern (`#8a8d8f`, `#b4b7b9`), the accents of the
+dark versions that are not in the table, the light and the darker CN red for small text (`#ff6b70`, `#c4141b`), and all `--accent-bg`
+colors.
 
 The fonts are free fonts that look similar, or that a railroad names. All have the SIL Open Font License 1.1.
 
